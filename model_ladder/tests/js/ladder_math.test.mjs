@@ -38,8 +38,8 @@ test("axis formatting, labels and checked freshness", () => {
   assert.equal(m.lowerFirst("Output tokens"), "output tokens");
   assert.equal(m.lowerFirst(""), "");
   const now = Date.parse("2026-01-02T00:00:00Z");
-  assert.deepEqual(m.checkedText("2026-01-01T23:30:00Z", now, 12), {text: "Checked less than an hour ago", stale: false});
-  assert.deepEqual(m.checkedText("2026-01-01T00:00:00Z", now, 12), {text: "Checked 24 hours ago", stale: true});
+  assert.deepEqual(m.checkedText("2026-01-01T23:30:00Z", now, 12), {text: "Last checked less than an hour ago", stale: false});
+  assert.deepEqual(m.checkedText("2026-01-01T00:00:00Z", now, 12), {text: "Last checked 24 hours ago", stale: true});
   assert.deepEqual(m.checkedText("invalid", now, 12), {text: "Check time unknown", stale: true});
 });
 

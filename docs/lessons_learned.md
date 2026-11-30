@@ -1,5 +1,19 @@
 # Lessons learned
 
+## 2026-11-30: Keep saved selections independent of display labels
+
+FrontierCode renamed its harness labels and Model Ladder treated every saved
+family using those labels as missing. Use the model key the feed assigns and
+migrate saved keys in both URL fragments and browser storage. Test duplicate
+keys and a snapshot in which the family is temporarily unavailable.
+
+## 2026-11-30: Share the clock for relative dates
+
+Model Ladder's status strip advanced on its own timer while the source tabs
+held their initial check ages. Give related freshness labels one render clock
+and advance the browser clock with the page idle to test each label and stale
+style.
+
 ## 2026-11-30: Preserve valid totals when individual category scores are blank
 
 AI Coding Daily served a valid total alongside empty category cells, which
