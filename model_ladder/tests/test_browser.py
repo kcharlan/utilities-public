@@ -419,6 +419,8 @@ def test_aicd_source_end_to_end(open_page, ml, tmp_path):
     partial = page.locator("#all-table tbody tr").filter(has_text="Partial Example")
     expect(partial).to_be_visible()
     expect(partial.locator("td[data-c='scores.laravel']")).to_be_empty()
+    page.select_option("#index-select", "bug_finding")
+    expect(partial.locator("td[data-c='score'] .num")).to_have_text("0")
     page.select_option("#index-select", "laravel")
     expect(partial).to_have_count(0)
     assert "overall time per prompt" in page.locator("body").inner_text()
