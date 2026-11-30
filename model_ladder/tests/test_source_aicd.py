@@ -16,6 +16,10 @@ def table(rows):
             + ''.join(f'<th>{h}</th>' for h in HEADERS[9:]) + '</tr></thead><tbody>' + rows + '</tbody></table>')
 
 AICD_FIXTURE = table(row(1, 'Example (Tag) (High)') + '<tr><td colspan="13">Advertisement</td></tr>' + row(2, 'Example (Tag) (Low)', 'N/A', '0:30').replace('<td>11</td>', '<td>10</td>') + row(3, 'Example (Tag) (High)', harness='Harness Two') + row(4, 'Other'))
+PARTIAL_ROW = row(5, 'Partial Example (Medium)').replace(
+    '<td>11</td><td>12</td><td>13</td><td>14</td>',
+    '<td></td><td> \n </td><td>0</td><td></td>',
+)
 EXPECTED_SCORES = dict(total=42.5, laravel=11, react_ts=12, bug_finding=13, python=14, edge_cases=15)
 EXPECTED_MAXIMA = dict(total=900, laravel=100, react_ts=110, bug_finding=120, python=130, edge_cases=140)
 
@@ -31,6 +35,12 @@ def test_aicd_parses_rows(ml):
 
 def test_aicd_published(ml):
     assert ml.parse_ai_coding_daily(AICD_FIXTURE)['published'] == {'date': '2024-03-03', 'note': 'invented'}
+
+def test_aicd_blank_category_scores_are_missing(ml):
+    result = ml.parse_ai_coding_daily(table(PARTIAL_ROW))
+    assert result['models'][0]['scores'] == dict(
+        total=42.5, laravel=None, react_ts=None, bug_finding=0, python=None, edge_cases=15,
+    )
 
 def test_aicd_two_harnesses_are_two_families(ml):
     rows = ml.classify_ai_coding_daily(ml.parse_ai_coding_daily(AICD_FIXTURE)['models'])
@@ -61,6 +71,11 @@ def test_aicd_rejects_changed_header(ml, changed):
 def test_aicd_rejects_bad_cell(ml, old, new):
     with pytest.raises(ml.FetchError, match='AI Coding Daily row'):
         ml.parse_ai_coding_daily(AICD_FIXTURE.replace(old, new, 1))
+
+@pytest.mark.parametrize('score,bad,column', [('42.5', '', 'Total'), ('11', 'invalid', 'Laravel code quality')])
+def test_aicd_rejects_invalid_scores(ml, score, bad, column):
+    with pytest.raises(ml.FetchError, match=column):
+        ml.parse_ai_coding_daily(table(row(1, 'Example').replace(f'<td>{score}</td>', f'<td>{bad}</td>')))
 
 @pytest.mark.parametrize('value,expected', [('1:05',65), ('01:05',65), ('1:02:03',3723), ('0:00',None), ('00:00:00',None)])
 def test_aicd_time_formats(ml, value, expected):
