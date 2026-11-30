@@ -36,6 +36,17 @@ def test_fc_flattens_and_classifies(ml):
     assert rows[-1]["axes"] == {"cost": None, "tokens": None}
 
 
+def test_frontiercode_family_identity_survives_harness_rename(ml):
+    before = ml.validate_frontiercode(FC_FIXTURE)
+    after = [{**row, "harness": "Renamed Example Harness"} for row in before]
+    rows = ml.classify_frontiercode(after + [{**after[0], "model": "Other Invented Model"}])
+    old_rows = ml.classify_frontiercode(before)
+    assert [row["id"] for row in rows[:-1]] == [row["id"] for row in old_rows]
+    assert {row["family_key"] for row in rows[:-1]} == {row["family_key"] for row in old_rows}
+    assert rows[-1]["family_key"] != rows[0]["family_key"]
+    assert rows[0]["maker"] == "Renamed Example Harness"
+
+
 @pytest.mark.parametrize("kind", ["missing", "empty", "string", "range", "nan", "negative", "effort", "bool", "missing_field"])
 def test_fc_rejects(ml, kind):
     feed = copy.deepcopy(FC_FIXTURE)

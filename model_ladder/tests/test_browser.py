@@ -54,7 +54,7 @@ def open_page(chromium, ml, tmp_path):
     opened = []
 
     def _open(payload=None, *, fragment="", color_scheme="light", width=1280, height=900, init_script=None,
-              locale=None, timezone_id=None):
+              locale=None, timezone_id=None, controllable_clock=False):
         payload = payload or payload_for(ml)
         path = tmp_path / f"page-{len(opened)}.html"
         path.write_bytes(ml.render_page(payload))
@@ -65,7 +65,11 @@ def open_page(chromium, ml, tmp_path):
         if init_script:
             context.add_init_script(init_script)
         page = context.new_page()
-        page.clock.set_fixed_time(NOW)
+        if controllable_clock:
+            page.clock.install(time=NOW - timedelta(minutes=5))
+            page.clock.pause_at(NOW)
+        else:
+            page.clock.set_fixed_time(NOW)
         dialogs = []
         page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.dismiss()))
         guard = guard_browser_errors(page)
@@ -127,7 +131,7 @@ def alpha_and_beta(page):
 def test_source_bar_lists_every_source(open_page):
     page = open_page()
     assert texts(page, ".sources button") == [
-        "Artificial AnalysisChecked 2 hours ago",
+        "Artificial AnalysisLast checked 2 hours ago",
         "AI Coding DailyNo data yet",
         "FrontierCode 2.0No data yet",
     ]
@@ -337,9 +341,9 @@ def test_date_only_values_keep_their_day(open_page, ml):
     ({"available": False}, "No data yet", ["failed"]),
     ({"error": "failure", "last_attempt": "2026-11-05T11:30:00Z"},
      "Fetch failed Nov 5, 2026; showing Nov 5, 2026", ["failed"]),
-    ({}, "Updated Oct 2, 2026, checked 1 hour ago", []),
-    ({"published": None, "fetched_at": "2026-10-01T00:00:00Z"}, "Checked 1 hour ago", []),
-    ({"published": None, "last_checked": "2026-11-03T00:00:00Z"}, "Checked 2 days ago", ["stale"]),
+    ({}, "Published Oct 2, 2026 · Last checked 1 hour ago", []),
+    ({"published": None, "fetched_at": "2026-10-01T00:00:00Z"}, "Last checked 1 hour ago", []),
+    ({"published": None, "last_checked": "2026-11-03T00:00:00Z"}, "Last checked 2 days ago", ["stale"]),
 ])
 def test_source_freshness_lines(open_page, ml, fields, expected, classes):
     payload = synthetic_payload(ml)
@@ -349,6 +353,28 @@ def test_source_freshness_lines(open_page, ml, fields, expected, classes):
     assert expected in button.inner_text()
     for name in ("failed", "stale"):
         assert (name in (button.get_attribute("class") or "").split()) == (name in classes)
+
+
+def test_freshness_clock_updates_both_source_tabs_and_status_while_idle(open_page, ml):
+    payload = synthetic_payload(ml)
+    payload["sources"]["aa"].update(last_checked=(NOW - timedelta(minutes=59)).isoformat(), max_age_hours=1)
+    payload["sources"]["aicd"].update(last_checked=(NOW - timedelta(minutes=58)).isoformat(), max_age_hours=1)
+    page = open_page(payload, locale="en-US", timezone_id="UTC", controllable_clock=True)
+    aa = page.locator("#source-aa")
+    aicd = page.locator("#source-aicd")
+    status = page.locator("#status-age")
+    for element in (aa, aicd, status):
+        expect(element).to_contain_text("less than an hour")
+    page.clock.run_for(3 * 60 * 1000)
+    for element in (status, aa, aicd):
+        expect(element).to_contain_text("1 hour")
+    expect(status).to_have_class("age stale")
+    expect(aa).to_have_class("stale")
+    expect(aicd).to_have_class("stale")
+    expect(aa.locator("small")).to_have_text("Last checked 1 hour ago")
+    expect(aicd.locator("small")).to_have_text("Published Oct 2, 2026 · Last checked 1 hour ago")
+    expect(status).to_have_text("Last checked 1 hour ago")
+    expect(page.locator(".status")).to_contain_text("Snapshot saved Nov 5, 2026, 10:00 AM")
 
 
 def test_fc_version_banner(open_page, ml, monkeypatch, tmp_path):
@@ -386,6 +412,39 @@ def test_fc_source_end_to_end(open_page, ml, tmp_path):
     assert "Output tokens per rollout" in page.locator("#all-table").inner_text()
     assert "blocking criterion" in page.locator("#source-notice").inner_text()
     expect(page.locator("#source-version")).to_have_text("FrontierCode 2.1 is now current; this page shows 2.0.")
+
+
+@pytest.mark.parametrize("storage", [False, True])
+def test_frontiercode_family_restores_saved_keys_after_harness_rename(open_page, ml, storage):
+    from test_source_fc import FC_FIXTURE
+    old_key = json.dumps(["example-harness", "Example Model"])
+    canonical_key = json.dumps(["fc", "Example Model"])
+    missing_key = json.dumps(["example-harness", "Missing Invented Model"])
+    start = "Example Model|high"
+    state = {"view": "compare", "source": "fc", "per": {"fc": {
+        "keys": [old_key, missing_key, canonical_key], "start": start}}}
+    fragment = "#" + quote(json.dumps(state), safe="")
+    unavailable = open_page(fragment=fragment)
+    expect(unavailable.locator(".empty")).to_contain_text("No data from FrontierCode 2.0 yet")
+    saved = unavailable.evaluate("localStorage.getItem('model_ladder.state')")
+    saved_fc = json.loads(saved)["per"]["fc"]
+    assert saved_fc["keys"] == [old_key, missing_key, canonical_key]
+    assert saved_fc["start"] == start
+
+    fc = snapshot(ml.validate_frontiercode(FC_FIXTURE), version="2.0")
+    payload = ml.build_payload({"fc": (fc, None)}, CONFIG)
+    script = f"localStorage.setItem('model_ladder.state', {json.dumps(saved)})" if storage else None
+    page = open_page(payload, fragment="" if storage else fragment, init_script=script)
+    expect(page.locator("#tab-compare")).to_have_text("Compare (2)")
+    expect(page.locator("#chips .chip").first).to_contain_text("Example Harness")
+    expect(page.locator("#chips .chip.gone")).to_contain_text("Missing Invented Model is no longer listed")
+    expect(page.locator("#ladder-table")).to_be_visible()
+    expect(page.locator("#start-select")).to_have_value(start)
+    migrated = json.loads(page.evaluate("localStorage.getItem('model_ladder.state')"))
+    assert migrated["per"]["fc"]["keys"] == [canonical_key, missing_key]
+    page.reload()
+    expect(page.locator("#start-select")).to_have_value(start)
+    expect(page.locator("#tab-compare")).to_have_text("Compare (2)")
 
 
 def test_empty_fc_refresh_shows_failure_with_saved_data(open_page, ml, tmp_path, monkeypatch):
@@ -663,8 +722,7 @@ def test_opens_on_all_models(open_page, ml):
     assert page.locator("#all-table tbody tr").count() == len(scored) == 12
     names = texts(page, "#all-table tbody [data-c=family]")
     assert "Alpha Test 1" in names and "Gamma Test 1" in names
-    assert page.locator("#status-age").text_content().startswith("Data is")
-    assert page.locator("#status-age").text_content() == "Data is 2 hours old"
+    expect(page.locator("#status-age")).to_have_text("Last checked 2 hours ago")
     assert "stale" not in (page.locator("#status-age").get_attribute("class") or "")
     assert "95 of 100" in page.locator("#status-quota").text_content()
     assert_fonts_loaded(page, ["Hanken Grotesk"])
@@ -1028,7 +1086,7 @@ def test_stale_highlight(open_page, ml):
     page = open_page(payload_for(ml, checked=(NOW - timedelta(days=3)).isoformat()))
     age = page.locator("#status-age")
     expect(age).to_have_class("age stale")
-    expect(age).to_have_text("Data is 3 days old")
+    expect(age).to_have_text("Last checked 3 days ago")
 
 
 def test_copy_refresh_command(open_page, ml):

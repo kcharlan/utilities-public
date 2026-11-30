@@ -18,7 +18,7 @@ are never combined. One command fetches current data and builds an offline page 
   (in fixed effort order from the highest level to the lowest; this table is not
   header-sortable, the other tables sort by header), a whole-point Pareto ladder, what one step
   up or down costs, and plain sentences stating what the numbers show;
-- a status strip with the age of the data, the index version, the request quota
+- a status strip with the last check, snapshot date, index version, request quota
   left, and a panel listing what changed. It compares the newest snapshot with the
   most recent older one that differs in what the page shows (index version, an
   added or removed model, any index score or cost), so a refetch that changes only fields
@@ -35,10 +35,12 @@ cannot be placed; the view falls back to the cheapest frontier row.
 
 ## Freshness
 
-The source bar distinguishes when data was last checked from a source's published
-date. If a fetch fails, the page identifies the failure and shows the last saved
-snapshot. When a published date is over 30 days old, a quiet note states when the
-source last published results.
+**Published** is the date supplied by the source. **Last checked** shows when
+Model Ladder last successfully checked that source, and the relative time
+updates while the page is open. **Snapshot saved** shows when Model Ladder
+first saved the results on the page. If a fetch fails, the page identifies the
+failure and shows the last saved snapshot. When a published date is over 30
+days old, a quiet note states when the source last published results.
 
 If the newest saved snapshot cannot be read, Model Ladder reports the problem
 and uses the newest readable snapshot for freshness and page building. A source
@@ -150,7 +152,10 @@ A saved starting row matches an ID in the current Compare selection, including a
 legacy fallback key. If it is unavailable or lacks a value on the selected axis,
 the ladder uses its usual fallback. The saved value remains available for a later
 match. AI Coding Daily derives its key from the link (or model name), effort and
-harness. FrontierCode uses model and effort.
+harness. FrontierCode uses model and effort for individual rows and the feed's
+model name for a saved family. When opening a bookmark or restoring browser
+state, the page matches older harness-based selections by their exact
+FrontierCode model name.
 
 ## Runtime home
 
