@@ -1,5 +1,12 @@
 # Lessons learned
 
+## 2026-11-30: Preserve valid totals when individual category scores are blank
+
+AI Coding Daily served a valid total alongside empty category cells, which
+caused Model Ladder to discard the whole fetch. Represent an empty optional
+score as missing, keep zero as a score, and validate the required total and all
+nonblank scores. Test a partial row in both the total and category views.
+
 ## 2026-11-27: Recognize cash activity in dividend exports
 
 Fidelity History can report annuity income as a direct deposit with blank

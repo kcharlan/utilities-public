@@ -406,16 +406,21 @@ def test_empty_fc_refresh_shows_failure_with_saved_data(open_page, ml, tmp_path,
 
 
 def test_aicd_source_end_to_end(open_page, ml, tmp_path):
-    from test_source_aicd import AICD_FIXTURE
+    from test_source_aicd import AICD_FIXTURE, PARTIAL_ROW
     from test_fetch import Opener
     from test_source_fc import HtmlResponse
-    result = ml.fetch_ai_coding_daily(Opener([HtmlResponse(AICD_FIXTURE)]))
+    fixture = AICD_FIXTURE.replace("</tbody>", PARTIAL_ROW + "</tbody>")
+    result = ml.fetch_ai_coding_daily(Opener([HtmlResponse(fixture)]))
     path = ml.save_snapshot(tmp_path / "aicd-home", result, NOW, "aicd")
     saved = ml.read_snapshot(path, "aicd")
     page = open_page(ml.build_payload({"aa": (snapshot(ladder_models()), None), "aicd": (saved, None)}, CONFIG))
     page.click("#source-aicd")
     expect(page.locator("#axis-time")).to_have_attribute("aria-pressed", "true")
+    partial = page.locator("#all-table tbody tr").filter(has_text="Partial Example")
+    expect(partial).to_be_visible()
+    expect(partial.locator("td[data-c='scores.laravel']")).to_be_empty()
     page.select_option("#index-select", "laravel")
+    expect(partial).to_have_count(0)
     assert "overall time per prompt" in page.locator("body").inner_text()
     expect(page.locator("svg .stair.borrowed")).to_be_visible()
     expect(page.locator("#all-table tr").filter(has_text="Low").locator(".pill.f")).to_be_visible()
