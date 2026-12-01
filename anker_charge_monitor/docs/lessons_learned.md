@@ -582,3 +582,11 @@ An older release may encounter enum values saved by a newer release. Decode the
 integer first and fall back per field, keeping the charger and credential
 selection; malformed values and invalid charger shapes still quarantine. Pin
 historical state shapes as literal JSON so encoder changes cannot mask a break.
+
+## 2026-12-01: Keep save warnings separate from live status
+
+A settings write can fail while connection events continue. Capturing and later
+restoring the prior connection status masks those events; keep the save warning
+independent and retry through the shared state writer. A field removed by a mode
+change can also deliver focus loss later, so bind its commit to the field's current
+generation and invalidate it at the mode transition.

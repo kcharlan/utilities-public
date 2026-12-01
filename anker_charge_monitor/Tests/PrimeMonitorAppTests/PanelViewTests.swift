@@ -14,6 +14,22 @@ let panelReadings = PortID.allCases.map {
     await settle()
 }
 @Suite @MainActor struct PanelViewTests {
+    @Test func doneTextFollowsPhaseAndPrecedesFault() {
+        let presentation = PortRowPresentation(port: .c1, fault: true, switchOn: false, device: "Synthetic device", phase: "Turning on…", doneText: "Done just now")
+        #expect(presentation.secondaryText == "Turning on… · Done just now · Fault reported · Off · Synthetic device")
+        let row = PortRowView(reading: panelReadings[0], presentation: presentation)
+        #expect(row.accessibilityText.contains("Turning on…, Done just now, Fault reported"))
+    }
+    @Test func alertDetailFollowsConnectionAndOffRules() async throws {
+        let rig = try ControllerRig(); await rig.start(); await panelReply(rig)
+        let view = PanelView(monitor: rig.controller, openSettings: {})
+        #expect(view.alertLines(.c4).first?.value == "At or below 0.20 W (default)")
+        #expect(view.alertLines(.c1).isEmpty)
+        var settings = rig.controller.chargeAlertSettings; settings.ports[.c1] = .off
+        rig.controller.setChargeAlertSettings(settings)
+        #expect(view.alertLines(.c1).first?.value == "Off")
+        await rig.finish()
+    }
     @Test func rowsFollowPortOrderAndInactiveRowsAreDimmed() async throws {
         let rig = try ControllerRig(); await rig.start(); await panelReply(rig)
         let view = PanelView(monitor: rig.controller, openSettings: {})
@@ -177,6 +193,33 @@ func supportTwoMixedDetails() -> ChargerDetails {
 }
 
 @Suite @MainActor struct PortDetailPresentationTests {
+    @Test func doneRowRespectsStaleAndConnectionFailureWithInactiveFault() async throws {
+        let rig = try ControllerRig(), catalog = try CatalogRig(); await rig.start()
+        var settings = rig.controller.chargeAlertSettings; settings.holdSeconds = 30
+        rig.controller.setChargeAlertSettings(settings)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: false, voltageMilli: 0, currentMilli: 0, powerCenti: 0) }
+        let view = PanelView(monitor: rig.controller, catalog: catalog.store, openSettings: {})
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: syntheticDetails())); await settle()
+        await rig.clock.advance(30)
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: syntheticDetails())); await settle()
+        #expect(view.rowPresentation(.c1).doneText != nil)
+        #expect(view.rowPresentation(.c1).faulted)
+        let faulted = PortRowView(reading: view.rows[0], presentation: view.rowPresentation(.c1))
+        #expect(faulted.dimmed && faulted.labelColor == .red && faulted.detailColor == .red)
+        #expect(faulted.statusSymbol == "exclamationmark.triangle" && faulted.statusSymbolColor == .red && faulted.powerColor == .green)
+        let unfaulted = PortRowView(reading: view.rows[1], presentation: view.rowPresentation(.c2))
+        #expect(unfaulted.dimmed && unfaulted.labelColor == .green && unfaulted.powerColor == .green)
+        #expect(unfaulted.statusSymbol == "checkmark" && unfaulted.statusSymbolColor == .green && unfaulted.detailColor == .secondary)
+        await rig.events.send(.network(false)); await settle()
+        #expect(view.rowPresentation(.c1).doneText == nil)
+        #expect(rig.controller.chargeAlertEpisodes.count > 0)
+        await rig.events.send(.network(true)); await settle()
+        #expect(view.rowPresentation(.c1).doneText != nil)
+        await rig.clock.advance(131)
+        #expect(rig.controller.isStale)
+        #expect(view.rowPresentation(.c1).doneText == nil)
+        await rig.finish()
+    }
     @Test func rowsShowFaultAndDeviceBeforeReadings() async throws {
         let rig = try ControllerRig(), catalog = try CatalogRig()
         try catalog.save(#"{"schema": 1, "brands": {"7": "Synthetic Brand"}, "vendors": {}, "devices": {"0A1B:2C3D": "Synthetic Desk Lamp"}}"#)

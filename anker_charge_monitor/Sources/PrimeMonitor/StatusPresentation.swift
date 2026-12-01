@@ -10,6 +10,7 @@ struct StatusPresentation: Equatable {
     let tooltip: String
     let accessibility: String
     var textSize: MenuBarTextSize = .default
+    var done = false
 
     /// Shows the symbol and reading as one image with no button title.
     /// NSStatusBarButton's title cell pads a title by about 3 pt on each side;
@@ -24,26 +25,36 @@ struct StatusPresentation: Equatable {
         button.toolTip = tooltip
     }
 
-    static func make(status: ConnectionStatus, snapshot: ChargerSnapshot?, isStale: Bool, now: Date, textSize: MenuBarTextSize = .default) -> Self {
+    static func isFailure(status: ConnectionStatus, hasSnapshot: Bool, isStale: Bool) -> Bool {
+        switch status {
+        case .connected: return isStale
+        case .connecting: return isStale && hasSnapshot
+        case .networkUnavailable, .sessionEnded, .signInFailed, .error, .verificationRequired: return true
+        case .notConfigured: return false
+        }
+    }
+    static func make(status: ConnectionStatus, snapshot: ChargerSnapshot?, isStale: Bool, now: Date, textSize: MenuBarTextSize = .default, doneCount: Int = 0) -> Self {
         if status == .notConfigured {
             return .init(symbol: "bolt.fill", title: "", dimmed: false, tooltip: "Open Settings to sign in", accessibility: "\(PrimeMonitorRelease.displayName), open Settings to sign in", textSize: textSize)
         }
         let title = snapshot.map { DisplayFormatter.watts(centi: $0.totalPowerCenti, separator: "\u{2009}") } ?? ""
         let spoken = snapshot.map { DisplayFormatter.watts(centi: $0.totalPowerCenti) } ?? ""
         let reason: String
-        let failed: Bool
+        let failed = isFailure(status: status, hasSnapshot: snapshot != nil, isStale: isStale)
         switch status {
-        case .connected: reason = isStale ? "Stale readings" : "Connected"; failed = isStale
-        case .connecting: reason = "Connecting"; failed = isStale && snapshot != nil
-        case .networkUnavailable: reason = "Network unavailable"; failed = true
-        case .sessionEnded: reason = "Session ended — sign in again"; failed = true
-        case .signInFailed(let message), .error(let message): reason = message; failed = true
-        case .verificationRequired: reason = "Verification required — open the Anker app"; failed = true
-        case .notConfigured: reason = "Open Settings to sign in"; failed = false
+        case .connected: reason = isStale ? "Stale readings" : "Connected"
+        case .connecting: reason = "Connecting"
+        case .networkUnavailable: reason = "Network unavailable"
+        case .sessionEnded: reason = "Session ended — sign in again"
+        case .signInFailed(let message), .error(let message): reason = message
+        case .verificationRequired: reason = "Verification required — open the Anker app"
+        case .notConfigured: reason = "Open Settings to sign in"
         }
         let age = snapshot.map { "; updated " + DisplayFormatter.age(now.timeIntervalSince($0.receivedAt)) } ?? ""
-        let tooltip = reason + age
-        return .init(symbol: failed ? "exclamationmark.triangle.fill" : "bolt.fill", title: title, dimmed: failed, tooltip: tooltip, accessibility: "\(PrimeMonitorRelease.displayName), " + (spoken.isEmpty ? "" : spoken + ", ") + tooltip, textSize: textSize)
+        let done = !failed && doneCount > 0
+        let suffix = done ? "; \(doneCount) \(doneCount == 1 ? "device" : "devices") done charging" : ""
+        let tooltip = reason + age + suffix
+        return .init(symbol: failed ? "exclamationmark.triangle.fill" : "bolt.fill", title: title, dimmed: failed, tooltip: tooltip, accessibility: "\(PrimeMonitorRelease.displayName), " + (spoken.isEmpty ? "" : spoken + ", ") + tooltip, textSize: textSize, done: done)
     }
 }
 
@@ -56,7 +67,7 @@ struct StatusPresentation: Equatable {
     static let gap: CGFloat = 4
     static func font(_ size: MenuBarTextSize) -> NSFont { .monospacedDigitSystemFont(ofSize: size.pointSize, weight: .regular) }
     static func make(for presentation: StatusPresentation) -> NSImage? {
-        let color: NSColor = presentation.dimmed ? .secondaryLabelColor : .textColor
+        let color: NSColor = presentation.dimmed ? .secondaryLabelColor : (presentation.done ? .systemGreen : .textColor)
         let configuration = NSImage.SymbolConfiguration(pointSize: presentation.textSize.pointSize, weight: .regular)
             .applying(.init(paletteColors: [color]))
         guard let symbol = NSImage(systemSymbolName: presentation.symbol, accessibilityDescription: nil)?
@@ -88,7 +99,7 @@ struct StatusPresentation: Equatable {
     private func observe() {
         withObservationTracking {
             changed(.make(status: controller.status, snapshot: controller.snapshot, isStale: controller.isStale, now: controller.displayTime,
-                         textSize: controller.appState.menuBarTextSize ?? .default))
+                         textSize: controller.appState.menuBarTextSize ?? .default, doneCount: controller.shownChargeAlertEpisodes.count))
         } onChange: { [weak self] in Task { @MainActor in self?.observe() } }
     }
 }

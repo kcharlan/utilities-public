@@ -63,12 +63,17 @@ struct PanelView: View {
     /// Expanded-detail wording for a value that was not decoded.
     nonisolated static let unavailable = "Not reported by this charger"
     var details: ChargerDetails? { monitor.snapshot?.details }
+    var showsDone: Bool { !monitor.shownChargeAlertEpisodes.isEmpty }
     var naming: NamingContext { NamingContext(monitor: monitor, store: catalog) }
     /// Neither warning dims readings: both are independent of reading freshness.
     var overTemperatureWarning: String? { details?.overTemperature == true ? "Charger reports over-temperature." : nil }
     var catalogWarning: String? { catalog.problem }
     func rowPresentation(_ port: PortID) -> PortRowPresentation {
-        .make(port, details: details, catalog: catalog.catalog, phase: phaseText(PortSwitch(port)))
+        var result = PortRowPresentation.make(port, details: details, catalog: catalog.catalog, phase: phaseText(PortSwitch(port)))
+        if let episode = monitor.shownChargeAlertEpisodes.first(where: { $0.port == port }) {
+            result.doneText = DisplayFormatter.doneAge(monitor.displayTime.timeIntervalSince(episode.since))
+        }
+        return result
     }
     /// Decoded identity always wins; missing identity is never shown as
     /// nothing attached.
@@ -109,6 +114,19 @@ struct PanelView: View {
     }
     /// The expanded row's state lines: fault, then the switch beside it.
     func statusLines(_ port: PortID) -> [DetailLine] { faultLines(port) + [switchLine(port)] }
+    func alertLines(_ port: PortID) -> [DetailLine] {
+        var lines: [DetailLine] = []
+        if let rule = monitor.chargeAlertSettings.rule(for: port) {
+            if let reading = rows.first(where: { $0.port == port }), ChargeAlertTracker.connected(reading, details: details) {
+                let source = rule.source == .default ? "default" : "custom"
+                lines.append(DetailLine(label: "Alert", value: "At or below \(DisplayFormatter.watts(centi: rule.thresholdCentiwatts)) (\(source))"))
+            }
+        } else { lines.append(DetailLine(label: "Alert", value: "Off")) }
+        if showsDone, let episode = monitor.chargeAlertState(for: port).episode {
+            lines.append(DetailLine(label: "Done charging", value: "Since \(episode.since.formatted(date: .omitted, time: .shortened))"))
+        }
+        return lines
+    }
     /// Row click, Space and Return.
     func toggle(_ port: PortID) {
         PanelMotion.perform(reduceMotion: reduceMotion) { [detail, naming] in detail.toggle(port, naming) }
@@ -219,7 +237,7 @@ struct PanelView: View {
                     Text(alias).font(.headline).lineLimit(2)
                     if let total {
                         Text(total).font(.system(size: 22, weight: .medium).monospacedDigit())
-                            .foregroundStyle(dimmed ? .secondary : .primary)
+                            .foregroundStyle(showsDone ? AnyShapeStyle(.green) : AnyShapeStyle(dimmed ? .secondary : .primary))
                     }
                     Text(ageText).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -267,7 +285,8 @@ struct PanelView: View {
                             if detail.expanded == port {
                                 PortDetailView(identity: expandedIdentity(port), statusLines: statusLines(port),
                                                detail: detail, catalog: catalog, naming: naming, cancel: cancelNaming,
-                                               controls: controls(port), perform: { perform($0, on: port) })
+                                               controls: controls(port), perform: { perform($0, on: port) },
+                                               alertLines: alertLines(port), openSettings: openSettings)
                             }
                         } else {
                             Text("\(port.label): unavailable").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -380,6 +399,8 @@ struct PortDetailView: View {
     let cancel: () -> Void
     let controls: PortControls
     let perform: (PortOperationKind) -> Void
+    var alertLines: [DetailLine] = []
+    var openSettings: () -> Void = {}
     @FocusState private var nameFocused: Bool
 
     var body: some View {
@@ -409,6 +430,10 @@ struct PortDetailView: View {
             } else {
                 if let message = identity.message { Text(message).foregroundStyle(.secondary) }
                 DetailLines(lines: statusLines)
+            }
+            if !alertLines.isEmpty {
+                DetailLines(lines: alertLines)
+                if alertLines.contains(where: { $0.label == "Alert" }) { Button("Change in Settings…", action: openSettings) }
             }
             PortControlsView(controls: controls, perform: perform).padding(.top, 2)
         }.font(.system(size: 11))

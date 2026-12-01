@@ -97,6 +97,16 @@ label and remain separate from another charger's rows.
 
 ## Identity and persistence
 
+### Charging alerts
+
+`MonitorController` owns the in-memory `ChargeAlertTracker` and feeds each
+accepted snapshot after port-operation handling. It resets the tracker whenever
+readings are discarded and on stop. An open panel acknowledges episodes before
+the synchronous change callback runs. The callback identifies snapshots,
+resets, notification toggles, Off transitions and separate acknowledgements;
+its receiver reads the current state synchronously. Alert settings persist in
+`state.json`, while episodes and acknowledgement remain in memory.
+
 `MemorySessionStore` retains credentials and renewed service sessions only in
 RAM. `StateStore` persists nonsecret configuration using private modes and atomic
 replacement (`PrivateFile.replace`). `AppInstanceGate` holds an exclusive process lease. No backend,

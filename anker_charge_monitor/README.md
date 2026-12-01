@@ -123,6 +123,19 @@ panel is reopened. It is kept in memory only: a save that still fails when you
 quit does not stop quitting, and the name is lost. A problem in `devices.json` is
 shown once, as a warning below the rows naming the failing entry.
 
+## Charging alerts
+
+Settings controls the threshold, hold duration and each port's Default, Custom
+or Off rule. A completed port appears green in the panel and menu bar; expand a
+row to see its rule and completion time. Opening the panel acknowledges current
+completions. A low reading at launch must complete the hold, but is quietly
+acknowledged as the initial baseline.
+
+A port counts as connected when its switch is not reported off and it reports
+an identity, active reading or positive power. A device reporting none of these
+signals is indistinguishable from an empty port. A swap cannot be detected
+without an observed disconnect or a changed device key.
+
 ## Port control
 
 The expanded row also turns the port's power off and on. The buttons follow
@@ -183,7 +196,7 @@ describe it receiving the switch states when it opens its connection to the
 charger, such as when its device page opens. That is an observation, not a
 guarantee: confirm a change on the device and in this panel.
 
-Only nonsecret provider configuration, charger selection, cadence and menu bar
+Only nonsecret provider configuration, charger selection, cadence, charging alert settings and menu bar
 text size are saved in `state.json` under
 `~/Library/Application Support/Prime Monitor/`, beside `instance.lock`.
 An unrecognised interval or text size falls back to the default without discarding the saved charger or credentials settings.
@@ -192,6 +205,7 @@ and modules retain `PrimeMonitor`; the bundle identifier remains
 `local.utilities.prime-monitor`. These internal names preserve settings across
 the display-name change. They do not promise continuity of 1Password/TCC grants.
 MQTT private identities use transient Security objects rather than disk files.
+
 
 Names for connected USB-C devices live in `devices.json` in the same directory.
 When it is absent, the app copies its bundled `device_catalog.json` there: the
