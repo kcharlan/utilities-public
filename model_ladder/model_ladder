@@ -423,49 +423,200 @@ def page_text(html: str) -> str:
     return " ".join("".join(parser.parts).split())
 
 
-AICD_CATEGORIES = (("laravel", "Laravel code quality", "Laravel"), ("react_ts", "React-TS code quality", "React-TS"),
-                   ("bug_finding", "Bug finding", "Bug finding"), ("python", "Python code quality", "Python"),
-                   ("edge_cases", "Edge-case testing", "Edge cases"))
+AICD_LEGACY_CATEGORIES = (
+    ("laravel", "Laravel code quality", "Laravel", "laravel code quality"),
+    ("react_ts", "React-TS code quality", "React-TS", "react-ts code quality"),
+    ("bug_finding", "Bug finding", "Bug finding", "bug finding test"),
+    ("python", "Python code quality", "Python", "python code quality"),
+    ("edge_cases", "Edge-case testing", "Edge cases", "edge-case testing"),
+)
+AICD_FEED_URL = "https://aicodingdaily.com/mcp/leaderboard"
 
 
-def parse_ai_coding_daily(html: str) -> dict:
-    class TableParser(_TextParser):
+def _aicd_name(name):
+    display = " ".join(re.sub(r"^\d+-", "", name.strip()).split())
+    return display, display.casefold()
+
+
+def _aicd_feed(body, headers):
+    def fail(message):
+        raise FetchError(f"AI Coding Daily: {message}")
+    def reject_constant(value):
+        raise ValueError(f"invalid JSON constant {value}")
+    def loads(value):
+        return json.loads(value, parse_constant=reject_constant)
+    try:
+        text = body.decode("utf-8")
+    except UnicodeDecodeError:
+        fail("invalid UTF-8")
+    media = headers.get("Content-Type", "").split(";", 1)[0].strip().lower()
+    try:
+        if media == "text/event-stream":
+            reply = None
+            for event in re.split(r"\n\s*\n", text.replace("\r\n", "\n").replace("\r", "\n")):
+                lines = [line[5:].removeprefix(" ") for line in event.split("\n") if line.startswith("data:")]
+                if not lines:
+                    continue
+                candidate = loads("\n".join(lines))
+                if isinstance(candidate, dict) and type(candidate.get("id")) is int and candidate["id"] == 1:
+                    reply = candidate
+                    break
+            if reply is None:
+                fail("stream has no matching response")
+        else:
+            reply = loads(text)
+    except (ValueError, TypeError, RecursionError):
+        fail("invalid JSON")
+    if (not isinstance(reply, dict) or reply.get("jsonrpc") != "2.0"
+            or type(reply.get("id")) is not int or reply["id"] != 1
+            or (("result" in reply) == ("error" in reply))):
+        fail("invalid response envelope")
+    if "error" in reply:
+        error = reply["error"]
+        if not isinstance(error, dict) or type(error.get("code")) is not int or not isinstance(error.get("message"), str):
+            fail("invalid error object")
+        fail(error["message"].strip() or "feed request failed")
+    result = reply["result"]
+    if not isinstance(result, dict) or type(result.get("isError", False)) is not bool:
+        fail("invalid result")
+    content = result.get("content", [])
+    if not isinstance(content, list) or any(
+        not isinstance(c, dict) or not isinstance(c.get("type"), str)
+        or (c["type"] == "text" and not isinstance(c.get("text"), str))
+        for c in content
+    ):
+        fail("invalid content")
+    if result.get("isError", False):
+        fail(next((c["text"].strip()[:160] for c in content if c["type"] == "text" and c["text"].strip()), "feed request failed"))
+    data = result.get("structuredContent")
+    if not isinstance(data, dict):
+        fail("missing structured content")
+    return data
+
+
+def _aicd_categories(projects):
+    if not isinstance(projects, list):
+        raise FetchError("AI Coding Daily: invalid projects")
+    aliases = {alias: (key, label, short) for key, label, short, alias in AICD_LEGACY_CATEGORIES}
+    categories, keys = [], set()
+    has_edge_aggregate = False
+    for project in projects:
+        if (not isinstance(project, dict) or not isinstance(project.get("name"), str)
+                or not project["name"].strip()
+                or type(project.get("counts_toward_total")) is not bool
+                or type(project.get("is_edge_case_testing")) is not bool):
+            raise FetchError("AI Coding Daily: invalid project")
+        name, match = _aicd_name(project["name"])
+        if not name:
+            raise FetchError("AI Coding Daily: blank project name")
+        if not project["counts_toward_total"]:
+            continue
+        if project["is_edge_case_testing"]:
+            if has_edge_aggregate:
+                continue
+            key, label, short = aliases["edge-case testing"]
+            original = None
+            has_edge_aggregate = True
+        else:
+            key, label, short = aliases.get(match, (re.sub(r"[^a-z0-9]+", "_", match).strip("_"), name, name))
+            original = project["name"]
+        if not key or key == "total" or key in keys:
+            raise FetchError("AI Coding Daily: invalid or duplicate project key")
+        keys.add(key)
+        categories.append(dict(key=key, label=label, short=short, project=original))
+    return categories
+
+
+def _aicd_rows(data, categories):
+    rows = data.get("rows")
+    if not isinstance(rows, list) or not rows:
+        raise FetchError("AI Coding Daily: leaderboard has no rows")
+    for field in ("total_rows", "returned_rows"):
+        if type(data.get(field)) is not int or data[field] < 0 or data[field] != len(rows):
+            raise FetchError("AI Coding Daily: inconsistent row counts")
+    records = []
+    for position, item in enumerate(rows, 1):
+        def fail(field):
+            name = item.get("model") if isinstance(item, dict) else None
+            raise FetchError(f"AI Coding Daily row {name if isinstance(name, str) and name.strip() else position}: invalid {field}")
+        if not isinstance(item, dict):
+            fail("row")
+        for field in ("model", "url", "harness", "total_score", "avg_cost_per_prompt", "avg_time_seconds", "last_tested_on", "consistency_penalty"):
+            if field not in item:
+                fail(field)
+        if not isinstance(item["model"], str) or not item["model"].strip(): fail("model")
+        if not isinstance(item["url"], str) or not item["url"].strip(): fail("url")
+        if item["harness"] is not None and not isinstance(item["harness"], str): fail("harness")
+        def number(value, field, nullable=False):
+            if value is None and nullable:
+                return None
+            try:
+                valid = _is_finite_number(value) and value >= 0
+            except OverflowError:
+                valid = False
+            if not valid: fail(field)
+            return value
+        total = number(item["total_score"], "total_score")
+        cost = number(item["avg_cost_per_prompt"], "avg_cost_per_prompt", True)
+        penalty = number(item["consistency_penalty"], "consistency_penalty")
+        duration = item["avg_time_seconds"]
+        if duration is not None and (type(duration) is not int or duration < 0): fail("avg_time_seconds")
+        tested = item["last_tested_on"]
+        if tested is not None:
+            try:
+                if not isinstance(tested, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", tested): raise ValueError()
+                datetime.strptime(tested, "%Y-%m-%d")
+            except ValueError:
+                fail("last_tested_on")
+        projects = item.get("project_scores", {})
+        if not isinstance(projects, dict): fail("project_scores")
+        scores = {"total": total}
+        for category in categories:
+            value = item.get("edge_case_score") if category["project"] is None else projects.get(category["project"])
+            scores[category["key"]] = number(value, category["key"], True)
+        records.append(dict(
+            model=" ".join(item["model"].split()), href=item["url"],
+            harness=" ".join((item["harness"] or "").split()) or "Unknown harness",
+            scores=scores, cost=cost or None, time=duration or None,
+            tested=tested, penalty=-penalty if penalty else 0.0,
+        ))
+    ids = set()
+    for row in classify_ai_coding_daily(records):
+        if row["id"] in ids:
+            raise FetchError(f"AI Coding Daily row {row['name']}: duplicate row ID")
+        ids.add(row["id"])
+    return records
+
+
+def _aicd_metadata(categories, open_url):
+    class Headers(_TextParser):
         def __init__(self):
             super().__init__()
-            self.tables = 0
-            self.inside = False
-            self.headers, self.rows = [], []
-            self.row = self.cell = None
-            self.in_time = False
-            self.links = 0
-            self.tooltip = None  # [tag, open count] while inside a role="tooltip" element
-
+            self.tables, self.table, self.cell, self.tooltip = [], None, None, None
+            self.stack = []
+        def finish_cell(self):
+            if self.cell is not None and self.table is not None:
+                self.table.append(" ".join("".join(self.cell).split()))
+                self.cell = None
         def handle_starttag(self, tag, attrs):
             super().handle_starttag(tag, attrs)
-            attrs = dict(attrs)
             if self.tooltip:
                 if tag == self.tooltip[0]: self.tooltip[1] += 1
-            elif attrs.get("role") == "tooltip":
+            elif dict(attrs).get("role") == "tooltip":
                 self.tooltip = [tag, 1]
                 self.hidden += 1
             if tag == "table":
-                self.tables += 1
-                self.inside = True
-            elif self.inside and tag == "tr":
-                self.row = []
-            elif self.inside and tag in ("td", "th"):
-                self.links = 0
-                self.cell = {"tag": tag, "parts": [], "own": [], "harness": [], "colspan": "colspan" in attrs, "href": None, "date": None}
+                self.stack.append((self.table, self.cell))
+                self.table = []
+                self.cell = None
+                self.tables.append(self.table)
+            elif tag == "th" and self.table is not None:
+                self.finish_cell()
+                self.cell = []
+            elif tag in ("td", "tr") and self.table is not None:
+                self.finish_cell()
             elif self.cell is not None:
-                self.cell["parts"].append(" ")
-                self.cell["harness"].append(" ")
-                if tag == "a":
-                    self.links += 1
-                    self.cell["href"] = attrs.get("href")
-                if tag == "time":
-                    self.in_time = True
-                    self.cell["date"] = attrs.get("datetime")
-
+                self.cell.append(" ")
         def handle_endtag(self, tag):
             super().handle_endtag(tag)
             if self.tooltip and tag == self.tooltip[0]:
@@ -473,87 +624,77 @@ def parse_ai_coding_daily(html: str) -> dict:
                 if not self.tooltip[1]:
                     self.tooltip = None
                     self.hidden -= 1
-            if tag in ("td", "th") and self.cell is not None:
-                self.cell["text"] = " ".join("".join(self.cell["parts"]).split())
-                self.cell["own"] = " ".join("".join(self.cell["own"]).split())
-                self.cell["harness"] = " ".join("".join(self.cell["harness"]).split())
-                if tag == "th": self.headers.append(self.cell["text"])
-                elif self.row is not None: self.row.append(self.cell)
-                self.cell = None
-            elif tag == "tr" and self.row is not None:
-                if self.row: self.rows.append(self.row)
-                self.row = None
-            elif tag == "table": self.inside = False
+            if tag in ("th", "tr"):
+                self.finish_cell()
+            elif tag == "table":
+                if self.stack:
+                    self.finish_cell()
+                    self.table, self.cell = self.stack.pop()
             elif self.cell is not None:
-                if tag == "time": self.in_time = False
-                if tag == "a" and self.links: self.links -= 1
-                self.cell["parts"].append(" ")
-                self.cell["harness"].append(" ")
-
+                self.cell.append(" ")
         def handle_data(self, data):
             super().handle_data(data)
             if self.cell is not None and not self.hidden:
-                self.cell["parts"].append(data)
-                if not self.links: self.cell["own"].append(data)
-                if not self.in_time: self.cell["harness"].append(data)
-
-    parser = TableParser()
+                self.cell.append(data)
+    try:
+        _, body, _ = _get(urllib.request.Request(AICD_URL, headers={"User-Agent": USER_AGENT}), "AI Coding Daily", open_url)
+        html = body.decode("utf-8")
+    except (FetchError, UnicodeDecodeError):
+        return {}, {}
+    parser = Headers()
     parser.feed(html)
-    patterns = [r"#", r"Model", r"Total points \(max (\d+)\)", r"Avg cost per prompt", r"Avg time per prompt", r"Video", r"Tested with", r"Points per project", r"Penalty", r"Laravel Code Quality \(max (\d+)\)", r"React-TS Code Quality \(max (\d+)\)", r"Bug Finding Test \(max (\d+)\)", r"Python Code Quality \(max (\d+)\)", r"Edge-case Testing \(4 projects, max (\d+)\)"]
-    matches = [re.fullmatch(pattern, value) for pattern, value in zip(patterns, parser.headers)]
-    if parser.tables != 1 or len(parser.headers) != len(patterns) or not all(matches) or any(int(m.group(1)) <= 0 for m in matches if m.groups()):
-        raise FetchError("AI Coding Daily changed its leaderboard columns; keeping the last good data")
-    maxima = dict(zip(("total", *(key for key, _, _ in AICD_CATEGORIES)), (int(m.group(1)) for m in matches if m.groups())))
-    records = []
-    for cells in parser.rows:
-        if len(cells) == 1 and cells[0]["colspan"]: continue
-        rank = cells[0]["text"] if cells else "?"
-        def fail(column, value):
-            raise FetchError(f"AI Coding Daily row {rank}: {column} {value!r} is not in the expected format")
-        if len(cells) != 13: fail("cells", str(len(cells)))
-        def number(index, label, *, allow_blank=False):
-            value = cells[index]["text"]
-            if allow_blank and not value:
-                return None
-            if not re.fullmatch(r"\d+(?:\.\d+)?", value): fail(label, value)
-            return float(value)
-        cost = cells[3]["own"]  # the cell's text outside links: a subscription-usage link may follow the price
-        if cost == "N/A": cost = None
-        elif re.fullmatch(r"\$\d+(?:\.\d+)?", cost): cost = float(cost[1:]) or None
-        else: fail("Cost", cost)
-        duration = cells[4]["text"]
-        if not re.fullmatch(r"\d+:[0-5]\d(?::[0-5]\d)?", duration): fail("Time", duration)
-        seconds = 0
-        for part in duration.split(":"): seconds = seconds * 60 + int(part)
-        tested = cells[6]["date"]
-        try:
-            if not tested or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", tested): raise ValueError()
-            datetime.strptime(tested, "%Y-%m-%d")
-        except ValueError: fail("Tested with", cells[6]["text"])
-        penalty = cells[12]["text"]
-        if not re.fullmatch(r"(?:0|[−-]\d+(?:\.\d+)?)", penalty): fail("Penalty", penalty)
-        records.append({"model": cells[1]["text"], "href": cells[1]["href"], "harness": cells[6]["harness"],
-                        "scores": {"total": number(2, "Total"),
-                                   **{key: number(i, label, allow_blank=True)
-                                      for i, (key, label, _) in enumerate(AICD_CATEGORIES, 7)}},
-                        "cost": cost, "time": seconds or None, "tested": tested, "penalty": float(penalty.replace("−", "-"))})
-    if not records: raise FetchError("AI Coding Daily: the leaderboard has no rows")
-    published = None
+    keys = {category["key"] for category in categories}
+    names = {alias: key for key, _, _, alias in AICD_LEGACY_CATEGORIES if key in keys}
+    names.update({_aicd_name(c["project"])[1]: c["key"] for c in categories if c["project"] is not None})
+    names["total points"] = "total"
+    maxima = {}
+    for table in parser.tables:
+        found = {}
+        for header in table:
+            match = re.fullmatch(r"(.+?)\s*\((?:[^()]*,\s*)?max (\d+)\)", header, re.IGNORECASE)
+            if not match: continue
+            key = names.get(_aicd_name(match[1])[1])
+            try: value = int(match[2])
+            except ValueError: continue
+            if key and value > 0:
+                found.setdefault(key, set()).add(value)
+        if "total" in found:
+            for key, values in found.items(): maxima.setdefault(key, set()).update(values)
+    maxima = {key: next(iter(values)) for key, values in maxima.items() if len(values) == 1}
+    meta = {"published": None}
     match = re.search(r"Last update: ([A-Z][a-z]+ \d{1,2})(?:st|nd|rd|th)?, (\d{4})(?: \(([^)]*)\))?", page_text(html))
     if match:
-        try: published = {"date": datetime.strptime(f"{match[1]}, {match[2]}", "%B %d, %Y").date().isoformat(), "note": match[3] or ""}
-        except ValueError: pass
-    return {"models": records, "index_version": maxima["total"], "index_maxima": maxima, "published": published, "rate_limit": {}}
+        try:
+            meta["published"] = {"date": datetime.strptime(f"{match[1]}, {match[2]}", "%B %d, %Y").date().isoformat(), "note": match[3] or ""}
+        except ValueError:
+            del meta["published"]
+    return maxima, meta
 
 
-def fetch_ai_coding_daily(open_url=None) -> dict:
+def fetch_ai_coding_daily(newest=None, *, open_url=None) -> dict:
     _status("Fetching AI Coding Daily data…")
-    _, body, _ = _get(urllib.request.Request(AICD_URL, headers={"User-Agent": USER_AGENT}), "AI Coding Daily", open_url)
-    try:
-        html = body.decode("utf-8")
-    except UnicodeDecodeError:
-        raise FetchError("AI Coding Daily: invalid UTF-8") from None
-    return parse_ai_coding_daily(html)
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+               "params": {"name": "query-leaderboard", "arguments": {
+                   "limit": 200, "include_older_models": True, "include_project_scores": True}}}
+    request = urllib.request.Request(
+        AICD_FEED_URL, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json", "Accept": "application/json, text/event-stream",
+                 "User-Agent": USER_AGENT},
+    )
+    _, body, headers = _get(request, "AI Coding Daily", open_url)
+    data = _aicd_feed(body, headers)
+    categories = _aicd_categories(data.get("projects"))
+    records = _aicd_rows(data, categories)
+    maxima, metadata = _aicd_metadata(categories, open_url)
+    if "total" not in maxima:
+        _complain("AI Coding Daily: leaderboard maxima unavailable")
+        old_categories = aicd_categories(newest) if newest else []
+        if (newest and {c["key"] for c in old_categories} == {c["key"] for c in categories}
+                and newest.get("index_maxima", {}).get("total") is not None):
+            maxima = newest["index_maxima"]
+        else:
+            maxima = {}
+    return {"models": records, "categories": categories, "index_maxima": maxima, "index_version": maxima.get("total"), "rate_limit": {}, **metadata}
 
 
 def classify_ai_coding_daily(records) -> list[dict]:
@@ -716,6 +857,21 @@ def read_snapshot(path: Path, source: str = "aa") -> dict:
     if source == "fc":
         if not isinstance(data.get("index_version"), str) or not re.fullmatch(r"\d+(?:\.\d+)+", data["index_version"]):
             raise StoreError(f"cannot read {path}: missing the dotted index_version")
+    elif source == "aicd":
+        if "index_version" not in data or (data["index_version"] is not None and not _is_number(data["index_version"])):
+            raise StoreError(f"cannot read {path}: expected a numeric or null index_version")
+        if "categories" in data:
+            categories = data["categories"]
+            if not isinstance(categories, list) or any(
+                not isinstance(item, dict)
+                or any(not isinstance(item.get(field), str) or not item[field].strip()
+                       for field in ("key", "label", "short"))
+                for item in categories
+            ):
+                raise StoreError(f"cannot read {path}: invalid categories")
+            keys = {item["key"] for item in categories}
+            if "total" in keys or len(keys) != len(categories):
+                raise StoreError(f"cannot read {path}: reserved or duplicate category key")
     elif not _is_number(data.get("index_version")):
         raise StoreError(f"cannot read {path}: missing the numeric index_version")
     for field in ("fetched_at", "last_checked"):
@@ -733,7 +889,9 @@ def save_snapshot(home: Path, result: dict, now: datetime, source: str = "aa") -
     existing = load_snapshots(home, source)
     newest_path, newest, skipped = newest_snapshot(home, source)
     if newest is not None:
-        if result.get("not_modified") or (newest["models"] == result["models"] and newest["index_version"] == result["index_version"] and newest.get("index_maxima") == result.get("index_maxima")):
+        if result.get("not_modified") or all(
+            newest.get(key) == result.get(key) for key in ("models", "index_version", "index_maxima", "categories")
+        ):
             newest["last_checked"] = moment.isoformat()
             for key in ("rate_limit", "published", "etag", "current_version"):
                 if key in result:
@@ -763,7 +921,7 @@ def save_snapshot(home: Path, result: dict, now: datetime, source: str = "aa") -
             "models": result["models"],
             **{key: newest[key] for key in ("published", "current_version")
                if newest is not None and key in newest and key not in result},
-            **{key: result[key] for key in ("index_maxima", "published", "etag", "current_version") if key in result},
+            **{key: result[key] for key in ("index_maxima", "categories", "published", "etag", "current_version") if key in result},
         })
     for broken, message in skipped:
         destination = broken.with_name(broken.name + UNREADABLE_SUFFIX)
@@ -819,6 +977,29 @@ def write_status(home: Path, source: str, attempt: datetime, error: str | None) 
 
 
 SOURCE_KEYS = ("aa", "aicd", "fc")
+
+
+def aicd_categories(snapshot: dict | None) -> list[dict]:
+    if snapshot is not None and "categories" in snapshot:
+        return snapshot["categories"]
+    return [{"key": key, "label": label, "short": short}
+            for key, label, short, _ in AICD_LEGACY_CATEGORIES]
+
+
+def aicd_columns(snapshot: dict | None) -> tuple[list[dict], list[dict]]:
+    categories = aicd_categories(snapshot)
+    indexes = [{"key": "total", "label": "Total points", "short": "Total", "borrowed": False}]
+    indexes.extend({**{field: item[field] for field in ("key", "label", "short")}, "borrowed": True}
+                   for item in categories)
+    extras = [{"key": item["key"], "label": item["short"], "kind": "points", "path": f"scores.{item['key']}"}
+              for item in categories]
+    extras.extend([
+        {"key": "penalty", "label": "Penalty", "kind": "number2", "path": "extras.penalty"},
+        {"key": "tested", "label": "Tested", "kind": "date", "path": "extras.tested"},
+    ])
+    return indexes, extras
+
+
 SOURCE_SPECS = {
     "aa": {"label": "Artificial Analysis", "attribution": {"name": "Artificial Analysis", "url": "https://artificialanalysis.ai/"},
            "indexes": [{"key": key, "label": label, "short": short, "borrowed": key != "intelligence", "max": None} for key, _, label, short in INDEXES],
@@ -828,16 +1009,13 @@ SOURCE_SPECS = {
            "borrowed_notice": {"cost": "Costs here are from the Intelligence Index run. Artificial Analysis publishes no cost for the {index} index, so every cost, frontier and cost per point on this page pairs these scores with that cost."},
            "extras": [], "classify": classify},
     "aicd": {"label": "AI Coding Daily", "attribution": {"name": "AI Coding Daily", "url": AICD_URL},
-             "indexes": [{"key": "total", "label": "Total points", "short": "Total", "borrowed": False}] +
-                        [{"key": key, "label": label, "short": short, "borrowed": True} for key, label, short in AICD_CATEGORIES],
+             "columns": aicd_columns,
              "axes": [{"key": "cost", "label": "Cost per prompt", "unit": "money", "per": "per prompt"},
                       {"key": "time", "label": "Time per prompt", "unit": "time", "per": "per prompt"}],
              "default_axis": "time", "group_label": "Harness", "version_label": "Total points out of {version}", "has_quota": False,
              "notice": lambda rows: "Scores are for each model running in the harness named beside it." + (f" {sum(row['axes']['cost'] is None for row in rows)} configurations have no cost per prompt; plot against time to include them." if any(row['axes']['cost'] is None for row in rows) else ""),
              "borrowed_notice": {"cost": "Costs here are the overall cost per prompt. AI Coding Daily publishes no cost for {index} alone, so every cost, frontier and cost per point on this page pairs these scores with that cost.",
                                  "time": "Times here are the overall time per prompt. AI Coding Daily publishes no time for {index} alone, so every time, frontier and time per point on this page pairs these scores with that time."},
-             "extras": [{"key": key, "label": short, "kind": "points", "path": f"scores.{key}"} for key, _, short in AICD_CATEGORIES] +
-                       [{"key": "penalty", "label": "Penalty", "kind": "number2", "path": "extras.penalty"}, {"key": "tested", "label": "Tested", "kind": "date", "path": "extras.tested"}],
              "classify": classify_ai_coding_daily},
     "fc": {"label": "FrontierCode 2.0", "attribution": {"name": "Cognition", "url": FC_PAGE_URL},
            "indexes": [{"key": "score", "label": "Score", "short": "Score", "borrowed": False}],
@@ -848,6 +1026,13 @@ SOURCE_SPECS = {
            "borrowed_notice": {}, "extras": [{"key": "flagged", "label": "Flagged runs", "kind": "percent1", "path": "extras.flagged"}],
            "classify": classify_frontiercode},
 }
+
+
+def source_columns(key: str, snapshot: dict | None) -> tuple[list[dict], list[dict]]:
+    spec = SOURCE_SPECS[key]
+    if "columns" in spec:
+        return spec["columns"](snapshot)
+    return spec["indexes"], spec["extras"]
 
 
 def _row_path(row: dict, path: str):
@@ -864,30 +1049,60 @@ def diff_rows(old: dict | None, new: dict, source: str = "aa") -> dict | None:
     if old is None:
         return None
     spec = SOURCE_SPECS[source]
+    indexes, extras_columns = source_columns(source, new)
+    common_scores = None
+    category_changes = {}
+    dynamic_aicd = source == "aicd" and "columns" in spec
+    if dynamic_aicd:
+        old_categories = {item["key"]: item["label"] for item in aicd_categories(old)}
+        new_categories = {item["key"]: item["label"] for item in aicd_categories(new)}
+        common_scores = {"total"} | (old_categories.keys() & new_categories.keys())
+        category_changes = {"categories": {
+            "added": [label for key, label in new_categories.items() if key not in old_categories],
+            "removed": [label for key, label in old_categories.items() if key not in new_categories],
+        }}
+        extras_columns = [item for item in extras_columns
+                          if not item["path"].startswith("scores.") or item["path"][7:] in common_scores]
     before = {row["id"]: row for row in spec["classify"](old["models"])}
     after = {row["id"]: row for row in spec["classify"](new["models"])}
     changed = []
     for key, row in after.items():
         prior = before.get(key)
+        if prior is None:
+            continue
+        scores = {item["key"]: [prior["scores"].get(item["key"]), row["scores"].get(item["key"])]
+                  if common_scores is None or item["key"] in common_scores else [None, None]
+                  for item in indexes}
         extras = {item["path"]: [_row_path(prior, item["path"]), _row_path(row, item["path"])]
-                  for item in spec["extras"] if prior and item["path"] != "tested" and item["path"] != "extras.tested"}
+                  for item in extras_columns if item["path"] not in ("tested", "extras.tested")}
         extras = {key: pair for key, pair in extras.items() if pair[0] != pair[1]}
-        if prior and (prior["scores"] != row["scores"] or prior["axes"] != row["axes"] or extras):
+        scores_changed = (any(a != b for a, b in scores.values()) if dynamic_aicd
+                          else prior["scores"] != row["scores"])
+        if scores_changed or prior["axes"] != row["axes"] or extras:
             changed.append({"id": key, "name": row["name"],
-                            "scores": {item["key"]: [prior["scores"].get(item["key"]), row["scores"].get(item["key"])] for item in spec["indexes"]},
+                            "scores": scores,
                             "axes": {item["key"]: [prior["axes"].get(item["key"]), row["axes"].get(item["key"])] for item in spec["axes"]},
                             "extras": extras})
     old_max, new_max = old.get("index_maxima", {}), new.get("index_maxima", {})
+    old_version, new_version = old["index_version"], new["index_version"]
+    version_changed = old_version != new_version and (
+        not dynamic_aicd or (_is_number(old_version) and _is_number(new_version))
+    )
+    maxima = {}
+    for key in old_max.keys() | new_max.keys():
+        prior, current = old_max.get(key), new_max.get(key)
+        if prior != current and (not dynamic_aicd or (_is_number(prior) and _is_number(current))):
+            maxima[key] = [prior, current]
     return {
         "source": source,
         "from": old["fetched_at"],
         "to": new["fetched_at"],
-        "version": None if old["index_version"] == new["index_version"]
-        else [old["index_version"], new["index_version"]],
+        "version": [old_version, new_version] if version_changed else None,
         "added": [row["name"] for key, row in after.items() if key not in before],
         "removed": [row["name"] for key, row in before.items() if key not in after],
         "changed": changed,
-        "maxima": {key: [old_max.get(key), new_max.get(key)] for key in old_max.keys() | new_max.keys() if old_max.get(key) != new_max.get(key)},
+        "maxima": maxima,
+        **category_changes,
     }
 
 
@@ -901,13 +1116,15 @@ PAGE_SCHEMA = 4
 def build_source_entry(key: str, newest: dict | None, previous: dict | None, status: dict, config: dict, store_error: str | None = None) -> dict:
     spec = SOURCE_SPECS[key]
     rows = spec["classify"](newest["models"]) if newest else []
+    index_columns, extras = source_columns(key, newest)
     indexes = [{**item, "max": (newest or {}).get("index_maxima", {}).get(item["key"], item.get("max")),
-                "count": sum(row["scores"].get(item["key"]) is not None for row in rows)} for item in spec["indexes"]]
+                "count": sum(row["scores"].get(item["key"]) is not None for row in rows)} for item in index_columns]
     indexes = [item for item in indexes if item["count"] or item["key"] == DEFAULT_INDEX]
-    entry = {field: spec[field] for field in ("label", "attribution", "axes", "default_axis", "group_label", "borrowed_notice", "extras", "has_quota")}
-    entry.update({"key": key, "indexes": indexes, "available": newest is not None,
-                  "version_label": spec["version_label"].format(version=newest["index_version"]) if newest else "",
-                  "version": newest["index_version"] if newest else None,
+    version = newest["index_version"] if newest else None
+    entry = {field: spec[field] for field in ("label", "attribution", "axes", "default_axis", "group_label", "borrowed_notice", "has_quota")}
+    entry.update({"key": key, "indexes": indexes, "extras": extras, "available": newest is not None,
+                  "version_label": spec["version_label"].format(version=version) if version is not None else "",
+                  "version": version,
                   "rate_limit": (newest or {}).get("rate_limit") or {"limit": None, "remaining": None, "reset": None},
                   "max_age_hours": source_max_age(config, key), "rows": rows,
                   "notice": spec["notice"](rows) if newest else None,
@@ -951,7 +1168,8 @@ def render_page(payload: dict) -> bytes:
 
 
 def _shows_a_change(diff: dict) -> bool:
-    return bool(diff["version"] or diff["added"] or diff["removed"] or diff["changed"] or diff["maxima"])
+    return bool(diff["version"] or diff["added"] or diff["removed"] or diff["changed"] or diff["maxima"]
+                or any(diff.get("categories", {}).values()))
 
 
 def _last_real_change(older: list[Path], snapshot: dict, source: str = "aa") -> dict | None:
@@ -2782,7 +3000,7 @@ def main(argv: list[str] | None = None, *, now: datetime | None = None, fetch=fe
         return 1
     home = runtime_home()
     registered = {"aa": lambda config, newest: fetch(get_key(config)),
-                  "aicd": lambda config, newest: fetch_ai_coding_daily(),
+                  "aicd": lambda config, newest: fetch_ai_coding_daily(newest),
                   "fc": lambda config, newest: fetch_frontiercode((newest or {}).get("etag")), **(fetchers or {})}
     registered = {key: func for key, func in registered.items() if func is not None}
     snapshots, skipped_messages, reported = {}, [], False

@@ -465,11 +465,12 @@ def test_empty_fc_refresh_shows_failure_with_saved_data(open_page, ml, tmp_path,
 
 
 def test_aicd_source_end_to_end(open_page, ml, tmp_path):
-    from test_source_aicd import AICD_FIXTURE, PARTIAL_ROW
-    from test_fetch import Opener
-    from test_source_fc import HtmlResponse
-    fixture = AICD_FIXTURE.replace("</tbody>", PARTIAL_ROW + "</tbody>")
-    result = ml.fetch_ai_coding_daily(Opener([HtmlResponse(fixture)]))
+    from test_source_aicd import PROJECTS, aicd_result, feed, row
+    fixture = feed()
+    fixture["rows"].append(row("Partial Example", url="/partial-example",
+                               project_scores={PROJECTS[1]["name"]: None, PROJECTS[2]["name"]: 0}))
+    fixture["returned_rows"] = fixture["total_rows"] = len(fixture["rows"])
+    result = aicd_result(ml, fixture)
     path = ml.save_snapshot(tmp_path / "aicd-home", result, NOW, "aicd")
     saved = ml.read_snapshot(path, "aicd")
     page = open_page(ml.build_payload({"aa": (snapshot(ladder_models()), None), "aicd": (saved, None)}, CONFIG))
@@ -501,11 +502,13 @@ def test_aicd_source_end_to_end(open_page, ml, tmp_path):
     assert scores == sorted(scores, reverse=True)
     page.locator("#all-table input[type=checkbox]").first.check()
     compare(page)
-    assert page.locator("#categories thead th").count() == 6
-    assert texts(page, "#categories tbody tr:first-child td") == ["11.0", "12.0", "13.0", "14.0", "15.0"]
+    assert texts(page, "#categories thead th")[1:] == ["Laravel code quality", "React-TS code quality", "Bug finding",
+                                                       "Python code quality", "Edge-case testing", "New Project"]
+    assert texts(page, "#categories tbody tr:first-child td") == ["11.0", "12.0", "13.0", "14.0", "15.0", "16.0"]
     widths = page.locator("#categories tbody tr:first-child i").evaluate_all("els => els.map(e => parseFloat(e.style.width))")
     # Chromium serializes CSS percentages to four decimal places.
-    assert widths == pytest.approx([11, 12 / 110 * 100, 13 / 120 * 100, 14 / 130 * 100, 15 / 140 * 100], abs=0.00005)
+    assert widths == pytest.approx([11, 12 / 110 * 100, 13 / 120 * 100, 14 / 130 * 100, 15 / 140 * 100,
+                                    16 / 150 * 100], abs=0.00005)
 
 
 @pytest.mark.parametrize("mixed", [False, True])
@@ -530,8 +533,8 @@ def test_fc_decimal_changes_render_only_visible_changes(open_page, ml, tmp_path,
 
 
 def test_aicd_changes_version_wording(open_page, ml):
-    from test_source_aicd import AICD_FIXTURE
-    result = ml.parse_ai_coding_daily(AICD_FIXTURE)
+    from test_source_aicd import aicd_result
+    result = aicd_result(ml)
     old = {**result, "index_version": 800, "fetched_at": (NOW - timedelta(days=1)).isoformat()}
     new = {**result, "fetched_at": NOW.isoformat()}
     page = open_page(ml.build_payload({"aa": (snapshot(ladder_models()), None), "aicd": (new, old)}, CONFIG))
@@ -646,6 +649,7 @@ def test_changes_extras_and_maxima(open_page, ml, monkeypatch, tmp_path):
     source = payload["sources"]["aicd"]
     spec = {**ml.SOURCE_SPECS["aicd"], "indexes": source["indexes"], "axes": source["axes"],
             "default_axis": "time", "extras": source["extras"], "classify": lambda rows: rows, "notice": lambda rows: None}
+    spec.pop("columns", None)
     monkeypatch.setitem(ml.SOURCE_SPECS, "aicd", spec)
     home = ml.ensure_runtime_home(tmp_path / "saved-aicd")
     rows = source["rows"]
