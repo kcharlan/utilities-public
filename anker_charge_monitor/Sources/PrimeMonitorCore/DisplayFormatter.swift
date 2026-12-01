@@ -6,6 +6,23 @@ public enum DisplayFormatter {
     public static func volts(milli: Int) -> String { scaled(milli, divisor: 1000, places: 3) + " V" }
     public static func amps(milli: Int) -> String { scaled(milli, divisor: 1000, places: 3) + " A" }
 
+    public static func duration(seconds: Int) -> String {
+        let seconds = max(0, seconds)
+        if seconds < 60 { return "\(seconds) second\(seconds == 1 ? "" : "s")" }
+        let minutes = seconds / 60, remainder = seconds % 60
+        if remainder == 0 { return "\(minutes) minute\(minutes == 1 ? "" : "s")" }
+        return "\(minutes) min \(remainder) s"
+    }
+
+    public static func doneAge(_ seconds: TimeInterval) -> String {
+        let whole = seconds.isFinite ? max(0, min(seconds.rounded(.down), Double(Int.max / 2))) : 0
+        let minutes = Int(whole) / 60
+        if minutes == 0 { return "Done just now" }
+        if minutes < 60 { return "Done \(minutes) min" }
+        let hours = minutes / 60, remainder = minutes % 60
+        return remainder == 0 ? "Done \(hours) h" : "Done \(hours) h \(remainder) min"
+    }
+
     private static func scaled(_ value: Int, divisor: UInt, places: Int) -> String {
         let magnitude = value.magnitude
         let fraction = String(magnitude % divisor)

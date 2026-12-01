@@ -53,7 +53,7 @@ public struct StalenessTracker: Sendable {
         return now.timeIntervalSince(snapshotAt) > effectiveAgeLimit
     }
 
-    private var ageLimit: TimeInterval { 2 * TimeInterval(closed.rawValue) + PollPolicy.replyDeadline }
+    private var ageLimit: TimeInterval { PollPolicy.maxReadingGap(closed: closed) }
 
     private mutating func settleDeadlines(at: Date) {
         for deadline in pendingDeadlines where deadline <= at {
