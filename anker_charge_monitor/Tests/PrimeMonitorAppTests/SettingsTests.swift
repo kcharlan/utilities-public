@@ -14,6 +14,250 @@ private struct SettingsProvider: CredentialProvider {
     func openSettings() {}
 }
 @Suite @MainActor struct SettingsTests {
+    @Test func customPickerStartsAtDefaultAndPreservesReselection() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 100 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        view.setRuleMode(.custom, port: .c1)
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 20)
+        #expect(rig.controller.setChargeAlertRule(.custom(50), for: .c1) == .saved)
+        view.setRuleMode(.custom, port: .c1)
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 50)
+        view.setRuleMode(.off, port: .c1)
+        view.setRuleMode(.custom, port: .c1)
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 20)
+        await rig.finish()
+    }
+    @Test func staleDraftsCannotOverwriteReconnectedOrChangedRules() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let fields = ChargeRuleEditors()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()), ruleEditors: fields)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1 || $0 == .c2, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 || $0 == .c2 ? 10 : 0) }
+        let empty = PortID.allCases.map { PortReading(port: $0, active: false, voltageMilli: 0, currentMilli: 0, powerCenti: 0) }
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity, .c2: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        view.setRuleMode(.custom, port: .c1)
+        let initialID = fields.identity(.c1, monitor: rig.controller)
+        let old = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller)); old.draft = "0.75"
+        view.setRuleMode(.off, port: .c1); old.focusLost()
+        #expect(fields.identity(.c1, monitor: rig.controller) != initialID)
+        #expect(rig.controller.chargeAlertResolution(for: .c1).mode == .off)
+        view.setRuleMode(.default, port: .c1); old.focusLost()
+        #expect(rig.controller.chargeAlertResolution(for: .c1).mode == .default)
+        let defaultID = fields.identity(.c1, monitor: rig.controller)
+        view.setRuleMode(.custom, port: .c1); old.focusLost()
+        #expect(fields.identity(.c1, monitor: rig.controller) != defaultID)
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 20)
+        let fresh = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller))
+        fresh.draft = "0.60"; fresh.focusLost()
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 60)
+        #expect(rig.controller.setChargeAlertRule(.custom(20), for: .c1) == .saved)
+        let shared = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller)); shared.draft = "0.60"
+        view.setRuleMode(.off, port: .c2); view.setRuleMode(.custom, port: .c2); shared.focusLost()
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 20)
+        let removed = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller)); removed.draft = "0.80"
+        #expect(rig.controller.removeChargeAlertProfile(DeviceKey(vendorID: 1, productID: 2)) == .saved)
+        view.setRuleMode(.custom, port: .c2); removed.focusLost()
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 20)
+        let disconnected = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller)); disconnected.draft = "0.90"
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: empty)); await settle()
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        disconnected.focusLost()
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 20)
+        await rig.finish()
+    }
+    @Test func cleanThresholdTracksSharedEditsButKeepsDraftAndRetry() {
+        let editor = ChargeThresholdEditor(value: 20) { _ in .failed }
+        editor.sync(40); #expect(editor.draft == "0.40")
+        editor.draft = "0.60"; editor.sync(50); #expect(editor.draft == "0.60")
+        editor.submit(); editor.sync(60); #expect(editor.draft == "0.60")
+    }
+    @Test func promotionUsesCurrentRuleAndRejectsAnOldConnection() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        let empty = PortID.allCases.map { PortReading(port: $0, active: false, voltageMilli: 0, currentMilli: 0, powerCenti: 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        view.setRuleMode(.off, port: .c1)
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        let connection = rig.controller.chargeAlertConnectionID(for: .c1)
+        #expect(view.rowCaption(.c1) == "Set until unplugged.")
+        view.promoteRule(.c1, connection: connection, device: key)
+        #expect(rig.controller.chargeAlertSettings.devices[key] == .off)
+        #expect(view.rowCaption(.c1) == "Saved for this device on any port.")
+        #expect(rig.controller.removeChargeAlertProfile(key) == .saved)
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: empty)); await settle()
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        view.setRuleMode(.custom, port: .c1)
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        view.promoteRule(.c1, connection: connection, device: key)
+        #expect(rig.controller.chargeAlertSettings.devices[key] == nil)
+        await rig.finish()
+    }
+    @Test func identifyingAndSwitchedOffPortKeepsLabelAndRemainsEditable() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        let identified = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: identified)); await settle()
+        #expect(view.connectedLabel(.c1) == "C1 · 0001:0002")
+        let identifying = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: .identifying], rawFields: [:], switches: [.c1: false])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: identifying)); await settle()
+        #expect(view.connectedLabel(.c1) == "C1 · 0001:0002")
+        #expect(rig.controller.chargeAlertPresent(.c1))
+        view.setRuleMode(.off, port: .c1)
+        #expect(rig.controller.chargeAlertSettings.devices[key] == .off)
+        await rig.finish()
+    }
+    @Test func unidentifiedReconnectionRejectsOldDraft() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let fields = ChargeRuleEditors()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()), ruleEditors: fields)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        let empty = PortID.allCases.map { PortReading(port: $0, active: false, voltageMilli: 0, currentMilli: 0, powerCenti: 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        view.setRuleMode(.custom, port: .c1)
+        let old = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller)); old.draft = "0.80"
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: empty)); await settle()
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        view.setRuleMode(.custom, port: .c1); old.focusLost()
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == 20)
+        await rig.finish()
+    }
+    @Test func failedPromotionAndRemovalRetainWarningUntilLaterSave() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        view.setRuleMode(.off, port: .c1)
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        view.promoteRule(.c1, connection: rig.controller.chargeAlertConnectionID(for: .c1), device: key)
+        #expect(rig.controller.alertSettingsProblem != nil && view.rowCaption(.c1) == "Saved for this device on any port.")
+        try FileManager.default.removeItem(at: path)
+        #expect(rig.controller.setChargeAlertSettings(rig.controller.chargeAlertSettings) == .saved)
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        #expect(rig.controller.removeChargeAlertProfile(key) == .failed)
+        #expect(rig.controller.alertSettingsProblem != nil && rig.controller.chargeAlertSettings.devices[key] == nil)
+        try FileManager.default.removeItem(at: path)
+        #expect(rig.controller.setChargeAlertSettings(rig.controller.chargeAlertSettings) == .saved)
+        #expect(rig.controller.alertSettingsProblem == nil)
+        await rig.finish()
+    }
+    @Test func changedDeviceKeyRejectsOldThresholdDraft() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let fields = ChargeRuleEditors()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()), ruleEditors: fields)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        func details(_ product: UInt16) -> ChargerDetails {
+            ChargerDetails(faultBits: nil, identitySupport: nil,
+                           identities: [.c1: .identified(vendorID: 1, productID: product, brandClass: nil, modelCode: nil)], rawFields: [:])
+        }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details(2))); await settle()
+        view.setRuleMode(.custom, port: .c1)
+        let old = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller)); old.draft = "0.80"
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details(3))); await settle()
+        view.setRuleMode(.custom, port: .c1); old.focusLost()
+        #expect(rig.controller.chargeAlertSettings.devices[DeviceKey(vendorID: 1, productID: 3)] == .custom(20))
+        #expect(rig.controller.chargeAlertSettings.devices[DeviceKey(vendorID: 1, productID: 2)] == .custom(20))
+        await rig.finish()
+    }
+    @Test func untouchedLateIdentifiedCustomDoesNotPromote() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let fields = ChargeRuleEditors()
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        #expect(rig.controller.setChargeAlertRule(.custom(42), for: .c1) == .saved)
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil,
+                                     identities: [.c1: .identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        let editor = ChargeThresholdEditor(value: 42, save: fields.save(.c1, monitor: rig.controller))
+        editor.focusLost(); editor.submit()
+        #expect(rig.controller.chargeAlertResolution(for: .c1).source == .plugIn)
+        #expect(rig.controller.chargeAlertSettings.devices[key] == nil)
+        editor.draft = "bad"; editor.submit(); #expect(editor.invalid)
+        editor.draft = "0.42"; #expect(!editor.invalid); editor.submit()
+        #expect(rig.controller.chargeAlertSettings.devices[key] == nil)
+        editor.draft = "0.60"; editor.submit()
+        #expect(rig.controller.chargeAlertSettings.devices[key] == .custom(60))
+        await rig.finish()
+    }
+    @Test func emptyMessagesFollowConnectedAndSavedRows() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        #expect(view.emptyConnectedMessage == "No devices connected.")
+        #expect(view.emptyProfilesMessage == "No saved device rules.")
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil,
+                                     identities: [.c1: .identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        #expect(view.emptyConnectedMessage == nil)
+        #expect(view.emptyProfilesMessage == "No saved device rules.")
+        #expect(rig.controller.setChargeAlertRule(.off, for: .c1) == .saved)
+        #expect(rig.controller.chargeAlertSettings.devices[key] == .off)
+        #expect(view.emptyProfilesMessage == nil)
+        await rig.finish()
+    }
+    @Test func failedDraftRetryAndRestoringOriginalUseLatestSynchronizedValue() {
+        var attempts: [Int] = []
+        let editor = ChargeThresholdEditor(value: 20) { value in
+            attempts.append(value); return attempts.count == 1 ? .failed : .saved
+        }
+        editor.draft = "0.42"; editor.submit(); editor.sync(42)
+        editor.submit()
+        #expect(attempts == [42, 42])
+        var secondAttempts: [Int] = []
+        let second = ChargeThresholdEditor(value: 20) { value in
+            secondAttempts.append(value); return secondAttempts.count == 1 ? .failed : .saved
+        }
+        second.draft = "0.42"; second.submit()
+        second.draft = "0.20"; second.submit()
+        #expect(secondAttempts == [42, 20])
+        var sharedAttempts: [Int] = []
+        let shared = ChargeThresholdEditor(value: 20) { value in sharedAttempts.append(value); return .saved }
+        shared.draft = "0.42"; shared.sync(50)
+        #expect(shared.draft == "0.42")
+        shared.draft = "0.20"; shared.submit()
+        #expect(sharedAttempts == [20])
+    }
+    @Test func stalePickerCannotChangeReplacementOrLateIdentifiedDevice() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        func details(_ product: UInt16) -> ChargerDetails {
+            ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: .identified(vendorID: 1, productID: product, brandClass: nil, modelCode: nil)], rawFields: [:])
+        }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        let unidentified = view.ruleModeBinding(port: .c1)
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details(2))); await settle()
+        unidentified.wrappedValue = .off
+        #expect(rig.controller.chargeAlertResolution(for: .c1).mode == .default)
+        #expect(rig.controller.chargeAlertSettings.devices[DeviceKey(vendorID: 1, productID: 2)] == nil)
+        let original = view.ruleModeBinding(port: .c1)
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details(3))); await settle()
+        original.wrappedValue = .custom
+        #expect(rig.controller.chargeAlertResolution(for: .c1).mode == .default)
+        #expect(rig.controller.chargeAlertSettings.devices[DeviceKey(vendorID: 1, productID: 3)] == nil)
+        let current = view.ruleModeBinding(port: .c1)
+        current.wrappedValue = .off
+        #expect(rig.controller.chargeAlertSettings.devices[DeviceKey(vendorID: 1, productID: 3)] == .off)
+        await rig.finish()
+    }
     @Test func alertWarningDoesNotMaskConnectionChanges() async throws {
         for initiallyOnline in [true, false] {
             let rig = try ControllerRig(); await rig.start()

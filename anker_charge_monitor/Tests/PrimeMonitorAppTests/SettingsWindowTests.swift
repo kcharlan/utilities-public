@@ -15,6 +15,15 @@ import Testing
     func openSettings() { settingsOpened = true }
 }
 @MainActor struct SettingsWindowTests {
+    @Test func settingsWindowPassesCatalogToView() throws {
+        let rig = try ControllerRig(configured: false)
+        let catalog = DeviceCatalogStore()
+        var window: NSWindow?
+        let settings = SettingsWindowController(controller: rig.controller, catalog: catalog, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0 })
+        settings.show()
+        let hosting = try #require(window?.contentViewController as? NSHostingController<SettingsView>)
+        #expect(hosting.rootView.catalog === catalog)
+    }
     @Test func settingsWindowOpensOnActiveSpace() throws {
         let rig = try ControllerRig(configured: false)
         defer { try? FileManager.default.removeItem(at: rig.directory) }

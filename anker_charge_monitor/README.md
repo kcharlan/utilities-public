@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.5.0 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.6.0 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -125,9 +125,18 @@ shown once, as a warning below the rows naming the failing entry.
 
 ## Charging alerts
 
-Settings controls the threshold, hold duration and each port's Default, Custom
-or Off rule. A completed port appears green in the panel and menu bar; expand a
-row to see its rule and completion time. Opening the panel acknowledges current
+Settings controls the default threshold, hold duration and each connected
+device’s Default, Custom or Off rule. Identified devices save a profile by USB
+vendor and product IDs, so identical models share it across ports. Unidentified
+devices use an in-memory rule until unplugged. A plug-in rule takes precedence
+over a saved profile, then the global default applies. If a device identifies
+itself later, a saved profile replaces its plug-in rule; otherwise the plug-in
+rule stays until unplugged and can be saved for the device. An empty port uses
+the default. Temporary rules survive reading gaps, including sleep and network
+loss, and clear at session or charger reset. Legacy port rules
+are dropped on upgrade. A completed port appears green in the panel and menu
+bar; expand a row to see its rule and completion time. Opening the panel
+acknowledges current
 completions. A low reading at launch must complete the hold, but is quietly
 acknowledged as the initial baseline.
 
@@ -145,10 +154,14 @@ its delivered notifications before monitoring; quitting invalidates pending
 rolling work. A request already handed to macOS may still arrive after quitting
 and is cleaned up at the next launch.
 
-A port counts as connected when its switch is not reported off and it reports
-an identity, active reading or positive power. A device reporting none of these
-signals is indistinguishable from an empty port. A swap cannot be detected
-without an observed disconnect or a changed device key.
+A port counts as connected when it reports an identity, active reading or
+positive power, unless its switch is reported off. A switched-off port retains
+its remembered device and rule, but clears its alert. Unplugging during
+switch-off is recognized only after a later empty report. A fully charged USB-A
+or unreported USB-C device can look empty. A swap cannot be detected without an
+observed disconnect or a changed device key. If an unidentified device is
+replaced between readings, an identified replacement with no saved profile can
+inherit the prior device's plug-in rule.
 
 ## Port control
 
@@ -210,8 +223,9 @@ describe it receiving the switch states when it opens its connection to the
 charger, such as when its device page opens. That is an observation, not a
 guarantee: confirm a change on the device and in this panel.
 
-Only nonsecret provider configuration, charger selection, cadence, charging alert settings and menu bar
-text size are saved in `state.json` under
+Only nonsecret provider configuration, charger selection, cadence, charging
+alert settings (including device profiles), and menu bar text size are saved in
+`state.json` under
 `~/Library/Application Support/Prime Monitor/`, beside `instance.lock`.
 An unrecognised interval or text size falls back to the default without discarding the saved charger or credentials settings.
 The process lock prevents concurrent instances. The executable, Swift products

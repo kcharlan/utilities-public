@@ -105,7 +105,11 @@ readings are discarded and on stop. An open panel acknowledges episodes before
 the synchronous change callback runs. The callback identifies snapshots,
 resets, notification toggles, Off transitions and separate acknowledgements;
 its receiver reads the current state synchronously. Alert settings persist in
-`state.json`, while episodes and acknowledgement remain in memory.
+`state.json`, including device profiles keyed by USB vendor and product IDs.
+The tracker remembers presence and per-plug-in rules across reading gaps,
+retaining them while a switch is reported off; an observed disconnect, a
+different identified key, or a session/charger reset clears them. Plug-in
+rules, episodes and acknowledgement remain in memory.
 
 `ChargeAlertNotifications` stages the controller's raw eligible episodes at each
 callback and serializes clear checks, classification, authorization and posting.
