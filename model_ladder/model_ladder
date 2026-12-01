@@ -28,7 +28,7 @@ from datetime import datetime, timedelta, timezone
 from html.parser import HTMLParser
 from pathlib import Path
 
-VERSION = "1.2.5"
+VERSION = "1.3.0"
 USER_AGENT = f"model_ladder/{VERSION}"
 FC_DATA_URL = "https://cognition.com/data/frontier-code-2.0/data.json"
 FC_PAGE_URL = "https://cognition.com/frontiercode"
@@ -1940,7 +1940,7 @@ APP_JS = r"""
     return html`<div class="status">
       <span id="status-age" class=${checked.stale ? "age stale" : "age"}>${checked.text}</span>
       <span>Snapshot saved <b>${when(SRC.fetched_at, true)}</b></span>
-      <span>${SRC.version_label}</span>
+      ${SRC.version_label ? html`<span>${SRC.version_label}</span>` : null}
       ${SRC.published && SRC.published.note ? html`<span>${SRC.published.note}</span>` : null}
       <span><b>${view.rows.length}</b>${view.rows.length !== ALL_ROWS.length ? html` of <b>${ALL_ROWS.length}</b>` : null} scored models</span>
       <span id="status-attention"><b>${view.attention.length}</b>${view.attention.length === 1 ? " needs" : " need"} attention</span>
@@ -1965,8 +1965,12 @@ APP_JS = r"""
     const c = SRC.changes;
     if (!c) return null;
     const shown = M.changesToShow(c, mode, index, axis, SRC.extras);
-    const maximum = (c.maxima || {})[index];
-    const empty = !c.version && !maximum && !c.added.length && !c.removed.length && !shown.length;
+    const maxima = c.maxima || {};
+    const maximum = Object.prototype.hasOwnProperty.call(maxima, index) ? maxima[index] : null;
+    const {added: categoryAdded = [], removed: categoryRemoved = []} = c.categories || {};
+    const categoryNames = (labels) => labels.length === 1 ? labels[0] : labels.slice(0, -1).join(", ") + " and " + labels[labels.length - 1];
+    const categoryText = (labels) => categoryNames(labels) + (labels.length === 1 ? " category" : " categories");
+    const empty = !c.version && !maximum && !c.added.length && !c.removed.length && !shown.length && !categoryAdded.length && !categoryRemoved.length;
     const describe = (item) => {
       const parts = [];
       const a = item.scores[index][0] === null ? "no score" : scoreText(item.scores[index][0], mode);
@@ -1983,10 +1987,12 @@ APP_JS = r"""
       });
       return parts.join("; ");
     };
-    return html`<details id="changes" class="box changes" open=${!!c.version}>
+    return html`<details id="changes" class="box changes" open=${!!c.version || !!categoryAdded.length || !!categoryRemoved.length}>
       <summary>What changed between ${when(c.from)} and ${when(c.to)}</summary>
       <div class="changes-body">
         ${c.version ? html`<p class="ver">${SRC.key === "aicd" ? `AI Coding Daily changed its maximum from ${c.version[0]} to ${c.version[1]} points. Scores before and after are not comparable.` : `Intelligence Index version changed from ${c.version[0]} to ${c.version[1]}. Scores from different versions are not comparable.`}</p>` : null}
+        ${categoryAdded.length ? html`<p>AI Coding Daily added the ${categoryText(categoryAdded)}.</p>` : null}
+        ${categoryRemoved.length ? html`<p>AI Coding Daily no longer publishes the ${categoryText(categoryRemoved)}.</p>` : null}
         ${maximum ? html`<p class="ver">${SRC.indexes.find((i) => i.key === index).label} maximum changed from ${maximum[0]} to ${maximum[1]}. Scores are not comparable.</p>` : null}
         ${c.added.length ? html`<div data-changes="added"><h3>Added (${c.added.length})</h3><ul>${c.added.map((n, i) => html`<li key=${i}>${n}</li>`)}</ul></div>` : null}
         ${c.removed.length ? html`<div data-changes="removed"><h3>Removed (${c.removed.length})</h3><ul>${c.removed.map((n, i) => html`<li key=${i}>${n}</li>`)}</ul></div>` : null}

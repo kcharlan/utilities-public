@@ -2771,3 +2771,11 @@ the whole page. When scraping a table, read a header without `role="tooltip"`
 content (the old pattern had silently depended on one tooltip's text) and take a value from the cell's own text, outside links, while keeping
 the strict format check on that value. `test_aicd_header_tooltip_is_excluded` and
 `test_aicd_cost_ignores_the_subscription_line` cover both.
+
+## 2026-12-01: Select the complete feed and treat page metadata as optional
+
+AI Coding Daily's served table omits older models. Model Ladder requests the
+complete leaderboard feed for rows and categories, then reads the page for
+published maxima. Feed data remains useful when page metadata is unavailable,
+so unknown maxima and version do not hide scores or imply a change. Category
+additions and removals are reported separately from changes to shared scores.

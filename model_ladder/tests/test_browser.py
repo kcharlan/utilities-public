@@ -542,6 +542,68 @@ def test_aicd_changes_version_wording(open_page, ml):
     expect(page.locator("#changes .ver").first).to_have_text("AI Coding Daily changed its maximum from 800 to 900 points. Scores before and after are not comparable.")
 
 
+@pytest.mark.parametrize("direction,labels,wording", [
+    ("added", [("new", "New")], "AI Coding Daily added the New category"),
+    ("added", [("new", "New"), ("other", "Other"), ("third", "Third")],
+     "AI Coding Daily added the New, Other and Third categories"),
+    ("removed", [("new", "New")], "AI Coding Daily no longer publishes the New category."),
+    ("removed", [("new", "New"), ("other", "Other")],
+     "AI Coding Daily no longer publishes the New and Other categories."),
+])
+def test_aicd_category_changes(open_page, ml, direction, labels, wording):
+    from test_changes import aicd_snapshot
+    shared = [("shared", "Shared")]
+    extra_scores = {key: 12 for key, _ in labels}
+    old = aicd_snapshot({"shared": 10, **(extra_scores if direction == "removed" else {})},
+                        shared + (labels if direction == "removed" else []))
+    new = aicd_snapshot({"shared": 11 if direction == "added" else 10,
+                         **(extra_scores if direction == "added" else {})},
+                        shared + (labels if direction == "added" else []))
+    payload = ml.build_payload({"aicd": (new, old)}, CONFIG)
+    page = open_page(payload)
+    panel = page.locator("#changes")
+    assert panel.evaluate("el => el.open")
+    expect(panel).to_contain_text(wording)
+    expect(panel).not_to_contain_text("Nothing changed that shows")
+    if direction == "added":
+        page.select_option("#index-select", labels[0][0])
+        expect(panel).to_contain_text(wording)
+        expect(panel).not_to_contain_text("Example Model (High):")
+        expect(panel).not_to_contain_text("Nothing changed that shows")
+    else:
+        expect(page.locator(f"#index-select option[value='{labels[0][0]}']")).to_have_count(0)
+        state = {"source": "aicd", "per": {"aicd": {"index": labels[0][0]}}}
+        restored = open_page(payload, fragment="#" + quote(json.dumps(state), safe=""))
+        expect(restored.locator("#index-select")).to_have_value("total")
+
+
+@pytest.mark.parametrize("maxima", [None, {"total": 100, "constructor": 50}])
+def test_aicd_constructor_category_has_no_spurious_maximum_change(open_page, ml, maxima):
+    from test_changes import aicd_snapshot
+    categories = [("constructor", "Constructor")]
+    old = aicd_snapshot({"constructor": 12}, categories, maxima=maxima)
+    new = aicd_snapshot({"constructor": 12}, categories, maxima=maxima)
+    new["models"][0]["scores"]["total"] = 31
+    page = open_page(ml.build_payload({"aicd": (new, old)}, CONFIG))
+    page.select_option("#index-select", "constructor")
+    page.locator("#changes summary").click()
+    expect(page.locator("#changes")).not_to_contain_text("maximum changed")
+    expect(page.locator("#changes")).to_contain_text("Nothing changed that shows in whole points.")
+
+
+def test_aicd_unknown_maxima_and_version(open_page, ml):
+    from test_changes import aicd_snapshot
+    snap = aicd_snapshot({"example": 12}, [("example", "Example")], version=None)
+    page = open_page(ml.build_payload({"aicd": (snap, None)}, CONFIG))
+    expect(page.locator(".status > span:empty")).to_have_count(0)
+    expect(page.locator("#all-table")).to_contain_text("30")
+    page.locator("#all-table input[type=checkbox]").first.check()
+    compare(page)
+    expect(page.locator("#categories")).to_have_count(0)
+    expect(page.locator(".category-bar")).to_have_count(0)
+    expect(page.locator("footer")).to_contain_text("1.3.0")
+
+
 def test_per_source_state(open_page, ml):
     page = open_page(synthetic_payload(ml))
     page.click("#source-aicd")
