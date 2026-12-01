@@ -642,3 +642,7 @@ jq . "$HOME/Library/Logs/Brew Version/events.jsonl"
 ```
 
 Removing the app leaves the log folder; delete it manually when no longer needed.
+
+## Copies in Anker Charge Monitor
+
+When changing a Brew Version original, follow the [copy maintenance rule and inventory](../anker_charge_monitor/README.md#shared-code-with-brew-version) in Anker Charge Monitor.

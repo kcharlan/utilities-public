@@ -103,9 +103,16 @@ private struct ChargeThresholdField: View {
 
 // Port: BV SettingsView.swift, SettingsView, 579ebb7. Retain grouped native Form,
 // injected LoginItem and fixed footer; substitute account/charger/cadence fields.
+@MainActor struct NotificationControls {
+    let error: () -> String?
+    let sendTest: () -> Void
+    let retry: () -> Void
+}
+
 struct SettingsView: View {
     let monitor: MonitorController
     let login: LoginItem
+    let notifications: NotificationControls?
     @State private var account: CredentialSettings
     @State private var ruleEditors: ChargeRuleEditors
     static let intervals = ClosedInterval.allCases
@@ -113,8 +120,8 @@ struct SettingsView: View {
     static func textSizeLabel(_ size: MenuBarTextSize) -> String { "\(size.rawValue) pt" + (size == .default ? " (standard)" : "") }
     static let countryOptions = Locale.Region.isoRegions.map(\.identifier).sorted()
     static func supportedChargers(_ chargers: [ChargerInfo]) -> [ChargerInfo] { chargers.filter { $0.model == "A2345" } }
-    init(monitor: MonitorController, login: LoginItem, ruleEditors: ChargeRuleEditors = ChargeRuleEditors()) {
-        self.monitor = monitor; self.login = login
+    init(monitor: MonitorController, login: LoginItem, ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), notifications: NotificationControls? = nil) {
+        self.monitor = monitor; self.login = login; self.notifications = notifications
         _account = State(initialValue: CredentialSettings(monitor: monitor))
         _ruleEditors = State(initialValue: ruleEditors)
     }
@@ -191,6 +198,13 @@ struct SettingsView: View {
                     }
                     Text("A port is watched only while it reports a connected device. Unplugging clears its alert without notifying.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    if let notifications {
+                        Button("Send test notification", action: notifications.sendTest)
+                        if let error = notifications.error() {
+                            InlineWarning(message: error)
+                            Button("Retry notifications", action: notifications.retry)
+                        }
+                    }
                 }
                 Section("Menu bar") {
                     Picker("Text size", selection: Binding(get: { monitor.appState.menuBarTextSize ?? .default }, set: { monitor.setMenuBarTextSize($0) })) {

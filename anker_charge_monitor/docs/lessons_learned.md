@@ -590,3 +590,18 @@ restoring the prior connection status masks those events; keep the save warning
 independent and retry through the shared state writer. A field removed by a mode
 change can also deliver focus loss later, so bind its commit to the field's current
 generation and invalidate it at the mode transition.
+
+## 2026-12-01: Decode rules by discriminator and retain live status
+
+Decode a saved rule's discriminator before its rule-specific fields: malformed
+irrelevant custom data must not undo an explicit Off rule. A failed settings
+write must keep its warning separate from connection status, so later connection
+changes remain visible while persistence can be retried.
+
+## 2026-12-01: Bound reconciliation after asynchronous authorization
+
+An unchanged snapshot arriving during permission lookup must not restart that
+lookup indefinitely. Reconcile the latest desired content after the lookup and
+fence each suspended system read against invalidation before starting the next.
+Buffer a notification click that arrives during startup cleanup until its panel
+presenter exists, and discard it on quit.

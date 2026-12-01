@@ -107,6 +107,15 @@ resets, notification toggles, Off transitions and separate acknowledgements;
 its receiver reads the current state synchronously. Alert settings persist in
 `state.json`, while episodes and acknowledgement remain in memory.
 
+`ChargeAlertNotifications` stages the controller's raw eligible episodes at each
+callback and serializes clear checks, classification, authorization and posting.
+The native `ChargeAlertNotifier` owns UserNotifications, separate diagnostic and
+rolling recovery slots, and generation-fenced error results. Each delivered request
+contains the publication, generation and represented episode tokens; dismissal and
+clear acknowledgement are scoped to those tokens. The GUI delegate installs this
+composition after lease acquisition and delivered-notification cleanup, before
+starting the controller. Snapshot renders and live-check omit the native service.
+
 `MemorySessionStore` retains credentials and renewed service sessions only in
 RAM. `StateStore` persists nonsecret configuration using private modes and atomic
 replacement (`PrivateFile.replace`). `AppInstanceGate` holds an exclusive process lease. No backend,
