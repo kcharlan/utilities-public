@@ -32,20 +32,6 @@ import PrimeMonitorCore
     func focusGained() { skipFocusLoss = false }
 }
 
-@MainActor @Observable final class ChargeRuleEditors {
-    private var generations = Dictionary(uniqueKeysWithValues: PortID.allCases.map { ($0, UUID()) })
-    func identity(_ port: PortID) -> UUID { generations[port]! }
-    func invalidate(_ port: PortID) { generations[port] = UUID() }
-    func save(_ port: PortID, monitor: MonitorController) -> (Int) -> ChargeAlertSaveResult {
-        let id = identity(port)
-        return { [weak self] value in
-            guard self?.generations[port] == id, case .custom = monitor.chargeAlertSettings.ports[port] else { return .rejected }
-            var settings = monitor.chargeAlertSettings; settings.ports[port] = .custom(value)
-            return monitor.setChargeAlertSettings(settings)
-        }
-    }
-}
-
 private struct ChargeThresholdField: View {
     let label: String
     @State private var editor: ChargeThresholdEditor
@@ -114,16 +100,14 @@ struct SettingsView: View {
     let login: LoginItem
     let notifications: NotificationControls?
     @State private var account: CredentialSettings
-    @State private var ruleEditors: ChargeRuleEditors
     static let intervals = ClosedInterval.allCases
     static let textSizes = MenuBarTextSize.allCases
     static func textSizeLabel(_ size: MenuBarTextSize) -> String { "\(size.rawValue) pt" + (size == .default ? " (standard)" : "") }
     static let countryOptions = Locale.Region.isoRegions.map(\.identifier).sorted()
     static func supportedChargers(_ chargers: [ChargerInfo]) -> [ChargerInfo] { chargers.filter { $0.model == "A2345" } }
-    init(monitor: MonitorController, login: LoginItem, ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), notifications: NotificationControls? = nil) {
+    init(monitor: MonitorController, login: LoginItem, notifications: NotificationControls? = nil) {
         self.monitor = monitor; self.login = login; self.notifications = notifications
         _account = State(initialValue: CredentialSettings(monitor: monitor))
-        _ruleEditors = State(initialValue: ruleEditors)
     }
     private var chargers: [ChargerInfo] {
         var values = Self.supportedChargers(monitor.chargers)
@@ -185,19 +169,6 @@ struct SettingsView: View {
                     Text(Self.alertHint(hold: monitor.chargeAlertSettings.holdSeconds, closed: monitor.appState.closedInterval))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let problem = monitor.alertSettingsProblem { InlineWarning(message: problem) }
-                    Text("Per port").font(.headline)
-                    ForEach(PortID.allCases, id: \.self) { port in
-                        Picker(port.label, selection: Binding(get: { ruleMode(port) }, set: { setRuleMode($0, port: port) })) {
-                            Text("Default (\(DisplayFormatter.watts(centi: monitor.chargeAlertSettings.thresholdCentiwatts)))").tag("default")
-                            Text("Custom").tag("custom")
-                            Text("Off").tag("off")
-                        }.pickerStyle(.menu)
-                        if case .custom(let value) = monitor.chargeAlertSettings.ports[port] {
-                            ChargeThresholdField(label: "\(port.label) threshold", value: value, save: ruleEditors.save(port, monitor: monitor)).id(ruleEditors.identity(port))
-                        }
-                    }
-                    Text("A port is watched only while it reports a connected device. Unplugging clears its alert without notifying.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let notifications {
                         Button("Send test notification", action: notifications.sendTest)
                         if let error = notifications.error() {
@@ -231,20 +202,6 @@ struct SettingsView: View {
         var settings = monitor.chargeAlertSettings; edit(&settings); return monitor.setChargeAlertSettings(settings)
     }
     private func updateAlerts(_ edit: (inout ChargeAlertSettings) -> Void) { _ = saveAlerts(edit) }
-    private func ruleMode(_ port: PortID) -> String {
-        switch monitor.chargeAlertSettings.ports[port] ?? .default { case .default: "default"; case .custom: "custom"; case .off: "off" }
-    }
-    func setRuleMode(_ mode: String, port: PortID) {
-        guard mode != ruleMode(port) else { return }
-        ruleEditors.invalidate(port)
-        updateAlerts { settings in
-            switch mode {
-            case "custom": settings.ports[port] = .custom(settings.thresholdCentiwatts)
-            case "off": settings.ports[port] = .off
-            default: settings.ports[port] = nil
-            }
-        }
-    }
     static func alertHint(hold: Int, closed: ClosedInterval) -> String {
         let cadence = closed.rawValue, count = (hold + cadence - 1) / cadence + 1
         return "About \(count) readings at the \(DisplayFormatter.duration(seconds: cadence)) interval. With regular readings, allow about \(DisplayFormatter.duration(seconds: count * cadence)) to mark a device done or charging again. While the status panel is open: every \(DisplayFormatter.duration(seconds: Int(PollPolicy.openInterval)))."

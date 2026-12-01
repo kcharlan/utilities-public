@@ -255,12 +255,120 @@ actor AppBackend: ChargerBackend {
         var changes: [ChargeAlertChange] = []
         rig.controller.chargeAlertsChanged = { changes.append($0) }
         var settings = rig.controller.chargeAlertSettings
-        settings.ports[.c1] = .custom(30); rig.controller.setChargeAlertSettings(settings)
-        settings.ports[.c1] = nil; rig.controller.setChargeAlertSettings(settings)
+        settings.devices[DeviceKey(vendorID: 1, productID: 2)] = .off
+        rig.controller.setChargeAlertSettings(settings)
         #expect(changes.isEmpty)
-        settings.ports[.c1] = .off; rig.controller.setChargeAlertSettings(settings)
-        #expect(changes == [.settings])
         await rig.finish()
+    }
+    @Test func profileEditsPersistAndTemporaryRulesDoNot() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1 || $0 == .c2, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 || $0 == .c2 ? 10 : 0) }
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        #expect(rig.controller.setChargeAlertRule(.custom(0), for: .c1) == .rejected)
+        #expect(rig.controller.setChargeAlertRule(.off, for: .c3) == .rejected)
+        let file = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: file)
+        #expect(rig.controller.setChargeAlertRule(.custom(40), for: .c2) == .saved)
+        #expect(!FileManager.default.fileExists(atPath: file.path(percentEncoded: false)))
+        #expect(rig.controller.chargeAlertResolution(for: .c2).source == .plugIn)
+        #expect(rig.controller.chargeAlertResolution(for: .c2).thresholdCentiwatts == 40)
+        #expect(rig.controller.setChargeAlertRule(.off, for: .c1) == .saved)
+        let saved = try JSONDecoder().decode(AppState.self, from: Data(contentsOf: file))
+        #expect(saved.chargeAlerts?.devices[key] == .off)
+        #expect(rig.controller.removeChargeAlertProfile(key) == .saved)
+        #expect(try JSONDecoder().decode(AppState.self, from: Data(contentsOf: file)).chargeAlerts?.devices[key] == nil)
+        await rig.finish()
+    }
+    @Test func sharedProfileTransitionsCompareFinalEffectiveRules() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1 || $0 == .c2, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 || $0 == .c2 ? 10 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        rig.controller.setChargeAlertRule(.off, for: .c1)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity, .c2: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        var changes: [ChargeAlertChange] = []
+        rig.controller.chargeAlertsChanged = { changes.append($0) }
+        let generation = rig.controller.chargeAlertEditorGeneration(for: .c2)
+        rig.controller.setChargeAlertRule(.off, for: .c1)
+        #expect(changes == [.settings])
+        #expect(rig.controller.chargeAlertResolution(for: .c1).source == .device)
+        #expect(rig.controller.chargeAlertEditorGeneration(for: .c2) != generation)
+        changes.removeAll()
+        rig.controller.setChargeAlertRule(.off, for: .c1)
+        #expect(changes.isEmpty)
+        #expect(rig.controller.removeChargeAlertProfile(key) == .saved)
+        #expect(rig.controller.chargeAlertResolution(for: .c2).source == .default)
+        await rig.finish()
+    }
+    @Test func failedProfileEditsRemainInMemoryAndRetryPersists() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        let file = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        #expect(rig.controller.setChargeAlertRule(.custom(45), for: .c1) == .failed)
+        #expect(rig.controller.chargeAlertSettings.devices[key] == .custom(45) && rig.controller.alertSettingsProblem != nil)
+        try FileManager.default.removeItem(at: file)
+        #expect(rig.controller.setChargeAlertSettings(rig.controller.chargeAlertSettings) == .saved)
+        #expect(rig.controller.alertSettingsProblem == nil)
+        #expect(try JSONDecoder().decode(AppState.self, from: Data(contentsOf: file)).chargeAlerts?.devices[key] == .custom(45))
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        #expect(rig.controller.removeChargeAlertProfile(key) == .failed)
+        #expect(rig.controller.chargeAlertSettings.devices[key] == nil && rig.controller.alertSettingsProblem != nil)
+        try FileManager.default.removeItem(at: file)
+        #expect(rig.controller.setChargeAlertSettings(rig.controller.chargeAlertSettings) == .saved)
+        #expect(rig.controller.alertSettingsProblem == nil)
+        #expect(try JSONDecoder().decode(AppState.self, from: Data(contentsOf: file)).chargeAlerts?.devices[key] == nil)
+        await rig.finish()
+    }
+    @Test func promotingTemporaryOffDoesNotSignalWhenEffectiveRuleIsUnchanged() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        rig.controller.setChargeAlertRule(.off, for: .c1)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        var changes: [ChargeAlertChange] = []
+        rig.controller.chargeAlertsChanged = { changes.append($0) }
+        #expect(rig.controller.setChargeAlertRule(.off, for: .c1) == .saved)
+        #expect(changes.isEmpty && rig.controller.chargeAlertResolution(for: .c1).source == .device)
+        await rig.finish()
+    }
+    @Test func clearingTemporaryRuleUsesFinalProfileBeforeDroppingEpisode() async throws {
+        for chooseOff in [false, true] {
+            let rig = try ControllerRig(); await rig.start()
+            let key = DeviceKey(vendorID: 1, productID: 2)
+            let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+            let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+            var settings = rig.controller.chargeAlertSettings; settings.holdSeconds = 30
+            rig.controller.setChargeAlertSettings(settings)
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+            rig.controller.setChargeAlertRule(.custom(40), for: .c1)
+            let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+            await rig.clock.advance(30)
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+            #expect(rig.controller.chargeAlertEpisodes.count == 1)
+            settings.devices[key] = .off; rig.controller.setChargeAlertSettings(settings)
+            #expect(rig.controller.chargeAlertEpisodes.count == 1)
+            var changes: [ChargeAlertChange] = []
+            rig.controller.chargeAlertsChanged = { changes.append($0) }
+            rig.controller.setChargeAlertRule(chooseOff ? .off : nil, for: .c1)
+            #expect(rig.controller.chargeAlertEpisodes.count == (chooseOff ? 0 : 1))
+            #expect(changes == (chooseOff ? [.settings] : []))
+            await rig.finish()
+        }
     }
     @Test func startWithoutSecretsIsNotConfigured() async throws {
         let rig = try ControllerRig(configured: false); await rig.start()

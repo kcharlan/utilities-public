@@ -14,21 +14,6 @@ private struct SettingsProvider: CredentialProvider {
     func openSettings() {}
 }
 @Suite @MainActor struct SettingsTests {
-    @Test func customRuleStartsAtDefaultAndReentryResetsDraft() throws {
-        let rig = try ControllerRig(configured: false)
-        defer { try? FileManager.default.removeItem(at: rig.directory) }
-        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
-        view.setRuleMode("custom", port: .c1)
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == .custom(20))
-        var settings = rig.controller.chargeAlertSettings; settings.ports[.c1] = .custom(50)
-        rig.controller.setChargeAlertSettings(settings)
-        view.setRuleMode("off", port: .c1)
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == .off)
-        view.setRuleMode("custom", port: .c1)
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == .custom(20))
-        view.setRuleMode("default", port: .c1)
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == nil)
-    }
     @Test func alertWarningDoesNotMaskConnectionChanges() async throws {
         for initiallyOnline in [true, false] {
             let rig = try ControllerRig(); await rig.start()
@@ -45,39 +30,6 @@ private struct SettingsProvider: CredentialProvider {
             #expect(rig.controller.status == (initiallyOnline ? .networkUnavailable : .connected))
             await rig.finish()
         }
-    }
-    @Test func selectingCurrentCustomPreservesThreshold() throws {
-        let rig = try ControllerRig(configured: false)
-        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
-        var settings = rig.controller.chargeAlertSettings; settings.ports[.c1] = .custom(50)
-        rig.controller.setChargeAlertSettings(settings)
-        view.setRuleMode("custom", port: .c1)
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == .custom(50))
-    }
-    @Test func lateCustomFocusLossCannotRestoreOrOverwriteRule() throws {
-        let rig = try ControllerRig(configured: false)
-        let fields = ChargeRuleEditors()
-        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()), ruleEditors: fields)
-        var settings = rig.controller.chargeAlertSettings; settings.ports[.c1] = .custom(40)
-        rig.controller.setChargeAlertSettings(settings)
-        let initialID = fields.identity(.c1)
-        let old = ChargeThresholdEditor(value: 40, save: fields.save(.c1, monitor: rig.controller))
-        old.draft = "0.75"
-        view.setRuleMode("off", port: .c1)
-        #expect(fields.identity(.c1) != initialID)
-        old.focusLost()
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == .off)
-        view.setRuleMode("default", port: .c1)
-        old.focusLost()
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == nil)
-        let defaultID = fields.identity(.c1)
-        view.setRuleMode("custom", port: .c1)
-        #expect(fields.identity(.c1) != defaultID)
-        let current = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller))
-        old.focusLost()
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == .custom(20))
-        current.draft = "0.60"; current.focusLost()
-        #expect(rig.controller.chargeAlertSettings.ports[.c1] == .custom(60))
     }
     @Test func updatePickerUsesLegacyLabels() {
         #expect(SettingsView.intervals.map { DisplayFormatter.duration(seconds: $0.rawValue) } == ["30 seconds", "1 minute", "2 minutes", "5 minutes"])

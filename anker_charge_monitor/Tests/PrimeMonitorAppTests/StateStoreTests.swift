@@ -3,6 +3,22 @@ import Testing
 import PrimeMonitorCore
 @testable import PrimeMonitor
 @Suite struct StateStoreTests {
+    @Test func legacyAlertPortsAreDroppedOnNextSave() throws {
+        let directory = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let store = StateStore(fileURL: directory.appending(path: "state.json"))
+        let json = #"{"charger":{"serial":"synthetic-charger","model":"A2345","alias":"Desk","name":"Prime"},"closedInterval":300,"credentials":{"provider":"onePassword","settings":{"item":"Synthetic Item","country":"ZZ"}},"chargeAlerts":{"notify":false,"thresholdCentiwatts":35,"holdSeconds":60,"ports":{"c1":{"rule":"off"}}}}"#
+        try Data(json.utf8).write(to: store.fileURL)
+        let loaded = store.load().state
+        #expect(loaded.charger == appCharger && loaded.credentials != nil)
+        #expect(loaded.chargeAlerts?.devices.isEmpty == true && loaded.chargeAlerts?.thresholdCentiwatts == 35)
+        #expect(loaded.chargeAlerts?.notify == false && loaded.chargeAlerts?.holdSeconds == 60)
+        try store.save(loaded)
+        let object = try #require(JSONSerialization.jsonObject(with: Data(contentsOf: store.fileURL)) as? [String: Any])
+        let alerts = try #require(object["chargeAlerts"] as? [String: Any])
+        #expect(alerts["ports"] == nil)
+    }
     @Test func chargeAlertsRoundTripAndInvalidTopLevelPreservesSelection() throws {
         var state = AppState(charger: appCharger, closedInterval: .m5)
         state.chargeAlerts = ChargeAlertSettings(notify: false, thresholdCentiwatts: 42, holdSeconds: 30)
