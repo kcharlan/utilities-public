@@ -465,11 +465,12 @@ def test_empty_fc_refresh_shows_failure_with_saved_data(open_page, ml, tmp_path,
 
 
 def test_aicd_source_end_to_end(open_page, ml, tmp_path):
-    from test_source_aicd import AICD_FIXTURE, PARTIAL_ROW
-    from test_fetch import Opener
-    from test_source_fc import HtmlResponse
-    fixture = AICD_FIXTURE.replace("</tbody>", PARTIAL_ROW + "</tbody>")
-    result = ml.fetch_ai_coding_daily(Opener([HtmlResponse(fixture)]))
+    from test_source_aicd import PROJECTS, aicd_result, feed, row
+    fixture = feed()
+    fixture["rows"].append(row("Partial Example", url="/partial-example",
+                               project_scores={PROJECTS[1]["name"]: None, PROJECTS[2]["name"]: 0}))
+    fixture["returned_rows"] = fixture["total_rows"] = len(fixture["rows"])
+    result = aicd_result(ml, fixture)
     path = ml.save_snapshot(tmp_path / "aicd-home", result, NOW, "aicd")
     saved = ml.read_snapshot(path, "aicd")
     page = open_page(ml.build_payload({"aa": (snapshot(ladder_models()), None), "aicd": (saved, None)}, CONFIG))
@@ -501,11 +502,13 @@ def test_aicd_source_end_to_end(open_page, ml, tmp_path):
     assert scores == sorted(scores, reverse=True)
     page.locator("#all-table input[type=checkbox]").first.check()
     compare(page)
-    assert page.locator("#categories thead th").count() == 6
-    assert texts(page, "#categories tbody tr:first-child td") == ["11.0", "12.0", "13.0", "14.0", "15.0"]
+    assert texts(page, "#categories thead th")[1:] == ["Laravel code quality", "React-TS code quality", "Bug finding",
+                                                       "Python code quality", "Edge-case testing", "New Project"]
+    assert texts(page, "#categories tbody tr:first-child td") == ["11.0", "12.0", "13.0", "14.0", "15.0", "16.0"]
     widths = page.locator("#categories tbody tr:first-child i").evaluate_all("els => els.map(e => parseFloat(e.style.width))")
     # Chromium serializes CSS percentages to four decimal places.
-    assert widths == pytest.approx([11, 12 / 110 * 100, 13 / 120 * 100, 14 / 130 * 100, 15 / 140 * 100], abs=0.00005)
+    assert widths == pytest.approx([11, 12 / 110 * 100, 13 / 120 * 100, 14 / 130 * 100, 15 / 140 * 100,
+                                    16 / 150 * 100], abs=0.00005)
 
 
 @pytest.mark.parametrize("mixed", [False, True])
@@ -530,13 +533,75 @@ def test_fc_decimal_changes_render_only_visible_changes(open_page, ml, tmp_path,
 
 
 def test_aicd_changes_version_wording(open_page, ml):
-    from test_source_aicd import AICD_FIXTURE
-    result = ml.parse_ai_coding_daily(AICD_FIXTURE)
+    from test_source_aicd import aicd_result
+    result = aicd_result(ml)
     old = {**result, "index_version": 800, "fetched_at": (NOW - timedelta(days=1)).isoformat()}
     new = {**result, "fetched_at": NOW.isoformat()}
     page = open_page(ml.build_payload({"aa": (snapshot(ladder_models()), None), "aicd": (new, old)}, CONFIG))
     page.click("#source-aicd")
     expect(page.locator("#changes .ver").first).to_have_text("AI Coding Daily changed its maximum from 800 to 900 points. Scores before and after are not comparable.")
+
+
+@pytest.mark.parametrize("direction,labels,wording", [
+    ("added", [("new", "New")], "AI Coding Daily added the New category"),
+    ("added", [("new", "New"), ("other", "Other"), ("third", "Third")],
+     "AI Coding Daily added the New, Other and Third categories"),
+    ("removed", [("new", "New")], "AI Coding Daily no longer publishes the New category."),
+    ("removed", [("new", "New"), ("other", "Other")],
+     "AI Coding Daily no longer publishes the New and Other categories."),
+])
+def test_aicd_category_changes(open_page, ml, direction, labels, wording):
+    from test_changes import aicd_snapshot
+    shared = [("shared", "Shared")]
+    extra_scores = {key: 12 for key, _ in labels}
+    old = aicd_snapshot({"shared": 10, **(extra_scores if direction == "removed" else {})},
+                        shared + (labels if direction == "removed" else []))
+    new = aicd_snapshot({"shared": 11 if direction == "added" else 10,
+                         **(extra_scores if direction == "added" else {})},
+                        shared + (labels if direction == "added" else []))
+    payload = ml.build_payload({"aicd": (new, old)}, CONFIG)
+    page = open_page(payload)
+    panel = page.locator("#changes")
+    assert panel.evaluate("el => el.open")
+    expect(panel).to_contain_text(wording)
+    expect(panel).not_to_contain_text("Nothing changed that shows")
+    if direction == "added":
+        page.select_option("#index-select", labels[0][0])
+        expect(panel).to_contain_text(wording)
+        expect(panel).not_to_contain_text("Example Model (High):")
+        expect(panel).not_to_contain_text("Nothing changed that shows")
+    else:
+        expect(page.locator(f"#index-select option[value='{labels[0][0]}']")).to_have_count(0)
+        state = {"source": "aicd", "per": {"aicd": {"index": labels[0][0]}}}
+        restored = open_page(payload, fragment="#" + quote(json.dumps(state), safe=""))
+        expect(restored.locator("#index-select")).to_have_value("total")
+
+
+@pytest.mark.parametrize("maxima", [None, {"total": 100, "constructor": 50}])
+def test_aicd_constructor_category_has_no_spurious_maximum_change(open_page, ml, maxima):
+    from test_changes import aicd_snapshot
+    categories = [("constructor", "Constructor")]
+    old = aicd_snapshot({"constructor": 12}, categories, maxima=maxima)
+    new = aicd_snapshot({"constructor": 12}, categories, maxima=maxima)
+    new["models"][0]["scores"]["total"] = 31
+    page = open_page(ml.build_payload({"aicd": (new, old)}, CONFIG))
+    page.select_option("#index-select", "constructor")
+    page.locator("#changes summary").click()
+    expect(page.locator("#changes")).not_to_contain_text("maximum changed")
+    expect(page.locator("#changes")).to_contain_text("Nothing changed that shows in whole points.")
+
+
+def test_aicd_unknown_maxima_and_version(open_page, ml):
+    from test_changes import aicd_snapshot
+    snap = aicd_snapshot({"example": 12}, [("example", "Example")], version=None)
+    page = open_page(ml.build_payload({"aicd": (snap, None)}, CONFIG))
+    expect(page.locator(".status > span:empty")).to_have_count(0)
+    expect(page.locator("#all-table")).to_contain_text("30")
+    page.locator("#all-table input[type=checkbox]").first.check()
+    compare(page)
+    expect(page.locator("#categories")).to_have_count(0)
+    expect(page.locator(".category-bar")).to_have_count(0)
+    expect(page.locator("footer")).to_contain_text("1.3.0")
 
 
 def test_per_source_state(open_page, ml):
@@ -646,6 +711,7 @@ def test_changes_extras_and_maxima(open_page, ml, monkeypatch, tmp_path):
     source = payload["sources"]["aicd"]
     spec = {**ml.SOURCE_SPECS["aicd"], "indexes": source["indexes"], "axes": source["axes"],
             "default_axis": "time", "extras": source["extras"], "classify": lambda rows: rows, "notice": lambda rows: None}
+    spec.pop("columns", None)
     monkeypatch.setitem(ml.SOURCE_SPECS, "aicd", spec)
     home = ml.ensure_runtime_home(tmp_path / "saved-aicd")
     rows = source["rows"]

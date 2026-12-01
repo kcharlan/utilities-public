@@ -215,14 +215,19 @@ not update it; deploy again after changes.
   model creators and cost per task. A refresh follows pagination: currently a
   full fetch makes four requests.
 - [AI Coding Daily](https://aicodingdaily.com/leaderboard) supplies total and
-  category points, cost and time per prompt. Its published maxima set the points
-  scales. A configuration with a blank category score still appears in the
-  total-points view and any category for which it has a score.
-  A model in different harnesses is treated as a separate family. Some
-  configurations have no cost; use the time axis to include them. The site's
-  subscription-usage line under some costs is not shown. The site hides
-  older models from its served table, so they do not appear here. A refresh makes
-  one GET request.
+  category points, cost and time per prompt.
+  **Feed request:** A refresh requests the complete leaderboard feed, including
+  older models, then requests the leaderboard page for metadata.
+  **Categories:** The feed defines the available categories. A configuration
+  with a blank category score still appears in the total-points view and any
+  category for which it has a score. A model in different harnesses is treated
+  as a separate family. Some configurations have no cost. Use the time axis to
+  include them.
+  **Leaderboard metadata:** Published maxima from the page set the points
+  scales when available. If the total maximum cannot be read, Model Ladder reuses
+  maxima from the newest snapshot when its category keys match and its total
+  maximum is known. Otherwise the scale is unknown. Scores remain available,
+  and category bars appear only for categories with known maxima.
 - [FrontierCode 2.0](https://cognition.com/frontiercode) supplies scores, harnesses,
   cost and output tokens per rollout, and flagged-run rates. A refresh makes two
   requests: the JSON feed and the page for its current version and changelog.

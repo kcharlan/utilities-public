@@ -5,9 +5,9 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from helpers import model
-from test_fetch import Opener, Response
-from test_source_fc import FC_FIXTURE
-from test_source_aicd import AICD_FIXTURE
+from test_fetch import Opener, Response, http_error
+from test_source_fc import FC_FIXTURE, HtmlResponse
+from test_source_aicd import aicd_result, envelope, feed, row
 
 NOW = datetime(2026, 11, 5, 12, 0, 0, tzinfo=timezone.utc)
 RATE = {"limit": 100, "remaining": 95, "reset": 1_800_000_000}
@@ -82,7 +82,7 @@ def test_real_fetcher_failure_preserves_snapshot_and_builds(env, monkeypatch, ca
     ml = env.ml
     home = ml.ensure_runtime_home(ml.runtime_home())
     env.seed(100)
-    previous = (ml.parse_ai_coding_daily(AICD_FIXTURE) if source == "aicd" else
+    previous = (aicd_result(ml) if source == "aicd" else
                 {"models": ml.validate_frontiercode(FC_FIXTURE), "index_version": "2.0", "rate_limit": {}})
     prior = ml.save_snapshot(home, previous, NOW - timedelta(days=2), source)
     before = prior.read_bytes()
@@ -92,7 +92,7 @@ def test_real_fetcher_failure_preserves_snapshot_and_builds(env, monkeypatch, ca
     opener = Opener([response])
     calls = []
     env.sources = ("aa", "aicd", "fc") if source == "aicd" else ("aa", "fc")
-    env.fetchers = {source: lambda config, newest: (ml.fetch_ai_coding_daily(opener) if source == "aicd" else ml.fetch_frontiercode(None, opener))}
+    env.fetchers = {source: lambda config, newest: (ml.fetch_ai_coding_daily(newest, open_url=opener) if source == "aicd" else ml.fetch_frontiercode(None, opener))}
     if source == "aicd":
         env.fetchers["fc"] = lambda config, newest: calls.append("fc") or {"models": ml.validate_frontiercode(FC_FIXTURE), "index_version": "2.0", "rate_limit": {}}
     monkeypatch.setattr(ml, "build_page", env.real_build)
@@ -104,7 +104,30 @@ def test_real_fetcher_failure_preserves_snapshot_and_builds(env, monkeypatch, ca
     assert error in capsys.readouterr().err
     page = (home / "model_ladder.html").read_text()
     assert error in page and "Model Ladder" in page
-    if source == "aicd": assert calls == ["fc"]
+    if source == "aicd":
+        assert calls == ["fc"]
+        assert error == "AI Coding Daily: invalid UTF-8"
+
+
+@pytest.mark.parametrize("page_response", [http_error(503), HtmlResponse("<p>Example page</p>")])
+def test_cli_aicd_missing_metadata_still_saves_successful_feed(env, monkeypatch, capsys, page_response):
+    ml = env.ml
+    home = ml.ensure_runtime_home(ml.runtime_home())
+    prior = ml.save_snapshot(home, aicd_result(ml), NOW - timedelta(days=2), "aicd")
+    ml.write_status(home, "aicd", NOW - timedelta(days=1), "synthetic prior fetch error")
+    opener = Opener([Response(envelope(feed([row(total_score=43)]))), page_response])
+    monkeypatch.setattr(ml.urllib.request, "urlopen", opener)
+    env.sources = ("aicd",)
+    assert env.run("refresh", "--source", "aicd") == 0
+    warning = capsys.readouterr().err
+    assert warning.count("AI Coding Daily") == 1
+    assert "maxim" in warning.lower()
+    latest, saved, _ = ml.newest_snapshot(home, "aicd")
+    assert latest != prior
+    assert saved["models"][0]["scores"]["total"] == 43
+    assert saved["index_version"] == 900
+    assert ml.read_status(home)["aicd"]["error"] is None
+    assert env.built
 
 
 def test_cli_source_option_fetches_one(env):
@@ -174,10 +197,9 @@ def test_cli_fc_not_modified_updates_check_time(env):
 
 
 def test_cli_aicd_rejected_keeps_snapshot(env):
-    from test_source_aicd import AICD_FIXTURE
     env.sources = ("aicd",)
     home = env.ml.runtime_home()
-    path = env.ml.save_snapshot(home, env.ml.parse_ai_coding_daily(AICD_FIXTURE), NOW, "aicd")
+    path = env.ml.save_snapshot(home, aicd_result(env.ml), NOW, "aicd")
     before = path.read_bytes()
     message = "AI Coding Daily changed its leaderboard columns; keeping the last good data"
     def fail(config, newest):

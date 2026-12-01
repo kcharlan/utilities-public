@@ -1,3 +1,7 @@
+from datetime import datetime, timedelta
+
+import pytest
+
 from helpers import model
 
 
@@ -119,3 +123,122 @@ def test_name_only_change_is_omitted(ml):
     old = snap([item])
     new = snap([{**item, "name": "Invented Renamed"}], fetched="2026-11-02T12:00:00+00:00")
     assert not ml._shows_a_change(ml.diff_rows(old, new))
+
+
+def aicd_snapshot(scores, categories=None, *, version=100, maxima=None):
+    row = {"model": "Example Model (High)", "href": "/example-model", "harness": "Example Harness",
+           "scores": {"total": 30, **scores}, "cost": 1, "time": 60, "tested": None, "penalty": 0}
+    snapshot = {**snap([row], version=version), "index_maxima": maxima or {}}
+    if categories is not None:
+        snapshot["categories"] = [{"key": key, "label": label, "short": label} for key, label in categories]
+    return snapshot
+
+
+def test_aicd_legacy_to_feed_category_add(ml):
+    old = aicd_snapshot({"laravel": 10})
+    new = {**old, "categories": [{"key": key, "label": label, "short": label}
+                                for key, label in [("laravel", "Laravel code quality"),
+                                                   ("react_ts", "React-TS code quality"),
+                                                   ("bug_finding", "Bug finding"),
+                                                   ("python", "Python code quality"),
+                                                   ("edge_cases", "Edge-case testing"),
+                                                   ("example", "Example category")]]}
+    diff = ml.diff_rows(old, new, "aicd")
+    assert diff["categories"] == {"added": ["Example category"], "removed": []}
+    assert not diff["changed"]
+    assert ml._shows_a_change(diff)
+
+
+@pytest.mark.parametrize("remaining", [[], [("other", "Other category")]])
+def test_aicd_category_drop(ml, remaining):
+    old = aicd_snapshot({"example": 12, **{key: 0 for key, _ in remaining}},
+                        [("example", "Example category"), *remaining])
+    new = aicd_snapshot({key: 0 for key, _ in remaining}, remaining)
+    diff = ml.diff_rows(old, new, "aicd")
+    assert diff["categories"] == {"added": [], "removed": ["Example category"]}
+    assert not diff["changed"]
+    assert ml._shows_a_change(diff)
+
+
+def test_aicd_category_add_does_not_count_as_row_change(ml):
+    shared = [("shared", "Shared category")]
+    old = aicd_snapshot({"shared": 10}, shared)
+    new = aicd_snapshot({"shared": 11, "new": 12}, [*shared, ("new", "New category")])
+    diff = ml.diff_rows(old, new, "aicd")
+    assert diff["categories"] == {"added": ["New category"], "removed": []}
+    row, = diff["changed"]
+    assert row["scores"] == {"total": [30, 30], "shared": [10, 11], "new": [None, None]}
+    assert row["extras"] == {"scores.shared": [10, 11]}
+
+
+@pytest.mark.parametrize("known_first", [True, False])
+def test_aicd_unknown_version_and_maxima_are_not_changes(ml, known_first):
+    known = aicd_snapshot({}, [], version=100, maxima={"total": 100})
+    unknown = aicd_snapshot({}, [], version=None)
+    old, new = (known, unknown) if known_first else (unknown, known)
+    diff = ml.diff_rows(old, new, "aicd")
+    assert diff["version"] is None
+    assert diff["maxima"] == {}
+    assert not ml._shows_a_change(diff)
+
+
+def test_aicd_category_change_survives_unchanged_refresh(ml, tmp_path):
+    old = aicd_snapshot({}, [])
+    new = aicd_snapshot({"example": 0}, [("example", "Example category")])
+    now = datetime.fromisoformat(old["fetched_at"])
+    older = ml.save_snapshot(tmp_path, old, now, "aicd")
+    latest = ml.save_snapshot(tmp_path, new, now + timedelta(days=1), "aicd")
+    assert ml.save_snapshot(tmp_path, new, now + timedelta(days=2), "aicd") == latest
+    newest = ml.read_snapshot(latest, "aicd")
+    previous = ml._last_real_change([older], newest, "aicd")
+    assert previous == ml.read_snapshot(older, "aicd")
+    assert ml.diff_rows(previous, newest, "aicd")["categories"] == {"added": ["Example category"], "removed": []}
+
+
+def test_frontiercode_dotted_versions_still_compare(ml):
+    assert ml.diff_rows(snap([], version="2.0"), snap([], version="2.1"), "fc")["version"] == ["2.0", "2.1"]
+
+
+@pytest.mark.parametrize("categories", [None, {}, [None], [{"key": "example"}],
+                                         [{"key": "example", "label": " ", "short": "Example"}],
+                                         [{"key": "total", "label": "Total", "short": "Total"}],
+                                         [{"key": "example", "label": "Example", "short": "Example"}] * 2])
+def test_aicd_rejects_malformed_stored_categories(ml, tmp_path, categories):
+    path = tmp_path / "invalid.json.gz"
+    ml._write_snapshot(path, {**aicd_snapshot({}), "categories": categories})
+    with pytest.raises(ml.StoreError, match="categor"):
+        ml.read_snapshot(path, "aicd")
+
+
+def test_aicd_legacy_snapshot_remains_readable(ml, tmp_path):
+    path = tmp_path / "legacy.json.gz"
+    legacy = aicd_snapshot({"laravel": 0}, maxima={"total": 100, "laravel": 50})
+    ml._write_snapshot(path, legacy)
+    result = ml.read_snapshot(path, "aicd")
+    assert result == legacy
+    indexes = ml.build_payload({"aicd": (result, None)}, ml.DEFAULT_CONFIG)["sources"]["aicd"]["indexes"]
+    assert [(item["key"], item["max"]) for item in indexes] == [("total", 100), ("laravel", 50)]
+
+
+def test_aicd_category_metadata_change_saves_new_snapshot(ml, tmp_path):
+    old = aicd_snapshot({"example": 1}, [("example", "Original label")])
+    new = aicd_snapshot({"example": 1}, [("example", "Updated label")])
+    now = datetime.fromisoformat(old["fetched_at"])
+    first = ml.save_snapshot(tmp_path, old, now, "aicd")
+    second = ml.save_snapshot(tmp_path, new, now + timedelta(days=1), "aicd")
+    assert first != second
+    assert ml.read_snapshot(second, "aicd")["categories"] == new["categories"]
+
+
+def test_aicd_unknown_version_offline_build(ml, tmp_path):
+    snapshot = aicd_snapshot({"example": 0}, [("example", "Example category")], version=None)
+    now = datetime.fromisoformat(snapshot["fetched_at"])
+    path = ml.save_snapshot(tmp_path, snapshot, now, "aicd")
+    saved = ml.read_snapshot(path, "aicd")
+    assert saved["index_version"] is None
+    source = ml.build_payload({"aicd": (saved, None)}, ml.DEFAULT_CONFIG)["sources"]["aicd"]
+    assert source["version_label"] == ""
+    assert [index["max"] for index in source["indexes"]] == [None, None]
+    output = tmp_path / "offline.html"
+    ml.build_page(tmp_path, output)
+    assert output.is_file()
