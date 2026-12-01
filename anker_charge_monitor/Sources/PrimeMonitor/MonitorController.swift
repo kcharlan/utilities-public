@@ -5,6 +5,8 @@ import PrimeMonitorCore
 /// Why port controls are unavailable (plan "Switch state and actions", "One
 /// operation at a time").
 enum PortControlBlock: Equatable, Sendable { case anotherPortChanging, disconnected, stale }
+enum ChargeAlertChange: Equatable { case snapshot, reset, notifyChanged, settings, acknowledgement }
+enum ChargeAlertSaveResult: Equatable { case rejected, failed, saved }
 
 /// What an armed port action is bound to (plan "Confirmation"): the account,
 /// the charger selection and the connection, including the backend link seen by
@@ -32,6 +34,34 @@ struct PortControlGenerations: Hashable, Sendable {
     private(set) var refreshing = false
     private(set) var displayTime: Date
     private(set) var appState: AppState
+    private(set) var chargeAlertTracker = ChargeAlertTracker()
+    var chargeAlertsChanged: (@MainActor (ChargeAlertChange) -> Void)?
+    var chargeAlertSettings: ChargeAlertSettings { appState.chargeAlerts ?? ChargeAlertSettings() }
+    var chargeAlertEpisodes: [ChargeAlertEpisode] { chargeAlertTracker.doneEpisodes }
+    var shownChargeAlertEpisodes: [ChargeAlertEpisode] {
+        StatusPresentation.isFailure(status: status, hasSnapshot: snapshot != nil, isStale: isStale) ? [] : chargeAlertEpisodes
+    }
+    private(set) var alertSettingsProblem: String?
+    func chargeAlertState(for port: PortID) -> ChargeAlertPortState { chargeAlertTracker.state(for: port) }
+    private func resetChargeAlerts() { chargeAlertTracker.reset(); chargeAlertsChanged?(.reset) }
+    func acknowledgeChargeAlerts() { acknowledgeChargeAlerts(tokens: Set(chargeAlertTracker.doneEpisodes.map(\.token))) }
+    func acknowledgeChargeAlerts(tokens: Set<UUID>) {
+        let eligible = Set(chargeAlertTracker.eligibleEpisodes.map(\.token)).intersection(tokens)
+        guard !eligible.isEmpty else { return }
+        chargeAlertTracker.acknowledge(tokens: eligible); chargeAlertsChanged?(.acknowledgement)
+    }
+    @discardableResult func setChargeAlertSettings(_ settings: ChargeAlertSettings) -> ChargeAlertSaveResult {
+        guard ChargeAlertSettings.thresholdRange.contains(settings.thresholdCentiwatts),
+              ChargeAlertSettings.holdChoices.contains(settings.holdSeconds),
+              settings.ports.values.allSatisfy({ if case .custom(let value) = $0 { return ChargeAlertSettings.thresholdRange.contains(value) }; return true }) else { return .rejected }
+        let old = chargeAlertSettings
+        appState.chargeAlerts = settings
+        chargeAlertTracker.apply(settings: settings)
+        let saved = persistState(alertSettings: true)
+        if old.notify != settings.notify { chargeAlertsChanged?(.notifyChanged) }
+        else if PortID.allCases.contains(where: { old.rule(for: $0) != nil && settings.rule(for: $0) == nil }) { chargeAlertsChanged?(.settings) }
+        return saved ? .saved : .failed
+    }
     private let backend: any ChargerBackend
     private let secrets: any SecretStore
     private let makeProvider: ((CredentialSelection) throws -> any CredentialProvider)?
@@ -145,6 +175,7 @@ struct PortControlGenerations: Hashable, Sendable {
         }
     }
     func stop() async {
+        resetChargeAlerts()
         // Normally already ended by `AppDelegate`; the disconnect below awaits it.
         endPortOperation(.quit)
         stopping = true
@@ -244,6 +275,10 @@ struct PortControlGenerations: Hashable, Sendable {
             feedPort(.snapshot(value, mark))
             if let outcome = portOutcome, let context = portContext,
                outcome.isCleared(by: value, mark: mark, in: context) { portOutcome = nil }
+            if chargeAlertTracker.receive(value, settings: chargeAlertSettings, closed: appState.closedInterval) {
+                if open { chargeAlertTracker.acknowledge(tokens: Set(chargeAlertTracker.doneEpisodes.map(\.token))) }
+                chargeAlertsChanged?(.snapshot)
+            }
         case .alive: break // An echo or heartbeat never satisfies a status request.
         case .sessionUpdated(let session):
             guard restored, active?.session?.userID == session.userID else { break }
@@ -266,7 +301,7 @@ struct PortControlGenerations: Hashable, Sendable {
         }
         updateStale()
     }
-    func panelOpened() { open = true; sendRequest(); schedulePoll(); updateStale() }
+    func panelOpened() { open = true; acknowledgeChargeAlerts(); sendRequest(); schedulePoll(); updateStale() }
     func panelClosed() { open = false; schedulePoll(); updateStale() }
     func refreshNow() { sendRequest(spinner: true); updateStale() }
     private func didConnect() {
@@ -323,7 +358,7 @@ struct PortControlGenerations: Hashable, Sendable {
         let previousOperation = operation, previousCredentials = credentialTask
         retire(previousOperation); retire(previousCredentials); credentialTask = nil; loadingCredentials = false
         active = nil; restored = false; terminal = nil; persistenceProblem = nil; credentialProblem = nil
-        snapshot = nil; chargers = []; secrets.replaceProvider(nil)
+        snapshot = nil; resetChargeAlerts(); chargers = []; secrets.replaceProvider(nil)
         appState.credentials = configuration; persistState()
         do {
             guard let makeProvider else { throw CredentialFailure.unsupported }
@@ -387,7 +422,7 @@ struct PortControlGenerations: Hashable, Sendable {
         pendingSelection = nil
         // Invalidate acceptance before awaiting cleanup or delivery handover.
         active = nil; restored = false; terminal = nil; persistenceProblem = nil; credentialProblem = nil
-        snapshot = nil; chargers = []; tracker = StalenessTracker(closed: appState.closedInterval); updateStale()
+        snapshot = nil; resetChargeAlerts(); chargers = []; tracker = StalenessTracker(closed: appState.closedInterval); updateStale()
         if cancelOperation { operation?.cancel() }
         await disconnect()
         guard valid(expected), await replaceForwarder(expected) else { return }
@@ -454,7 +489,7 @@ struct PortControlGenerations: Hashable, Sendable {
         guard generation == expected else { return }
         await disconnect()
         guard generation == expected else { return }
-        snapshot = nil; chargers = []; tracker = StalenessTracker(closed: appState.closedInterval); updateStale()
+        snapshot = nil; resetChargeAlerts(); chargers = []; tracker = StalenessTracker(closed: appState.closedInterval); updateStale()
         do { try secrets.delete(); status = presentationProblem.map { .error($0) } ?? .notConfigured }
         catch { status = .error("Couldn't clear account cache.") }
     }
@@ -483,7 +518,7 @@ struct PortControlGenerations: Hashable, Sendable {
             }
         }
         await disconnect(); guard valid(expected), selectionGeneration == selected else { return }
-        appState.charger = charger; snapshot = nil; tracker = StalenessTracker(closed: appState.closedInterval)
+        appState.charger = charger; snapshot = nil; resetChargeAlerts(); tracker = StalenessTracker(closed: appState.closedInterval)
         persistState(); updateStale()
     }
     func setClosedInterval(_ interval: ClosedInterval) {
@@ -498,11 +533,23 @@ struct PortControlGenerations: Hashable, Sendable {
         do { try secrets.save(active); persistenceProblem = nil }
         catch { persistenceProblem = "Couldn't retain account session in memory."; status = .error(persistenceProblem!) }
     }
-    private func persistState() {
-        guard canSave else { stateProblem = "Saved state could not be preserved."; status = .error(stateProblem!); return }
-        do { try state.save(appState); stateProblem = nil }
-        catch { stateProblem = "Couldn't save settings."; status = .error(stateProblem!) }
+    @discardableResult private func persistState(alertSettings: Bool = false) -> Bool {
+        guard canSave else {
+            if alertSettings { alertSettingsProblem = "Saved state could not be preserved." }
+            else { stateProblem = "Saved state could not be preserved."; status = .error(stateProblem!) }
+            return false
+        }
+        do {
+            try state.save(appState)
+            stateProblem = nil; alertSettingsProblem = nil
+            return true
+        } catch {
+            if alertSettings { alertSettingsProblem = "Couldn't save settings." }
+            else { stateProblem = "Couldn't save settings."; status = .error(stateProblem!) }
+            return false
+        }
     }
+
 }
 
 // MARK: - Port control

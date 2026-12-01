@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.4.5 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.5.0 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -123,6 +123,33 @@ panel is reopened. It is kept in memory only: a save that still fails when you
 quit does not stop quitting, and the name is lost. A problem in `devices.json` is
 shown once, as a warning below the rows naming the failing entry.
 
+## Charging alerts
+
+Settings controls the threshold, hold duration and each port's Default, Custom
+or Off rule. A completed port appears green in the panel and menu bar; expand a
+row to see its rule and completion time. Opening the panel acknowledges current
+completions. A low reading at launch must complete the hold, but is quietly
+acknowledged as the initial baseline.
+
+When notifications are enabled, new completions appear in one rolling
+notification. A new list sounds; additions to a still-represented list are
+silent, and removals or name changes update it passively. Enabling notifications
+posts an existing list silently. Opening the panel acknowledges its current
+completions; dismissing or clearing a delivered notification acknowledges only
+the episodes it represented. The marks remain until charging resumes or the
+device disconnects. The notification setting affects delivery, not detection.
+
+Settings offers **Send test notification** even when automatic notifications are
+off, and **Retry notifications** when delivery fails. On launch the app removes
+its delivered notifications before monitoring; quitting invalidates pending
+rolling work. A request already handed to macOS may still arrive after quitting
+and is cleaned up at the next launch.
+
+A port counts as connected when its switch is not reported off and it reports
+an identity, active reading or positive power. A device reporting none of these
+signals is indistinguishable from an empty port. A swap cannot be detected
+without an observed disconnect or a changed device key.
+
 ## Port control
 
 The expanded row also turns the port's power off and on. The buttons follow
@@ -183,7 +210,7 @@ describe it receiving the switch states when it opens its connection to the
 charger, such as when its device page opens. That is an observation, not a
 guarantee: confirm a change on the device and in this panel.
 
-Only nonsecret provider configuration, charger selection, cadence and menu bar
+Only nonsecret provider configuration, charger selection, cadence, charging alert settings and menu bar
 text size are saved in `state.json` under
 `~/Library/Application Support/Prime Monitor/`, beside `instance.lock`.
 An unrecognised interval or text size falls back to the default without discarding the saved charger or credentials settings.
@@ -192,6 +219,7 @@ and modules retain `PrimeMonitor`; the bundle identifier remains
 `local.utilities.prime-monitor`. These internal names preserve settings across
 the display-name change. They do not promise continuity of 1Password/TCC grants.
 MQTT private identities use transient Security objects rather than disk files.
+
 
 Names for connected USB-C devices live in `devices.json` in the same directory.
 When it is absent, the app copies its bundled `device_catalog.json` there: the
@@ -347,3 +375,26 @@ App/menu/plist/release and snapshot structure derive from `brew_version` at
 `579ebb7`; local installer staging/recovery derives from
 `tools/deploy_brew_version.mjs` at that revision. No upstream clone, authentication
 cache, private capture or development environment is distributed here.
+
+## Shared code with Brew Version
+
+These attributed adaptations are maintained separately. When either side changes,
+compare the copies and carry over applicable fixes or record why they differ; update
+a port comment's commit when it takes changes from its source. Release, installer
+and snapshot structure provenance is recorded in [Attribution](#attribution).
+Paths below are repository-relative and commits identify the comparison source.
+
+| Brew Version source and responsibility | Anker adaptation | Commit |
+| --- | --- | --- |
+| `brew_version/Sources/BrewVersion/BrewVersionApp.swift` main composition; `AppDelegate.swift` lifecycle | `PrimeMonitorApp.swift`, `AppDelegate.swift` | `579ebb7` |
+| `brew_version/Sources/BrewVersion/ApplicationMenu.swift` menu; `SystemEvents.swift` native events | `ApplicationMenu.swift`, `SystemEvents.swift` | `579ebb7` |
+| `brew_version/Sources/BrewVersion/StatusItemController.swift`, `StatusPanel.swift`, `SettingsWindowController.swift`, `SettingsView.swift` hosting and warning | corresponding app files, `PanelView.swift`, `InlineWarning.swift` | `579ebb7` |
+| `brew_version/Sources/BrewVersion/OtherUpdatesSection.swift` OtherUpdatesHeader | `PanelView.swift` | `579ebb7` |
+| `brew_version/Sources/BrewVersion/NativeActions.swift` StatusObservation | `StatusPresentation.swift` | `579ebb7` |
+| `brew_version/Sources/BrewVersion/NativeActions.swift` StatusIcon | `StatusPresentation.swift` StatusImage | `5e1e6422` (comparison source) |
+| `brew_version/Sources/BrewVersion/LoginItem.swift` login adapter | `LoginItem.swift` | `579ebb7` |
+| `brew_version/Sources/BrewVersionCore/WatchState.swift` WatchStore load/save | `StateStore.swift` | `579ebb7` |
+| `brew_version/Sources/BrewVersion/UserNotifier.swift` NotificationService and UserNotifier | `ChargeAlertNotifier.swift` | `640dab8d` |
+| `brew_version/Tests/BrewVersionAppTests/NativeActionsTests.swift` notification service cases | `ChargeAlertNotifierTests.swift` | `7fdeef94` |
+| `brew_version/Tests/BrewVersionAppTests/NativeActionsTests.swift` login and Settings cases; `StatusPanelTests.swift` panel cases | `LoginItemTests.swift`, `SettingsWindowTests.swift`, `StatusPanelTests.swift` | `579ebb7` |
+| `brew_version/Tests/Snapshots/Snapshots.swift` render; `Tests/Snapshots/build.sh` builder; `Tests/ReleaseChecks/release.test.mjs` bundle cases | corresponding snapshot sources and `check_bundle.sh` | `579ebb7` |

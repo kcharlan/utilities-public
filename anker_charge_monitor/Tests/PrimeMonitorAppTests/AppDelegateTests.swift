@@ -25,6 +25,17 @@ import PrimeMonitorCore
         await rig.backend.releaseDisconnection(); await delegate.terminationTask?.value
         #expect(replies == 1); await rig.finish()
     }
+    @Test func reentrantTerminationSettlesOnce() async throws {
+        let rig = try ControllerRig(); let status = RetainedStatusStub(); var replies = 0
+        let delegate = AppDelegate(controller: rig.controller, acquireLease: { AppInstanceLease {} },
+                                   statusFactory: { status }, reply: { _ in replies += 1 })
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification)); await delegate.startupTask?.value
+        status.onSettle = { _ = delegate.applicationShouldTerminate(NSApplication.shared) }
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateLater)
+        await delegate.terminationTask?.value
+        #expect(status.settlements == 1 && replies == 1)
+        await rig.finish()
+    }
     @Test func quittingSettlesAPendingNameOnceBeforeShutdown() async throws {
         let rig = try ControllerRig(); var replies = 0
         let status = RetainedStatusStub()

@@ -182,6 +182,86 @@ actor AppBackend: ChargerBackend {
 }
 
 @Suite @MainActor struct MonitorControllerTests {
+    @Test func notifyToggleSignalsSynchronouslyEvenWithoutEpisodes() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        var changes: [ChargeAlertChange] = []
+        rig.controller.chargeAlertsChanged = { changes.append($0) }
+        var settings = rig.controller.chargeAlertSettings
+        settings.notify = false
+        #expect(rig.controller.setChargeAlertSettings(settings) == .saved)
+        #expect(changes == [.notifyChanged])
+        #expect(!rig.controller.chargeAlertSettings.notify)
+        await rig.finish()
+    }
+    @Test func snapshotCallbackSeesPanelAcknowledgementAndStableMembership() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        var observed: [(ChargeAlertChange, [ChargeAlertEpisode])] = []
+        rig.controller.chargeAlertsChanged = { observed.append(($0, rig.controller.chargeAlertEpisodes)) }
+        var settings = rig.controller.chargeAlertSettings; settings.holdSeconds = 30
+        rig.controller.setChargeAlertSettings(settings)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        let high = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 100 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: high)); await settle()
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        rig.controller.panelOpened()
+        await rig.clock.advance(30)
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        #expect(observed.last?.0 == .snapshot)
+        #expect(observed.last?.1.count == 1 && observed.last?.1.first?.acknowledged == true)
+        let token = observed.last?.1.first?.token
+        let countBeforeStableSnapshot = observed.count
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
+        #expect(observed.count == countBeforeStableSnapshot + 1)
+        #expect(observed.last?.0 == .snapshot && observed.last?.1.first?.token == token)
+        await rig.finish()
+        #expect(observed.last?.0 == .reset && observed.last?.1.isEmpty == true)
+    }
+    @Test func contextChangesResetEpisodesAndRenewBaseline() async throws {
+        for action in 0..<4 {
+            let rig = try ControllerRig(); await rig.start()
+            var settings = rig.controller.chargeAlertSettings; settings.holdSeconds = 30
+            rig.controller.setChargeAlertSettings(settings)
+            let low = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: low)); await settle()
+            await rig.clock.advance(30)
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: low)); await settle()
+            #expect(rig.controller.chargeAlertEpisodes.count == 1)
+            let previousToken = rig.controller.chargeAlertEpisodes.first?.token
+            var resets: [[ChargeAlertEpisode]] = []
+            rig.controller.chargeAlertsChanged = { if $0 == .reset { resets.append(rig.controller.chargeAlertEpisodes) } }
+            switch action {
+            case 0:
+                rig.controller.setCredentialSelection(OnePasswordConfiguration(item: "Synthetic replacement", vault: nil, country: "US").selection)
+            case 1: await rig.controller.signIn(appCredentials)
+            case 2: await rig.controller.signOut()
+            default:
+                await rig.controller.select(ChargerInfo(serial: "synthetic-other", model: "A2345", alias: "", name: "Synthetic"))
+            }
+            await settle()
+            #expect(resets.count == 1 && resets.first?.isEmpty == true)
+            #expect(rig.controller.chargeAlertEpisodes.isEmpty)
+            if action == 0 || action == 2 { await rig.controller.signIn(appCredentials); await settle() }
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: low)); await settle()
+            await rig.clock.advance(30)
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: low)); await settle()
+            #expect(rig.controller.chargeAlertEpisodes.count == 1)
+            #expect(rig.controller.chargeAlertEpisodes.first?.acknowledged == true)
+            #expect(rig.controller.chargeAlertEpisodes.first?.token != previousToken)
+            await rig.finish()
+        }
+    }
+    @Test func onlyOffRuleSignalsWithoutSnapshot() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        var changes: [ChargeAlertChange] = []
+        rig.controller.chargeAlertsChanged = { changes.append($0) }
+        var settings = rig.controller.chargeAlertSettings
+        settings.ports[.c1] = .custom(30); rig.controller.setChargeAlertSettings(settings)
+        settings.ports[.c1] = nil; rig.controller.setChargeAlertSettings(settings)
+        #expect(changes.isEmpty)
+        settings.ports[.c1] = .off; rig.controller.setChargeAlertSettings(settings)
+        #expect(changes == [.settings])
+        await rig.finish()
+    }
     @Test func startWithoutSecretsIsNotConfigured() async throws {
         let rig = try ControllerRig(configured: false); await rig.start()
         #expect(rig.controller.status == .notConfigured); #expect(await rig.backend.log.isEmpty); await rig.finish()

@@ -6,7 +6,9 @@ import PrimeMonitorCore
 // Synthetic source-copy entry only. Never starts native event observation,
 // provider commands, Keychain, networking, login registration or desktop input.
 @main struct Snapshots {
-    static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10)]
+    static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10), ("done", .default)]
+    static let appearances = [false, true]
+    static let settingsPositions: [(String, CGFloat)] = [("top", 0), ("alerts", 0.5), ("bottom", 1)]
     /// "details": invented faults, over-temperature, identity support 2 beside
     /// a resolved, a no-device and an unresolved port, and a catalog problem.
     /// "switches-off": invented switch states, C2 and the shared USB-A switch off,
@@ -17,7 +19,7 @@ import PrimeMonitorCore
     /// off and then stopped replying, under the non-firing scheduler.
     /// "outcome-off": a turn-on of C2 the charger ignored, reported as still off.
     static let panelStates = ["live", "stale", "signed-out", "choose-charger", "error", "session-ended", "details", "switches-off", "expanded-named",
-                              "armed", "restart-paused", "outcome-off"]
+                              "armed", "restart-paused", "outcome-off", "done", "done-expanded"]
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         guard CommandLine.arguments.count == 2 else { fatalError("Expected private temporary output directory") }
@@ -27,12 +29,12 @@ import PrimeMonitorCore
         guard home.resolvingSymlinksInPath().pathComponents.starts(with: temporary.pathComponents),
               home.resolvingSymlinksInPath().pathComponents.count > temporary.pathComponents.count,
               (try FileManager.default.attributesOfItem(atPath: home.path(percentEncoded: false))[.posixPermissions] as? NSNumber)?.intValue == 0o700 else { fatalError("Snapshots require a private OS temporary directory") }
-        for dark in [false, true] {
+        for dark in appearances {
             let palette = dark ? "dark" : "light"
             for (state, size) in menuStates {
                 let name = size == .default ? state : "\(state)-\(size.rawValue)pt"
                 let fixture = try await Fixture.make(state: state, directory: home.appending(path: "menu-\(name)-\(palette)", directoryHint: .isDirectory))
-                let presentation = StatusPresentation.make(status: fixture.monitor.status, snapshot: fixture.monitor.snapshot, isStale: fixture.monitor.isStale, now: Date(), textSize: size)
+                let presentation = StatusPresentation.make(status: fixture.monitor.status, snapshot: fixture.monitor.snapshot, isStale: fixture.monitor.isStale, now: fixture.monitor.displayTime, textSize: size, doneCount: fixture.monitor.shownChargeAlertEpisodes.count)
                 let button = NSButton(frame: .zero)
                 button.isBordered = false
                 presentation.apply(to: button); button.sizeToFit()
@@ -50,29 +52,30 @@ import PrimeMonitorCore
                 let view = hosting.view
                 view.layoutSubtreeIfNeeded()
                 let size = view.fittingSize
-                guard abs(size.width - 400) < 0.5, size.height > 100, size.height < 560 else { fatalError("Unexpected real panel size: \(size)") }
+                let heightLimit: CGFloat = ["done-expanded", "armed"].contains(state) ? 580 : 560
+                guard abs(size.width - 400) < 0.5, size.height > 100, size.height < heightLimit else { fatalError("Unexpected real panel size: \(size)") }
                 try capture(view, size: size, dark: dark, to: home.appending(path: "panel-\(state)-\(palette).png", directoryHint: .notDirectory))
                 await fixture.monitor.stop()
             }
             let fixture = try await Fixture.make(state: "live", directory: home.appending(path: "settings-\(palette)", directoryHint: .isDirectory))
             let hosting = NSHostingController(rootView: SettingsView(monitor: fixture.monitor, login: LoginItem(service: SnapshotLogin())))
             hosting.sizingOptions = []
-            for bottom in [false, true] {
+            for (position, fraction) in settingsPositions {
                 try capture(hosting.view, size: NSSize(width: 460, height: 600), dark: dark,
-                            to: home.appending(path: "settings-\(bottom ? "bottom" : "top")-\(palette).png", directoryHint: .notDirectory), scrollToBottom: bottom)
+                            to: home.appending(path: "settings-\(position)-\(palette).png", directoryHint: .notDirectory), scrollFraction: fraction)
             }
             await fixture.monitor.stop()
         }
         let pngs = try FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil).filter { $0.pathExtension == "png" }
         // Both appearances of every menu and panel state plus two Settings scroll positions.
-        let expected = 2 * (menuStates.count + panelStates.count + 2)
+        let expected = appearances.count * (menuStates.count + panelStates.count + settingsPositions.count)
         guard pngs.count == expected else { fatalError("Expected \(expected) PNGs, got \(pngs.count)") }
         print("Validated \(expected) maintained-view PNGs: real status presentation at standard and 10 pt (\(menuStates.count) states), owned panel hosting (\(panelStates.count) states: \(panelStates.joined(separator: ", "))) and grouped Settings in both appearances.")
     }
 
     // Port: BV Snapshots.swift render, 579ebb7. Offscreen NSWindow capture,
     // actual pixels/viewport checks; supported URL API replaces legacy copying.
-    @MainActor private static func capture(_ view: NSView, size: NSSize, dark: Bool, to destination: URL, scrollToBottom: Bool = false) throws {
+    @MainActor private static func capture(_ view: NSView, size: NSSize, dark: Bool, to destination: URL, scrollFraction: CGFloat = 0) throws {
         let appearance = NSAppearance(named: dark ? .darkAqua : .aqua)!
         let window = NSWindow(contentRect: NSRect(origin: NSPoint(x: -10000, y: -10000), size: size), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false; window.appearance = appearance
@@ -87,7 +90,7 @@ import PrimeMonitorCore
             guard scroll.frame.width <= size.width + 0.5, scroll.frame.height > 0 else { fatalError("Invalid scroll viewport") }
             if let document = scroll.documentView {
                 guard document.frame.width <= scroll.contentView.bounds.width + 0.5 else { fatalError("Horizontally clipped content") }
-                if scrollToBottom { scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.frame.height - scroll.contentView.bounds.height))); scroll.reflectScrolledClipView(scroll.contentView) }
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.frame.height - scroll.contentView.bounds.height) * scrollFraction)); scroll.reflectScrolledClipView(scroll.contentView)
             }
         }
         view.layoutSubtreeIfNeeded(); window.displayIfNeeded(); view.display()
@@ -122,6 +125,11 @@ import PrimeMonitorCore
     /// Invented detail values; never captured from a charger.
     static func details(for state: String) -> ChargerDetails? {
         switch state {
+        case "done", "done-expanded":
+            ChargerDetails(faultBits: 0, identitySupport: 6, identities: [
+                .c1: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
+                .c2: .nothingAttached, .c3: .nothingAttached, .c4: .nothingAttached,
+            ], rawFields: [:], switches: [.c1: true, .c2: true, .c3: true, .c4: true, .usbA: true])
         case "details":
             // Over-temperature, C2 and the shared USB-A bit.
             ChargerDetails(faultBits: 0x25, identitySupport: 2, identities: [
@@ -165,7 +173,7 @@ import PrimeMonitorCore
         // The paused restart's backend reports the commanded switch once, then
         // stops replying; the outcome's backend ignores commands.
         let backend = SnapshotBackend(charger: charger, receivedAt: state == "stale" ? date.addingTimeInterval(-180) : date, details: details(for: state),
-                                      followsCommandOnce: state == "restart-paused")
+                                      followsCommandOnce: state == "restart-paused", doneFixture: state == "done" || state == "done-expanded")
         let events = SnapshotEvents()
         let monitor = MonitorController(backend: backend, secrets: MemorySessionStore(), state: store, events: SystemEvents(sources: [events]), now: { scheduler.date }, scheduler: scheduler, makeProvider: { _ in SnapshotProvider() })
         monitor.start()
@@ -202,6 +210,14 @@ import PrimeMonitorCore
         let naming = NamingContext(monitor: monitor, store: catalog)
         detail.now = { scheduler.date }
         switch state {
+        case "done", "done-expanded":
+            for _ in 0..<4 {
+                scheduler.date = scheduler.date.addingTimeInterval(30)
+                await backend.setReceivedAt(scheduler.date); monitor.refreshNow()
+                for _ in 0..<1000 where monitor.snapshot?.receivedAt != scheduler.date { await Task.yield() }
+            }
+            guard Set(monitor.chargeAlertEpisodes.map(\.port)) == Set([.c1, .a1]) else { fatalError("Synthetic done episodes missing") }
+            if state == "done-expanded" { detail.toggle(.c1, naming) }
         case "armed":
             detail.toggle(.c4, naming)
             guard monitor.portControlBlock == nil, !detail.press(.turnOff, target: .c4, in: monitor.portControlGenerations, available: true),
@@ -266,9 +282,10 @@ private actor SnapshotBackend: ChargerBackend {
     /// Applies the first switch command to the reported switches, answers one
     /// more request, then stops replying.
     private let followsCommandOnce: Bool
+    private let doneFixture: Bool
     private var repliesLeft: Int?
-    init(charger: ChargerInfo, receivedAt: Date, details: ChargerDetails?, followsCommandOnce: Bool = false) {
-        self.charger = charger; self.receivedAt = receivedAt; self.details = details; self.followsCommandOnce = followsCommandOnce
+    init(charger: ChargerInfo, receivedAt: Date, details: ChargerDetails?, followsCommandOnce: Bool = false, doneFixture: Bool = false) {
+        self.charger = charger; self.receivedAt = receivedAt; self.details = details; self.followsCommandOnce = followsCommandOnce; self.doneFixture = doneFixture
     }
     func setReceivedAt(_ date: Date) { receivedAt = date }
     nonisolated var events: AsyncThrowingStream<BackendEvent, Error> { output.subscribe() }
@@ -283,7 +300,7 @@ private actor SnapshotBackend: ChargerBackend {
             repliesLeft = left - 1
         }
         let readings = PortID.allCases.map { port in
-            PortReading(port: port, active: port == .c4, voltageMilli: port == .c4 ? 20000 : 0,
+            PortReading(port: port, active: port == .c4 || (doneFixture && port == .a1), voltageMilli: port == .c4 ? 20000 : 0,
                         currentMilli: port == .c4 ? 1490 : (port.rawValue.hasPrefix("c") ? 20 : 0), powerCenti: port == .c4 ? 4321 : 0)
         }
         replies += 1

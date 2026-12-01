@@ -26,7 +26,7 @@ import PrimeMonitorCore
         catalog.load()
         let app = NSApplication.shared
         ApplicationMenu.install()
-        let delegate = AppDelegate(controller: controller, catalog: catalog, acquireLease: { lease })
+        let delegate = AppDelegate(controller: controller, catalog: catalog, notifier: ChargeAlertNotifier(), acquireLease: { lease })
         app.delegate = delegate
         withExtendedLifetime(delegate) { app.run() }
     }

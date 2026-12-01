@@ -7,9 +7,11 @@ struct AppState: Codable, Equatable {
     var credentials: CredentialSelection? = nil
     /// Optional so state saved before 0.2.0 decodes; nil means the default size.
     var menuBarTextSize: MenuBarTextSize? = nil
-    init(charger: ChargerInfo?, closedInterval: ClosedInterval, credentials: CredentialSelection? = nil, menuBarTextSize: MenuBarTextSize? = nil) {
+    var chargeAlerts: ChargeAlertSettings? = nil
+    init(charger: ChargerInfo?, closedInterval: ClosedInterval, credentials: CredentialSelection? = nil, menuBarTextSize: MenuBarTextSize? = nil, chargeAlerts: ChargeAlertSettings? = nil) {
         self.charger = charger; self.closedInterval = closedInterval
         self.credentials = credentials; self.menuBarTextSize = menuBarTextSize
+        self.chargeAlerts = chargeAlerts
     }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -17,6 +19,7 @@ struct AppState: Codable, Equatable {
         closedInterval = ClosedInterval(rawValue: try values.decode(Int.self, forKey: .closedInterval)) ?? .default
         credentials = try values.decodeIfPresent(CredentialSelection.self, forKey: .credentials)
         menuBarTextSize = try values.decodeIfPresent(Int.self, forKey: .menuBarTextSize).flatMap(MenuBarTextSize.init(rawValue:))
+        chargeAlerts = try? values.decodeIfPresent(ChargeAlertSettings.self, forKey: .chargeAlerts)
     }
     static let initial = AppState(charger: nil, closedInterval: .default)
 }
