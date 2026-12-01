@@ -43,6 +43,22 @@ struct PortControlGenerations: Hashable, Sendable {
     }
     private(set) var alertSettingsProblem: String?
     func chargeAlertState(for port: PortID) -> ChargeAlertPortState { chargeAlertTracker.state(for: port) }
+    func chargeAlertResolution(for port: PortID) -> ChargeAlertResolution { chargeAlertTracker.resolution(for: port, settings: chargeAlertSettings) }
+    func chargeAlertIdentity(for port: PortID) -> PortIdentity? { chargeAlertTracker.identity(for: port) }
+    func chargeAlertDevice(for port: PortID) -> DeviceKey? { chargeAlertTracker.device(for: port) }
+    func chargeAlertPresent(_ port: PortID) -> Bool { chargeAlertTracker.isPresent(port) }
+    func chargeAlertConnectionID(for port: PortID) -> UUID? { chargeAlertTracker.connectionID(for: port) }
+    private var alertEditorGenerations = Dictionary(uniqueKeysWithValues: PortID.allCases.map { ($0, UUID()) })
+    func chargeAlertEditorGeneration(for port: PortID) -> UUID { alertEditorGenerations[port]! }
+    private func alertResolutions() -> [PortID: ChargeAlertResolution] {
+        Dictionary(uniqueKeysWithValues: PortID.allCases.map { ($0, chargeAlertResolution(for: $0)) })
+    }
+    private func reportAlertChanges(_ old: [PortID: ChargeAlertResolution], notifyChanged: Bool = false) {
+        let current = alertResolutions()
+        for port in PortID.allCases where old[port]?.mode != current[port]?.mode { alertEditorGenerations[port] = UUID() }
+        if notifyChanged { chargeAlertsChanged?(.notifyChanged) }
+        else if PortID.allCases.contains(where: { old[$0]?.thresholdCentiwatts != nil && current[$0]?.thresholdCentiwatts == nil }) { chargeAlertsChanged?(.settings) }
+    }
     private func resetChargeAlerts() { chargeAlertTracker.reset(); chargeAlertsChanged?(.reset) }
     func acknowledgeChargeAlerts() { acknowledgeChargeAlerts(tokens: Set(chargeAlertTracker.doneEpisodes.map(\.token))) }
     func acknowledgeChargeAlerts(tokens: Set<UUID>) {
@@ -51,16 +67,37 @@ struct PortControlGenerations: Hashable, Sendable {
         chargeAlertTracker.acknowledge(tokens: eligible); chargeAlertsChanged?(.acknowledgement)
     }
     @discardableResult func setChargeAlertSettings(_ settings: ChargeAlertSettings) -> ChargeAlertSaveResult {
+        saveChargeAlertSettings(settings, clearing: nil)
+    }
+    private func saveChargeAlertSettings(_ settings: ChargeAlertSettings, clearing port: PortID?) -> ChargeAlertSaveResult {
         guard ChargeAlertSettings.thresholdRange.contains(settings.thresholdCentiwatts),
               ChargeAlertSettings.holdChoices.contains(settings.holdSeconds),
-              settings.ports.values.allSatisfy({ if case .custom(let value) = $0 { return ChargeAlertSettings.thresholdRange.contains(value) }; return true }) else { return .rejected }
+              settings.devices.values.allSatisfy({ if case .custom(let value) = $0 { return ChargeAlertSettings.thresholdRange.contains(value) }; return true }) else { return .rejected }
         let old = chargeAlertSettings
+        let before = alertResolutions()
         appState.chargeAlerts = settings
+        if let port { chargeAlertTracker.setPlugInRule(nil, for: port, settings: settings) }
         chargeAlertTracker.apply(settings: settings)
         let saved = persistState(alertSettings: true)
-        if old.notify != settings.notify { chargeAlertsChanged?(.notifyChanged) }
-        else if PortID.allCases.contains(where: { old.rule(for: $0) != nil && settings.rule(for: $0) == nil }) { chargeAlertsChanged?(.settings) }
+        reportAlertChanges(before, notifyChanged: old.notify != settings.notify)
         return saved ? .saved : .failed
+    }
+    @discardableResult func setChargeAlertRule(_ rule: ChargeAlertRule?, for port: PortID) -> ChargeAlertSaveResult {
+        if case .custom(let value) = rule, !ChargeAlertSettings.thresholdRange.contains(value) { return .rejected }
+        guard chargeAlertPresent(port) else { return .rejected }
+        if let device = chargeAlertDevice(for: port) {
+            var settings = chargeAlertSettings
+            settings.devices[device] = rule
+            return saveChargeAlertSettings(settings, clearing: port)
+        }
+        let before = alertResolutions()
+        chargeAlertTracker.setPlugInRule(rule, for: port, settings: chargeAlertSettings)
+        reportAlertChanges(before)
+        return .saved
+    }
+    @discardableResult func removeChargeAlertProfile(_ key: DeviceKey) -> ChargeAlertSaveResult {
+        var settings = chargeAlertSettings; settings.devices[key] = nil
+        return setChargeAlertSettings(settings)
     }
     private let backend: any ChargerBackend
     private let secrets: any SecretStore

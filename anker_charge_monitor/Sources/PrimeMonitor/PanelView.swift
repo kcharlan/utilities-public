@@ -116,12 +116,12 @@ struct PanelView: View {
     func statusLines(_ port: PortID) -> [DetailLine] { faultLines(port) + [switchLine(port)] }
     func alertLines(_ port: PortID) -> [DetailLine] {
         var lines: [DetailLine] = []
-        if let rule = monitor.chargeAlertSettings.rule(for: port) {
-            if let reading = rows.first(where: { $0.port == port }), ChargeAlertTracker.connected(reading, details: details) {
-                let source = rule.source == .default ? "default" : "custom"
-                lines.append(DetailLine(label: "Alert", value: "At or below \(DisplayFormatter.watts(centi: rule.thresholdCentiwatts)) (\(source))"))
-            }
-        } else { lines.append(DetailLine(label: "Alert", value: "Off")) }
+        if let reading = rows.first(where: { $0.port == port }), ChargeAlertTracker.connected(reading, details: details) {
+            let rule = monitor.chargeAlertResolution(for: port)
+            let source = switch rule.source { case .default: "default"; case .device: "this device"; case .plugIn: "until unplugged" }
+            let value = rule.thresholdCentiwatts.map { "At or below \(DisplayFormatter.watts(centi: $0))" } ?? "Off"
+            lines.append(DetailLine(label: "Alert", value: "\(value) (\(source))"))
+        }
         if showsDone, let episode = monitor.chargeAlertState(for: port).episode {
             lines.append(DetailLine(label: "Done charging", value: "Since \(episode.since.formatted(date: .omitted, time: .shortened))"))
         }
@@ -403,6 +403,8 @@ struct PortDetailView: View {
     var openSettings: () -> Void = {}
     @FocusState private var nameFocused: Bool
 
+    static func showsAlertSettings(_ lines: [DetailLine]) -> Bool { lines.contains(where: { $0.label == "Alert" }) }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             if case let .identified(target, lines) = identity {
@@ -433,7 +435,7 @@ struct PortDetailView: View {
             }
             if !alertLines.isEmpty {
                 DetailLines(lines: alertLines)
-                if alertLines.contains(where: { $0.label == "Alert" }) { Button("Change in Settings…", action: openSettings) }
+                if Self.showsAlertSettings(alertLines) { Button("Change in Settings…", action: openSettings) }
             }
             PortControlsView(controls: controls, perform: perform).padding(.top, 2)
         }.font(.system(size: 11))

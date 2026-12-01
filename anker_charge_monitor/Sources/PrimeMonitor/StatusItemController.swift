@@ -108,7 +108,7 @@ extension PopoverPresenting {
         let item = suppliedItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.item = item
         panel = suppliedPanel ?? StatusPanel()
-        settings = suppliedSettings ?? SettingsWindowController(controller: controller)
+        settings = suppliedSettings ?? SettingsWindowController(controller: controller, catalog: catalog)
         self.notifications = notifications
         self.workspaceNotifications = workspaceNotifications
         self.screens = screens

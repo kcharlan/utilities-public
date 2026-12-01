@@ -8,7 +8,7 @@ import PrimeMonitorCore
 @main struct Snapshots {
     static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10), ("done", .default)]
     static let appearances = [false, true]
-    static let settingsPositions: [(String, CGFloat)] = [("top", 0), ("alerts", 0.5), ("bottom", 1)]
+    static let settingsPositions: [(String, CGFloat)] = [("top", 0), ("alerts", 0.35), ("devices", 0.55), ("profiles", 0.72), ("bottom", 1)]
     /// "details": invented faults, over-temperature, identity support 2 beside
     /// a resolved, a no-device and an unresolved port, and a catalog problem.
     /// "switches-off": invented switch states, C2 and the shared USB-A switch off,
@@ -57,8 +57,8 @@ import PrimeMonitorCore
                 try capture(view, size: size, dark: dark, to: home.appending(path: "panel-\(state)-\(palette).png", directoryHint: .notDirectory))
                 await fixture.monitor.stop()
             }
-            let fixture = try await Fixture.make(state: "live", directory: home.appending(path: "settings-\(palette)", directoryHint: .isDirectory))
-            let hosting = NSHostingController(rootView: SettingsView(monitor: fixture.monitor, login: LoginItem(service: SnapshotLogin())))
+            let fixture = try await Fixture.make(state: "settings", directory: home.appending(path: "settings-\(palette)", directoryHint: .isDirectory))
+            let hosting = NSHostingController(rootView: SettingsView(monitor: fixture.monitor, login: LoginItem(service: SnapshotLogin()), catalog: fixture.catalog))
             hosting.sizingOptions = []
             for (position, fraction) in settingsPositions {
                 try capture(hosting.view, size: NSSize(width: 460, height: 600), dark: dark,
@@ -130,6 +130,11 @@ import PrimeMonitorCore
                 .c1: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
                 .c2: .nothingAttached, .c3: .nothingAttached, .c4: .nothingAttached,
             ], rawFields: [:], switches: [.c1: true, .c2: true, .c3: true, .c4: true, .usbA: true])
+        case "settings":
+            ChargerDetails(faultBits: 0, identitySupport: 6, identities: [
+                .c1: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
+                .c2: .identifying, .c3: .identifying, .c4: .nothingAttached,
+            ], rawFields: [:])
         case "details":
             // Over-temperature, C2 and the shared USB-A bit.
             ChargerDetails(faultBits: 0x25, identitySupport: 2, identities: [
@@ -197,6 +202,25 @@ import PrimeMonitorCore
             try PrivateFile.replace(catalogFile, with: Data(#"{"brands": {}, "devices": {"0a1b:2c3d": ""}, "schema": 1, "vendors": {}}"#.utf8), temporaryPrefix: ".snapshot-")
             catalog.load()
             guard catalog.problem != nil, !catalog.catalog.brands.isEmpty else { fatalError("Synthetic catalog problem not reported") }
+        }
+        if state == "settings" {
+            var settings = monitor.chargeAlertSettings
+            settings.devices[DeviceKey(vendorID: 0x0a1b, productID: 0x2c3d)] = .custom(42)
+            settings.devices[DeviceKey(vendorID: 0xdead, productID: 0xbeef)] = .off
+            guard monitor.setChargeAlertSettings(settings) == .saved,
+                  monitor.setChargeAlertRule(.off, for: .c2) == .saved,
+                  monitor.setChargeAlertRule(.custom(65), for: .c3) == .saved else { fatalError("Settings rules not saved") }
+            let identified = ChargerDetails(faultBits: 0, identitySupport: 6, identities: [
+                .c1: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
+                .c2: .identified(vendorID: 0xfeed, productID: 0x0001, brandClass: nil, modelCode: nil),
+                .c3: .identifying, .c4: .nothingAttached,
+            ], rawFields: [:])
+            await backend.setDetails(identified)
+            monitor.refreshNow()
+            for _ in 0..<1000 where monitor.chargeAlertDevice(for: .c2) == nil { await Task.yield() }
+            guard monitor.chargeAlertDevice(for: .c2) == DeviceKey(vendorID: 0xfeed, productID: 0x0001),
+                  monitor.chargeAlertResolution(for: .c2).source == .plugIn,
+                  monitor.chargeAlertResolution(for: .c2).mode == .off else { fatalError("Settings identified plug-in Off rule missing") }
         }
         let detail = PortDetailState()
         if state == "expanded-named" {
@@ -288,6 +312,7 @@ private actor SnapshotBackend: ChargerBackend {
         self.charger = charger; self.receivedAt = receivedAt; self.details = details; self.followsCommandOnce = followsCommandOnce; self.doneFixture = doneFixture
     }
     func setReceivedAt(_ date: Date) { receivedAt = date }
+    func setDetails(_ value: ChargerDetails) { details = value }
     nonisolated var events: AsyncThrowingStream<BackendEvent, Error> { output.subscribe() }
     func subscribeToEvents() async -> AsyncThrowingStream<BackendEvent, Error> { output.subscribe() }
     func signIn(_ credentials: AnkerCredentials) async throws -> AccountSession { .init(authToken: "synthetic-token", userID: "synthetic-user", expiresAt: .distantFuture, nickname: "") }

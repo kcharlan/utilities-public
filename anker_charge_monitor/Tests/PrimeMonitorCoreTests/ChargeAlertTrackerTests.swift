@@ -73,7 +73,7 @@ private func alertSnapshot(_ time: Double, power: [PortID: Int] = [:], active: S
     tracker.receive(alertSnapshot(102, power: [.c1: 20]), settings: settings, closed: .s30)
     #expect(tracker.state(for: .c1).episode?.token != token)
     #expect(tracker.state(for: .c1).episode?.acknowledged == false)
-    settings.ports[.c1] = .off
+    settings.devices[DeviceKey(vendorID: 3, productID: 4)] = .off
     tracker.apply(settings: settings)
     #expect(tracker.state(for: .c1) == .unwatched)
 }
@@ -170,4 +170,79 @@ private func alertSnapshot(_ time: Double, power: [PortID: Int] = [:], active: S
     #expect(tracker.state(for: .c1).episode?.token != old?.token)
     #expect(tracker.state(for: .c1).episode?.since == Date(timeIntervalSince1970: 33))
     #expect(tracker.state(for: .c1).episode?.acknowledged == false)
+}
+
+@Test func plugInPresenceSurvivesGapAndSwitchOffButNotUnplugOrReset() {
+    var tracker = ChargeAlertTracker()
+    let settings = ChargeAlertSettings(holdSeconds: 30)
+    let absent = tracker.setPlugInRule(.off, for: .c1, settings: settings)
+    #expect(!absent)
+    tracker.receive(alertSnapshot(0, power: [.c1: 10]), settings: settings, closed: .s30)
+    let id = tracker.connectionID(for: .c1)
+    let applied = tracker.setPlugInRule(.custom(50), for: .c1, settings: settings)
+    #expect(applied)
+    tracker.receive(alertSnapshot(1000, power: [.c1: 10]), settings: settings, closed: .s30)
+    #expect(tracker.connectionID(for: .c1) == id && tracker.resolution(for: .c1, settings: settings).thresholdCentiwatts == 50)
+    tracker.receive(alertSnapshot(1030, power: [.c1: 10]), settings: settings, closed: .s30)
+    #expect(tracker.state(for: .c1).episode != nil)
+    tracker.receive(alertSnapshot(1031, switches: [.c1: false]), settings: settings, closed: .s30)
+    #expect(tracker.state(for: .c1).episode == nil && tracker.isPresent(.c1) && tracker.connectionID(for: .c1) == id)
+    #expect(tracker.resolution(for: .c1, settings: settings).thresholdCentiwatts == 50)
+    tracker.receive(alertSnapshot(1032), settings: settings, closed: .s30)
+    #expect(!tracker.isPresent(.c1) && tracker.resolution(for: .c1, settings: settings).source == .default)
+    tracker.receive(alertSnapshot(1033, power: [.c1: 10]), settings: settings, closed: .s30)
+    tracker.setPlugInRule(.off, for: .c1, settings: settings)
+    tracker.reset()
+    #expect(!tracker.isPresent(.c1) && tracker.resolution(for: .c1, settings: settings).source == .default)
+}
+
+@Test func profileFollowsDeviceAndLateIdentificationRestartsHold() {
+    let key = DeviceKey(vendorID: 1, productID: 2)
+    let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+    var tracker = ChargeAlertTracker()
+    let settings = ChargeAlertSettings(holdSeconds: 30, devices: [key: .custom(30)])
+    tracker.receive(alertSnapshot(0, power: [.c1: 10]), settings: settings, closed: .s30)
+    tracker.setPlugInRule(.custom(25), for: .c1, settings: settings)
+    let id = tracker.connectionID(for: .c1)
+    tracker.receive(alertSnapshot(20, power: [.c1: 10], identities: [.c1: identity]), settings: settings, closed: .s30)
+    #expect(tracker.connectionID(for: .c1) == id && tracker.resolution(for: .c1, settings: settings).source == .device)
+    tracker.receive(alertSnapshot(30, power: [.c1: 10], identities: [.c1: identity]), settings: settings, closed: .s30)
+    #expect(tracker.state(for: .c1).episode == nil)
+    tracker.receive(alertSnapshot(50, power: [.c1: 10], identities: [.c1: identity]), settings: settings, closed: .s30)
+    #expect(tracker.state(for: .c1).episode != nil)
+    tracker.receive(alertSnapshot(51, power: [.c2: 10], identities: [.c2: identity]), settings: settings, closed: .s30)
+    #expect(tracker.resolution(for: .c1, settings: settings).source == .default)
+    #expect(tracker.resolution(for: .c2, settings: settings).thresholdCentiwatts == 30)
+}
+
+@Test func offRulesRemoveDoneEpisodes() {
+    let key = DeviceKey(vendorID: 1, productID: 2)
+    let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+    var tracker = ChargeAlertTracker()
+    var settings = ChargeAlertSettings(holdSeconds: 30)
+    tracker.receive(alertSnapshot(0, power: [.c1: 10, .c2: 10], identities: [.c1: identity]), settings: settings, closed: .s30)
+    tracker.receive(alertSnapshot(30, power: [.c1: 10, .c2: 10], identities: [.c1: identity]), settings: settings, closed: .s30)
+    #expect(tracker.doneEpisodes.count == 2)
+    tracker.setPlugInRule(.off, for: .c2, settings: settings)
+    settings.devices[key] = .off; tracker.apply(settings: settings)
+    #expect(tracker.doneEpisodes.isEmpty)
+}
+
+@Test func disconnectBeforeOrAfterSwitchOffControlsPresence() {
+    let settings = ChargeAlertSettings()
+    for disconnectFirst in [true, false] {
+        var tracker = ChargeAlertTracker()
+        tracker.receive(alertSnapshot(0, power: [.c1: 10]), settings: settings, closed: .s30)
+        tracker.setPlugInRule(.off, for: .c1, settings: settings)
+        if disconnectFirst {
+            tracker.receive(alertSnapshot(1), settings: settings, closed: .s30)
+            tracker.receive(alertSnapshot(2, switches: [.c1: false]), settings: settings, closed: .s30)
+            #expect(!tracker.isPresent(.c1))
+        } else {
+            tracker.receive(alertSnapshot(1, switches: [.c1: false]), settings: settings, closed: .s30)
+            #expect(tracker.isPresent(.c1) && tracker.resolution(for: .c1, settings: settings).mode == .off)
+            tracker.receive(alertSnapshot(2), settings: settings, closed: .s30)
+            #expect(!tracker.isPresent(.c1))
+        }
+    }
 }

@@ -1,13 +1,15 @@
 import Foundation
 
-public enum ChargeAlertPortRule: Equatable, Sendable {
-    case `default`, custom(Int), off
+public enum ChargeAlertRule: Equatable, Sendable {
+    case custom(Int), off
 }
 
-public struct ChargeAlertEffectiveRule: Equatable, Sendable {
-    public enum Source: Equatable, Sendable { case `default`, custom }
-    public let thresholdCentiwatts: Int
+public struct ChargeAlertResolution: Equatable, Sendable {
+    public enum Source: Equatable, Sendable { case `default`, device, plugIn }
+    public enum Mode: Equatable, Sendable { case `default`, custom, off }
+    public let thresholdCentiwatts: Int?
     public let source: Source
+    public var mode: Mode { source == .default ? .default : (thresholdCentiwatts == nil ? .off : .custom) }
 }
 
 public struct ChargeAlertSettings: Codable, Equatable, Sendable {
@@ -16,25 +18,27 @@ public struct ChargeAlertSettings: Codable, Equatable, Sendable {
     public var notify: Bool
     public var thresholdCentiwatts: Int
     public var holdSeconds: Int
-    public var ports: [PortID: ChargeAlertPortRule]
+    public var devices: [DeviceKey: ChargeAlertRule]
 
     public init(notify: Bool = true, thresholdCentiwatts: Int = 20, holdSeconds: Int = 120,
-                ports: [PortID: ChargeAlertPortRule] = [:]) {
+                devices: [DeviceKey: ChargeAlertRule] = [:]) {
         self.notify = notify
         self.thresholdCentiwatts = thresholdCentiwatts
         self.holdSeconds = holdSeconds
-        self.ports = ports
+        self.devices = devices
     }
 
-    public func rule(for port: PortID) -> ChargeAlertEffectiveRule? {
-        switch ports[port] ?? .default {
-        case .default: ChargeAlertEffectiveRule(thresholdCentiwatts: thresholdCentiwatts, source: .default)
-        case .custom(let value): ChargeAlertEffectiveRule(thresholdCentiwatts: value, source: .custom)
-        case .off: nil
+    public func resolve(device: DeviceKey?, plugIn: ChargeAlertRule?) -> ChargeAlertResolution {
+        let profile = device.flatMap { devices[$0] }
+        let source: ChargeAlertResolution.Source = plugIn != nil ? .plugIn : (profile != nil ? .device : .default)
+        switch plugIn ?? profile {
+        case .custom(let value): return .init(thresholdCentiwatts: value, source: source)
+        case .off: return .init(thresholdCentiwatts: nil, source: source)
+        case nil: return .init(thresholdCentiwatts: thresholdCentiwatts, source: source)
         }
     }
 
-    private enum CodingKeys: String, CodingKey { case notify, thresholdCentiwatts, holdSeconds, ports }
+    private enum CodingKeys: String, CodingKey { case notify, thresholdCentiwatts, holdSeconds, devices }
     private enum PortEntryKeys: String, CodingKey { case rule, thresholdCentiwatts }
     private struct PortEntry: Encodable {
         let rule: String
@@ -47,15 +51,15 @@ public struct ChargeAlertSettings: Codable, Equatable, Sendable {
         thresholdCentiwatts = Self.thresholdRange.contains(threshold) ? threshold : 20
         let hold = (try? container.decode(Int.self, forKey: .holdSeconds)) ?? 120
         holdSeconds = Self.holdChoices.contains(hold) ? hold : 120
-        ports = [:]
-        if let entries = try? container.nestedContainer(keyedBy: DynamicKey.self, forKey: .ports) {
-            for port in PortID.allCases {
-                guard let key = DynamicKey(stringValue: port.rawValue),
+        devices = [:]
+        if let entries = try? container.nestedContainer(keyedBy: DynamicKey.self, forKey: .devices) {
+            for key in entries.allKeys.sorted(by: { $0.stringValue < $1.stringValue }) {
+                guard let device = DeviceKey(catalogKey: key.stringValue), devices[device] == nil,
                       let entry = try? entries.nestedContainer(keyedBy: PortEntryKeys.self, forKey: key),
                       let rule = try? entry.decode(String.self, forKey: .rule) else { continue }
-                if rule == "off" { ports[port] = .off }
+                if rule == "off" { devices[device] = .off }
                 if rule == "custom", let value = try? entry.decode(Int.self, forKey: .thresholdCentiwatts), Self.thresholdRange.contains(value) {
-                    ports[port] = .custom(value)
+                    devices[device] = .custom(value)
                 }
             }
         }
@@ -65,11 +69,10 @@ public struct ChargeAlertSettings: Codable, Equatable, Sendable {
         try container.encode(notify, forKey: .notify)
         try container.encode(thresholdCentiwatts, forKey: .thresholdCentiwatts)
         try container.encode(holdSeconds, forKey: .holdSeconds)
-        var entries = container.nestedContainer(keyedBy: DynamicKey.self, forKey: .ports)
-        for port in PortID.allCases {
-            let key = DynamicKey(stringValue: port.rawValue)!
-            switch ports[port] ?? .default {
-            case .default: break
+        var entries = container.nestedContainer(keyedBy: DynamicKey.self, forKey: .devices)
+        for (device, rule) in devices {
+            let key = DynamicKey(stringValue: device.catalogKey)!
+            switch rule {
             case .off: try entries.encode(PortEntry(rule: "off", thresholdCentiwatts: nil), forKey: key)
             case .custom(let value): try entries.encode(PortEntry(rule: "custom", thresholdCentiwatts: value), forKey: key)
             }
@@ -103,20 +106,42 @@ public enum ChargeAlertPortState: Equatable, Sendable {
     }
 }
 
-/// In-memory detection. An unreported device is indistinguishable from an empty
-/// port; swaps without a disconnect or changed device key cannot be detected.
+/// In-memory detection and connection presence. An unreported device is
+/// indistinguishable from an empty port; some swaps cannot be detected.
 public struct ChargeAlertTracker: Sendable {
+    private struct Presence: Sendable {
+        let connectionID: UUID
+        var identity: PortIdentity?
+        var plugIn: ChargeAlertRule?
+        var device: DeviceKey? {
+            guard case .identified(let vendor, let product, _, _) = identity else { return nil }
+            return DeviceKey(vendorID: vendor, productID: product)
+        }
+    }
     private struct PortData: Sendable {
         var state: ChargeAlertPortState = .unwatched
-        var identity: DeviceKey?
         var baseline = false
         var threshold: Int?
     }
     private var data: [PortID: PortData] = [:]
+    private var presence: [PortID: Presence] = [:]
     private var previousReceipt: Date?
     private var firstSnapshot = true
     public init() {}
     public func state(for port: PortID) -> ChargeAlertPortState { data[port]?.state ?? .unwatched }
+    public func identity(for port: PortID) -> PortIdentity? { presence[port]?.identity }
+    public func device(for port: PortID) -> DeviceKey? { presence[port]?.device }
+    public func isPresent(_ port: PortID) -> Bool { presence[port] != nil }
+    public func connectionID(for port: PortID) -> UUID? { presence[port]?.connectionID }
+    public func resolution(for port: PortID, settings: ChargeAlertSettings) -> ChargeAlertResolution {
+        settings.resolve(device: presence[port]?.device, plugIn: presence[port]?.plugIn)
+    }
+    @discardableResult public mutating func setPlugInRule(_ rule: ChargeAlertRule?, for port: PortID, settings: ChargeAlertSettings) -> Bool {
+        guard presence[port] != nil else { return false }
+        presence[port]?.plugIn = rule
+        if resolution(for: port, settings: settings).thresholdCentiwatts == nil { data[port] = nil }
+        return true
+    }
     public var doneEpisodes: [ChargeAlertEpisode] {
         PortID.allCases.compactMap { state(for: $0).episode }.sorted {
             if $0.since != $1.since { return $0.since > $1.since }
@@ -126,7 +151,7 @@ public struct ChargeAlertTracker: Sendable {
     public var eligibleEpisodes: [ChargeAlertEpisode] { doneEpisodes.filter { !$0.acknowledged } }
     public mutating func reset() { self = Self() }
     public mutating func apply(settings: ChargeAlertSettings) {
-        for port in PortID.allCases where settings.rule(for: port) == nil { data[port] = nil }
+        for port in PortID.allCases where resolution(for: port, settings: settings).thresholdCentiwatts == nil { data[port] = nil }
     }
     public mutating func acknowledge(tokens: Set<UUID>) {
         for port in PortID.allCases {
@@ -147,19 +172,27 @@ public struct ChargeAlertTracker: Sendable {
         let gap = previousReceipt.map { time.timeIntervalSince($0) < 0 || time.timeIntervalSince($0) > PollPolicy.maxReadingGap(closed: closed) } ?? false
         for reading in snapshot.readings {
             let port = reading.port
-            guard let rule = settings.rule(for: port), Self.connected(reading, details: snapshot.details) else {
+            if snapshot.details?.switchedOn(port) == false { data[port] = nil; continue }
+            guard Self.connected(reading, details: snapshot.details) else {
                 data[port] = nil
+                presence[port] = nil
                 continue
             }
-            var item = data[port] ?? PortData()
+            var current = presence[port] ?? Presence(connectionID: UUID(), identity: nil, plugIn: nil)
             if port.isUSBC, case .identified(let vendor, let product, _, _) = snapshot.details?.identities[port] {
                 let key = DeviceKey(vendorID: vendor, productID: product)
-                if let old = item.identity, old != key { item = PortData() }
-                item.identity = key
+                if let old = current.device, old != key {
+                    current = Presence(connectionID: UUID(), identity: nil, plugIn: nil)
+                    data[port] = nil
+                } else if current.device == nil, settings.devices[key] != nil { current.plugIn = nil }
+                current.identity = snapshot.details?.identities[port]
             }
-            let low = reading.powerCenti <= rule.thresholdCentiwatts
-            let restart = gap || (item.threshold != nil && item.threshold != rule.thresholdCentiwatts)
-            item.threshold = rule.thresholdCentiwatts
+            presence[port] = current
+            guard let threshold = resolution(for: port, settings: settings).thresholdCentiwatts else { data[port] = nil; continue }
+            var item = data[port] ?? PortData()
+            let low = reading.powerCenti <= threshold
+            let restart = gap || (item.threshold != nil && item.threshold != threshold)
+            item.threshold = threshold
             if restart {
                 switch item.state {
                 case .settlingDone: item.state = .settlingDone(time)

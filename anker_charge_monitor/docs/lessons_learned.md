@@ -605,3 +605,14 @@ lookup indefinitely. Reconcile the latest desired content after the lookup and
 fence each suspended system read against invalidation before starting the next.
 Buffer a notification click that arrives during startup cleanup until its panel
 presenter exists, and discard it on quit.
+
+## 2026-12-01: Do not save untouched alert drafts
+
+Focus loss and Return can occur without an edit. Saving a clean Custom threshold
+on those paths can promote a temporary rule after late identification, even
+though the user did not choose to save a device profile. Skip unchanged drafts,
+clear obsolete validation when the original text is restored, and retain edited
+failed drafts so they can be retried.
+
+A delayed picker selection also needs the rendered connection and device identity:
+otherwise it can write a replacement device's rule after the row has changed.

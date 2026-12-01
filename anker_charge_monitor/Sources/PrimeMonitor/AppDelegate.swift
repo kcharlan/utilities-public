@@ -55,7 +55,7 @@ import PrimeMonitorCore
             if let statusFactory { status = statusFactory() }
             else {
                 status = StatusItemController(controller: controller, catalog: catalog,
-                                              settings: SettingsWindowController(controller: controller, notifications: notificationControls))
+                                              settings: SettingsWindowController(controller: controller, catalog: catalog, notifications: notificationControls))
             }
             controller.start()
             if needsSetup { status?.showSettings() }

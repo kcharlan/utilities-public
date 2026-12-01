@@ -3,12 +3,14 @@ import Observation
 import PrimeMonitorCore
 
 @MainActor @Observable final class ChargeThresholdEditor {
-    var draft: String
+    var draft: String { didSet { if draft == syncedDraft { invalid = false } } }
     var invalid = false
     private var skipFocusLoss = false
+    private var syncedDraft: String
+    private var pendingRetry = false
     private let save: (Int) -> ChargeAlertSaveResult
     init(value: Int, save: @escaping (Int) -> ChargeAlertSaveResult) {
-        draft = Self.format(value); self.save = save
+        draft = Self.format(value); syncedDraft = Self.format(value); self.save = save
     }
     static func format(_ value: Int) -> String { String(format: "%d.%02d", value / 100, value % 100) }
     static func parse(_ text: String) -> Int? {
@@ -23,35 +25,69 @@ import PrimeMonitorCore
         return ChargeAlertSettings.thresholdRange.contains(value) ? value : nil
     }
     private func commit() {
+        if draft == syncedDraft && !pendingRetry { invalid = false; return }
         guard let value = Self.parse(draft) else { invalid = true; return }
         invalid = false
-        if save(value) == .saved { draft = Self.format(value) }
+        switch save(value) {
+        case .saved:
+            syncedDraft = Self.format(value); pendingRetry = false; draft = syncedDraft
+        case .failed:
+            syncedDraft = Self.format(value); pendingRetry = true
+        case .rejected: break
+        }
+    }
+    func sync(_ value: Int) {
+        let clean = draft == syncedDraft && !pendingRetry
+        syncedDraft = Self.format(value)
+        if clean { draft = syncedDraft }
+        if draft == syncedDraft { invalid = false }
     }
     func submit() { commit(); skipFocusLoss = true }
     func focusLost() { if skipFocusLoss { skipFocusLoss = false } else { commit() } }
     func focusGained() { skipFocusLoss = false }
 }
 
+@MainActor struct ChargeAlertTarget: Hashable {
+    let connection: UUID?
+    let device: DeviceKey?
+    func matches(_ port: PortID, monitor: MonitorController) -> Bool {
+        guard let connection else { return false }
+        return monitor.chargeAlertPresent(port) && monitor.chargeAlertConnectionID(for: port) == connection
+            && monitor.chargeAlertDevice(for: port) == device
+    }
+    static func current(_ port: PortID, monitor: MonitorController) -> Self {
+        Self(connection: monitor.chargeAlertConnectionID(for: port), device: monitor.chargeAlertDevice(for: port))
+    }
+}
+
 @MainActor @Observable final class ChargeRuleEditors {
-    private var generations = Dictionary(uniqueKeysWithValues: PortID.allCases.map { ($0, UUID()) })
-    func identity(_ port: PortID) -> UUID { generations[port]! }
-    func invalidate(_ port: PortID) { generations[port] = UUID() }
+    struct Identity: Hashable {
+        let connection: UUID?
+        let device: DeviceKey?
+        let generation: UUID
+    }
+    func identity(_ port: PortID, monitor: MonitorController) -> Identity {
+        Identity(connection: monitor.chargeAlertConnectionID(for: port), device: monitor.chargeAlertDevice(for: port),
+                 generation: monitor.chargeAlertEditorGeneration(for: port))
+    }
     func save(_ port: PortID, monitor: MonitorController) -> (Int) -> ChargeAlertSaveResult {
-        let id = identity(port)
+        let bound = identity(port, monitor: monitor)
         return { [weak self] value in
-            guard self?.generations[port] == id, case .custom = monitor.chargeAlertSettings.ports[port] else { return .rejected }
-            var settings = monitor.chargeAlertSettings; settings.ports[port] = .custom(value)
-            return monitor.setChargeAlertSettings(settings)
+            guard let self, ChargeAlertTarget(connection: bound.connection, device: bound.device).matches(port, monitor: monitor),
+                  self.identity(port, monitor: monitor) == bound,
+                  monitor.chargeAlertResolution(for: port).mode == .custom else { return .rejected }
+            return monitor.setChargeAlertRule(.custom(value), for: port)
         }
     }
 }
 
 private struct ChargeThresholdField: View {
     let label: String
+    let value: Int
     @State private var editor: ChargeThresholdEditor
     @FocusState private var focused: Bool
     init(label: String, value: Int, save: @escaping (Int) -> ChargeAlertSaveResult) {
-        self.label = label; _editor = State(initialValue: ChargeThresholdEditor(value: value, save: save))
+        self.label = label; self.value = value; _editor = State(initialValue: ChargeThresholdEditor(value: value, save: save))
     }
     var body: some View {
         VStack(alignment: .leading) {
@@ -62,7 +98,7 @@ private struct ChargeThresholdField: View {
                 Text("W")
             }
             if editor.invalid { InlineWarning(message: "Enter a value from 0.01 to 10.00 W, with at most two decimal places.") }
-        }
+        }.onChange(of: value) { _, value in editor.sync(value) }
     }
 }
 
@@ -112,6 +148,7 @@ private struct ChargeThresholdField: View {
 struct SettingsView: View {
     let monitor: MonitorController
     let login: LoginItem
+    let catalog: DeviceCatalogStore
     let notifications: NotificationControls?
     @State private var account: CredentialSettings
     @State private var ruleEditors: ChargeRuleEditors
@@ -120,11 +157,15 @@ struct SettingsView: View {
     static func textSizeLabel(_ size: MenuBarTextSize) -> String { "\(size.rawValue) pt" + (size == .default ? " (standard)" : "") }
     static let countryOptions = Locale.Region.isoRegions.map(\.identifier).sorted()
     static func supportedChargers(_ chargers: [ChargerInfo]) -> [ChargerInfo] { chargers.filter { $0.model == "A2345" } }
-    init(monitor: MonitorController, login: LoginItem, ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), notifications: NotificationControls? = nil) {
-        self.monitor = monitor; self.login = login; self.notifications = notifications
+    init(monitor: MonitorController, login: LoginItem, catalog: DeviceCatalogStore = DeviceCatalogStore(), ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), notifications: NotificationControls? = nil) {
+        self.monitor = monitor; self.login = login; self.catalog = catalog; self.notifications = notifications
         _account = State(initialValue: CredentialSettings(monitor: monitor))
         _ruleEditors = State(initialValue: ruleEditors)
     }
+    var connectedPorts: [PortID] { PortID.allCases.filter { monitor.chargeAlertPresent($0) } }
+    var profileKeys: [DeviceKey] { monitor.chargeAlertSettings.devices.keys.sorted { $0.catalogKey < $1.catalogKey } }
+    var emptyConnectedMessage: String? { connectedPorts.isEmpty ? "No devices connected." : nil }
+    var emptyProfilesMessage: String? { profileKeys.isEmpty ? "No saved device rules." : nil }
     private var chargers: [ChargerInfo] {
         var values = Self.supportedChargers(monitor.chargers)
         if let saved = monitor.appState.charger, saved.model == "A2345", !values.contains(where: { $0.serial == saved.serial }) { values.append(saved) }
@@ -185,18 +226,45 @@ struct SettingsView: View {
                     Text(Self.alertHint(hold: monitor.chargeAlertSettings.holdSeconds, closed: monitor.appState.closedInterval))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let problem = monitor.alertSettingsProblem { InlineWarning(message: problem) }
-                    Text("Per port").font(.headline)
-                    ForEach(PortID.allCases, id: \.self) { port in
-                        Picker(port.label, selection: Binding(get: { ruleMode(port) }, set: { setRuleMode($0, port: port) })) {
-                            Text("Default (\(DisplayFormatter.watts(centi: monitor.chargeAlertSettings.thresholdCentiwatts)))").tag("default")
-                            Text("Custom").tag("custom")
-                            Text("Off").tag("off")
-                        }.pickerStyle(.menu)
-                        if case .custom(let value) = monitor.chargeAlertSettings.ports[port] {
-                            ChargeThresholdField(label: "\(port.label) threshold", value: value, save: ruleEditors.save(port, monitor: monitor)).id(ruleEditors.identity(port))
+                    Text("Connected devices").font(.headline)
+                    let ports = connectedPorts
+                    if let message = emptyConnectedMessage { Text(message).foregroundStyle(.secondary) }
+                    ForEach(ports, id: \.self) { port in
+                        let resolution = monitor.chargeAlertResolution(for: port)
+                        Picker(connectedLabel(port), selection: ruleModeBinding(port: port)) {
+                            Text("Default (\(DisplayFormatter.watts(centi: monitor.chargeAlertSettings.thresholdCentiwatts)))").tag(ChargeAlertResolution.Mode.default)
+                            Text("Custom").tag(ChargeAlertResolution.Mode.custom)
+                            Text("Off").tag(ChargeAlertResolution.Mode.off)
+                        }.pickerStyle(.menu).id(ChargeAlertTarget.current(port, monitor: monitor))
+                        if resolution.mode == .custom, let value = resolution.thresholdCentiwatts {
+                            ChargeThresholdField(label: "\(port.label) threshold", value: value, save: ruleEditors.save(port, monitor: monitor))
+                                .id(ruleEditors.identity(port, monitor: monitor))
+                        }
+                        if let caption = rowCaption(port) {
+                            Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if monitor.chargeAlertDevice(for: port) != nil && resolution.source == .plugIn {
+                            let connection = monitor.chargeAlertConnectionID(for: port)
+                            let device = monitor.chargeAlertDevice(for: port)
+                            Button("Save for this device") { promoteRule(port, connection: connection, device: device) }
                         }
                     }
-                    Text("A port is watched only while it reports a connected device. Unplugging clears its alert without notifying.")
+                    Text("Saved device rules").font(.headline)
+                    let keys = profileKeys
+                    if let message = emptyProfilesMessage { Text(message).foregroundStyle(.secondary) }
+                    ForEach(keys, id: \.self) { key in
+                        HStack {
+                            VStack(alignment: .leading) {
+                                Text(profileLabel(key))
+                                if let rule = monitor.chargeAlertSettings.devices[key] {
+                                    Text(ruleLabel(rule)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
+                            Spacer()
+                            Button("Remove") { monitor.removeChargeAlertProfile(key) }
+                        }
+                    }
+                    Text("Rules for devices that identify themselves are saved and follow them to any port. Other devices keep a rule until unplugged. An empty port uses the default. Unplugging clears an alert without notifying.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let notifications {
                         Button("Send test notification", action: notifications.sendTest)
@@ -231,19 +299,50 @@ struct SettingsView: View {
         var settings = monitor.chargeAlertSettings; edit(&settings); return monitor.setChargeAlertSettings(settings)
     }
     private func updateAlerts(_ edit: (inout ChargeAlertSettings) -> Void) { _ = saveAlerts(edit) }
-    private func ruleMode(_ port: PortID) -> String {
-        switch monitor.chargeAlertSettings.ports[port] ?? .default { case .default: "default"; case .custom: "custom"; case .off: "off" }
+    func ruleModeBinding(port: PortID) -> Binding<ChargeAlertResolution.Mode> {
+        let target = ChargeAlertTarget.current(port, monitor: monitor)
+        return Binding(get: { monitor.chargeAlertResolution(for: port).mode }, set: { mode in
+            guard target.matches(port, monitor: monitor) else { return }
+            setRuleMode(mode, port: port)
+        })
     }
-    func setRuleMode(_ mode: String, port: PortID) {
-        guard mode != ruleMode(port) else { return }
-        ruleEditors.invalidate(port)
-        updateAlerts { settings in
-            switch mode {
-            case "custom": settings.ports[port] = .custom(settings.thresholdCentiwatts)
-            case "off": settings.ports[port] = .off
-            default: settings.ports[port] = nil
-            }
+    func setRuleMode(_ mode: ChargeAlertResolution.Mode, port: PortID) {
+        guard mode != monitor.chargeAlertResolution(for: port).mode else { return }
+        switch mode {
+        case .default: monitor.setChargeAlertRule(nil, for: port)
+        case .custom: monitor.setChargeAlertRule(.custom(monitor.chargeAlertSettings.thresholdCentiwatts), for: port)
+        case .off: monitor.setChargeAlertRule(.off, for: port)
         }
+    }
+    func promoteRule(_ port: PortID, connection: UUID?, device: DeviceKey?) {
+        guard let device, ChargeAlertTarget(connection: connection, device: device).matches(port, monitor: monitor) else { return }
+        let current = monitor.chargeAlertResolution(for: port)
+        guard current.source == .plugIn else { return }
+        switch current.mode {
+        case .off: monitor.setChargeAlertRule(.off, for: port)
+        case .custom:
+            if let value = current.thresholdCentiwatts { monitor.setChargeAlertRule(.custom(value), for: port) }
+        case .default: break
+        }
+    }
+    func connectedLabel(_ port: PortID) -> String {
+        let name = monitor.chargeAlertIdentity(for: port).flatMap { catalog.catalog.label(for: $0) } ?? "Connected device"
+        return "\(port.label) · \(name)"
+    }
+    func rowCaption(_ port: PortID) -> String? {
+        if monitor.chargeAlertDevice(for: port) == nil { return "Until this device is unplugged." }
+        switch monitor.chargeAlertResolution(for: port).source {
+        case .device: return "Saved for this device on any port."
+        case .plugIn: return "Set until unplugged."
+        case .default: return nil
+        }
+    }
+    func profileLabel(_ key: DeviceKey) -> String {
+        let label = catalog.catalog.label(for: .identified(vendorID: key.vendorID, productID: key.productID, brandClass: nil, modelCode: nil)) ?? key.catalogKey
+        return label == key.catalogKey ? label : "\(label) (\(key.catalogKey))"
+    }
+    func ruleLabel(_ rule: ChargeAlertRule) -> String {
+        switch rule { case .off: return "Off"; case .custom(let value): return "Custom \(DisplayFormatter.watts(centi: value))" }
     }
     static func alertHint(hold: Int, closed: ClosedInterval) -> String {
         let cadence = closed.rawValue, count = (hold + cadence - 1) / cadence + 1

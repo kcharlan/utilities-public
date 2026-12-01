@@ -6,21 +6,22 @@ import PrimeMonitorCore
 
 @MainActor final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let controller: MonitorController
+    private let catalog: DeviceCatalogStore
     private let notifications: NotificationControls?
     let login: LoginItem
     private let activate: () -> Void
     private let present: (NSWindow) -> Void
     private var ownedWindow: NSWindow?
     private var appearance: NSAppearance?
-    init(controller: MonitorController, login: LoginItem = LoginItem(), notifications: NotificationControls? = nil,
+    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), login: LoginItem = LoginItem(), notifications: NotificationControls? = nil,
          activate: @escaping () -> Void = { NSApp.activate() },
          present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) }) {
-        self.controller = controller; self.login = login; self.notifications = notifications
+        self.controller = controller; self.catalog = catalog; self.login = login; self.notifications = notifications
         self.activate = activate; self.present = present
     }
     func show() {
         if ownedWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(monitor: controller, login: login, notifications: notifications))
+            let hosting = NSHostingController(rootView: SettingsView(monitor: controller, login: login, catalog: catalog, notifications: notifications))
             // A grouped Form is flexible vertically and reports only its footer
             // as intrinsic height. The actual AppKit window owns its viewport.
             hosting.sizingOptions = []
