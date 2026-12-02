@@ -181,9 +181,12 @@ extension PopoverPresenting {
         hidePanel()
     }
     func showSettings() { dismiss(); settings.show() }
-    /// Quitting saves a pending name through the same path as closing; a failed
-    /// save never blocks termination.
-    func settlePendingEdits() { detail.settle(NamingContext(monitor: controller, store: catalog)) }
+    /// Unlike Brew Version's panel, Anker owns editable device names and
+    /// threshold drafts. Settle both before shutdown; failure never blocks it.
+    func settlePendingEdits() {
+        detail.settle(NamingContext(monitor: controller, store: catalog))
+        settings.settlePendingEdits()
+    }
     func showPopover() {
         guard !panel.isVisible else { return }
         activate()

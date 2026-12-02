@@ -58,7 +58,8 @@ import PrimeMonitorCore
                 await fixture.monitor.stop()
             }
             let fixture = try await Fixture.make(state: "settings", directory: home.appending(path: "settings-\(palette)", directoryHint: .isDirectory))
-            let hosting = NSHostingController(rootView: SettingsView(monitor: fixture.monitor, login: LoginItem(service: SnapshotLogin()), catalog: fixture.catalog))
+            let hosting = NSHostingController(rootView: SettingsView(monitor: fixture.monitor, login: LoginItem(service: SnapshotLogin()), catalog: fixture.catalog,
+                expanded: [.port(.c1), .port(.c2), .saved(DeviceKey(vendorID: 0xcafe, productID: 0xbeef))], savedExpanded: true))
             hosting.sizingOptions = []
             for (position, fraction) in settingsPositions {
                 try capture(hosting.view, size: NSSize(width: 460, height: 600), dark: dark,
@@ -133,7 +134,7 @@ import PrimeMonitorCore
         case "settings":
             ChargerDetails(faultBits: 0, identitySupport: 6, identities: [
                 .c1: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
-                .c2: .identifying, .c3: .identifying, .c4: .nothingAttached,
+                .c2: .identifying, .c3: .identifying, .c4: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
             ], rawFields: [:])
         case "details":
             // Over-temperature, C2 and the shared USB-A bit.
@@ -207,13 +208,14 @@ import PrimeMonitorCore
             var settings = monitor.chargeAlertSettings
             settings.devices[DeviceKey(vendorID: 0x0a1b, productID: 0x2c3d)] = .custom(42)
             settings.devices[DeviceKey(vendorID: 0xdead, productID: 0xbeef)] = .off
+            settings.devices[DeviceKey(vendorID: 0xcafe, productID: 0xbeef)] = .custom(75)
             guard monitor.setChargeAlertSettings(settings) == .saved,
                   monitor.setChargeAlertRule(.off, for: .c2) == .saved,
                   monitor.setChargeAlertRule(.custom(65), for: .c3) == .saved else { fatalError("Settings rules not saved") }
             let identified = ChargerDetails(faultBits: 0, identitySupport: 6, identities: [
                 .c1: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
                 .c2: .identified(vendorID: 0xfeed, productID: 0x0001, brandClass: nil, modelCode: nil),
-                .c3: .identifying, .c4: .nothingAttached,
+                .c3: .identifying, .c4: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
             ], rawFields: [:])
             await backend.setDetails(identified)
             monitor.refreshNow()

@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.6.0 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.7.0 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -126,7 +126,14 @@ shown once, as a warning below the rows naming the failing entry.
 ## Charging alerts
 
 Settings controls the default threshold, hold duration and each connected
-device’s Default, Custom or Off rule. Identified devices save a profile by USB
+device’s Default, Custom or Off rule. Device alert rules lists connected ports
+first and other saved devices by name. Expand a row to edit its rule. Saved
+devices can be edited or forgotten while unplugged. Threshold edits save on
+Return, focus loss, collapse, closing Settings or quitting. Invalid or pending
+edits block collapse. Closing and quitting still proceed: an invalid draft
+reverts to the current value, and a pending in-memory value remains available
+for retry while the app is running. Escape restores the current value. The row
+badge distinguishes a saved rule from a write still pending. Identified devices save a profile by USB
 vendor and product IDs, so identical models share it across ports. Unidentified
 devices use an in-memory rule until unplugged. A plug-in rule takes precedence
 over a saved profile, then the global default applies. If a device identifies
