@@ -249,7 +249,8 @@ historical evidence, not available native acceptance commands.
 - Create development venvs only at new paths from an absolute stable Homebrew
   base interpreter, never another venv or a resolved versioned Cellar path.
   A relocated venv is preserved residue, not a reusable environment: scripts
-  can retain old absolute entrypoint paths. Use each project's own venv.
+  can retain old absolute entrypoint paths. Never borrow another project's
+  venv. Colophon's own development Python runs through `tools/uv-python.sh`.
 - Runtime compatibility with prior Python releases does not make ledger
   read/check/replace a cross-process transaction. Run shared-home commands
   sequentially, avoid concurrent ledger edits, and never migrate private state

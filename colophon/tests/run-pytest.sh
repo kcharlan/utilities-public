@@ -8,19 +8,20 @@ trap 'test_status=$?; rm -r -- "${test_scratch:?}" || { [ "$test_status" -ne 0 ]
 trap 'exit 130' INT
 trap 'exit 143' TERM
 mkdir "$test_scratch/home" "$test_scratch/runtime"
+"$project_dir/tools/uv-python.sh" --check
 unset CLAUDE_CONFIG_DIR OPENCODE_DB XDG_DATA_HOME ANTIGRAVITY_GEMINI_DIR ANTIGRAVITY_APP_DATA_DIR JETSKI_APP_DATA_DIR
 run_profile() {
     profile=$1
     source_dir=$2
     shift 2
     policy_home=${COLOPHON_TEST_POLICY_HOME:-$real_home}
-    /usr/bin/sandbox-exec -D "REAL_HOME=$policy_home" -D "PROJECT_DIR=$source_dir" \
+    "$project_dir/tools/uv-python.sh" /usr/bin/sandbox-exec -D "REAL_HOME=$policy_home" -D "PROJECT_DIR=$source_dir" \
     -f "$profile" \
     env HOME="$test_scratch/home" COLOPHON_HOME="$test_scratch/runtime" TMPDIR="$test_scratch" \
     PLAYWRIGHT_BROWSERS_PATH="$real_home/Library/Caches/ms-playwright" \
     COLOPHON_TEST_REAL_HOME="$policy_home" \
     PYTHONDONTWRITEBYTECODE=1 COLOPHON_PRICING_URL=http://127.0.0.1:9/catalog.json \
-    "$project_dir/.venv/bin/python" -B -m pytest --basetemp "$test_scratch/cases" "$@"
+    python -B -m pytest --basetemp "$test_scratch/cases" "$@"
 }
 run_mutations=false
 for arg in "$@"; do
