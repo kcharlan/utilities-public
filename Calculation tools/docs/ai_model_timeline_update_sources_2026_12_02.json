@@ -1,0 +1,391 @@
+{
+  "checked": "2026-12-02",
+  "latestRelease": "2026-12-01",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_11_26.json",
+  "preservedHistoricalRows": 706,
+  "additions": [
+    {
+      "model": "CellGemma",
+      "lab": "Google",
+      "date": "2026-12-01",
+      "tier": "open-weights",
+      "note": "Gemma 4–based research model that predicts how human cells respond to candidate treatments. Google released weights for cancer and drug-discovery research.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/google-deepmind/cellgemma/"
+    },
+    {
+      "model": "Ergo-1.0",
+      "lab": "Amazon",
+      "date": "2026-12-01",
+      "tier": "open-weights",
+      "note": "Amazon's 1.1T-parameter mixture-of-experts model for software engineering and agent workflows, with 55B active parameters and a 1M-token context. Available on Bedrock and as downloadable weights.",
+      "source": "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html"
+    },
+    {
+      "model": "GPT-6 Cyber (Bedrock access)",
+      "lab": "OpenAI",
+      "date": "2026-12-01",
+      "tier": "specialty",
+      "note": "OpenAI extended Daybreak Red access to eligible AWS customers on Amazon Bedrock.",
+      "source": "https://openai.com/index/openai-aws-reinvent-2026/"
+    },
+    {
+      "model": "GPT-6.2 Cyber (announcement)",
+      "lab": "OpenAI",
+      "date": "2026-12-01",
+      "tier": "specialty",
+      "note": "OpenAI announced the next version of its Cyber model at AWS re:Invent. The announcement described forthcoming access through OpenAI and Amazon Bedrock.",
+      "source": "https://openai.com/index/openai-aws-reinvent-2026/"
+    },
+    {
+      "model": "CodonFM 5B",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "tier": "open-weights",
+      "note": "NVIDIA released a 5B-parameter model for studying how genetic changes affect gene expression.",
+      "source": "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+    },
+    {
+      "model": "Kumo Transaction (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "tier": "specialty",
+      "note": "NVIDIA unveiled a foundation model for predictions from structured business data, including demand forecasting and transaction risk. The announcement described availability later that week.",
+      "source": "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+    },
+    {
+      "model": "Nemotron 3.5 Decision (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "tier": "specialty",
+      "note": "NVIDIA announced an 8B model that chooses among defined options for tasks such as document classification and request routing. Weights were planned for later in December.",
+      "source": "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+    },
+    {
+      "model": "Nemotron 4 family (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "tier": "specialty",
+      "note": "NVIDIA unveiled its next open multimodal family for agent workflows. The announcement put Super first, with Ultra and Lightning to follow.",
+      "source": "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+    },
+    {
+      "model": "DR Tulu 2 4B",
+      "lab": "Ai2",
+      "date": "2026-12-01",
+      "tier": "open-weights",
+      "note": "Open-weight deep research agent trained in simulated search environments. Ai2 released the 4B checkpoint and training materials.",
+      "source": "https://allenai.org/blog/dr-tulu2"
+    },
+    {
+      "model": "Clipstral",
+      "lab": "Mistral",
+      "date": "2026-11-30",
+      "tier": "open-weights",
+      "note": "Mistral Multimodal Embed is a 1.2B-parameter Apache-2.0 model that maps images, videos and multilingual text into a shared embedding space for retrieval.",
+      "source": "https://mistral.ai/news/mistral-multimodal-embed/"
+    },
+    {
+      "model": "Nemotron 3.5 Rerank 1B",
+      "lab": "NVIDIA",
+      "date": "2026-11-30",
+      "tier": "open-weights",
+      "note": "Compact cross-encoder that reranks text or image documents against a text query. NVIDIA published BF16 weights under OpenMDW 1.1.",
+      "source": "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-1B-BF16"
+    },
+    {
+      "model": "Step 5",
+      "lab": "StepFun",
+      "date": "2026-11-30",
+      "tier": "flagship",
+      "note": "New flagship checkpoint for agents, software engineering and professional work. StepFun made it available through its API and announced partner access on November 30 UTC.",
+      "source": "https://www.stepfun.com/step-5"
+    },
+    {
+      "model": "Olmicro family",
+      "lab": "Ai2",
+      "date": "2026-11-30",
+      "tier": "open-weights",
+      "note": "Five hybrid base language models from 275M to 2.7B parameters with up to 64K context. Ai2 published weights, intermediate checkpoints, data and training code.",
+      "source": "https://allenai.org/blog/olmicro"
+    },
+    {
+      "model": "d1.3-ultra",
+      "lab": "Liquid AI",
+      "date": "2026-11-27",
+      "tier": "specialty",
+      "note": "Hosted multimodal decision model with structured classification, ranking, extraction and audio time-span outputs. Liquid announced availability in its own console.",
+      "source": "https://x.com/liquidai/status/2126374995399975380"
+    },
+    {
+      "model": "Aure v2",
+      "lab": "DeepL",
+      "date": "2026-11-26",
+      "tier": "specialty",
+      "note": "Real-time speech translation model that preserves characteristics of the speaker's voice. DeepL launched it in Voice and the Voice API for six languages.",
+      "source": "https://www.deepl.com/de/press-release/aure-v2"
+    },
+    {
+      "model": "Amazon Transcribe Turbo",
+      "lab": "Amazon",
+      "date": "2026-11-25",
+      "tier": "specialty",
+      "note": "New speech recognition model with streaming preview in six languages and English batch generally available. Streaming adds semantic end-of-turn detection and runtime transcription hints.",
+      "source": "https://aws.amazon.com/about-aws/whats-new/2026/11/transcribe-turbo-preview/"
+    },
+    {
+      "model": "Chariot-1 LLM (showcase)",
+      "lab": "Chariot",
+      "date": "2026-11-25",
+      "tier": "mid",
+      "note": "Chariot unveiled a multilingual mixture-of-experts language model trained from scratch, with 10.7B, 1.7B and 745M configurations.",
+      "source": "https://chariot.in/chariot-one/"
+    },
+    {
+      "model": "Canto-2",
+      "lab": "Wispr Flow",
+      "date": "2026-11-24",
+      "tier": "specialty",
+      "note": "Wispr Flow began rolling out its second dictation model with support for 14 languages.",
+      "source": "https://wisprflow.ai/post/introducing-canto-2"
+    },
+    {
+      "model": "RoboTracker / RoboTracker-Warp",
+      "lab": "Ai2",
+      "date": "2026-11-23",
+      "tier": "open-weights",
+      "note": "Two point-tracking models for robotic manipulation. Ai2 published weights along with RoboTrack training and benchmark data.",
+      "source": "https://allenai.org/blog/robotrack"
+    },
+    {
+      "model": "Chariot-1-TTS-Multilingual",
+      "lab": "Chariot",
+      "date": "2026-11-12",
+      "tier": "specialty",
+      "note": "Hosted speech synthesis model that switches languages mid-sentence and uses context to read dates, numbers and abbreviations aloud.",
+      "source": "https://chariot.in/news/introducing-chariot-1-tts-multilingual/"
+    },
+    {
+      "model": "Aure",
+      "lab": "DeepL",
+      "date": "2026-11-11",
+      "tier": "specialty",
+      "note": "DeepL Voice speech translation model that adapts to changes in the speaker’s tone, pace and emphasis.",
+      "source": "https://www.deepl.com/en/press-release/aure-voice-ai-model"
+    },
+    {
+      "model": "Alpamayo 2 Edge (open weights)",
+      "lab": "NVIDIA",
+      "date": "2026-11-10",
+      "tier": "open-weights",
+      "note": "Compact 2B-parameter vision-language-action model that generates driving trajectories and uses extra reasoning for complex scenarios. NVIDIA published weights for use on edge hardware.",
+      "source": "https://huggingface.co/nvidia/Alpamayo2-Edge"
+    },
+    {
+      "model": "Alpamayo 2 Edge (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-10-21",
+      "tier": "specialty",
+      "note": "NVIDIA unveiled a compact 2B-parameter driving model optimized for onboard scene understanding and motion planning.",
+      "source": "https://nvidianews.nvidia.com/news/european-mobility-leaders-build-safe-vehicles-and-robotaxi-fleets-on-nvidia-hyperion"
+    }
+  ],
+  "corrections": [],
+  "levelChanges": [],
+  "dateEvidence": [
+    {
+      "models": [
+        "Step 5"
+      ],
+      "sourceURLs": [
+        "https://www.stepfun.com/step-5",
+        "https://x.com/StepFun_ai/status/2127448226731311268",
+        "https://artificialanalysis.ai/models/step-5",
+        "https://fasttoolhub.com/en/terms/step-5/"
+      ],
+      "result": "StepFun confirmed partner availability on November 30 UTC, already December 1 in Beijing. The maker describes the new API checkpoint as an upgrade over the separately released preview."
+    },
+    {
+      "models": [
+        "Ergo-1.0",
+        "CellGemma"
+      ],
+      "sourceURLs": [
+        "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html",
+        "https://blog.google/innovation-and-ai/models-and-research/google-deepmind/cellgemma/"
+      ],
+      "result": "AWS and Google both date launch to December 1. December 2 coverage reflects the reporting date."
+    },
+    {
+      "models": [
+        "GPT-6 Cyber (Bedrock access)",
+        "GPT-6.2 Cyber (announcement)"
+      ],
+      "sourceURLs": [
+        "https://openai.com/index/openai-aws-reinvent-2026/",
+        "https://www.aboutamazon.com/news/aws/aws-openai-partnership-enterprise-ai"
+      ],
+      "result": "The original maker explicitly expanded access to GPT-6 Cyber on December 1. The same event announced GPT-6.2 Cyber as a distinct successor with access still forthcoming."
+    },
+    {
+      "models": [
+        "Chariot-1 LLM (showcase)",
+        "Chariot-1-TTS-Multilingual"
+      ],
+      "sourceURLs": [
+        "https://chariot.in/chariot-one/",
+        "https://www.pib.gov.in/PressReleasePage.aspx?PRID=2341725&lang=1&reg=48",
+        "https://chariot.in/news/introducing-chariot-1-tts-multilingual/"
+      ],
+      "result": "The maker dates its showcase to November 25, and the ministry confirmed the model names and specifications in its November 26 report. The named TTS model had already been released on November 12."
+    },
+    {
+      "models": [
+        "d1.3-ultra"
+      ],
+      "sourceURLs": [
+        "https://x.com/liquidai/status/2126374995399975380",
+        "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index",
+        "https://benchlm.ai/model-updates/releases/november-2026"
+      ],
+      "result": "Liquid announced access in its own console November 27. Its later listings on gateways do not create a new maker release."
+    },
+    {
+      "models": [
+        "Clipstral"
+      ],
+      "sourceURLs": [
+        "https://mistral.ai/news/mistral-multimodal-embed/",
+        "https://thenextweb.com/news/mistral-clipstral-multimodal-embedding",
+        "https://www.datacamp.com/blog/mistral-clipstral"
+      ],
+      "result": "Mistral dated the release November 30. Separate coverage establishes the support-class model's Notable level."
+    },
+    {
+      "models": [
+        "Alpamayo 2 Edge (announcement)",
+        "Alpamayo 2 Edge (open weights)"
+      ],
+      "sourceURLs": [
+        "https://nvidianews.nvidia.com/news/european-mobility-leaders-build-safe-vehicles-and-robotaxi-fleets-on-nvidia-hyperion",
+        "https://huggingface.co/nvidia/Alpamayo2-Edge",
+        "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+      ],
+      "result": "NVIDIA formally announced the 2B Edge model October 21 and dates its public weights to November 10. The December 1 recap links the same model and describes an upcoming robotics variant."
+    },
+    {
+      "models": [
+        "Aure",
+        "Aure v2"
+      ],
+      "sourceURLs": [
+        "https://www.deepl.com/en/press-release/aure-voice-ai-model",
+        "https://www.deepl.com/de/press-release/aure-v2"
+      ],
+      "result": "DeepL dates the original model to November 11 and the new architecture of Aure v2 to November 26."
+    },
+    {
+      "models": [
+        "Nemotron 3.5 Rerank 1B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-1B-BF16",
+        "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-1B-BF16/commits/main"
+      ],
+      "result": "The repository has earlier uploads, and the maker’s model card identifies November 30 as the formal release date."
+    }
+  ],
+  "exclusions": [
+    {
+      "candidate": "GPT-6.2 Cyber (reported December 2 access)",
+      "reason": "OpenAI and AWS dated the announcement December 1 and described access as forthcoming. The December 2 tracker entry did not establish an independent first-party access date.",
+      "sources": [
+        "https://openai.com/index/openai-aws-reinvent-2026/",
+        "https://www.aboutamazon.com/news/aws/aws-openai-partnership-enterprise-ai",
+        "https://aireleasetracker.com/latest"
+      ]
+    },
+    {
+      "candidate": "Qwen-Audio-3.1 multilingual update",
+      "reason": "The November 26 announcement promoted language and dialect coverage across existing ASR, TTS and real-time models. No separate checkpoint dated November 26 was verified.",
+      "sources": [
+        "https://x.com/Alibaba_Qwen/status/2125798914490249411",
+        "https://docs.qwencloud.com/changelog/models",
+        "https://arxiv.org/abs/2610.28711"
+      ]
+    },
+    {
+      "candidate": "GR00T 2 (December 1 update)",
+      "reason": "NVIDIA described the existing research model and said early access was forthcoming. A new access milestone was not verified.",
+      "sources": [
+        "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries",
+        "https://research.nvidia.com/labs/gear/gr00t-2/"
+      ]
+    },
+    {
+      "candidate": "Nemotron 3 Ultra (November 30 coverage)",
+      "reason": "The 550B model is already recorded on June 4. No new checkpoint was established by recent coverage.",
+      "sources": [
+        "https://research.nvidia.com/labs/nemotron/Nemotron-3-Ultra/",
+        "https://openrouter.ai/rankings?view=month"
+      ]
+    },
+    {
+      "candidate": "DeepSeek V4 Pro 0813 (November 27 gateway listing)",
+      "reason": "The gateway listing refers to the August checkpoint already represented by the DeepSeek V4 Pro general availability row.",
+      "sources": [
+        "https://llmgateway.io/timeline/2026",
+        "https://artificialanalysis.ai/leaderboards/models"
+      ]
+    },
+    {
+      "candidate": "Solar Mini 4.5 and Solar Pro 4 Contributor (trending)",
+      "reason": "The first is the Solar Mini 4.5 Preview already recorded on November 23. Contributor mode is an alternate serving mode of Solar Pro 4.",
+      "sources": [
+        "https://openrouter.ai/rankings?view=month",
+        "https://console.upstage.ai/docs/models/solar-mini-4-5-preview",
+        "https://console.upstage.ai/docs/guides/contributor-mode"
+      ]
+    },
+    {
+      "candidate": "MiMo-V2.6-Flash-MOPD (November gateway listing)",
+      "reason": "The maker’s repository shows an earlier September release already represented by the MiMo-V2.6 MOPD family row.",
+      "sources": [
+        "https://openrouter.ai/rankings?view=month",
+        "https://huggingface.co/XiaomiMiMo/MiMo-V2.6-Flash-MOPD/commits/main"
+      ]
+    },
+    {
+      "candidate": "LingSante-3.1 checkpoints (late November listings)",
+      "reason": "Both original weights releases are already recorded. Later listings and quantized versions do not establish a distinct release.",
+      "sources": [
+        "https://huggingface.co/collections/inclusionAI/lingsante"
+      ]
+    },
+    {
+      "candidate": "JoyAI-VL-Preview, Hyperflow H3 and Simba 3.5",
+      "reason": "The boards establish model identities or ranking, but the checked sources do not establish exact maker release or announcement days.",
+      "sources": [
+        "https://artificialanalysis.ai/leaderboards/models",
+        "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+        "https://artificialanalysis.ai/text-to-speech/leaderboard"
+      ]
+    },
+    {
+      "candidate": "SpeedASR-v1-65M and Telos-Live-1",
+      "reason": "Listings supplied candidate names, but the accessible maker pages did not establish dated announcements or published weights.",
+      "sources": [
+        "https://hotwired.news/voiceai/weeks/2026-W48/",
+        "https://huggingface.co/SpeedAudio261119/SpeedASR-v1-65M",
+        "https://teloslab.com/research/introducing-telos-live-1"
+      ]
+    },
+    {
+      "candidate": "Alpamayo 2 Edge (December recap and upcoming robotics variant)",
+      "reason": "The recap links the November 10 checkpoint. It describes a separate variant for robotics as forthcoming without establishing a dated release under a distinct model name.",
+      "sources": [
+        "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries",
+        "https://huggingface.co/nvidia/Alpamayo2-Edge"
+      ]
+    }
+  ]
+}

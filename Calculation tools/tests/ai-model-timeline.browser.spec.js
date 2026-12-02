@@ -33,6 +33,7 @@ const november17 = require('../docs/ai_model_timeline_update_sources_2026_11_17.
 const november21 = require('../docs/ai_model_timeline_update_sources_2026_11_21.json');
 const november24 = require('../docs/ai_model_timeline_update_sources_2026_11_24.json');
 const november26 = require('../docs/ai_model_timeline_update_sources_2026_11_26.json');
+const december02 = require('../docs/ai_model_timeline_update_sources_2026_12_02.json');
 
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
@@ -80,7 +81,7 @@ for (const width of [1440, 375]) {
 
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
-    test(`October and November show dated launches and access stages via ${target} at ${width}px`, async ({ page }) => {
+    test(`October through December show dated launches and access stages via ${target} at ${width}px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 900 });
       const errors = [];
       page.on('pageerror', error => errors.push(error.message));
@@ -90,7 +91,7 @@ for (const width of [1440, 375]) {
       await page.getByRole('button', {name:'Everything', exact:true}).click();
       await expect(page.locator('#period-label')).toHaveText('November 2026');
       await page.getByRole('button', { name: 'Report', exact: true }).click();
-      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26]
+      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02]
         .flatMap(update => update.additions).filter(row => row.date.startsWith('2026-11'));
       await expect(page.locator('#report tr.release')).toHaveCount(raw.filter(row => row.date.startsWith('2026-11')).length);
       for (const row of novemberRows) {
@@ -100,6 +101,14 @@ for (const width of [1440, 375]) {
         await expect(release.locator('td.lab')).toHaveText(row.lab);
         await expect(release.locator('td.tier')).toHaveText(row.tier);
       }
+      await page.getByRole('button', { name: 'Next period' }).click();
+      await expect(page.locator('#period-label')).toHaveText('December 2026');
+      const decemberRows = december02.additions.filter(row => row.date.startsWith('2026-12'));
+      await expect(page.locator('#report tr.release')).toHaveCount(decemberRows.length);
+      for (const row of decemberRows) {
+        await expect(releaseRow(page,row).locator('td.source a')).toHaveAttribute('href', row.source);
+      }
+      await page.getByRole('button', { name: 'Previous period' }).click();
       await page.getByRole('button', { name: 'Previous period' }).click();
       await page.getByRole('button', { name: 'Timeline', exact: true }).click();
       await page.getByLabel('Filter labs or models').fill('argon');
@@ -431,8 +440,10 @@ for (const target of ['http','file']) {
         expect(link.pointer).toBe('none');
       }
     }
-    const stage = rows.find(r => r.kind === 'stage' && r.parent && r.tier !== r.parent.tier && core.rowShown(r,'notable'));
-    await page.locator('[data-range="month"]').click();
+    const stage = rows.find(r => r.kind === 'stage' && r.parent && r.tier !== r.parent.tier
+      && r.date.slice(0, 7) === r.parent.date.slice(0, 7) && core.rowShown(r,'notable'));
+    expect(stage).toBeDefined();
+    await page.goto(`${url}#range=m:${stage.date.slice(0, 7)}`);
     await page.getByRole('button',{name:'Notable',exact:true}).click();
     await page.getByLabel('Filter labs or models').fill(stage.model + ',' + stage.parent.model);
     await page.locator(`input.tierbox[value="${stage.parent.tier}"]`).first().uncheck();

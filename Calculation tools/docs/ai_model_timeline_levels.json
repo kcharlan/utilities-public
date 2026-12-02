@@ -1,5 +1,5 @@
 {
- "checked": "2026-11-26",
+ "checked": "2026-12-02",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -45,6 +45,206 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "CellGemma",
+   "lab": "Google",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "science",
+   "reason": "Legal, medical or life-science specialization"
+  },
+  {
+   "model": "Ergo-1.0",
+   "lab": "Amazon",
+   "date": "2026-12-01",
+   "level": 2,
+   "field": "coding",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis current intelligence index rank 16 (score 38) on December 2."
+  },
+  {
+   "model": "GPT-6 Cyber (Bedrock access)",
+   "lab": "OpenAI",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: Bedrock access",
+   "of": {
+    "model": "GPT-6 Cyber (limited access)",
+    "date": "2026-11-05"
+   },
+   "kind": "stage",
+   "label": "Bedrock access"
+  },
+  {
+   "model": "GPT-6.2 Cyber (announcement)",
+   "lab": "OpenAI",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "general",
+   "reason": "Announced; no public access verified"
+  },
+  {
+   "model": "CodonFM 5B",
+   "lab": "NVIDIA",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "science",
+   "reason": "Legal, medical or life-science specialization"
+  },
+  {
+   "model": "Kumo Transaction (announcement)",
+   "lab": "NVIDIA",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "other",
+   "reason": "Announced; no public access verified"
+  },
+  {
+   "model": "Nemotron 3.5 Decision (announcement)",
+   "lab": "NVIDIA",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "other",
+   "reason": "Announced; no public access verified"
+  },
+  {
+   "model": "Nemotron 4 family (announcement)",
+   "lab": "NVIDIA",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "general",
+   "reason": "Announced; no public access verified"
+  },
+  {
+   "model": "DR Tulu 2 4B",
+   "lab": "Ai2",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "coding",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Clipstral",
+   "lab": "Mistral",
+   "date": "2026-11-30",
+   "level": 2,
+   "field": "other",
+   "reason": "Independent evidence",
+   "evidence": "Separate coverage by The Next Web and DataCamp."
+  },
+  {
+   "model": "Nemotron 3.5 Rerank 1B",
+   "lab": "NVIDIA",
+   "date": "2026-11-30",
+   "level": 3,
+   "field": "other",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "Step 5",
+   "lab": "StepFun",
+   "date": "2026-11-30",
+   "level": 1,
+   "field": "general",
+   "reason": "Roster lab, new top general model",
+   "evidence": "Artificial Analysis current intelligence index rank 15 (score 40) on December 2."
+  },
+  {
+   "model": "Olmicro family",
+   "lab": "Ai2",
+   "date": "2026-11-30",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "d1.3-ultra",
+   "lab": "Liquid AI",
+   "date": "2026-11-27",
+   "level": 2,
+   "field": "other",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index v2.1 lists d1.3-ultra among its ten leading decision models."
+  },
+  {
+   "model": "Aure v2",
+   "lab": "DeepL",
+   "date": "2026-11-26",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Amazon Transcribe Turbo",
+   "lab": "Amazon",
+   "date": "2026-11-25",
+   "level": 3,
+   "field": "audio",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "Chariot-1 LLM (showcase)",
+   "lab": "Chariot",
+   "date": "2026-11-25",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Canto-2",
+   "lab": "Wispr Flow",
+   "date": "2026-11-24",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "RoboTracker / RoboTracker-Warp",
+   "lab": "Ai2",
+   "date": "2026-11-23",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Chariot-1-TTS-Multilingual",
+   "lab": "Chariot",
+   "date": "2026-11-12",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Aure",
+   "lab": "DeepL",
+   "date": "2026-11-11",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Alpamayo 2 Edge (open weights)",
+   "lab": "NVIDIA",
+   "date": "2026-11-10",
+   "level": 3,
+   "field": "world",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "Alpamayo 2 Edge (announcement)",
+    "date": "2026-10-21"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "Alpamayo 2 Edge (announcement)",
+   "lab": "NVIDIA",
+   "date": "2026-10-21",
+   "level": 3,
+   "field": "world",
+   "reason": "Specialized model outside the lab’s main line"
+  },
   {
    "model": "Ming-Image-0.2-Design",
    "lab": "Ant Group (inclusionAI)",
