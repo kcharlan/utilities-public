@@ -5,7 +5,37 @@ import PrimeMonitorCore
 import Testing
 @testable import PrimeMonitor
 
+private final class HistoryWindowGate: @unchecked Sendable {
+    private let condition = NSCondition()
+    private var released = false, entered = false
+    var started: Bool { condition.lock(); defer { condition.unlock() }; return entered }
+    func wait() { condition.lock(); entered = true; while !released { condition.wait() }; condition.unlock() }
+    func release() { condition.lock(); released = true; condition.broadcast(); condition.unlock() }
+}
+
 @Suite @MainActor struct HistoryWindowTests {
+    @Test func renderedSessionActionsRejectStaleSelectionAndQueuedDispatch() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000), first = UUID(), second = UUID()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        let device = try await recorder.mutate { store in
+            try store.apply([.open(first, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .open(second, "synthetic-charger", .c2, UUID(), nil, 20, point, nil, nil, false)])
+            return try store.createDevice(name: "Synthetic Device")
+        }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: first, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        let authority = HistoryView.SessionAuthority(session: first, charger: "synthetic-charger", context: model.contextRevision, dataset: recorder.datasetGeneration)
+        let action = try #require(HistoryView.assignmentAction(device.id, authority: authority, monitor: rig.controller, model: model, recorder: recorder))
+        await model.select(second)
+        #expect(HistoryView.assignmentAction(nil, authority: authority, monitor: rig.controller, model: model, recorder: recorder) == nil)
+        #expect(!(await action()))
+        await model.select(first)
+        #expect(HistoryView.assignmentAction(device.id, authority: authority, monitor: rig.controller, model: model, recorder: recorder) == nil)
+        #expect(try await recorder.read { try $0.assignment(session: first) } == .untouched)
+        await recorder.finish(); await rig.finish()
+    }
     @Test func windowIsReusedAndPresentedOnActiveSpace() throws {
         let rig = try ControllerRig(configured: false)
         let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
@@ -19,6 +49,57 @@ import Testing
 }
 
 extension HistoryWindowTests {
+    @Test func heldSubmissionCannotClearReplacementEditor() async throws {
+        await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
+        let rig = try ControllerRig()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID(), gate = HistoryWindowGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        let replacement = try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)])
+            return try store.createDevice(name: "Synthetic Replacement")
+        }
+        let model = HistoryBrowserModel(recorder: recorder)
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 880, height: 620), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentViewController = NSHostingController(rootView: HistoryView(monitor: rig.controller, recorder: recorder, model: model))
+        defer { window.orderOut(nil); window.contentViewController = nil }
+        window.makeKeyAndOrderFront(nil); await pumpRunLoop()
+        await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: true), charger: "synthetic-charger", now: now); await pumpRunLoop()
+        try await typeIntoFieldEditor(window, "Synthetic Submitted")
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        window.sendEvent(enter)
+        while !model.mutationPending { await Task.yield() }
+        model.requestRename(replacement); await pumpRunLoop()
+        gate.release(); _ = try await blocked.value; await recorder.idle(); await pumpRunLoop()
+        let fields = editableTextFields(in: try #require(window.contentView))
+        #expect(fields.count == 1 && fields.first?.stringValue == "Synthetic Replacement")
+        #expect(try await recorder.read { try $0.devices().map(\.name).sorted() } == ["Synthetic Replacement", "Synthetic Submitted"])
+        await recorder.finish()
+    }
+    @Test func renderedActionRejectsChargerChangeAndClearedDataset() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        let authority = HistoryView.SessionAuthority(session: id, charger: "synthetic-charger", context: model.contextRevision, dataset: recorder.datasetGeneration)
+        let action = try #require(HistoryView.assignmentAction(nil, authority: authority, monitor: rig.controller, model: model, recorder: recorder))
+        await rig.controller.select(ChargerInfo(serial: "synthetic-other", model: "Synthetic", alias: "", name: "Synthetic"))
+        #expect(HistoryView.assignmentAction(nil, authority: authority, monitor: rig.controller, model: model, recorder: recorder) == nil)
+        #expect(!(await action()))
+        await rig.controller.select(ChargerInfo(serial: "synthetic-charger", model: "Synthetic", alias: "", name: "Synthetic"))
+        recorder.clear(); await recorder.idle()
+        #expect(HistoryView.assignmentAction(nil, authority: authority, monitor: rig.controller, model: model, recorder: recorder) == nil)
+        #expect(!(await action()))
+        await recorder.finish(); await rig.finish()
+    }
     @Test func panelDismissesBeforeHistoryPresentation() throws {
         let rig = try ControllerRig(configured: false)
         let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })

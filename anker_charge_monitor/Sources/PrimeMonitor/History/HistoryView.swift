@@ -3,6 +3,19 @@ import SwiftUI
 import PrimeMonitorCore
 
 struct HistoryView: View {
+    struct SessionAuthority {
+        let session: UUID, charger: String, context: UUID, dataset: Int
+        @MainActor func valid(monitor: MonitorController, model: HistoryBrowserModel, recorder: ChargeHistoryRecorder) -> Bool {
+            model.selectedSession == session && model.capture?.id == session && model.charger == charger && monitor.appState.charger?.serial == charger && model.contextRevision == context && recorder.datasetGeneration == dataset && !recorder.clearing
+        }
+    }
+    @MainActor static func assignmentAction(_ device: UUID?, authority: SessionAuthority, monitor: MonitorController, model: HistoryBrowserModel, recorder: ChargeHistoryRecorder) -> (@MainActor () async -> Bool)? {
+        guard authority.valid(monitor: monitor, model: model, recorder: recorder) else { return nil }
+        return {
+            guard authority.valid(monitor: monitor, model: model, recorder: recorder) else { return false }
+            return await model.assign(device, session: authority.session, charger: authority.charger, resultAuthority: { authority.valid(monitor: monitor, model: model, recorder: recorder) })
+        }
+    }
     @MainActor static func consumeConfirmation(_ request: HistoryConfirmationRequest, monitor: MonitorController, model: HistoryBrowserModel) -> (@MainActor () async -> Bool)? {
         guard let charger = model.charger, charger == monitor.appState.charger?.serial else { model.cancelConfirmation(request); return nil }
         guard let action = model.consumeConfirmation(request) else { return nil }
@@ -18,6 +31,9 @@ struct HistoryView: View {
     @State private var editing: Editor?
     @State private var editContext: UUID?
     @State private var editCharger: String?
+    @State private var editDataset: Int?
+    @State private var editSession: UUID?
+    @State private var editorID = UUID()
     @FocusState private var nameFocused: Bool
     enum Editor: Equatable { case create, rename(UUID) }
     private var interval: DateInterval { model.range.interval(ending: model.now) }
@@ -60,7 +76,7 @@ struct HistoryView: View {
             .onChange(of: model.contextRevision) { _, _ in editing = nil; draft = ""; nameFocused = false }
             .onAppear { if model.consumeFocusRequest() { beginCreate() } }
             .onChange(of: model.focusRequest) { _, _ in if model.consumeFocusRequest() { beginCreate() } }
-            .onChange(of: model.renameRequest) { _, device in if let device { editing = .rename(device.id); editContext = model.contextRevision; editCharger = model.charger; draft = device.name; nameFocused = true; model.renameRequest = nil } }
+            .onChange(of: model.renameRequest) { _, device in if let device { editorID = UUID(); editing = .rename(device.id); editContext = model.contextRevision; editCharger = model.charger; editDataset = recorder.datasetGeneration; editSession = nil; draft = device.name; nameFocused = true; model.renameRequest = nil } }
             .onChange(of: monitor.appState.charger?.serial) { _, serial in Task { await model.open(nil, charger: serial, now: model.now) } }
             .onChange(of: recorder.revision) { _, _ in Task { await model.refresh(); if let id = model.selectedSession { await model.select(id) } } }
             .alert(item: $model.confirmation) { item in
@@ -223,17 +239,18 @@ struct HistoryView: View {
                             HistoryBandsView(stats: stats)
                         }
                     }
-                    deviceMenu
+                    deviceMenu(capture: capture)
                     if case .guessed = capture.assignment { Text("(guessed)").foregroundStyle(.secondary) }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         } else { Text("Select a session.").foregroundStyle(.secondary) }
     }
-    private var deviceMenu: some View {
-        Menu("Which device?") {
-            Button("None") { Task { _ = await model.assign(nil) } }
-            ForEach(model.devices, id: \.id) { device in Button(device.name) { Task { _ = await model.assign(device.id) } } }
-            Button("New device…") { beginCreate() }
+    private func deviceMenu(capture: HistoryCapture) -> some View {
+        let authority = SessionAuthority(session: capture.id, charger: model.charger ?? "", context: model.contextRevision, dataset: recorder.datasetGeneration)
+        return Menu("Which device?") {
+            Button("None") { if let action = Self.assignmentAction(nil, authority: authority, monitor: monitor, model: model, recorder: recorder) { Task { _ = await action() } } }
+            ForEach(model.devices, id: \.id) { device in Button(device.name) { if let action = Self.assignmentAction(device.id, authority: authority, monitor: monitor, model: model, recorder: recorder) { Task { _ = await action() } } } }
+            Button("New device…") { if authority.valid(monitor: monitor, model: model, recorder: recorder) { beginCreate(authority) } }
         }.disabled(model.mutationPending)
     }
     private var nameEditor: some View {
@@ -243,7 +260,12 @@ struct HistoryView: View {
             Text("Press Return to save, or Escape to cancel.").font(.caption).foregroundStyle(.secondary)
         }.disabled(model.mutationPending)
     }
-    private func beginCreate() { editing = .create; editContext = model.contextRevision; editCharger = model.charger; draft = ""; nameFocused = true }
+    private func beginCreate(_ authority: SessionAuthority? = nil) {
+        guard let session = authority?.session ?? model.capture?.id, let charger = authority?.charger ?? model.charger else { return }
+        let scope = authority ?? SessionAuthority(session: session, charger: charger, context: model.contextRevision, dataset: recorder.datasetGeneration)
+        guard scope.valid(monitor: monitor, model: model, recorder: recorder) else { return }
+        editorID = UUID(); editing = .create; editContext = scope.context; editCharger = scope.charger; editDataset = scope.dataset; editSession = scope.session; draft = ""; nameFocused = true
+    }
     private func assignedName(_ assignment: HistoryAssignment) -> String {
         let id: UUID?
         switch assignment { case .manual(let value, _), .automatic(let value), .guessed(let value): id = value; case .untouched, .unassigned: id = nil }
@@ -253,14 +275,19 @@ struct HistoryView: View {
         switch reason { case .unplugged: "Unplugged"; case .gap: "Readings interrupted"; case .monitoringReset: "Monitoring stopped"; case .recordingOff: "Recording turned off"; case .readingLimit: "Session length limit reached" }
     }
     private func submitName() {
-        guard let editing, let context = editContext, let charger = editCharger,
-              context == model.contextRevision, charger == model.charger, charger == monitor.appState.charger?.serial else { return }
+        guard let editing, let context = editContext, let charger = editCharger, let dataset = editDataset,
+              context == model.contextRevision, charger == model.charger, charger == monitor.appState.charger?.serial, dataset == recorder.datasetGeneration, !recorder.clearing else { return }
+        let submitted = draft, identity = editorID, session = editSession
         Task {
-            guard context == model.contextRevision, charger == model.charger, charger == monitor.appState.charger?.serial else { return }
+            guard context == model.contextRevision, charger == model.charger, charger == monitor.appState.charger?.serial, dataset == recorder.datasetGeneration, !recorder.clearing, identity == editorID, self.editing == editing, draft == submitted else { return }
             let saved: Bool
-            switch editing { case .create: saved = await model.createDevice(name: draft); case .rename(let id): saved = await model.rename(id, name: draft) }
+            switch editing { case .create:
+                guard let session, model.selectedSession == session, model.capture?.id == session else { return }
+                saved = await model.createDevice(name: submitted, session: session, charger: charger, resultAuthority: { identity == editorID && self.editing == editing && draft == submitted && charger == monitor.appState.charger?.serial })
+            case .rename(let id): saved = await model.rename(id, name: submitted, resultAuthority: { identity == editorID && self.editing == editing && draft == submitted && charger == monitor.appState.charger?.serial }) }
+            guard identity == editorID, self.editing == editing, draft == submitted, context == model.contextRevision, charger == model.charger, charger == monitor.appState.charger?.serial, dataset == recorder.datasetGeneration, !recorder.clearing else { return }
             if saved { self.editing = nil; draft = ""; nameFocused = false }
-            else { nameFocused = false; await Task.yield(); if self.editing == editing { nameFocused = true } }
+            else { nameFocused = false; await Task.yield(); if self.editing == editing && editorID == identity && draft == submitted && context == model.contextRevision && charger == model.charger && charger == monitor.appState.charger?.serial && dataset == recorder.datasetGeneration && !recorder.clearing { nameFocused = true } }
         }
     }
     private func color(_ id: UUID?) -> Color {

@@ -154,12 +154,13 @@ enum HistoryRange: CaseIterable {
         refreshSerial &+= 1
         let serial = refreshSerial
         let token = request, interval = range.interval(ending: now), port = mode == .ports ? port : nil
+        let includeDigest = mode == .devices
         let filter = mode == .devices ? deviceFilter : .all
         let anchor = pageAnchors.last ?? nil
         let device: UUID? = { if case .device(let id) = filter { return id }; return nil }()
         do {
             let page = try await recorder.read { try $0.sessions(charger: charger, port: port, device: device, unassigned: filter == .unassigned, range: interval, before: anchor) }
-            let groups = try await recorder.read { try $0.deviceDigest(charger: charger, range: interval) }
+            let groups = includeDigest ? try await recorder.read { try $0.deviceDigest(charger: charger, range: interval) } : []
             let names = try await recorder.read { try $0.devices() }
             guard token == request, serial == refreshSerial else { return }
             sessions = page; digest = groups; devices = names
@@ -195,20 +196,23 @@ enum HistoryRange: CaseIterable {
             if tickGeneration == generation { tickTask = nil }
         }
     }
-    func createDevice(name: String) async -> Bool {
-        guard let id = selectedSession else { return false }
-        return await write { store in _ = try store.createAndAssign(name: name, session: id, at: Date()) }
+    func createDevice(name: String, session: UUID? = nil, charger expected: String? = nil, resultAuthority: @escaping @MainActor () -> Bool = { true }) async -> Bool {
+        guard let id = session ?? selectedSession, let charger = expected ?? charger else { return false }
+        return await write(charger: charger, resultAuthority: resultAuthority) { store in
+            guard try store.capture(session: id, charger: charger) != nil else { throw HistoryStoreError.invalidDatabase }
+            _ = try store.createAndAssign(name: name, session: id, at: Date())
+        }
     }
-    func assign(_ device: UUID?) async -> Bool {
-        guard let id = selectedSession, let charger else { return false }
-        return await write(charger: charger) { store in
+    func assign(_ device: UUID?, session: UUID? = nil, charger expected: String? = nil, resultAuthority: @escaping @MainActor () -> Bool = { true }) async -> Bool {
+        guard let id = session ?? selectedSession, let charger = expected ?? charger else { return false }
+        return await write(charger: charger, resultAuthority: resultAuthority) { store in
             guard try store.capture(session: id, charger: charger) != nil else { throw HistoryStoreError.invalidDatabase }
             if let device { try store.assign(session: id, device: device, at: Date()) }
             else { try store.clearAssignment(session: id) }
         }
     }
-    func rename(_ device: UUID, name: String) async -> Bool {
-        await write { try $0.renameDevice(device, name: name) }
+    func rename(_ device: UUID, name: String, resultAuthority: @escaping @MainActor () -> Bool = { true }) async -> Bool {
+        await write(resultAuthority: resultAuthority) { try $0.renameDevice(device, name: name) }
     }
     func requestRename(_ device: HistoryDevice) { renameRequest = device }
     func merge(_ source: UUID, into destination: UUID) async -> Bool {
@@ -234,20 +238,20 @@ enum HistoryRange: CaseIterable {
             }
         }
     }
-    private func write(charger expectedCharger: String? = nil, _ operation: @escaping @Sendable (HistoryStore) throws -> Void) async -> Bool {
+    private func write(charger expectedCharger: String? = nil, resultAuthority: @escaping @MainActor () -> Bool = { true }, _ operation: @escaping @Sendable (HistoryStore) throws -> Void) async -> Bool {
         guard !mutationPending else { return false }
-        let origin = detailRequest
+        let origin = detailRequest, dataset = recorder.datasetGeneration
         mutationPending = true; defer { mutationPending = false }
         do {
             try await recorder.mutate(operation)
         } catch {
-            if origin == detailRequest, expectedCharger == nil || expectedCharger == charger { mutationError = "Couldn't save device. Check the name and try again." }
+            if origin == detailRequest, dataset == recorder.datasetGeneration, expectedCharger == nil || expectedCharger == charger, resultAuthority() { mutationError = "Couldn't save device. Check the name and try again." }
             return false
         }
-        guard origin == detailRequest, expectedCharger == nil || expectedCharger == charger else { return true }
+        guard origin == detailRequest, dataset == recorder.datasetGeneration, expectedCharger == nil || expectedCharger == charger, resultAuthority() else { return true }
         mutationError = nil
         let names = try? await recorder.read({ try $0.devices() })
-        guard origin == detailRequest, expectedCharger == nil || expectedCharger == charger else { return true }
+        guard origin == detailRequest, dataset == recorder.datasetGeneration, expectedCharger == nil || expectedCharger == charger, resultAuthority() else { return true }
         if let names { devices = names }
         if let selectedSession { await select(selectedSession) }
         return true

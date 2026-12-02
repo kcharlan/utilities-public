@@ -131,7 +131,7 @@ import PrimeMonitorCore
                 }
                 let model = HistoryBrowserModel(recorder: history)
                 await model.open(.session(id: state == "summary" ? old : id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
-                if state == "devices" { model.mode = .devices }
+                if state == "devices" { await model.changeFilters(mode: .devices, now: now); await model.select(id) }
                 for _ in 0..<1000 {
                     if (model.preview != nil || model.capture?.curveRetained == false) && model.stats != nil { break }
                     try await Task.sleep(for: .milliseconds(1))

@@ -4,6 +4,24 @@ import PrimeMonitorCore
 @testable import PrimeMonitor
 
 @Suite @MainActor struct HistoryViewTests {
+    @Test func portsRefreshDefersDigestUntilDevicesMode() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000), id = UUID()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        let device = try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)])
+            return try store.createAndAssign(name: "Synthetic Device", session: id, at: now)
+        }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        #expect(model.digest.isEmpty)
+        #expect(model.devices == [device])
+        await model.changeFilters(mode: .devices, now: now)
+        #expect(model.digest.first?.device == device)
+        #expect(model.digest.first?.aggregate.sessionCount == 1)
+        await recorder.finish()
+    }
     @Test func deepLinkFindsShortestRangeAndFallsBackForMissingSession() async throws {
         let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
         recorder.start(recording: true); await recorder.idle()
@@ -24,6 +42,28 @@ import PrimeMonitorCore
 }
 
 extension HistoryViewTests {
+    @Test func admittedCreateStaysWithCapturedSessionAfterSelectionChanges() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), first = UUID(), second = UUID(), gate = BrowserReadGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(first, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .open(second, "synthetic-charger", .c2, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: first, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let write = Task { await model.createDevice(name: "Synthetic Captured", session: first, charger: "synthetic-charger") }
+        while !model.mutationPending { await Task.yield() }
+        let selection = Task { await model.select(second) }
+        while model.selectedSession != second { await Task.yield() }
+        gate.release(); _ = try await blocked.value
+        #expect(await write.value); await selection.value
+        if case .manual = try await recorder.read({ try $0.assignment(session: first) }) { } else { Issue.record("Expected captured session assignment") }
+        #expect(try await recorder.read { try $0.assignment(session: second) } == .untouched)
+        #expect(!(await model.createDevice(name: "Synthetic Wrong Charger", session: first, charger: "synthetic-other")))
+        #expect(try await recorder.read { try $0.devices().map(\.name) } == ["Synthetic Captured"])
+        await recorder.finish()
+    }
     @Test func timelineClipsInclusiveSpansAndPreservesInstants() {
         let now = Date(timeIntervalSinceReferenceDate: 1000)
         let range = DateInterval(start: now.addingTimeInterval(-100), end: now)

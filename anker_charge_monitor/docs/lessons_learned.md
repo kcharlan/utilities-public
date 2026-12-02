@@ -1,5 +1,15 @@
 # Lessons learned
 
+## 2026-12-02: Bind rendered history actions to their original context
+
+Native menu callbacks can outlive a selection and run after a new selection, a
+charger change, or a history clear. Capture the rendered session, charger,
+context generation and dataset at creation, validate them at activation and
+dispatch, and validate the session scope again inside the queued store write.
+Fence completion by the editor identity and submitted text so an earlier result
+cannot clear or refocus a replacement draft. A session write already admitted
+may finish for its captured session while its UI result is discarded.
+
 ## 2026-12-02: Retire superseded picker failures on accepted threshold edits
 
 A failed picker write can share its revision and resolution with a later failed

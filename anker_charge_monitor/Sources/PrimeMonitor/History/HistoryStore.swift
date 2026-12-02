@@ -145,6 +145,7 @@ extension HistoryStore {
     func apply(segmenter: inout HistorySegmenter, event: (inout HistorySegmenter) -> [HistoryAction]) throws {
         var candidate = segmenter
         let actions = event(&candidate)
+        if actions.isEmpty && pendingInterruptions.isEmpty { segmenter = candidate; return }
         do {
             try apply(pendingInterruptions + actions)
             pendingInterruptions.removeAll()
@@ -369,7 +370,8 @@ struct HistorySummary: Equatable, Sendable {
 extension HistoryStore {
     func sessions(charger: String, port: PortID? = nil, device: UUID? = nil, unassigned: Bool = false, range: DateInterval? = nil, before: HistoryCursor?, after: HistoryCursor? = nil, limit: Int = HistoryPolicy.windowPageSize, open: Bool? = nil) throws -> [HistorySummary] {
         guard limit > 0 && limit <= HistoryPolicy.windowPageSize, before == nil || after == nil else { throw HistoryStoreError.invalidDatabase }
-        var sql = "SELECT id,port,started_at,last_sample,ended_at,reading_count,energy,leading_break OR trailing_break OR interval_gap,retained_count,label_id,(SELECT name FROM devices WHERE devices.id=sessions.label_id) FROM sessions WHERE charger=?"
+        let source = open == true ? "sessions INDEXED BY session_closed" : "sessions"
+        var sql = "SELECT id,port,started_at,last_sample,ended_at,reading_count,energy,leading_break OR trailing_break OR interval_gap,retained_count,label_id,(SELECT name FROM devices WHERE devices.id=sessions.label_id) FROM \(source) WHERE charger=?"
         var values: [HistorySQLite.Value] = [.text(charger)]
         if let open { sql += open ? " AND ended_at IS NULL" : " AND ended_at IS NOT NULL" }
         if let port { sql += " AND port=?"; values.append(.text(port.rawValue)) }

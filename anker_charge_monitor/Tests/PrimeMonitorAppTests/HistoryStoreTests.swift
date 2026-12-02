@@ -7,7 +7,47 @@ import PrimeMonitorCore
 
 @testable import PrimeMonitor
 
+private final class HistorySQLTrace {
+    var sql: String?
+}
+
 @Suite struct HistoryStoreTests {
+    @Test func openPortLookupUsesOpenSessionIndex() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "history.sqlite")
+        do { _ = try testHistoryStore(at: url) }
+        let trace = HistorySQLTrace()
+        let store = try HistoryStore.open(at: url, openSQLite: { path in
+            let db = try HistorySQLite(path: path, flags: SQLITE_OPEN_READWRITE)
+            sqlite3_trace_v2(db.db, UInt32(SQLITE_TRACE_STMT), { _, context, statement, _ in
+                guard let context, let statement, let sql = sqlite3_sql(OpaquePointer(statement)) else { return 0 }
+                let text = String(cString: sql)
+                if text.hasPrefix("SELECT id,port,started_at") { Unmanaged<HistorySQLTrace>.fromOpaque(context).takeUnretainedValue().sql = text }
+                return 0
+            }, Unmanaged.passUnretained(trace).toOpaque())
+            return db
+        })
+        _ = try store.sessions(charger: "synthetic-charger", port: .c1, before: nil, open: true)
+        let sql = try #require(trace.sql)
+        let db = try HistorySQLite(path: url.path(percentEncoded: false), flags: SQLITE_OPEN_READONLY)
+        var details: [String] = []
+        try db.statement("EXPLAIN QUERY PLAN " + sql, [.text("synthetic-charger"), .text("c1"), .integer(10)]) { row in
+            if let detail = sqlite3_column_text(row, 3) { details.append(String(cString: detail)) }
+        }
+        #expect(details.contains { $0.contains("session_closed") })
+    }
+    @Test func actionlessSnapshotDoesNotAcquireWriteLock() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "history.sqlite")
+        let store = try testHistoryStore(at: url)
+        let other = try HistorySQLite(path: url.path(percentEncoded: false), flags: SQLITE_OPEN_READWRITE)
+        try other.exec("BEGIN IMMEDIATE")
+        defer { try? other.exec("ROLLBACK") }
+        var segmenter = HistorySegmenter()
+        try store.apply(segmenter: &segmenter) { $0.receive(charger: "synthetic-charger", at: Date(timeIntervalSince1970: 1000), gapLimit: 60, ports: []) }
+    }
     @Test func refusesSidecarBeforeOpeningDatabaseAndPreservesBytes() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -315,6 +355,9 @@ extension HistoryStoreTests {
                 return actions + actions
             }
         }
+        let id = try #require(store.sessions(charger: "synthetic-charger", before: nil).first?.id)
+        try store.apply(segmenter: &segmenter) { $0.interrupt() }
+        #expect(try store.capture(session: id, charger: "synthetic-charger")?.trailingBreak == true)
         let next = segmenter.receive(charger: "synthetic-charger", at: at.addingTimeInterval(2), gapLimit: 120, ports: [input])
         guard case let .append(_, point) = next.first else { Issue.record("missing append"); return }
         #expect(point.afterBreak)

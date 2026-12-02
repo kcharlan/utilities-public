@@ -278,9 +278,10 @@ Settings can turn recording off or clear all history and named devices after
 confirmation. Turning it off closes current sessions; existing history remains.
 Clearing leaves the recording preference unchanged. Back up or restore the database
 only while the app is stopped. If Settings reports that history files need
-attention, stop the app and move the database and any `-journal`, `-wal` and
-`-shm` files together to a private backup before reopening to start fresh. The
-app preserves ambiguous files rather than deciding whether they belong together.
+attention, stop the app and move the database, any `-journal`, `-wal` and
+`-shm` files, and any unexpected `.history-init-*` entries together to a private
+backup before reopening to start fresh. The app preserves ambiguous files for
+recovery.
 
 Sessions follow observed port presence and identity. Switch-off, sleep, lost
 connections and missed writes interrupt the curve; an observed unplug, long gap,
