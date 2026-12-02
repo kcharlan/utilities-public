@@ -419,3 +419,12 @@ Paths below are repository-relative and commits identify the comparison source.
 | `brew_version/Tests/BrewVersionAppTests/NativeActionsTests.swift` notification service cases | `ChargeAlertNotifierTests.swift` | `7fdeef94` |
 | `brew_version/Tests/BrewVersionAppTests/NativeActionsTests.swift` login and Settings cases; `StatusPanelTests.swift` panel cases | `LoginItemTests.swift`, `SettingsWindowTests.swift`, `StatusPanelTests.swift` | `579ebb7` |
 | `brew_version/Tests/Snapshots/Snapshots.swift` render; `Tests/Snapshots/build.sh` builder; `Tests/ReleaseChecks/release.test.mjs` bundle cases | corresponding snapshot sources and `check_bundle.sh` | `579ebb7` |
+
+## Shared code with Telltale
+
+These adaptations are maintained separately. Compare the copies and carry over
+applicable fixes when either side changes.
+
+| Telltale source | Anker adaptation | Commit |
+| --- | --- | --- |
+| `telltale/Sources/TelltaleCore/Store/Store.swift` SQLite primitives | `Sources/PrimeMonitor/History/SQLite.swift` | `328b8ef5` |

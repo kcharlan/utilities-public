@@ -71,6 +71,8 @@ actor AppBackend: ChargerBackend {
         connectedChargers.append(charger); log.append("connect"); linkUp = true; output.connected(); output.yield(.status(.connected))
         if holdConnection { holdConnection = false; await withCheckedContinuation { connectionWait = $0 } }
     }
+    private var replyOnRequest: ChargerSnapshot?
+    func replyToRequest(with snapshot: ChargerSnapshot) { replyOnRequest = snapshot }
     var holdRequest = false
     private var requestWait: CheckedContinuation<Void, Never>?
     /// Holds the next status request in flight until `releaseRequest()`.
@@ -78,6 +80,7 @@ actor AppBackend: ChargerBackend {
     func releaseRequest() { requestWait?.resume(); requestWait = nil }
     func requestSnapshot() async throws {
         log.append("request")
+        if let snapshot = replyOnRequest { replyOnRequest = nil; output.snapshot(snapshot) }
         if holdRequest { holdRequest = false; await withCheckedContinuation { requestWait = $0 } }
     }
     /// Synthetic switch commands are recorded, never sent anywhere. `switchChargers`
@@ -138,7 +141,11 @@ actor AppBackend: ChargerBackend {
 @MainActor final class TestEvents: SystemEventSource {
     var handler: (@MainActor @Sendable (SystemEvent) async -> Void)?
     var stopped = false
-    func start(_ handler: @escaping @MainActor @Sendable (SystemEvent) async -> Void) { self.handler = handler; stopped = false }
+    var eventOnStart: SystemEvent?
+    func start(_ handler: @escaping @MainActor @Sendable (SystemEvent) async -> Void) {
+        self.handler = handler; stopped = false
+        if let eventOnStart { Task { await handler(eventOnStart) } }
+    }
     func stop() { stopped = true; handler = nil }
     func send(_ event: SystemEvent) async { await handler?(event) }
 }

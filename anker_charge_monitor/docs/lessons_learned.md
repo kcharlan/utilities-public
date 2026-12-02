@@ -655,3 +655,32 @@ failed drafts so they can be retried.
 
 A delayed picker selection also needs the rendered connection and device identity:
 otherwise it can write a replacement device's rule after the row has changed.
+
+### 2026-12-02: Remove a directory URL's trailing slash before O_NOFOLLOW
+
+A Foundation directory URL can render with a trailing slash. Passing that path
+straight to `open` allows the kernel to traverse a final directory symlink before
+`O_NOFOLLOW` applies. Strip the trailing slash, open the immediate directory with
+`O_DIRECTORY | O_NOFOLLOW`, and check ownership on the returned descriptor before
+changing its mode or opening children. The synthetic gate and private replacement
+tests cover a linked directory and verify its target remains unchanged.
+
+### 2026-12-02: Wait for the synthetic request before replying
+
+A fixed number of task yields does not prove that the monitor has installed its
+network handler or subscribed to backend events. Under a busy full suite, a
+fixture reply sent too early can be dropped and a live-check test times out.
+Prepare fixture data before the deadline, emit the network event when the handler
+is installed, and have the synthetic backend reply to its actual request. Keep the exact readout and exit-code
+assertions, and guard indexed output so a timeout reports a failure instead of
+crashing the whole test process.
+
+### 2026-12-02: Preserve Date precision through history storage
+
+Foundation's `Date` uses its reference-date interval internally. Converting one
+endpoint through Unix seconds can round away a fraction that the other endpoint
+still has, changing whether an interval exactly at the polling gap limit counts.
+Persist and query every history timestamp in the same reference-date representation,
+and compare incremental energy and coverage against the closed summary at the
+exact boundary. Run age pruning in the same transaction before a mutation learns
+from retained history, so expired manual assignments cannot train new labels.

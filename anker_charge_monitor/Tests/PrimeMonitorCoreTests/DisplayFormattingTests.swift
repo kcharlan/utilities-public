@@ -28,3 +28,13 @@ import Testing
     #expect(DisplayFormatter.age(59.9) == "59 s ago")
     #expect(DisplayFormatter.age(60) == "1 min ago")
 }
+
+@Test func historyEnergyAndCompactDurationBoundaries() {
+    #expect(DisplayFormatter.energy(centiwattSeconds: 18_000) == "~0.1 Wh")
+    #expect(DisplayFormatter.energy(centiwattSeconds: -18_000) == "~-0.1 Wh")
+    #expect(DisplayFormatter.energy(centiwattSeconds: 3_582_000) == "~10 Wh")
+    #expect(DisplayFormatter.energy(centiwattSeconds: -1) == "~0.0 Wh")
+    #expect(DisplayFormatter.shortDuration(seconds: 59.9) == "59 s")
+    #expect(DisplayFormatter.shortDuration(seconds: 60) == "1 min")
+    #expect(DisplayFormatter.shortDuration(seconds: 3660) == "1 h 1 min")
+}

@@ -6,6 +6,26 @@ public enum DisplayFormatter {
     public static func volts(milli: Int) -> String { scaled(milli, divisor: 1000, places: 3) + " V" }
     public static func amps(milli: Int) -> String { scaled(milli, divisor: 1000, places: 3) + " A" }
 
+    public static func energy(centiwattSeconds: Double) -> String {
+        let wh = centiwattSeconds / 360_000
+        let tenths = (wh * 10).rounded()
+        if abs(tenths) < 100 {
+            let value = tenths == 0 ? 0 : tenths / 10
+            return "~" + String(format: "%.1f", value) + " Wh"
+        }
+        return "~" + String(format: "%.0f", wh.rounded()) + " Wh"
+    }
+
+    public static func shortDuration(seconds: TimeInterval) -> String {
+        let whole = seconds.isFinite ? max(0, min(seconds.rounded(.down), Double(Int.max / 2))) : 0
+        let count = Int(whole)
+        if count < 60 { return "\(count) s" }
+        let minutes = count / 60
+        if minutes < 60 { return "\(minutes) min" }
+        let hours = minutes / 60, remainder = minutes % 60
+        return remainder == 0 ? "\(hours) h" : "\(hours) h \(remainder) min"
+    }
+
     public static func duration(seconds: Int) -> String {
         let seconds = max(0, seconds)
         if seconds < 60 { return "\(seconds) second\(seconds == 1 ? "" : "s")" }
