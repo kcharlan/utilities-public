@@ -42,6 +42,11 @@ struct PortControlGenerations: Hashable, Sendable {
         StatusPresentation.isFailure(status: status, hasSnapshot: snapshot != nil, isStale: isStale) ? [] : chargeAlertEpisodes
     }
     private(set) var alertSettingsProblem: String?
+    private(set) var saveRevision = 0
+    @discardableResult func retryChargeAlertSettingsSave() -> ChargeAlertSaveResult {
+        guard alertSettingsProblem != nil else { return .rejected }
+        return persistState(alertSettings: true) ? .saved : .failed
+    }
     func chargeAlertState(for port: PortID) -> ChargeAlertPortState { chargeAlertTracker.state(for: port) }
     func chargeAlertResolution(for port: PortID) -> ChargeAlertResolution { chargeAlertTracker.resolution(for: port, settings: chargeAlertSettings) }
     func chargeAlertIdentity(for port: PortID) -> PortIdentity? { chargeAlertTracker.identity(for: port) }
@@ -578,6 +583,7 @@ struct PortControlGenerations: Hashable, Sendable {
         }
         do {
             try state.save(appState)
+            saveRevision += 1
             stateProblem = nil; alertSettingsProblem = nil
             return true
         } catch {

@@ -168,9 +168,9 @@ actor AppBackend: ChargerBackend {
     let backend = AppBackend(), secrets: MemorySecrets, events = TestEvents(), clock = ManualScheduler()
     let directory = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
     let controller: MonitorController
-    init(configured: Bool = true) throws {
+    init(configured: Bool = true, write: @escaping (URL, Data) throws -> Void = { try PrivateFile.replace($0, with: $1, temporaryPrefix: ".state-") }) throws {
         secrets = MemorySecrets(configured ? .init(credentials: appCredentials, session: appSession) : nil)
-        let store = StateStore(fileURL: directory.appending(path: "state.json", directoryHint: .notDirectory))
+        let store = StateStore(fileURL: directory.appending(path: "state.json", directoryHint: .notDirectory), write: write)
         if configured { try store.save(.init(charger: appCharger, closedInterval: .m1)) }
         controller = MonitorController(backend: backend, secrets: secrets, state: store, events: SystemEvents(sources: [events]), now: { [clock] in clock.date }, scheduler: clock)
     }

@@ -1,5 +1,25 @@
 # Lessons learned
 
+## 2026-12-02: Keep a tracked press bound to its original control
+
+A disclosure press can outlive its weakly held header view. Falling back to
+the close button when that view disappears changes the target during tracking,
+so a later release can activate the retired disclosure. Preserve the original
+control family and cancel when its view vanishes; test both timeout and release.
+
+## 2026-12-02: Settle the native edit before retiring its focus session
+
+A Settings threshold can still have its newest text in the AppKit field
+editor when a window boundary arrives. Ending focus first lets a delayed
+binding or focus callback race the save, and a later focus session can be
+mistaken for the old one. Capture the active native text synchronously,
+settle it against the current target and value, and retire the originating
+session before relinquishing focus. Tests must also deliver a late callback
+after a new focus session, rather than assuming callback order. The native
+editor may also display an untouched old value after a shared model update;
+compare it with the last delivered native text before copying it into the
+draft, so a boundary does not turn stale display text into a new edit.
+
 ## 2026-10-22: Fail a compound device action toward the state the user asked for
 
 A restart is off, a pause, then on. Its first design finished the operation

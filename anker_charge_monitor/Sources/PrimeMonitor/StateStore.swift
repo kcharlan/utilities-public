@@ -33,10 +33,13 @@ struct StateLoad {
 /// Keeps corrupt-file quarantine and private atomic replacement semantics.
 struct StateStore {
     let fileURL: URL
-    init(fileURL: URL) { self.fileURL = fileURL }
+    private let write: (URL, Data) throws -> Void
+    init(fileURL: URL, write: @escaping (URL, Data) throws -> Void = { try PrivateFile.replace($0, with: $1, temporaryPrefix: ".state-") }) {
+        self.fileURL = fileURL; self.write = write
+    }
     init() {
-        fileURL = FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/Prime Monitor/state.json", directoryHint: .notDirectory)
+        self.init(fileURL: FileManager.default.homeDirectoryForCurrentUser
+            .appending(path: "Library/Application Support/Prime Monitor/state.json", directoryHint: .notDirectory))
     }
     func load() -> StateLoad {
         let data: Data
@@ -58,7 +61,7 @@ struct StateStore {
         }
     }
     func save(_ state: AppState) throws {
-        try PrivateFile.replace(fileURL, with: JSONEncoder().encode(state), temporaryPrefix: ".state-")
+        try write(fileURL, JSONEncoder().encode(state))
     }
 }
 

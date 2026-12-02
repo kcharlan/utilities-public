@@ -7,6 +7,13 @@ import PrimeMonitorCore
 private struct SettingsProvider: CredentialProvider {
     func retrieve() async throws -> AnkerCredentials { appCredentials }
 }
+private final class SyntheticStateWrites {
+    var attempts = 0
+    func write(_ url: URL, _ data: Data) throws {
+        attempts += 1
+        try PrivateFile.replace(url, with: data, temporaryPrefix: ".state-")
+    }
+}
 @MainActor private struct SnapshotLoginForSettingsTests: LoginService {
     var status: SMAppService.Status { .notRegistered }
     func register() throws {}
@@ -14,6 +21,59 @@ private struct SettingsProvider: CredentialProvider {
     func openSettings() {}
 }
 @Suite @MainActor struct SettingsTests {
+    @Test(arguments: [0, 1, 2]) func failedConnectedThresholdRetryIsBoundToLiveWriteAndDevice(_ scenario: Int) async throws {
+        let writes = SyntheticStateWrites()
+        let rig = try ControllerRig(write: writes.write); await rig.start()
+        let monitor = rig.controller, fields = ChargeRuleEditors()
+        let view = SettingsView(monitor: monitor, login: LoginItem(service: SnapshotLoginForSettingsTests()), ruleEditors: fields)
+        let incoming = DeviceKey(vendorID: 1, productID: 3)
+        var seed = monitor.chargeAlertSettings; seed.devices[incoming] = .custom(30)
+        #expect(monitor.setChargeAlertSettings(seed) == .saved)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        func details(_ product: UInt16) -> ChargerDetails {
+            ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: .identified(vendorID: 1, productID: product, brandClass: nil, modelCode: nil)], rawFields: [:])
+        }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details(2))); await settle()
+        view.setRuleMode(.custom, port: .c1)
+        func editor(_ value: Int) -> ChargeThresholdEditor {
+            ChargeThresholdEditor(value: value, currentValue: { monitor.chargeAlertResolution(for: .c1).thresholdCentiwatts ?? value },
+                                  revision: { monitor.saveRevision }, retry: fields.retry(.c1, monitor: monitor), save: fields.save(.c1, monitor: monitor))
+        }
+        let old = editor(20)
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        old.edit("0.42"); old.submit()
+        #expect(old.hasFailure && monitor.alertSettingsProblem != nil)
+        let afterFailure = writes.attempts
+        if scenario == 0 {
+            view.ruleModeBinding(port: .c1).wrappedValue = .custom
+            #expect(old.hasFailure && writes.attempts == afterFailure)
+            try FileManager.default.removeItem(at: path)
+            old.submit()
+            #expect(writes.attempts == afterFailure + 1 && !old.hasFailure)
+        } else {
+            var replacement: ChargeThresholdEditor?
+            if scenario == 2 {
+                rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details(3))); await settle()
+                replacement = editor(30)
+                old.focusLost(); old.submit(); replacement?.submit()
+                #expect(replacement?.draft == "0.30" && replacement?.hasFailure == false)
+                #expect(writes.attempts == afterFailure)
+            }
+            try FileManager.default.removeItem(at: path)
+            var settings = monitor.chargeAlertSettings; settings.notify.toggle()
+            #expect(monitor.setChargeAlertSettings(settings) == .saved && monitor.alertSettingsProblem == nil)
+            try FileManager.default.removeItem(at: path)
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+            settings = monitor.chargeAlertSettings; settings.holdSeconds = ChargeAlertSettings.holdChoices.first { $0 != settings.holdSeconds }!
+            #expect(monitor.setChargeAlertSettings(settings) == .failed && monitor.alertSettingsProblem != nil)
+            let beforeReturn = writes.attempts
+            old.submit(); replacement?.submit()
+            #expect(!old.hasFailure && replacement?.hasFailure != true && writes.attempts == beforeReturn)
+        }
+        await rig.finish()
+    }
     @Test func customPickerStartsAtDefaultAndPreservesReselection() async throws {
         let rig = try ControllerRig(); await rig.start()
         let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 100 : 0) }
@@ -133,7 +193,8 @@ private struct SettingsProvider: CredentialProvider {
     }
     @Test func failedPromotionAndRemovalRetainWarningUntilLaterSave() async throws {
         let rig = try ControllerRig(); await rig.start()
-        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let fields = ChargeRuleEditors()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()), ruleEditors: fields)
         let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
         view.setRuleMode(.off, port: .c1)
@@ -146,8 +207,10 @@ private struct SettingsProvider: CredentialProvider {
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
         view.promoteRule(.c1, connection: rig.controller.chargeAlertConnectionID(for: .c1), device: key)
         #expect(rig.controller.alertSettingsProblem != nil && view.rowCaption(.c1) == "Saved for this device on any port.")
+        #expect(view.commits.feedback.ruleFailed(.c1, identity: fields.identity(.c1, monitor: rig.controller), resolution: rig.controller.chargeAlertResolution(for: .c1), revision: rig.controller.saveRevision))
         try FileManager.default.removeItem(at: path)
         #expect(rig.controller.setChargeAlertSettings(rig.controller.chargeAlertSettings) == .saved)
+        #expect(!view.commits.feedback.ruleFailed(.c1, identity: fields.identity(.c1, monitor: rig.controller), resolution: rig.controller.chargeAlertResolution(for: .c1), revision: rig.controller.saveRevision))
         try FileManager.default.removeItem(at: path)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
         #expect(rig.controller.removeChargeAlertProfile(key) == .failed)
@@ -296,6 +359,170 @@ private struct SettingsProvider: CredentialProvider {
         #expect(writes == 1 && editor.draft == "0.42")
         editor.submit()
         #expect(writes == 2 && editor.draft == "0.42")
+    }
+    @Test func equivalentThresholdDraftDoesNotWrite() {
+        var writes = 0
+        let editor = ChargeThresholdEditor(value: 20) { _ in writes += 1; return .saved }
+        editor.draft = "0.2"
+        editor.submit()
+        #expect(writes == 0)
+        #expect(editor.draft == "0.20")
+    }
+    @Test func cancelledThresholdIgnoresLateBindingAndFocusLoss() {
+        var writes = 0
+        let editor = ChargeThresholdEditor(value: 20) { _ in writes += 1; return .saved }
+        editor.focusGained()
+        editor.edit("0.45")
+        editor.cancel()
+        editor.edit("0.45")
+        editor.focusLost()
+        #expect(editor.draft == "0.20")
+        #expect(writes == 0)
+        editor.focusGained()
+        editor.edit("0.50")
+        editor.focusLost()
+        #expect(writes == 1)
+    }
+    @Test func successfulOtherWriteRetiresThresholdRetryEvenIfAnotherWriteFails() {
+        var effective = 20
+        var revision = 0
+        var attempts = 0
+        let editor = ChargeThresholdEditor(value: 20, currentValue: { effective }, revision: { revision }, retry: {
+            attempts += 1; return .saved
+        }, save: { value in
+            attempts += 1; effective = value; return .failed
+        })
+        editor.edit("0.42"); editor.submit()
+        #expect(attempts == 1)
+        revision += 1 // another whole-state save succeeded before a later failure
+        editor.submit()
+        #expect(attempts == 1)
+    }
+    @Test func replacedEffectiveValueRetiresRetryAfterSynchronization() {
+        var effective = 20
+        var attempts = 0
+        let editor = ChargeThresholdEditor(value: 20, currentValue: { effective }, revision: { 0 }, retry: {
+            attempts += 1; return .saved
+        }, save: { value in attempts += 1; effective = value; return .failed })
+        editor.edit("0.42"); editor.submit()
+        effective = 50
+        editor.sync(50)
+        editor.submit()
+        #expect(attempts == 1)
+        #expect(editor.draft == "0.50")
+    }
+    @Test func replacementAndReturnToFailedValueCannotReviveRetry() {
+        var effective = 20, attempts = 0
+        let editor = ChargeThresholdEditor(value: 20, currentValue: { effective }, revision: { 0 }, retry: { attempts += 1; return .saved }, save: { value in attempts += 1; effective = value; return .failed })
+        editor.edit("0.42"); editor.submit()
+        effective = 50; editor.sync(50)
+        effective = 42; editor.sync(42)
+        editor.submit()
+        #expect(attempts == 1 && !editor.hasFailure)
+    }
+    @Test func newerTypingSurvivesAnInterveningSuccessfulWrite() {
+        var effective = 20, revision = 0, attempts: [Int] = []
+        let editor = ChargeThresholdEditor(value: 20, currentValue: { effective }, revision: { revision }, retry: { .saved }, save: { value in
+            attempts.append(value); effective = value; return attempts.count == 1 ? .failed : .saved
+        })
+        editor.edit("0.42"); editor.submit()
+        editor.focusGained(); editor.edit("0.60")
+        effective = 50; revision += 1; editor.sync(50)
+        #expect(editor.draft == "0.60" && !editor.hasFailure)
+        editor.submit()
+        #expect(attempts == [42, 60] && effective == 60)
+    }
+    @Test func automaticSettleDoesNotRetryFailedThresholdWrite() {
+        var attempts = 0
+        let editor = ChargeThresholdEditor(value: 20) { _ in attempts += 1; return .failed }
+        editor.edit("0.42"); editor.submit()
+        editor.focusGained(); editor.focusLost()
+        editor.settle()
+        #expect(attempts == 1)
+    }
+    @Test func thresholdUsesLiveValueBeforeViewSynchronization() {
+        var effective = 20
+        var writes = 0
+        let editor = ChargeThresholdEditor(value: 20, currentValue: { effective }, revision: { 0 }, retry: { .saved }, save: { _ in writes += 1; return .saved })
+        effective = 50
+        editor.submit()
+        #expect(writes == 0 && editor.draft == "0.50")
+        editor.edit("0.7"); effective = 70; editor.submit()
+        #expect(writes == 0 && editor.draft == "0.70")
+        editor.focusGained(); editor.edit("0.9"); effective = 80; editor.cancel()
+        #expect(editor.draft == "0.80")
+    }
+    @Test func editorRegistryKeepsReplacementWhenOldMountDisappears() {
+        let commits = SettingsEditCommits()
+        var settled: [Int] = []
+        let old = commits.register(.defaultThreshold) { _ in settled.append(1); return .clean }
+        let replacement = commits.register(.defaultThreshold) { _ in settled.append(2); return .clean }
+        commits.unregister(.defaultThreshold, mount: old)
+        #expect(!commits.isCurrent(.defaultThreshold, mount: old))
+        #expect(commits.isCurrent(.defaultThreshold, mount: replacement))
+        commits.settle(.defaultThreshold)
+        #expect(settled == [2])
+        commits.unregister(.defaultThreshold, mount: replacement)
+        let later = commits.register(.defaultThreshold) { _ in settled.append(3); return .clean }
+        commits.unregister(.defaultThreshold, mount: replacement)
+        #expect(commits.isCurrent(.defaultThreshold, mount: later))
+        commits.settle(.defaultThreshold)
+        #expect(settled == [2, 3])
+    }
+    @Test func scopedSettleKeepsInvalidAndPendingDraftsOpen() {
+        let commits = SettingsEditCommits()
+        let editor = ChargeThresholdEditor(value: 20) { _ in .failed }
+        _ = commits.register(.defaultThreshold) { discard in editor.settle(discardInvalid: discard) }
+        editor.edit("invalid")
+        #expect(!commits.settleScope([.defaultThreshold]) && editor.invalid && editor.draft == "invalid")
+        #expect(commits.settle(.defaultThreshold, discardInvalid: true) == .invalid)
+        #expect(!editor.invalid && editor.draft == "0.20")
+        editor.focusGained(); editor.edit("0.42")
+        #expect(!commits.settleScope([.defaultThreshold]) && editor.hasFailure)
+    }
+    @Test func feedbackExpiryCannotClearNewerConfirmation() {
+        var scheduled: [@MainActor () -> Void] = []
+        var announcements: [String] = []
+        let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { action in
+            scheduled.append(action); return {}
+        })
+        feedback.show(.defaultThreshold)
+        feedback.show(.defaultThreshold)
+        scheduled[0]()
+        #expect(feedback.visible(.defaultThreshold))
+        scheduled[1]()
+        #expect(!feedback.visible(.defaultThreshold))
+        #expect(announcements == ["Updated", "Updated"])
+    }
+    @Test func reservedFeedbackReleasesOnCancelAndBoundaryRetiresQueuedFeedback() async {
+        var announcements: [String] = []
+        let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })
+        let commits = SettingsEditCommits(feedback: feedback)
+        commits.reserve([.defaultThreshold]); commits.queueConfirmation(.defaultThreshold)
+        await Task.yield()
+        #expect(announcements.isEmpty)
+        commits.release([.defaultThreshold])
+        #expect(announcements == ["Updated"])
+        commits.queueConfirmation(.port(.c1))
+        commits.beginBoundary([.port(.c1)]); commits.endBoundary([.port(.c1)])
+        await Task.yield()
+        #expect(announcements == ["Updated"])
+        commits.queueConfirmation(.port(.c2), while: { false })
+        await Task.yield()
+        #expect(announcements == ["Updated"] && !feedback.visible(.port(.c2)))
+    }
+    @Test func retiredFocusCallbackCannotEndRefocusedSession() {
+        let sessions = ThresholdFocusSessions()
+        let commits = SettingsEditCommits()
+        var writes = 0
+        let mount = commits.register(.defaultThreshold) { _ in sessions.retire(); return .clean }
+        let old = sessions.begin()
+        commits.beginBoundary([.defaultThreshold]); commits.settleAll(); commits.endBoundary([.defaultThreshold])
+        let current = sessions.begin()
+        if commits.isCurrent(.defaultThreshold, mount: mount) && sessions.end(old) { writes += 1 }
+        #expect(writes == 0)
+        #expect(commits.isCurrent(.defaultThreshold, mount: mount))
+        #expect(sessions.end(current))
     }
     @Test func failedThresholdSaveRetriesSameDraftAfterFocusLoss() throws {
         let rig = try ControllerRig(configured: false)
