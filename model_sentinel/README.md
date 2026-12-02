@@ -45,14 +45,6 @@ cd model_sentinel
 
 The shebang launcher is the simplest local entry point.
 
-You can also run the module directly from an activated project virtual
-environment:
-
-```bash
-source .venv/bin/activate
-python3 -m model_sentinel --help
-```
-
 Why not `./model_sentinel`?
 
 - the project directory itself is already named `model_sentinel`
