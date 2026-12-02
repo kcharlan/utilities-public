@@ -454,10 +454,14 @@ test('TimelineCore monthly counts cover every calendar month including empty mon
   const core = loadCore();
   const bounds = {earliest:data.reduce((v,d)=>d.date<v?d.date:v,data[0].date), latest:data.reduce((v,d)=>d.date>v?d.date:v,data[0].date)};
   const months = core.monthlyTierCounts(data, bounds);
+  const monthOrdinal = date => {
+    const [year, month] = date.split('-').map(Number);
+    return year * 12 + month;
+  };
   assert.equal(months.reduce((n,m)=>n+m.total,0), data.length);
-  assert.equal(months.length, 35);
-  assert.equal(months[0].key, '2024-01');
-  assert.equal(months.at(-1).key, '2026-11');
+  assert.equal(months.length, monthOrdinal(bounds.latest) - monthOrdinal(bounds.earliest) + 1);
+  assert.equal(months[0].key, bounds.earliest.slice(0, 7));
+  assert.equal(months.at(-1).key, bounds.latest.slice(0, 7));
   assert.ok(months.every((month,i) => i===0 || month.start === core.addDays(months[i-1].end,1)));
   const sparse = core.monthlyTierCounts([{date:'2026-01-15',tier:'mid'}], {earliest:'2026-01-01',latest:'2026-03-31'});
   assert.deepEqual(sparse.map(m=>m.total), [1,0,0]);
