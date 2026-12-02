@@ -200,8 +200,9 @@ enum HistoryRange: CaseIterable {
         return await write { store in _ = try store.createAndAssign(name: name, session: id, at: Date()) }
     }
     func assign(_ device: UUID?) async -> Bool {
-        guard let id = selectedSession else { return false }
-        return await write { store in
+        guard let id = selectedSession, let charger else { return false }
+        return await write(charger: charger) { store in
+            guard try store.capture(session: id, charger: charger) != nil else { throw HistoryStoreError.invalidDatabase }
             if let device { try store.assign(session: id, device: device, at: Date()) }
             else { try store.clearAssignment(session: id) }
         }
@@ -233,18 +234,21 @@ enum HistoryRange: CaseIterable {
             }
         }
     }
-    private func write(_ operation: @escaping @Sendable (HistoryStore) throws -> Void) async -> Bool {
+    private func write(charger expectedCharger: String? = nil, _ operation: @escaping @Sendable (HistoryStore) throws -> Void) async -> Bool {
         guard !mutationPending else { return false }
         let origin = detailRequest
         mutationPending = true; defer { mutationPending = false }
         do {
             try await recorder.mutate(operation)
         } catch {
-            if origin == detailRequest { mutationError = "Couldn't save device. Check the name and try again." }
+            if origin == detailRequest, expectedCharger == nil || expectedCharger == charger { mutationError = "Couldn't save device. Check the name and try again." }
             return false
         }
-        if origin == detailRequest { mutationError = nil }
-        if let names = try? await recorder.read({ try $0.devices() }) { devices = names }
+        guard origin == detailRequest, expectedCharger == nil || expectedCharger == charger else { return true }
+        mutationError = nil
+        let names = try? await recorder.read({ try $0.devices() })
+        guard origin == detailRequest, expectedCharger == nil || expectedCharger == charger else { return true }
+        if let names { devices = names }
         if let selectedSession { await select(selectedSession) }
         return true
     }

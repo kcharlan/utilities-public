@@ -415,3 +415,23 @@ extension HistoryViewTests {
         await recorder.finish()
     }
 }
+
+extension HistoryViewTests {
+    @Test func sessionRouteSelectsInRangeAndFallsBackForFutureSession() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000), current = UUID(), future = UUID()
+        try await recorder.mutate { store in
+            let point = HistoryReading(at: now.addingTimeInterval(-60), powerCenti: 100, gapLimit: 120, afterBreak: false)
+            let futurePoint = HistoryReading(at: now.addingTimeInterval(60), powerCenti: 100, gapLimit: 120, afterBreak: false)
+            try store.apply([.open(current, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .close(current, .unplugged),
+                             .open(future, "synthetic-charger", .c1, UUID(), nil, 20, futurePoint, nil, nil, false), .close(future, .gap)])
+        }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: current, fallbackPort: .c1, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        #expect(model.selectedSession == current && model.capture?.id == current)
+        await model.open(.session(id: future, fallbackPort: .c1, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        #expect(model.port == .c1 && model.selectedSession == nil)
+        await recorder.finish()
+    }
+}

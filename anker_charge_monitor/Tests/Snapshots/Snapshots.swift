@@ -20,7 +20,7 @@ import PrimeMonitorCore
     /// off and then stopped replying, under the non-firing scheduler.
     /// "outcome-off": a turn-on of C2 the charger ignored, reported as still off.
     static let panelStates = ["live", "stale", "signed-out", "choose-charger", "error", "session-ended", "details", "switches-off", "expanded-named",
-                              "armed", "restart-paused", "outcome-off", "done", "done-expanded"]
+                              "armed", "restart-paused", "outcome-off", "done", "done-expanded", "history-filled", "history-short", "history-earlier", "history-worst"]
     @MainActor static func main() async throws {
         _ = NSApplication.shared
         guard CommandLine.arguments.count == 2 else { fatalError("Expected private temporary output directory") }
@@ -48,10 +48,49 @@ import PrimeMonitorCore
             }
             for state in panelStates {
                 let fixture = try await Fixture.make(state: state, directory: home.appending(path: "panel-\(state)-\(palette)", directoryHint: .isDirectory))
+                var history: ChargeHistoryRecorder?
+                if state.hasPrefix("history-") {
+                    let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+                    recorder.start(recording: true); await recorder.idle()
+                    let now = fixture.monitor.displayTime, old = UUID(), older = UUID(), active = UUID()
+                    try await recorder.mutate { store in
+                        let first = HistoryReading(at: now.addingTimeInterval(-1000), powerCenti: 600, gapLimit: 500, afterBreak: false)
+                        try store.apply([.open(old, "synthetic-charger", .c1, UUID(), nil, 50, first, nil, nil, false),
+                                         .append(old, HistoryReading(at: now.addingTimeInterval(-800), powerCenti: 400, gapLimit: 500, afterBreak: false)), .close(old, .unplugged)])
+                        _ = try store.createAndAssign(name: "Synthetic Tablet", session: old, at: now)
+                        if state == "history-earlier" {
+                            try store.apply([.open(older, "synthetic-charger", .c1, UUID(), nil, 50, HistoryReading(at: now.addingTimeInterval(-2000), powerCenti: 300, gapLimit: 500, afterBreak: false), nil, nil, false),
+                                             .append(older, HistoryReading(at: now.addingTimeInterval(-1800), powerCenti: 200, gapLimit: 500, afterBreak: false)), .close(older, .unplugged)])
+                        }
+                        if state != "history-earlier" {
+                            let start = HistoryReading(at: now.addingTimeInterval(-400), powerCenti: 1200, gapLimit: 500, afterBreak: false)
+                            try store.apply([.open(active, "synthetic-charger", .c1, UUID(), nil, 50, start, nil, nil, false)])
+                            if state != "history-short" {
+                                for index in 1...4 {
+                                    try store.apply([.append(active, HistoryReading(at: now.addingTimeInterval(Double(index - 4) * 100), powerCenti: 1200 - index * 200, gapLimit: 500, afterBreak: index == 2))])
+                                }
+                            }
+                            _ = try store.createAndAssign(name: "Synthetic Device", session: active, at: now)
+                        }
+                    }
+                    fixture.detail.toggle(.c1, NamingContext(monitor: fixture.monitor, store: fixture.catalog))
+                    history = recorder
+                }
                 let settings = SettingsWindowController(controller: fixture.monitor, login: LoginItem(service: SnapshotLogin()), activate: {}, present: { _ in })
-                let hosting = StatusContent(controller: fixture.monitor, catalog: fixture.catalog, detail: fixture.detail, settings: settings, focus: PopoverFocus()).makeHostingController()
+                let hosting = StatusContent(controller: fixture.monitor, catalog: fixture.catalog, history: history, detail: fixture.detail, settings: settings, focus: PopoverFocus()).makeHostingController()
                 let view = hosting.view
                 view.layoutSubtreeIfNeeded()
+                if let history {
+                    let owned = StatusPanelContentController(hosting: hosting)
+                    let panel = StatusPanel(); panel.contentViewController = owned
+                    for _ in 0..<100 { try await Task.sleep(for: .milliseconds(5)); owned.view.layoutSubtreeIfNeeded() }
+                    let screen = StatusScreen(frame: NSRect(x: 0, y: 0, width: 1440, height: 1200), visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 1176))
+                    guard let frame = StatusPanelFrame.make(contentSize: owned.desiredContentSize, anchor: nil, screens: [screen], heightLimit: CGFloat(HistoryPolicy.panelHeightLimit)), frame.width == 400, frame.height <= HistoryPolicy.panelHeightLimit else { fatalError("Invalid history viewport") }
+                    panel.setFrame(frame, display: false)
+                    try capture(owned.view, size: frame.size, dark: dark, to: home.appending(path: "panel-\(state)-\(palette).png"))
+                    panel.contentViewController = nil
+                    await history.finish(); await fixture.monitor.stop(); continue
+                }
                 let size = view.fittingSize
                 let heightLimit: CGFloat = ["done-expanded", "armed"].contains(state) ? 580 : 560
                 guard abs(size.width - 400) < 0.5, size.height > 100, size.height < heightLimit else { fatalError("Unexpected real panel size: \(size)") }
@@ -174,7 +213,7 @@ import PrimeMonitorCore
                 .c1: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
                 .c2: .identifying, .c3: .identifying, .c4: .identified(vendorID: 0x0a1b, productID: 0x2c3d, brandClass: 7, modelCode: 3),
             ], rawFields: [:])
-        case "details":
+        case "details", "history-worst":
             // Over-temperature, C2 and the shared USB-A bit.
             ChargerDetails(faultBits: 0x25, identitySupport: 2, identities: [
                 .c1: .identified(vendorID: 0xfeed, productID: 0xbeef, brandClass: 10, modelCode: 7),
@@ -236,7 +275,7 @@ import PrimeMonitorCore
         let catalog = DeviceCatalogStore(fileURL: catalogFile, seedURL: nil, scheduler: scheduler)
         if details(for: state) != nil { try PrivateFile.replace(catalogFile, with: syntheticCatalog, temporaryPrefix: ".snapshot-") }
         catalog.load()
-        if state == "details" {
+        if state == "details" || state == "history-worst" {
             // An invalid edit: the last good names stay and the panel reports the entry.
             try PrivateFile.replace(catalogFile, with: Data(#"{"brands": {}, "devices": {"0a1b:2c3d": ""}, "schema": 1, "vendors": {}}"#.utf8), temporaryPrefix: ".snapshot-")
             catalog.load()

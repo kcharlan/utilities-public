@@ -152,7 +152,7 @@ struct HistoryView: View {
                 }
             }
         if model.capture?.leadingBreak == true || model.capture?.trailingBreak == true { Text("Uncovered edge").font(.caption).foregroundStyle(.secondary) }
-        if model.sessions.contains(where: \.hasGaps) { Text("▲ Interrupted readings; marker does not show gap timing").font(.caption).foregroundStyle(.secondary) }
+        if model.sessions.contains(where: \.hasGaps) { Text("▲ Interrupted readings (timing not shown)").font(.caption).foregroundStyle(.secondary) }
         if let preview = model.preview, preview.segments.count > 1 { Text("Hatching: readings interrupted").font(.caption).foregroundStyle(.secondary) }
         if model.preview?.omittedPrefix == true { Text("Earlier span omitted from preview").font(.caption).foregroundStyle(.secondary) }
         }
@@ -212,7 +212,7 @@ struct HistoryView: View {
                     LabeledContent("Elapsed time", value: DisplayFormatter.shortDuration(seconds: capture.lastSample.timeIntervalSince(capture.started)))
                     Text(capture.leadingBreak || capture.trailingBreak || capture.intervalGap ? "Readings interrupted" : "Coverage: continuous").foregroundStyle(.secondary)
                     if !capture.curveRetained { Text("Power curve no longer kept.") }
-                    else if let preview = model.preview { curve(preview) }
+                    else if let preview = model.preview { HistoryCurveView(preview: preview, capture: capture) }
                     if let stats = model.stats {
                         LabeledContent("Observed time", value: DisplayFormatter.shortDuration(seconds: stats.observedSeconds))
                         if stats.meetsMinimums {
@@ -220,16 +220,7 @@ struct HistoryView: View {
                             if let median = stats.p50 { LabeledContent("Median", value: DisplayFormatter.watts(centi: median)) }
                             if let p25 = stats.p25 { LabeledContent("P25", value: DisplayFormatter.watts(centi: p25)) }
                             if let p75 = stats.p75 { LabeledContent("P75", value: DisplayFormatter.watts(centi: p75)) }
-                            if stats.observedSeconds > 0 {
-                                GeometryReader { geometry in
-                                    HStack(spacing: 0) {
-                                        Color.green.frame(width: geometry.size.width * stats.holdingSeconds / stats.observedSeconds)
-                                        Color.accentColor.frame(width: geometry.size.width * stats.fullSpeedSeconds / stats.observedSeconds)
-                                        Color.accentColor.opacity(0.4).frame(width: geometry.size.width * stats.taperingSeconds / stats.observedSeconds)
-                                    }
-                                }.frame(height: 7).accessibilityLabel("Time in charging bands")
-                            }
-                            Text("Holding full: \(DisplayFormatter.shortDuration(seconds: stats.holdingSeconds)) · Full speed: \(DisplayFormatter.shortDuration(seconds: stats.fullSpeedSeconds)) · Tapering: \(DisplayFormatter.shortDuration(seconds: stats.taperingSeconds))")
+                            HistoryBandsView(stats: stats)
                         }
                     }
                     deviceMenu
@@ -237,48 +228,6 @@ struct HistoryView: View {
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         } else { Text("Select a session.").foregroundStyle(.secondary) }
-    }
-    private func curve(_ preview: HistoryCurvePreview) -> some View {
-        VStack(alignment: .leading) {
-            if preview.omittedPrefix { Text("Recent curve preview").font(.caption).foregroundStyle(.secondary) }
-            Chart {
-                ForEach(Array(preview.segments.enumerated()), id: \.offset) { index, segment in
-                    ForEach(segment, id: \.at) { point in
-                        if segment.count == 1 { PointMark(x: .value("Time", point.at), y: .value("Power", Double(point.powerCenti) / 100)) }
-                        else { LineMark(x: .value("Time", point.at), y: .value("Power", Double(point.powerCenti) / 100), series: .value("Segment", index)) }
-                    }
-                }
-            }.chartYAxisLabel("W").foregroundStyle(Color.accentColor).frame(height: 120)
-                .chartOverlay { proxy in
-                    GeometryReader { geometry in
-                        if let anchor = proxy.plotFrame {
-                            let frame = geometry[anchor]
-                            Canvas { context, _ in
-                                for (earlier, later) in zip(preview.segments, preview.segments.dropFirst()) {
-                                    guard let start = earlier.last?.at, let end = later.first?.at,
-                                          let x1 = proxy.position(forX: start), let x2 = proxy.position(forX: end) else { continue }
-                                    let rect = CGRect(x: frame.minX + x1, y: frame.minY, width: max(1, x2 - x1), height: frame.height)
-                                    var gapContext = context; gapContext.clip(to: Path(rect))
-                                    var hatch = Path()
-                                    for x in stride(from: rect.minX - frame.height, through: rect.maxX, by: 8) {
-                                        hatch.move(to: CGPoint(x: x, y: rect.maxY)); hatch.addLine(to: CGPoint(x: x + frame.height, y: rect.minY))
-                                    }
-                                    gapContext.stroke(hatch, with: .color(.secondary.opacity(0.45)), lineWidth: 0.7)
-                                }
-                                if let capture = model.capture {
-                                    for (enabled, date) in [(capture.leadingBreak, capture.started), (capture.trailingBreak, capture.lastSample)] where enabled {
-                                        guard let x = proxy.position(forX: date) else { continue }
-                                        let point = CGPoint(x: frame.minX + x, y: frame.minY + frame.height / 2)
-                                        context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.primary))
-                                    }
-                                }
-                            }.allowsHitTesting(false)
-                        }
-                    }
-                }
-            if preview.segments.count > 1 { Text("Hatching: readings interrupted").font(.caption).foregroundStyle(.secondary) }
-            if model.capture?.leadingBreak == true || model.capture?.trailingBreak == true { Text("Dot: uncovered edge").font(.caption).foregroundStyle(.secondary) }
-        }
     }
     private var deviceMenu: some View {
         Menu("Which device?") {

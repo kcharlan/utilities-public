@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.7.0 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.8.0 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -285,7 +285,9 @@ app preserves ambiguous files rather than deciding whether they belong together.
 Sessions follow observed port presence and identity. Switch-off, sleep, lost
 connections and missed writes interrupt the curve; an observed unplug, long gap,
 monitoring reset or recording toggle can end a session. Polling cadence follows
-the open-panel and closed-panel intervals described above. Identity and observed
+the open-panel and closed-panel intervals described above, using
+[`PollPolicy.interval(panelOpen:closed:asleep:)`](Sources/PrimeMonitorCore/PollPolicy.swift).
+Identity and observed
 disconnect limits described in [architecture](docs/architecture.md#identity-and-persistence)
 also apply to history. The app cannot identify an unreported replacement or infer
 charging during gaps. It keeps whole closed curves for up to 30 days, subject to
@@ -300,6 +302,13 @@ clips their marks to the visible range. The keyboard-selectable list and timelin
 share a selection. Create a name from a selected session, assign an existing name
 or None, and rename, merge or delete names from Devices. Merge and delete affect
 the shared names across chargers. Enter commits a name and Escape discards its draft.
+
+Expand a port to see its current charging curve, estimated energy and recent
+sessions. The curve and charging bands describe observed time; interrupted
+readings are marked and do not contribute estimated energy. Choose an existing
+device name from the menu or open History to create one. An earlier-session row
+tries to open that session; if it is unavailable or outside the rolling ranges,
+the browser opens on its port. The port's History button opens that port's history.
 
 Estimated energy integrates reported power over observed intervals; interrupted
 intervals are excluded and shown as gaps rather than inferred charging. A retained

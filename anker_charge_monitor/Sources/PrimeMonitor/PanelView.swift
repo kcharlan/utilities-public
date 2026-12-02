@@ -11,6 +11,10 @@ struct PanelView: View {
     var detail = PortDetailState()
     var openSettings: () -> Void
     var openHistory: (HistorySelection?) -> Void = { _ in }
+    var history: ChargeHistoryRecorder? = nil
+    var historyActive = true
+    var historyIsActive: () -> Bool = { true }
+    @State private var historyModel: PortHistoryModel?
     /// The panel's single cancellation action; standalone views disarm, then cancel the edit.
     var cancelAction: (() -> Void)?
     /// Posts port phase changes and outcomes to assistive technologies.
@@ -19,6 +23,10 @@ struct PanelView: View {
     var rows: [PortReading] { monitor.snapshot?.readings ?? [] }
     var alias: String { monitor.appState.charger?.label ?? PrimeMonitorRelease.displayName }
     var total: String? { monitor.snapshot.map { DisplayFormatter.watts(centi: $0.totalPowerCenti) } }
+    var historyRequest: HistoryPanelRequest {
+        HistoryPanelRequest(charger: monitor.appState.charger?.serial, port: historyActive ? detail.expanded : nil,
+                            revision: history?.revision ?? 0, dataset: history?.datasetGeneration ?? 0, available: history?.available ?? false)
+    }
     func updated(at now: Date) -> String {
         monitor.snapshot.map { "Updated " + DisplayFormatter.age(now.timeIntervalSince($0.receivedAt)) } ?? "Waiting for readings…"
     }
@@ -286,10 +294,15 @@ struct PanelView: View {
                                 .accessibilityValue(row.accessibilityValue)
                                 .accessibilityHint("Shows device details")
                             if detail.expanded == port {
+                                let routeCharger = monitor.appState.charger?.serial
                                 PortDetailView(identity: expandedIdentity(port), statusLines: statusLines(port),
                                                detail: detail, catalog: catalog, naming: naming, cancel: cancelNaming,
                                                controls: controls(port), perform: { perform($0, on: port) },
-                                               alertLines: alertLines(port), openSettings: openSettings)
+                                               alertLines: alertLines(port), openSettings: openSettings, history: historyModel.map { PortHistoryView(model: $0, monitor: monitor, catalog: catalog, port: port, openHistory: openHistory, isActive: { historyIsActive() && detail.expanded == port }, routeCharger: routeCharger) },
+                                               historyFallback: history != nil && historyModel == nil ? {
+                                                   guard historyIsActive(), detail.expanded == port, let routeCharger, routeCharger == monitor.appState.charger?.serial else { return }
+                                                   openHistory(.port(port))
+                                               } : nil)
                             }
                         } else {
                             Text("\(port.label): unavailable").font(.system(size: 12)).foregroundStyle(.secondary)
@@ -307,6 +320,12 @@ struct PanelView: View {
             Text(PrimeMonitorRelease.versionLine).font(.system(size: 11)).foregroundStyle(.tertiary)
                 .help(AppBundle.buildHelp(info: Bundle.main.infoDictionary) ?? "").accessibilityIdentifier("version")
         }.padding(16).frame(width: 400)
+            .task(id: historyRequest) {
+                guard let history else { return }
+                if historyModel == nil { historyModel = PortHistoryModel(recorder: history) }
+                await historyModel?.refresh(charger: monitor.appState.charger?.serial, port: historyActive ? detail.expanded : nil)
+            }
+            .onDisappear { historyModel?.close() }
             // Losing control availability or the armed context disarms for good.
             .onChange(of: controlGenerations) { _, context in detail.revalidate(in: context, available: controlsAvailable) }
             .onChange(of: controlsAvailable) { _, available in detail.revalidate(in: controlGenerations, available: available) }
@@ -404,6 +423,8 @@ struct PortDetailView: View {
     let perform: (PortOperationKind) -> Void
     var alertLines: [DetailLine] = []
     var openSettings: () -> Void = {}
+    var history: PortHistoryView? = nil
+    var historyFallback: (() -> Void)? = nil
     @FocusState private var nameFocused: Bool
 
     static func showsAlertSettings(_ lines: [DetailLine]) -> Bool { lines.contains(where: { $0.label == "Alert" }) }
@@ -440,6 +461,8 @@ struct PortDetailView: View {
                 DetailLines(lines: alertLines)
                 if Self.showsAlertSettings(alertLines) { Button("Change in Settings…", action: openSettings) }
             }
+            if let history { history }
+            else if let historyFallback { Button("Show history", action: historyFallback) }
             PortControlsView(controls: controls, perform: perform).padding(.top, 2)
         }.font(.system(size: 11))
             .padding(.leading, PortRowView.labelWidth + PortRowView.spacing).padding(.bottom, 8)
@@ -503,4 +526,12 @@ enum PanelMotion {
                         change: @escaping () -> Void) {
         if reduceMotion { change() } else { animate(change) }
     }
+}
+
+struct HistoryPanelRequest: Equatable {
+    let charger: String?
+    let port: PortID?
+    let revision: Int
+    let dataset: Int
+    let available: Bool
 }

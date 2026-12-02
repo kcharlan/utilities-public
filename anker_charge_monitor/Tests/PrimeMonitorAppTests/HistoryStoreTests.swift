@@ -861,3 +861,14 @@ extension HistoryStoreTests {
         }
     }
 }
+
+extension HistoryStoreTests {
+    @Test func panelFindsOpenSessionAfterClockMovesBackwards() throws {
+        let store = try HistoryStore.memory(), open = UUID(), closed = UUID()
+        let later = HistoryReading(at: Date(timeIntervalSince1970: 2000), powerCenti: 100, gapLimit: 120, afterBreak: false)
+        let earlier = HistoryReading(at: Date(timeIntervalSince1970: 1000), powerCenti: 100, gapLimit: 120, afterBreak: false)
+        try store.apply([.open(closed, "synthetic-charger", .c1, UUID(), nil, 20, later, nil, nil, false), .close(closed, .gap), .open(open, "synthetic-charger", .c1, UUID(), nil, 20, earlier, nil, nil, false)])
+        let rows = try store.sessions(charger: "synthetic-charger", port: .c1, before: nil, limit: 1, open: true)
+        #expect(rows.first?.id == open)
+    }
+}

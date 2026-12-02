@@ -5,7 +5,10 @@ import SwiftUI
 import Observation
 import PrimeMonitorCore
 
-@MainActor @Observable final class PopoverFocus { var generation = UUID() }
+@MainActor @Observable final class PopoverFocus {
+    var generation = UUID(); var active = true
+    func isCurrent(_ generation: UUID) -> Bool { active && self.generation == generation }
+}
 struct StatusContent: View {
     let controller: MonitorController
     var catalog = DeviceCatalogStore()
@@ -21,7 +24,8 @@ struct StatusContent: View {
     var cancel: (() -> Void)?
     var sizeChanged: (NSSize) -> Void = { _ in }
     var body: some View {
-        PanelView(monitor: controller, catalog: catalog, detail: detail, openSettings: showSettings, openHistory: showHistory, cancelAction: cancel).fixedSize(horizontal: false, vertical: true)
+        let generation = focus.generation
+        PanelView(monitor: controller, catalog: catalog, detail: detail, openSettings: showSettings, openHistory: showHistory, history: history, historyActive: focus.active, historyIsActive: { focus.isCurrent(generation) }, cancelAction: cancel).fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: NSSize.self, of: { $0.size }, action: sizeChanged)
     }
     func showSettings() { dismiss(); settings.show() }
@@ -74,6 +78,7 @@ extension PopoverPresenting {
     private let focus = PopoverFocus()
     private let settings: SettingsWindowController
     private let historyWindow: HistoryWindowController?
+    private let history: ChargeHistoryRecorder?
     private let notifications: NotificationCenter
     private let workspaceNotifications: NotificationCenter
     private let screens: () -> [StatusScreen]
@@ -109,6 +114,7 @@ extension PopoverPresenting {
          activate: @escaping () -> Void = { NSApp.activate() }) {
         self.controller = controller
         self.catalog = catalog
+        self.history = history
         let item = suppliedItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.item = item
         panel = suppliedPanel ?? StatusPanel()
@@ -226,6 +232,7 @@ extension PopoverPresenting {
     private func presentPanel() {
         guard !panel.isVisible else { return }
         focus.generation = UUID()
+        focus.active = true
         positionPanel()
         controller.panelOpened(); catalog.panelOpened()
         panel.makeKeyAndOrderFront(nil)
@@ -236,6 +243,7 @@ extension PopoverPresenting {
     private func hidePanel() {
         guard panel.isVisible else { return }
         detail.disarm()
+        focus.active = false
         detail.settle(NamingContext(monitor: controller, store: catalog))
         panel.orderOut(nil)
         controller.panelClosed(); catalog.panelClosed()
@@ -282,7 +290,8 @@ extension PopoverPresenting {
         let preferred = (panel.contentViewController as? StatusPanelContentController)?.desiredContentSize ?? .zero
         let fitting = view.fittingSize
         let size = NSSize(width: preferred.width > 0 ? preferred.width : fitting.width, height: preferred.height > 0 ? preferred.height : fitting.height)
-        guard let frame = StatusPanelFrame.make(contentSize: size, anchor: anchor(), screens: screens()) else { return }
+        let limit = history != nil && detail.expanded != nil ? CGFloat(HistoryPolicy.panelHeightLimit) : nil
+        guard let frame = StatusPanelFrame.make(contentSize: size, anchor: anchor(), screens: screens(), heightLimit: limit) else { return }
         panel.setFrame(frame, display: panel.isVisible)
     }
     func setAppearance(_ appearance: NSAppearance?) {

@@ -731,3 +731,31 @@ An explicit list or chart selection must synchronously retire an older deep link
 including its fallback. A view's asynchronous charger observation can lag the
 monitor itself; verify the authoritative charger both at a captured action and
 again when its queued work begins.
+
+### 2026-12-02: Observe history availability in a panel refresh key
+
+The panel can mount while the recorder is still opening its store. A read at
+that point fails, and opening the store does not increment its data revision.
+Include recorder availability in the observed refresh key so the same expanded
+port is read again when opening finishes. A synthetic regression holds revision
+constant and checks that the key changes when the recorder becomes available.
+
+### 2026-12-02: Scope queued session assignments to their charger
+
+A session ID can remain captured while a charger changes. Validate the session
+against the charger captured at admission on the store worker before changing
+its assignment. A correctly scoped write that already entered the queue may
+finish for its original session, but its completion must not update the new
+charger's presentation. Synthetic tests cover both the rejected mismatched
+session and a held write that completes after a charger change.
+
+### 2026-12-02: Fence panel history before asynchronous refresh
+
+An expanded row can render cached history before its replacement task runs.
+Tie displayed sessions and their actions to the port, charger and dataset that
+produced them, and check the live panel generation for callbacks. Keep the
+port-only History action available during store failure with its own captured
+charger and live-panel check. A regression invokes old actions before starting
+the replacement refresh. A separate hosted native accessibility test verifies
+that the chart's textual equivalent includes its figures and distinguishes
+uncovered edges from interrupted intervals, including minimum-gated statistics.
