@@ -1,28 +1,38 @@
 # Development and validation
 
 Release prerequisites and commands are in the [README](../README.md).
-The full standalone suite uses macOS `sandbox-exec`, ripgrep, the project's
-own Python 3.14 virtual environment, the pinned pytest and Playwright packages
-in [requirements-dev.txt](../requirements-dev.txt), and cached Playwright Chromium.
+The full standalone suite uses macOS `sandbox-exec`, ripgrep,
+[uv](https://docs.astral.sh/uv/) (`brew install uv`), Homebrew Python 3.14
+(`brew install python@3.14`), the pinned pytest and Playwright packages in
+[requirements-dev.txt](../requirements-dev.txt), and cached Playwright Chromium.
 Release builds do not require those Python tools.
 
-Create `.venv` only if absent, using an absolute Homebrew interpreter:
+Development Python has no project venv. `tools/uv-python.sh` runs a command in
+a temporary uv environment built offline from `requirements-dev.txt` on
+Homebrew Python 3.14. It strips inherited venv and Python path variables and
+exports `PYTHONDONTWRITEBYTECODE=1`; callers also pass `python -B`. uv runs
+outside the sandbox, so the test wrappers put the helper in front of
+`sandbox-exec`. The test wrappers and the Unicode generator use it, and
+`tools/dev_python.py` makes them reject any other interpreter. Confirm that
+uv's cache holds every package:
 
 ```sh
-/opt/homebrew/opt/python@3.14/bin/python3.14 -m venv .venv
-.venv/bin/python -m pip install --no-index -r requirements-dev.txt
-# Alternatively, reuse uv's available package cache without downloading:
-uv pip install --offline --python .venv/bin/python -r requirements-dev.txt
+tools/uv-python.sh --check
 ```
 
-Try an available offline wheel source/cache first; `--no-index` does not
-discover arbitrary cached wheels automatically. If packages are unavailable,
-obtain approval before `.venv/bin/python -m pip install -r requirements-dev.txt`.
+Test runs never download. If the check reports packages missing from uv's
+cache, fill the cache once, with approval, because it uses the network:
+
+```sh
+env -u VIRTUAL_ENV UV_PYTHON_DOWNLOADS=never uv run --no-project --isolated --no-python-downloads --python "$(uv python find --system --no-python-downloads 3.14)" --with-requirements requirements-dev.txt python -B -c pass
+```
+
 Browser downloads likewise require approval before
-`.venv/bin/python -m playwright install chromium`. Existing Chromium in
-`~/Library/Caches/ms-playwright` is reused. Never borrow another project's
-venv or recreate an existing one. The approved setup for this clean project
-uses the pinned packages in [requirements-dev.txt](../requirements-dev.txt).
+`tools/uv-python.sh python -m playwright install chromium`. Existing Chromium
+in `~/Library/Caches/ms-playwright` is reused. Removing these packages from
+uv's cache (`uv cache clean` or `uv cache prune`) makes test runs fail until
+another approved fill. Never create or use a `.venv` in this project, and
+never borrow another project's venv.
 
 ```sh
 make test
@@ -109,8 +119,9 @@ under an existing synthetic ancestor in canonical scratch. Keep `HOME` and
 runtime isolated for every direct smoke run, including offline/rebuild runs.
 
 Optional Unicode maintenance uses
-`.venv/bin/python -B tools/gen_unicode.py src/gen` only as a deliberate
-maintainer action, with `PYTHONDONTWRITEBYTECODE=1` and Unicode 16.0.0.
+`tools/uv-python.sh python -B tools/gen_unicode.py src/gen` only as a
+deliberate maintainer action, with Unicode 16.0.0. The generator rejects
+any interpreter but the helper's.
 Python 3.14's `unicodedata` must report that exact version; the generator
 rejects other versions. Normal builds consume committed tables. This
 generator must not regenerate the separate Unicode 17 pricing Numeric,

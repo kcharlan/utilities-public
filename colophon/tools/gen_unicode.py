@@ -1,9 +1,7 @@
 """Developer-only Unicode data generator; builds consume committed output.
 
-Run: PYTHONDONTWRITEBYTECODE=1 sandbox-exec ... .venv/bin/python -B
-tools/gen_unicode.py src/gen
+Run: tools/uv-python.sh python -B tools/gen_unicode.py src/gen
 """
-import os
 from pathlib import Path
 import sys
 import unicodedata as ud
@@ -95,10 +93,8 @@ typedef struct { uint32_t cp, offset, length; } CpUnicodeMapping;
 
 
 if __name__ == '__main__':
-    if sys.prefix == sys.base_prefix or not sys.dont_write_bytecode or os.environ.get('PYTHONDONTWRITEBYTECODE') != '1':
-        raise RuntimeError('Use the project venv with -B and PYTHONDONTWRITEBYTECODE=1')
-    if Path(sys.prefix).resolve() != Path(__file__).resolve().parents[1] / '.venv':
-        raise RuntimeError('Use this project\'s .venv')
+    from dev_python import require_dev_interpreter
+    require_dev_interpreter(Path(__file__).resolve().parents[1])
     if len(sys.argv) != 2:
         raise SystemExit('usage: gen_unicode.py OUTPUT_DIRECTORY')
     generate(Path(sys.argv[1]))

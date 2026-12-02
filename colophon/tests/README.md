@@ -113,9 +113,12 @@ Individual categories are `make test-unit`, `make test-cli` and
 [development](../docs/development.md) for environment setup. Help lists the
 shipped standalone checks; historical parity/performance tooling is unavailable.
 
-Create `.venv` only if absent using the absolute Homebrew Python 3.14 interpreter.
-Install `requirements-dev.txt` into this project's venv, trying the offline cache
-first. Downloads require approval. Existing cached Playwright Chromium is reused.
+Python runs through `tools/uv-python.sh`, an offline uv environment built from
+`requirements-dev.txt` on Homebrew Python 3.14; there is no project venv. Each
+wrapper run starts with `tools/uv-python.sh --check`. Filling uv's cache and
+installing Chromium download, and require approval (see
+[development](../docs/development.md)). Existing cached Playwright Chromium is
+reused.
 The test wrappers execute Python with `-B`, disable bytecode and pytest caches,
 and select an absolute release executable through `COLOPHON_BIN`. A sanitizer
 run selects its instrumented release executable through the same interface.
@@ -169,8 +172,8 @@ explicit path precedence, normalized duplicates, preview skips, environment
 semantics, source-only/mixed/disabled/absent/error-only builds, structured
 diagnostics, archive precedence, recorded and missing costs, finite provider
 aggregate overflow and collision-excluded counters. All SQLite rows and WAL
-files are invented under the case's scratch HOME through this project's
-venv sqlite3. Tests preserve database/WAL bytes, leave unopened Codex caches
+files are invented under the case's scratch HOME through the test
+interpreter's `sqlite3`. Tests preserve database/WAL bytes, leave unopened Codex caches
 untouched across rebuild, and prevent credential/unrelated-kv canaries from
 entering runtime artifacts. The wrapper strips OpenCode environment overrides
 and, in the CLI category, mutation-checks all five real-home OpenCode read/write
