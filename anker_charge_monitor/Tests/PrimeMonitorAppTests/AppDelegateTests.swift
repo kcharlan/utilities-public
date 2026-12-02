@@ -4,6 +4,18 @@ import PrimeMonitorCore
 @testable import PrimeMonitor
 
 @Suite @MainActor struct AppDelegateTests {
+    @Test func startsAndClosesHistoryWithinLease() async throws {
+        let rig = try ControllerRig(); var released = false
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        let delegate = AppDelegate(controller: rig.controller, history: recorder, acquireLease: { AppInstanceLease { released = true } }, statusFactory: { RetainedStatusStub() }, reply: { _ in #expect(released) })
+        delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        await delegate.startupTask?.value; await recorder.idle()
+        #expect(recorder.available)
+        _ = delegate.applicationShouldTerminate(NSApplication.shared)
+        await delegate.terminationTask?.value
+        #expect(!recorder.available && released)
+        await rig.finish()
+    }
     @Test(arguments: [false, true]) func quittingSettlesHostedThresholdSilentlyBeforeStopping(queued: Bool) async throws {
         await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
         let writes = SettingsWriteCounter()

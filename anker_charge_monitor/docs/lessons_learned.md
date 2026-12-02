@@ -684,3 +684,23 @@ Persist and query every history timestamp in the same reference-date representat
 and compare incremental energy and coverage against the closed summary at the
 exact boundary. Run age pruning in the same transaction before a mutation learns
 from retained history, so expired manual assignments cannot train new labels.
+
+### 2026-12-02: Reveal both field and disclosure in hosted tests
+
+Adding a section below Settings rules changes the scroll range: scrolling an
+editor into view can leave its disclosure header clipped. For native interaction
+tests, search the bounded viewport range for a position where the editor and
+registered header are both visible, then retain the real hit test and event
+tracking assertions. A fixed bottom offset couples the test to unrelated sections.
+
+### 2026-12-02: Keep failed history barriers ahead of confirmed controls
+
+A failed persistence barrier must retain later controls, including a confirmed
+clear, in FIFO order. Reads can inspect committed data while that barrier is
+blocked, but later writes cannot bypass it. Seal new admissions before queuing
+one terminal close, and join that close from every shutdown caller so a second
+pump cannot race the database lifetime.
+An overloaded recorder still needs a retry signal from a later dropped point;
+otherwise a full queue can never wake after storage recovers. Between bounded
+reads, check new write admissions before serving another page, and distinguish
+a finish admitted during a read from a final retry already attempted.

@@ -5,6 +5,23 @@ import AnkerCloud
 @testable import PrimeMonitor
 
 @Suite @MainActor struct LiveCheckTests {
+    @Test func modeCompositionKeepsLiveCheckFilelessAndUsesInjectedStateDirectory() async throws {
+        let rig = try ControllerRig()
+        let state = StateStore(fileURL: rig.directory.appending(path: "state.json"))
+        let historyURL = rig.directory.appending(path: "history.sqlite")
+        var constructed = 0
+        await PrimeMonitorApp.runMode(liveCheck: true, state: state, makeHistory: { url in
+            constructed += 1; return ChargeHistoryRecorder(makeStore: { try HistoryStore.open(at: url) })
+        }, live: {
+            _ = await LiveCheck.run(controller: rig.controller, acquireLease: { AppInstanceLease {} }, timeout: 0, output: { _ in })
+        }, gui: { _ in Issue.record("Live check entered GUI composition") })
+        #expect(constructed == 0 && !FileManager.default.fileExists(atPath: historyURL.path(percentEncoded: false)))
+        await PrimeMonitorApp.runMode(liveCheck: false, state: state, live: { Issue.record("GUI entered live check") }, gui: { history in
+            history.start(recording: false); await history.idle(); #expect(history.available); await history.finish()
+        })
+        #expect(FileManager.default.fileExists(atPath: historyURL.path(percentEncoded: false)))
+        await rig.finish()
+    }
     @Test func exitCodes() async throws {
         let empty = try ControllerRig(configured: false)
         var released = false
@@ -13,6 +30,7 @@ import AnkerCloud
         let rig = try ControllerRig()
         #expect(await LiveCheck.run(controller: rig.controller, acquireLease: { throw CocoaError(.fileReadUnknown) }, timeout: 0, output: { _ in }) == 5)
         #expect(await LiveCheck.run(controller: rig.controller, acquireLease: { AppInstanceLease {} }, timeout: 0, output: { _ in }) == 3)
+        #expect(!FileManager.default.fileExists(atPath: rig.directory.appending(path: "history.sqlite").path(percentEncoded: false)))
         await rig.finish()
     }
     @Test func rejectedConcurrentRunDoesNotStart() async throws {

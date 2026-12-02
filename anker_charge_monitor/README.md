@@ -231,7 +231,7 @@ charger, such as when its device page opens. That is an observation, not a
 guarantee: confirm a change on the device and in this panel.
 
 Only nonsecret provider configuration, charger selection, cadence, charging
-alert settings (including device profiles), and menu bar text size are saved in
+alert settings (including device profiles), the history recording preference, and menu bar text size are saved in
 `state.json` under
 `~/Library/Application Support/Prime Monitor/`, beside `instance.lock`.
 An unrecognised interval or text size falls back to the default without discarding the saved charger or credentials settings.
@@ -240,7 +240,6 @@ and modules retain `PrimeMonitor`; the bundle identifier remains
 `local.utilities.prime-monitor`. These internal names preserve settings across
 the display-name change. They do not promise continuity of 1Password/TCC grants.
 MQTT private identities use transient Security objects rather than disk files.
-
 
 Names for connected USB-C devices live in `devices.json` in the same directory.
 When it is absent, the app copies its bundled `device_catalog.json` there: the
@@ -269,6 +268,28 @@ Launch at login uses the native service and reports registration failures and
 approval requirements. Synthetic tests exercise its adapter contract. Confirm
 actual registration, system approval and logout/reboot behavior on the installed
 app separately; offline coverage does not establish those outcomes.
+
+## Charging history
+
+The GUI records charging history locally in `history.sqlite` beside `state.json`.
+Settings can turn recording off or clear all history and named devices after
+confirmation. Turning it off closes current sessions; existing history remains.
+Clearing leaves the recording preference unchanged. Back up or restore the database
+only while the app is stopped. If Settings reports that history files need
+attention, stop the app and move the database and any `-journal`, `-wal` and
+`-shm` files together to a private backup before reopening to start fresh. The
+app preserves ambiguous files rather than deciding whether they belong together.
+
+Sessions follow observed port presence and identity. Switch-off, sleep, lost
+connections and missed writes interrupt the curve; an observed unplug, long gap,
+monitoring reset or recording toggle can end a session. Polling cadence follows
+the open-panel and closed-panel intervals described above. Identity and observed
+disconnect limits described in [architecture](docs/architecture.md#identity-and-persistence)
+also apply to history. The app cannot identify an unreported replacement or infer
+charging during gaps. It keeps whole closed curves for up to 30 days, subject to
+a two-million-reading cap, and closed summaries for 90 days. Long open sessions
+are split to bound their stored readings. Device labels are local and shared across
+chargers; a matching identified device may reuse a previous manual assignment.
 
 ## Signing and installation
 
@@ -357,7 +378,7 @@ source, installed metadata, panel footer and Settings versions agree.
 
 ## Privacy and development
 
-Never put owner patterns, real frames, readings, account identifiers, private
+Never put owner patterns, real frames, readings, charging history, account identifiers, private
 logs or configuration in this public checkout, including ignored paths. From
 this project directory run:
 

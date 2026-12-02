@@ -8,7 +8,7 @@ import PrimeMonitorCore
 @main struct Snapshots {
     static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10), ("done", .default)]
     static let appearances = [false, true]
-    static let settingsPositions: [(String, CGFloat)] = [("top", 0), ("alerts", 0.35), ("devices", 0.55), ("profiles", 0.72), ("bottom", 1)]
+    static let settingsPositions: [(String, CGFloat, Bool)] = [("top", 0, false), ("alerts", 0.30, false), ("devices", 0.47, false), ("profiles", 0.62, false), ("history", 0.85, false), ("history-warning", 0.85, true), ("bottom", 1, false)]
     /// "details": invented faults, over-temperature, identity support 2 beside
     /// a resolved, a no-device and an unresolved port, and a catalog problem.
     /// "switches-off": invented switch states, C2 and the shared USB-A switch off,
@@ -58,17 +58,19 @@ import PrimeMonitorCore
                 await fixture.monitor.stop()
             }
             let fixture = try await Fixture.make(state: "settings", directory: home.appending(path: "settings-\(palette)", directoryHint: .isDirectory))
-            let hosting = NSHostingController(rootView: SettingsView(monitor: fixture.monitor, login: LoginItem(service: SnapshotLogin()), catalog: fixture.catalog,
-                expanded: [.port(.c1), .port(.c2), .saved(DeviceKey(vendorID: 0xcafe, productID: 0xbeef))], savedExpanded: true))
-            hosting.sizingOptions = []
-            for (position, fraction) in settingsPositions {
+            for (position, fraction, warning) in settingsPositions {
+                let history = ChargeHistoryRecorder(makeStore: { if warning { throw HistoryStoreError.newerVersion }; return try HistoryStore.memory() })
+                history.start(recording: true); await history.idle()
+                let hosting = NSHostingController(rootView: SettingsView(monitor: fixture.monitor, login: LoginItem(service: SnapshotLogin()), catalog: fixture.catalog, history: history,
+                    expanded: [.port(.c1), .port(.c2), .saved(DeviceKey(vendorID: 0xcafe, productID: 0xbeef))], savedExpanded: true))
+                hosting.sizingOptions = []
                 try capture(hosting.view, size: NSSize(width: 460, height: 600), dark: dark,
                             to: home.appending(path: "settings-\(position)-\(palette).png", directoryHint: .notDirectory), scrollFraction: fraction)
+                await history.finish()
             }
             await fixture.monitor.stop()
         }
         let pngs = try FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil).filter { $0.pathExtension == "png" }
-        // Both appearances of every menu and panel state plus two Settings scroll positions.
         let expected = appearances.count * (menuStates.count + panelStates.count + settingsPositions.count)
         guard pngs.count == expected else { fatalError("Expected \(expected) PNGs, got \(pngs.count)") }
         print("Validated \(expected) maintained-view PNGs: real status presentation at standard and 10 pt (\(menuStates.count) states), owned panel hosting (\(panelStates.count) states: \(panelStates.joined(separator: ", "))) and grouped Settings in both appearances.")

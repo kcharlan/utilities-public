@@ -3,6 +3,14 @@ import Testing
 import PrimeMonitorCore
 @testable import PrimeMonitor
 @Suite struct StateStoreTests {
+    @Test func recordingPreferenceRoundTripsAndMalformedValuePreservesSelection() throws {
+        let value = AppState(charger: appCharger, closedInterval: .m5, recordHistory: false)
+        #expect(try JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(value)) == value)
+        let bad = #"{"charger":{"serial":"synthetic-charger","model":"A2345","alias":"Desk","name":"Prime"},"closedInterval":300,"recordHistory":[]}"#
+        let decoded = try JSONDecoder().decode(AppState.self, from: Data(bad.utf8))
+        #expect(decoded.charger == appCharger)
+        #expect(decoded.recordHistory == nil)
+    }
     @Test func legacyAlertPortsAreDroppedOnNextSave() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }

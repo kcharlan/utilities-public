@@ -183,9 +183,20 @@ extension SettingsWindowTests {
             #expect(actualCommits.hasPendingConfirmation(.saved(key)))
         }
         let scope: Set<SettingsEditCommits.Key> = group ? [.saved(key), .saved(other)] : [.saved(key)]
-        let candidate = stride(from: 0.0, through: owned.contentView!.bounds.height, by: 4).flatMap { y in
-            stride(from: 0.0, through: owned.contentView!.bounds.width, by: 4).map { NSPoint(x: $0, y: y) }
-        }.first { actualCommits.header(at: $0, in: owned)?.scope == scope }
+        // Added sections below these rules can make scrolling the field into
+        // view leave its disclosure header just outside the viewport. Find a
+        // position where both the field and the actual target remain visible.
+        var candidate: NSPoint?
+        let maximumScroll = max(0, document.bounds.height - scroll.contentView.bounds.height)
+        for step in 0...40 {
+            scroll.contentView.scroll(to: NSPoint(x: 0, y: maximumScroll * CGFloat(step) / 40))
+            scroll.reflectScrolledClipView(scroll.contentView); await pumpRunLoop()
+            guard !SettingsEditCommits.visibleArea(field).isEmpty else { continue }
+            candidate = stride(from: 0.0, through: owned.contentView!.bounds.height, by: 4).flatMap { y in
+                stride(from: 0.0, through: owned.contentView!.bounds.width, by: 4).map { NSPoint(x: $0, y: y) }
+            }.first { actualCommits.header(at: $0, in: owned)?.scope == scope }
+            if candidate != nil { break }
+        }
         let point = try #require(candidate)
         let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: owned.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
         delivered.event = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: scenario == 4 || scenario == 6 ? .zero : point, modifierFlags: [], timestamp: 0, windowNumber: owned.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))

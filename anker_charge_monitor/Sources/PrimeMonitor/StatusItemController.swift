@@ -9,6 +9,7 @@ import PrimeMonitorCore
 struct StatusContent: View {
     let controller: MonitorController
     var catalog = DeviceCatalogStore()
+    var history: ChargeHistoryRecorder? = nil
     var detail = PortDetailState()
     let settings: SettingsWindowController
     let focus: PopoverFocus
@@ -86,7 +87,7 @@ extension PopoverPresenting {
     /// System uptime when the visible session began, on the NSEvent clock.
     private var sessionBegan: TimeInterval = 0
     private var iconPressStartedWhileOpen = false
-    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(),
+    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), history: ChargeHistoryRecorder? = nil,
          item suppliedItem: NSStatusItem? = nil, panel suppliedPanel: StatusPanel? = nil,
          settings suppliedSettings: SettingsWindowController? = nil, notifications: NotificationCenter = .default,
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
@@ -108,7 +109,7 @@ extension PopoverPresenting {
         let item = suppliedItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.item = item
         panel = suppliedPanel ?? StatusPanel()
-        settings = suppliedSettings ?? SettingsWindowController(controller: controller, catalog: catalog)
+        settings = suppliedSettings ?? SettingsWindowController(controller: controller, catalog: catalog, history: history)
         self.notifications = notifications
         self.workspaceNotifications = workspaceNotifications
         self.screens = screens
@@ -121,7 +122,7 @@ extension PopoverPresenting {
             return window.convertToScreen(button.convert(button.bounds, to: nil))
         }
         super.init()
-        let hosting = StatusContent(controller: controller, catalog: catalog, detail: detail, settings: settings, focus: focus,
+        let hosting = StatusContent(controller: controller, catalog: catalog, history: history, detail: detail, settings: settings, focus: focus,
                                     dismiss: { [weak self] in self?.dismiss() }, cancel: { [weak self] in self?.cancel() }).makeHostingController()
         hostedContent = hosting.view
         let content = StatusPanelContentController(hosting: hosting)

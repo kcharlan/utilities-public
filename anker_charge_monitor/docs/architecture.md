@@ -97,6 +97,13 @@ label and remain separate from another charger's rows.
 
 ## Identity and persistence
 
+The GUI owns one history recorder after acquiring its instance lease. Its FIFO
+pump sends accepted snapshots and control events to a serial worker that owns
+the SQLite store and segmenter; the controller supplies tracker-derived port
+identity and link interruptions independently of alert notifications. Shutdown
+drains the recorder and closes its database before releasing the lease. The
+live-check path does not construct the recorder or open a history database.
+
 ### Charging alerts
 
 `MonitorController` owns the in-memory `ChargeAlertTracker` and feeds each

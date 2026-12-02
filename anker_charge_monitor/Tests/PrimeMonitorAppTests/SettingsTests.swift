@@ -21,6 +21,24 @@ private final class SyntheticStateWrites {
     func openSettings() {}
 }
 @Suite @MainActor struct SettingsTests {
+    @Test func historyClearConfirmationCancelsOrQueuesClear() async throws {
+        let history = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        history.start(recording: true); await history.idle()
+        let base = Date(timeIntervalSinceReferenceDate: 1000)
+        let port = HistoryPortInput(port: .c1, connectionID: UUID(), device: nil, switchedOn: true, powerCenti: 250, threshold: 20)
+        history.receive(.snapshot(charger: "synthetic-charger", at: base, gapLimit: 60, ports: [port]))
+        let confirmation = HistoryClearConfirmation(history: history)
+        confirmation.request(); #expect(confirmation.presented)
+        confirmation.cancel(); await history.idle()
+        let before = try await history.read { try $0.sessions(charger: "synthetic-charger", before: nil) }
+        #expect(before.count == 1)
+        confirmation.request(); confirmation.confirm()
+        history.receive(.snapshot(charger: "synthetic-charger", at: base.addingTimeInterval(1), gapLimit: 60, ports: [port]))
+        await history.idle()
+        let after = try await history.read { try $0.sessions(charger: "synthetic-charger", before: nil) }
+        #expect(!confirmation.presented && after.count == 1 && after[0].started == base.addingTimeInterval(1))
+        await history.finish()
+    }
     @Test func prematureReservationReleasePublishesDrainedConfirmation() {
         var announcements: [String] = [], publishers: [@MainActor () -> Void] = []
         let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })

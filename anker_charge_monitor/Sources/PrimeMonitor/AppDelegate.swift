@@ -6,6 +6,7 @@ import PrimeMonitorCore
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller: MonitorController
     let catalog: DeviceCatalogStore
+    let history: ChargeHistoryRecorder?
     private let acquireLease: () throws -> AppInstanceLease
     private let reply: (NSApplication) -> Void
     private let reportFailure: (String) -> Void
@@ -25,12 +26,12 @@ import PrimeMonitorCore
                                  retry: { [weak self] in Task { await self?.chargeNotifications?.retry() } })
         }
     }
-    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), notifier: ChargeAlertNotifier? = nil, acquireLease: @escaping () throws -> AppInstanceLease,
+    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), history: ChargeHistoryRecorder? = nil, notifier: ChargeAlertNotifier? = nil, acquireLease: @escaping () throws -> AppInstanceLease,
          statusFactory: (() -> any PopoverPresenting)? = nil,
          show: @escaping () -> Void = {},
          reportFailure: @escaping (String) -> Void = { message in let alert = NSAlert(); alert.messageText = message; alert.runModal() },
          reply: @escaping (NSApplication) -> Void = { $0.reply(toApplicationShouldTerminate: true) }) {
-        self.controller = controller; self.catalog = catalog; self.notifier = notifier; self.acquireLease = acquireLease
+        self.controller = controller; self.catalog = catalog; self.history = history; self.notifier = notifier; self.acquireLease = acquireLease
         self.statusFactory = statusFactory
         self.show = show; self.reportFailure = reportFailure; self.reply = reply
         super.init()
@@ -46,6 +47,11 @@ import PrimeMonitorCore
             catch { reportFailure("\(PrimeMonitorRelease.displayName) could not acquire its instance gate."); return }
             if let notifier { await notifier.clearAllDelivered() }
             guard !quitting else { return }
+            if let history {
+                controller.chargeHistoryChanged = { [weak history] event in history?.receive(event) }
+                controller.canChangeHistoryRecording = { [weak history] in history?.isFinishing == false }
+                history.start(recording: controller.recordHistory)
+            }
             if let notifier {
                 let coordinator = ChargeAlertNotifications(controller: controller, catalog: catalog, notifier: notifier)
                 chargeNotifications = coordinator
@@ -54,8 +60,8 @@ import PrimeMonitorCore
             let needsSetup = controller.needsSetup
             if let statusFactory { status = statusFactory() }
             else {
-                status = StatusItemController(controller: controller, catalog: catalog,
-                                              settings: SettingsWindowController(controller: controller, catalog: catalog, notifications: notificationControls))
+                status = StatusItemController(controller: controller, catalog: catalog, history: history,
+                                              settings: SettingsWindowController(controller: controller, catalog: catalog, history: history, notifications: notificationControls))
             }
             controller.start()
             if needsSetup { status?.showSettings() }
@@ -73,7 +79,7 @@ import PrimeMonitorCore
                 // A restart attempts "on" while the connection is still intact;
                 // the attempt is bounded by PortControlPolicy.exitAttemptTimeout.
                 await controller.endPortOperation()
-                await controller.stop(); lease?.release(); lease = nil
+                await controller.stop(); await history?.finish(); lease?.release(); lease = nil
                 reply(sender)
             }
         }

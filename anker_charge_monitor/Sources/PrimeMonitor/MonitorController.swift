@@ -7,6 +7,10 @@ import PrimeMonitorCore
 enum PortControlBlock: Equatable, Sendable { case anotherPortChanging, disconnected, stale }
 enum ChargeAlertChange: Equatable { case snapshot, reset, notifyChanged, settings, acknowledgement }
 enum ChargeAlertSaveResult: Equatable { case rejected, failed, saved }
+enum ChargeHistoryEvent: Equatable, Sendable {
+    case snapshot(charger: String, at: Date, gapLimit: TimeInterval, ports: [HistoryPortInput])
+    case interruption, reset, recording(Bool)
+}
 struct SavedRuleTarget: Hashable { let key: DeviceKey; let generation: UUID }
 
 /// What an armed port action is bound to (plan "Confirmation"): the account,
@@ -37,6 +41,12 @@ struct PortControlGenerations: Hashable, Sendable {
     private(set) var appState: AppState
     private(set) var chargeAlertTracker = ChargeAlertTracker()
     var chargeAlertsChanged: (@MainActor (ChargeAlertChange) -> Void)?
+    var chargeHistoryChanged: (@MainActor (ChargeHistoryEvent) -> Void)?
+    var canChangeHistoryRecording: @MainActor () -> Bool = { true }
+    var recordHistory: Bool { appState.recordHistory ?? true }
+    private(set) var historySettingsProblem: String?
+    private var historyInterrupted = false
+    private var historyConnection: ConnectionEpoch?
     var chargeAlertSettings: ChargeAlertSettings { appState.chargeAlerts ?? ChargeAlertSettings() }
     var chargeAlertEpisodes: [ChargeAlertEpisode] { chargeAlertTracker.doneEpisodes }
     var shownChargeAlertEpisodes: [ChargeAlertEpisode] {
@@ -87,7 +97,18 @@ struct PortControlGenerations: Hashable, Sendable {
         if notifyChanged { chargeAlertsChanged?(.notifyChanged) }
         else if PortID.allCases.contains(where: { old[$0]?.thresholdCentiwatts != nil && current[$0]?.thresholdCentiwatts == nil }) { chargeAlertsChanged?(.settings) }
     }
-    private func resetChargeAlerts() { chargeAlertTracker.reset(); refreshSavedRuleTargets(); chargeAlertsChanged?(.reset) }
+    private func resetChargeAlerts() { chargeAlertTracker.reset(); refreshSavedRuleTargets(); chargeAlertsChanged?(.reset); chargeHistoryChanged?(.reset) }
+    private func interruptHistory() {
+        guard !historyInterrupted else { return }
+        historyInterrupted = true; chargeHistoryChanged?(.interruption)
+    }
+    func setRecordHistory(_ enabled: Bool) {
+        guard canChangeHistoryRecording(), enabled != recordHistory else { return }
+        var candidate = appState; candidate.recordHistory = enabled
+        guard persistState(candidate: candidate, historySettings: true) else { return }
+        appState = candidate
+        chargeHistoryChanged?(.recording(enabled))
+    }
     func acknowledgeChargeAlerts() { acknowledgeChargeAlerts(tokens: Set(chargeAlertTracker.doneEpisodes.map(\.token))) }
     func acknowledgeChargeAlerts(tokens: Set<UUID>) {
         let eligible = Set(chargeAlertTracker.eligibleEpisodes.map(\.token)).intersection(tokens)
@@ -349,6 +370,15 @@ struct PortControlGenerations: Hashable, Sendable {
             if let outcome = portOutcome, let context = portContext,
                outcome.isCleared(by: value, mark: mark, in: context) { portOutcome = nil }
             let changed = chargeAlertTracker.receive(value, settings: chargeAlertSettings, closed: appState.closedInterval)
+            if changed, let charger = appState.charger {
+                if let prior = historyConnection, prior != mark.connection { interruptHistory() }
+                historyConnection = mark.connection
+                let ports = PortID.allCases.map { port in
+                    HistoryPortInput(port: port, connectionID: chargeAlertTracker.connectionID(for: port), device: chargeAlertTracker.device(for: port), switchedOn: value.details?.switchedOn(port) != false, powerCenti: value.readings.first(where: { $0.port == port })?.powerCenti ?? 0, threshold: chargeAlertResolution(for: port).thresholdCentiwatts ?? chargeAlertSettings.thresholdCentiwatts)
+                }
+                chargeHistoryChanged?(.snapshot(charger: charger.serial, at: value.receivedAt, gapLimit: PollPolicy.maxReadingGap(closed: appState.closedInterval), ports: ports))
+                historyInterrupted = false
+            }
             refreshSavedRuleTargets()
             if changed {
                 if open { chargeAlertTracker.acknowledge(tokens: Set(chargeAlertTracker.doneEpisodes.map(\.token))) }
@@ -361,6 +391,7 @@ struct PortControlGenerations: Hashable, Sendable {
         case .status(let value):
             switch value {
             case .sessionEnded, .signInFailed, .verificationRequired:
+                interruptHistory()
                 endPortOperation(.terminalAuthentication)
                 terminal = value; status = value; connected = false; poll?.cancel(); poll = nil
                 refreshing = false; refreshDeadline = nil
@@ -608,20 +639,23 @@ struct PortControlGenerations: Hashable, Sendable {
         do { try secrets.save(active); persistenceProblem = nil }
         catch { persistenceProblem = "Couldn't retain account session in memory."; status = .error(persistenceProblem!) }
     }
-    @discardableResult private func persistState(alertSettings: Bool = false) -> Bool {
+    @discardableResult private func persistState(candidate: AppState? = nil, alertSettings: Bool = false, historySettings: Bool = false) -> Bool {
         guard canSave else {
-            if alertSettings { alertSettingsProblem = "Saved state could not be preserved." }
+            if historySettings { historySettingsProblem = "Couldn't save the recording setting." }
+            else if alertSettings { alertSettingsProblem = "Saved state could not be preserved." }
             else { stateProblem = "Saved state could not be preserved."; status = .error(stateProblem!) }
             return false
         }
         do {
-            try state.save(appState)
+            try state.save(candidate ?? appState)
             persistedAlertProfiles = chargeAlertSettings.devices
             saveRevision += 1
             stateProblem = nil; alertSettingsProblem = nil
+            if historySettings { historySettingsProblem = nil }
             return true
         } catch {
-            if alertSettings { alertSettingsProblem = "Couldn't save settings." }
+            if historySettings { historySettingsProblem = "Couldn't save the recording setting." }
+            else if alertSettings { alertSettingsProblem = "Couldn't save settings." }
             else { stateProblem = "Couldn't save settings."; status = .error(stateProblem!) }
             return false
         }
@@ -735,6 +769,7 @@ extension MonitorController {
     }
     /// Sleep, network loss or a dropped link: the operation suspends publishing.
     private func portLinkLost() {
+        interruptHistory()
         linkSession = UUID()
         pendingLinkFailure?.cancel(); pendingLinkFailure = nil
         if portOperation?.isSuspended == false { feedPort(.disconnected) }
@@ -794,7 +829,7 @@ extension MonitorController {
             if expired {
                 // Revoke the old command context, close its link and drain its sends;
                 // the cancelled attempt can no longer write.
-                attemptWrite.cancel(); await backend.abortCommands(); await attemptWrite.value
+                self.interruptHistory(); attemptWrite.cancel(); await backend.abortCommands(); await attemptWrite.value
             }
             self.endedPortOperation(id, aborted: expired, recover: reason != .quit, attempt: attempt)
         }
