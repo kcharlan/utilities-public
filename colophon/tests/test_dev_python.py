@@ -42,6 +42,15 @@ def test_rejects_project_venv(accepted):
         check(accepted, prefix=str(accepted['project_dir'] / '.venv'))
 
 
+def test_rejects_project_venv_reached_through_symlink(accepted, tmp_path):
+    real_env = tmp_path / 'elsewhere-env'
+    real_env.mkdir()
+    accepted['project_dir'].mkdir()
+    (accepted['project_dir'] / '.venv').symlink_to(real_env)
+    with pytest.raises(RuntimeError, match=r'must not use the project \.venv'):
+        check(accepted, prefix=str(real_env))
+
+
 def test_rejects_other_python_version(accepted):
     with pytest.raises(RuntimeError, match=r'must be Python 3\.14, not 3\.13'):
         check(accepted, version_info=(3, 13, 9, 'final', 0))

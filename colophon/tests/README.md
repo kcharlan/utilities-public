@@ -116,7 +116,7 @@ shipped standalone checks; historical parity/performance tooling is unavailable.
 Python runs through `tools/uv-python.sh`, an offline uv environment built from
 `requirements-dev.txt` on Homebrew Python 3.14; there is no project venv. Each
 wrapper run starts with `tools/uv-python.sh --check`. Filling uv's cache and
-installing Chromium download, and require approval (see
+installing Chromium both download and require approval (see
 [development](../docs/development.md)). Existing cached Playwright Chromium is
 reused.
 The test wrappers execute Python with `-B`, disable bytecode and pytest caches,

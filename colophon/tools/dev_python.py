@@ -22,7 +22,7 @@ def require_dev_interpreter(project_dir, *, prefix=None, base_prefix=None,
     if prefix == base_prefix:
         raise RuntimeError('Colophon development Python must run in a virtual environment '
                            '(sys.prefix == sys.base_prefix); use tools/uv-python.sh')
-    if Path(prefix).resolve() == Path(project_dir).resolve() / '.venv':
+    if Path(prefix).resolve() == (Path(project_dir) / '.venv').resolve():
         raise RuntimeError('Colophon development Python must not use the project .venv; '
                            'use tools/uv-python.sh')
     if tuple(version_info[:2]) != (3, 14):
