@@ -704,3 +704,30 @@ An overloaded recorder still needs a retry signal from a later dropped point;
 otherwise a full queue can never wake after storage recovers. Between bounded
 reads, check new write admissions before serving another page, and distinguish
 a finish admitted during a read from a final retry already attempted.
+
+### 2026-12-02: Fence window requests and restore rejected editor focus
+
+A History deep link can still be waiting for the store when its window closes.
+Invalidate the browser request as well as its selected row at close, so the late
+result cannot reopen the editor. Return can also end AppKit field editing before
+an asynchronous name write reports failure. Keep the rejected draft and restore
+its field focus; the hosted-field regression drives real Return, retry and Escape.
+After a device mutation commits, a later display-read failure must not report
+that committed mutation as failed. A shutdown-during-refresh regression verifies
+both the success result and the durable synthetic device after reopening.
+
+### 2026-12-02: Keep analysis lifetime and presentation authority distinct
+
+Canceling a view's wait does not stop an analysis already executing elsewhere.
+Keep its single job until it actually finishes, coalesce later selections, and
+never publish a live result over a subsequently closed summary. A deep link also
+needs a fresh page and capture check after asynchronous work, including the latest
+display time and dataset generation. A native alert's presentation binding can
+clear before its callback; retain a separate, single-use authority that is revoked
+on cancel or context change and consumed synchronously before dispatching a write.
+History's own visible-window clock must advance even when monitoring has stopped.
+Editor drafts need their own browser-context fence even when no session is selected.
+An explicit list or chart selection must synchronously retire an older deep link,
+including its fallback. A view's asynchronous charger observation can lag the
+monitor itself; verify the authoritative charger both at a captured action and
+again when its queued work begins.

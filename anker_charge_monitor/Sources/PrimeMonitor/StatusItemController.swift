@@ -12,6 +12,7 @@ struct StatusContent: View {
     var history: ChargeHistoryRecorder? = nil
     var detail = PortDetailState()
     let settings: SettingsWindowController
+    var historyWindow: HistoryWindowController? = nil
     let focus: PopoverFocus
     var dismiss: () -> Void = {}
     /// The panel's single cancellation action (Escape): disarms an armed port
@@ -20,10 +21,11 @@ struct StatusContent: View {
     var cancel: (() -> Void)?
     var sizeChanged: (NSSize) -> Void = { _ in }
     var body: some View {
-        PanelView(monitor: controller, catalog: catalog, detail: detail, openSettings: showSettings, cancelAction: cancel).fixedSize(horizontal: false, vertical: true)
+        PanelView(monitor: controller, catalog: catalog, detail: detail, openSettings: showSettings, openHistory: showHistory, cancelAction: cancel).fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: NSSize.self, of: { $0.size }, action: sizeChanged)
     }
     func showSettings() { dismiss(); settings.show() }
+    func showHistory(_ selection: HistorySelection?) { dismiss(); historyWindow?.show(selection) }
     func makeHostingController() -> StatusHostingController {
         let hosting = StatusHostingController(rootView: self)
         hosting.cancel = cancel ?? dismiss
@@ -71,6 +73,7 @@ extension PopoverPresenting {
     private weak var hostedContent: NSView?
     private let focus = PopoverFocus()
     private let settings: SettingsWindowController
+    private let historyWindow: HistoryWindowController?
     private let notifications: NotificationCenter
     private let workspaceNotifications: NotificationCenter
     private let screens: () -> [StatusScreen]
@@ -89,7 +92,7 @@ extension PopoverPresenting {
     private var iconPressStartedWhileOpen = false
     init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), history: ChargeHistoryRecorder? = nil,
          item suppliedItem: NSStatusItem? = nil, panel suppliedPanel: StatusPanel? = nil,
-         settings suppliedSettings: SettingsWindowController? = nil, notifications: NotificationCenter = .default,
+         settings suppliedSettings: SettingsWindowController? = nil, historyWindow suppliedHistoryWindow: HistoryWindowController? = nil, notifications: NotificationCenter = .default,
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
          screens: @escaping () -> [StatusScreen] = { NSScreen.screens.map { StatusScreen(frame: $0.frame, visibleFrame: $0.visibleFrame) } },
          anchor: (() -> NSRect?)? = nil,
@@ -110,6 +113,7 @@ extension PopoverPresenting {
         self.item = item
         panel = suppliedPanel ?? StatusPanel()
         settings = suppliedSettings ?? SettingsWindowController(controller: controller, catalog: catalog, history: history)
+        historyWindow = suppliedHistoryWindow ?? history.map { HistoryWindowController(monitor: controller, recorder: $0) }
         self.notifications = notifications
         self.workspaceNotifications = workspaceNotifications
         self.screens = screens
@@ -122,7 +126,7 @@ extension PopoverPresenting {
             return window.convertToScreen(button.convert(button.bounds, to: nil))
         }
         super.init()
-        let hosting = StatusContent(controller: controller, catalog: catalog, history: history, detail: detail, settings: settings, focus: focus,
+        let hosting = StatusContent(controller: controller, catalog: catalog, history: history, detail: detail, settings: settings, historyWindow: historyWindow, focus: focus,
                                     dismiss: { [weak self] in self?.dismiss() }, cancel: { [weak self] in self?.cancel() }).makeHostingController()
         hostedContent = hosting.view
         let content = StatusPanelContentController(hosting: hosting)
@@ -285,5 +289,6 @@ extension PopoverPresenting {
         NSApp.appearance = appearance
         panel.appearance = appearance
         settings.setAppearance(appearance)
+        historyWindow?.setAppearance(appearance)
     }
 }

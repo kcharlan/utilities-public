@@ -288,3 +288,21 @@ private final class HistoryFailureCounter: @unchecked Sendable {
     var attempts: Int { lock.withLock { count } }
     func takeFailure() -> Bool { lock.withLock { count += 1; return count == failureAt } }
 }
+
+extension ChargeHistoryRecorderTests {
+    @Test func viewMutationPersistsAndFailureDoesNotPublishRevision() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let prior = recorder.revision
+        let device = try await recorder.mutate { try $0.createDevice(name: "Synthetic Device") }
+        #expect(recorder.revision > prior)
+        #expect(try await recorder.read { try $0.devices() } == [device])
+        let successful = recorder.revision
+        do {
+            _ = try await recorder.mutate { try $0.createDevice(name: "Synthetic Device") }
+            Issue.record("duplicate name should fail")
+        } catch { }
+        #expect(recorder.revision == successful)
+        await recorder.finish()
+    }
+}

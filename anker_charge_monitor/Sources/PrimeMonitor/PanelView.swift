@@ -10,6 +10,7 @@ struct PanelView: View {
     /// Expansion and naming state; StatusItemController owns the panel's.
     var detail = PortDetailState()
     var openSettings: () -> Void
+    var openHistory: (HistorySelection?) -> Void = { _ in }
     /// The panel's single cancellation action; standalone views disarm, then cancel the edit.
     var cancelAction: (() -> Void)?
     /// Posts port phase changes and outcomes to assistive technologies.
@@ -253,6 +254,8 @@ struct PanelView: View {
                     .help("Request readings now").accessibilityLabel(monitor.refreshing ? "Refreshing readings" : "Refresh readings now")
                 Button(action: openSettings) { Image(systemName: "gearshape") }
                     .help("Open Settings").accessibilityLabel("Open Settings")
+                Button { openHistory(nil) } label: { Image(systemName: "clock.arrow.circlepath") }
+                    .help("Show history").accessibilityLabel("Show history")
             }.buttonStyle(.borderless)
             if let warning {
                 InlineWarning(message: warning)

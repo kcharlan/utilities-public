@@ -9,6 +9,7 @@ import PrimeMonitorCore
     static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10), ("done", .default)]
     static let appearances = [false, true]
     static let settingsPositions: [(String, CGFloat, Bool)] = [("top", 0, false), ("alerts", 0.30, false), ("devices", 0.47, false), ("profiles", 0.62, false), ("history", 0.85, false), ("history-warning", 0.85, true), ("bottom", 1, false)]
+    static let historyStates = ["ports", "devices", "gap", "gap-overview", "summary"]
     /// "details": invented faults, over-temperature, identity support 2 beside
     /// a resolved, a no-device and an unresolved port, and a catalog problem.
     /// "switches-off": invented switch states, C2 and the shared USB-A switch off,
@@ -68,12 +69,47 @@ import PrimeMonitorCore
                             to: home.appending(path: "settings-\(position)-\(palette).png", directoryHint: .notDirectory), scrollFraction: fraction)
                 await history.finish()
             }
+            for state in historyStates {
+                let now = fixture.monitor.displayTime, id = UUID(), old = UUID()
+                let history = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(readingCap: 6, clock: { now }) })
+                history.start(recording: true); await history.idle()
+                let first = HistoryReading(at: now.addingTimeInterval(-70_000), powerCenti: 600, gapLimit: 8_000, afterBreak: false)
+                let recent = HistoryReading(at: now.addingTimeInterval(-40_000), powerCenti: 800, gapLimit: 10_000, afterBreak: false)
+                try await history.mutate { store in
+                    try store.apply([.open(old, "synthetic-charger", .c2, UUID(), nil, 50, first, nil, nil, false),
+                                     .append(old, HistoryReading(at: now.addingTimeInterval(-68_000), powerCenti: 800, gapLimit: 8_000, afterBreak: false)),
+                                     .append(old, HistoryReading(at: now.addingTimeInterval(-66_000), powerCenti: 1200, gapLimit: 8_000, afterBreak: false)),
+                                     .append(old, HistoryReading(at: now.addingTimeInterval(-64_000), powerCenti: 700, gapLimit: 8_000, afterBreak: false)),
+                                     .append(old, HistoryReading(at: now.addingTimeInterval(-62_000), powerCenti: 300, gapLimit: 8_000, afterBreak: false)),
+                                     .append(old, HistoryReading(at: now.addingTimeInterval(-60_000), powerCenti: 100, gapLimit: 8_000, afterBreak: false)), .close(old, .unplugged),
+                                     .open(id, "synthetic-charger", .c1, UUID(), nil, 50, recent, nil, nil, false),
+                                     .append(id, HistoryReading(at: now.addingTimeInterval(-32_000), powerCenti: 1200, gapLimit: 10_000, afterBreak: false)),
+                                     .append(id, HistoryReading(at: now.addingTimeInterval(-24_000), powerCenti: 500, gapLimit: 10_000, afterBreak: state == "gap" || state == "gap-overview")),
+                                     .append(id, HistoryReading(at: now.addingTimeInterval(-16_000), powerCenti: 300, gapLimit: 10_000, afterBreak: false)),
+                                     .append(id, HistoryReading(at: now.addingTimeInterval(-8_000), powerCenti: 200, gapLimit: 10_000, afterBreak: false)),
+                                     .append(id, HistoryReading(at: now, powerCenti: 100, gapLimit: 10_000, afterBreak: false))])
+                    _ = try store.createAndAssign(name: "Synthetic Device", session: id, at: now)
+                }
+                let model = HistoryBrowserModel(recorder: history)
+                await model.open(.session(id: state == "summary" ? old : id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+                if state == "devices" { model.mode = .devices }
+                for _ in 0..<1000 {
+                    if (model.preview != nil || model.capture?.curveRetained == false) && model.stats != nil { break }
+                    try await Task.sleep(for: .milliseconds(1))
+                }
+                guard model.stats != nil, model.preview != nil || model.capture?.curveRetained == false else { fatalError("History capture did not finish") }
+                if state == "gap-overview" { model.clearSelection() }
+                let hosting = NSHostingController(rootView: HistoryView(monitor: fixture.monitor, recorder: history, model: model))
+                hosting.sizingOptions = []
+                try capture(hosting.view, size: NSSize(width: 880, height: 620), dark: dark, to: home.appending(path: "history-\(state)-\(palette).png"))
+                await history.finish()
+            }
             await fixture.monitor.stop()
         }
         let pngs = try FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil).filter { $0.pathExtension == "png" }
-        let expected = appearances.count * (menuStates.count + panelStates.count + settingsPositions.count)
+        let expected = appearances.count * (menuStates.count + panelStates.count + settingsPositions.count + historyStates.count)
         guard pngs.count == expected else { fatalError("Expected \(expected) PNGs, got \(pngs.count)") }
-        print("Validated \(expected) maintained-view PNGs: real status presentation at standard and 10 pt (\(menuStates.count) states), owned panel hosting (\(panelStates.count) states: \(panelStates.joined(separator: ", "))) and grouped Settings in both appearances.")
+        print("Validated \(expected) maintained-view PNGs: status, panel, Settings and History (\(historyStates.joined(separator: ", "))) in both appearances.")
     }
 
     // Port: BV Snapshots.swift render, 579ebb7. Offscreen NSWindow capture,

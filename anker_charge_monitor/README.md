@@ -52,6 +52,8 @@ the bundle gate checks that nothing lands beside it. The target runs the builder
 under `tools/check_no_temp_leaks.sh --sweep-only`, which removes the build's
 empty per-user markers and fails if it leaves any Anker entry other than a
 directory in either temporary directory.
+The maintained captures include History's Ports, Devices, interrupted-curve,
+unselected coverage and summary-only views in both appearances.
 Remove the directory once you have reviewed the images.
 Signing commands are synthetic only inside isolated release tests; these tests
 cannot establish real certificate trust, vault access, physical input delivery,
@@ -290,6 +292,21 @@ charging during gaps. It keeps whole closed curves for up to 30 days, subject to
 a two-million-reading cap, and closed summaries for 90 days. Long open sessions
 are split to bound their stored readings. Device labels are local and shared across
 chargers; a matching identified device may reuse a previous manual assignment.
+
+Use the History button in the panel to browse the selected charger's sessions
+by port or named device over rolling 24-hour, 7-day, 30-day and 90-day ranges.
+Sessions overlapping a range appear in full in the list and totals; the timeline
+clips their marks to the visible range. The keyboard-selectable list and timeline
+share a selection. Create a name from a selected session, assign an existing name
+or None, and rename, merge or delete names from Devices. Merge and delete affect
+the shared names across chargers. Enter commits a name and Escape discards its draft.
+
+Estimated energy integrates reported power over observed intervals; interrupted
+intervals are excluded and shown as gaps rather than inferred charging. A retained
+curve may display only a bounded recent preview. When a curve expires or is evicted,
+the stored session summary remains until its own retention limit. Peak, weighted
+percentiles and charging bands appear once the session has enough readings and
+observed time; the bands describe observed intervals, not missing time.
 
 ## Signing and installation
 

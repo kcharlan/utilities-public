@@ -46,7 +46,7 @@ done
 mkdir -p "$package_dir/Sources/Snapshots/History"
 cp "$project_dir"/Sources/PrimeMonitor/History/*.swift "$package_dir/Sources/Snapshots/History/"
 
-if rg -n '^import ' "$package_dir/Sources" | rg -v 'import (Foundation|AppKit|SwiftUI|Observation|ServiceManagement|Network|Darwin|SQLite3|PrimeMonitorCore)$'; then
+if rg -n '^import ' "$package_dir/Sources" | rg -v 'import (Foundation|AppKit|SwiftUI|Charts|Observation|ServiceManagement|Network|Darwin|SQLite3|PrimeMonitorCore)$'; then
   print -u2 'Unsupported import in maintained snapshot sources'; exit 1
 fi
 cp "$project_dir/Tests/Snapshots/Snapshots.swift" "$package_dir/Sources/Snapshots/"

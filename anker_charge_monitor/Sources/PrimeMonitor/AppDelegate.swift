@@ -7,6 +7,7 @@ import PrimeMonitorCore
     let controller: MonitorController
     let catalog: DeviceCatalogStore
     let history: ChargeHistoryRecorder?
+    let historyWindow: HistoryWindowController?
     private let acquireLease: () throws -> AppInstanceLease
     private let reply: (NSApplication) -> Void
     private let reportFailure: (String) -> Void
@@ -31,7 +32,7 @@ import PrimeMonitorCore
          show: @escaping () -> Void = {},
          reportFailure: @escaping (String) -> Void = { message in let alert = NSAlert(); alert.messageText = message; alert.runModal() },
          reply: @escaping (NSApplication) -> Void = { $0.reply(toApplicationShouldTerminate: true) }) {
-        self.controller = controller; self.catalog = catalog; self.history = history; self.notifier = notifier; self.acquireLease = acquireLease
+        self.controller = controller; self.catalog = catalog; self.history = history; self.historyWindow = history.map { HistoryWindowController(monitor: controller, recorder: $0) }; self.notifier = notifier; self.acquireLease = acquireLease
         self.statusFactory = statusFactory
         self.show = show; self.reportFailure = reportFailure; self.reply = reply
         super.init()
@@ -61,7 +62,7 @@ import PrimeMonitorCore
             if let statusFactory { status = statusFactory() }
             else {
                 status = StatusItemController(controller: controller, catalog: catalog, history: history,
-                                              settings: SettingsWindowController(controller: controller, catalog: catalog, history: history, notifications: notificationControls))
+                                              settings: SettingsWindowController(controller: controller, catalog: catalog, history: history, notifications: notificationControls), historyWindow: historyWindow)
             }
             controller.start()
             if needsSetup { status?.showSettings() }

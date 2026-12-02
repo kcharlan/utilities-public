@@ -40,12 +40,17 @@ private actor ChargeHistoryWorker {
         guard let store else { throw HistoryStoreError.unavailable }
         return try body(store)
     }
+    func mutate<T: Sendable>(_ body: @Sendable (HistoryStore) throws -> T) throws -> T {
+        guard let store else { throw HistoryStoreError.unavailable }
+        return try body(store)
+    }
     func close() { store = nil }
 }
 
 @MainActor @Observable final class ChargeHistoryRecorder {
     private enum Command {
         case open(Bool), event(ChargeHistoryEvent), clear, finish
+        case mutation(run: @MainActor () async -> Void, fail: @MainActor () -> Void)
         case read(run: @MainActor () async -> Void, fail: @MainActor () -> Void)
     }
     private let worker: ChargeHistoryWorker
@@ -56,6 +61,8 @@ private actor ChargeHistoryWorker {
     private var snapshotCount = 0
     private var overflowing = false
     private(set) var available = false
+    private(set) var revision = 0
+    private(set) var datasetGeneration = 0
     private(set) var warning: String?
     private(set) var clearing = false
     private(set) var compactionProblem: String?
@@ -104,6 +111,7 @@ private actor ChargeHistoryWorker {
                 guard available else { continue }
                 do {
                     let recorded = try await worker.apply(event)
+                    revision &+= 1
                     if recorded && !overflowing { warning = nil }
                     retriedBarrier = false; barrierFailed = false
                 } catch {
@@ -124,6 +132,10 @@ private actor ChargeHistoryWorker {
                         }
                         if isFinishing && finishingAtFailure {
                             clearing = false
+                            for pending in commands {
+                                if case .mutation(_, let fail) = pending { fail() }
+                                if case .read(_, let fail) = pending { fail() }
+                            }
                             commands = [.finish]
                             continue
                         }
@@ -133,9 +145,10 @@ private actor ChargeHistoryWorker {
                 }
                 if overflowing && snapshotCount == 0 { overflowing = false }
             case .clear:
-                do { let compacted = try await worker.clear(); compactionProblem = compacted ? nil : "History was cleared. Couldn't reclaim database space." }
+                do { let compacted = try await worker.clear(); revision &+= 1; datasetGeneration &+= 1; compactionProblem = compacted ? nil : "History was cleared. Couldn't reclaim database space." }
                 catch { warning = "Couldn't save charging history." }
                 clearing = false
+            case .mutation(let run, _): await run()
             case .read(let run, _): await run()
             case .finish:
                 await worker.close(); available = false; finished = true
@@ -146,6 +159,18 @@ private actor ChargeHistoryWorker {
         pump = nil
     }
     func idle() async { await pump?.value }
+    func mutate<T: Sendable>(_ body: @escaping @Sendable (HistoryStore) throws -> T) async throws -> T {
+        guard !isFinishing, available, !clearing else { throw HistoryStoreError.unavailable }
+        return try await withCheckedThrowingContinuation { continuation in
+            enqueue(.mutation(run: { [worker] in
+                do {
+                    let value = try await worker.mutate(body)
+                    self.revision &+= 1
+                    continuation.resume(returning: value)
+                } catch { continuation.resume(throwing: error) }
+            }, fail: { continuation.resume(throwing: HistoryStoreError.unavailable) }))
+        }
+    }
     func read<T: Sendable>(_ body: @escaping @Sendable (HistoryStore) throws -> T) async throws -> T {
         guard !isFinishing else { throw HistoryStoreError.unavailable }
         return try await withCheckedThrowingContinuation { continuation in

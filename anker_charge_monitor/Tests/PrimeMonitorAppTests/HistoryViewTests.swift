@@ -1,0 +1,417 @@
+import Foundation
+import Testing
+import PrimeMonitorCore
+@testable import PrimeMonitor
+
+@Suite @MainActor struct HistoryViewTests {
+    @Test func deepLinkFindsShortestRangeAndFallsBackForMissingSession() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000), id = UUID()
+        let point = HistoryReading(at: now.addingTimeInterval(-2 * 86_400), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: id, fallbackPort: .c2, focusNewDevice: true), charger: "synthetic-charger", now: now)
+        #expect(model.range == .week)
+        #expect(model.selectedSession == id)
+        #expect(model.focusNewDevice)
+        await model.open(.session(id: UUID(), fallbackPort: .c2, focusNewDevice: true), charger: "synthetic-charger", now: now)
+        #expect(model.port == .c2)
+        #expect(model.selectedSession == nil)
+        #expect(!model.focusNewDevice)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func timelineClipsInclusiveSpansAndPreservesInstants() {
+        let now = Date(timeIntervalSinceReferenceDate: 1000)
+        let range = DateInterval(start: now.addingTimeInterval(-100), end: now)
+        #expect(HistoryTimeline.clip(start: now.addingTimeInterval(-120), end: now.addingTimeInterval(-80), to: range) == DateInterval(start: range.start, end: now.addingTimeInterval(-80)))
+        #expect(HistoryTimeline.clip(start: range.start, end: range.start, to: range) == DateInterval(start: range.start, end: range.start))
+        #expect(HistoryTimeline.clip(start: now.addingTimeInterval(1), end: now.addingTimeInterval(1), to: range) == nil)
+    }
+}
+
+extension HistoryViewTests {
+    @Test func olderAndNewerPagesRetainCanonicalOrdering() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000)
+        let actions = (0..<205).map { i in
+            HistoryAction.open(UUID(), "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now.addingTimeInterval(Double(-i)), powerCenti: i, gapLimit: 60, afterBreak: false), nil, nil, false)
+        }
+        try await recorder.mutate { try $0.apply(actions) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        #expect(model.sessions.count == 200)
+        #expect(!model.canGoNewer)
+        #expect(model.sessions.first?.started == now)
+        await model.older()
+        #expect(model.canGoNewer)
+        #expect(model.sessions.count == 5)
+        #expect(model.sessions.first?.started == now.addingTimeInterval(-200))
+        let oldest = try #require(model.sessions.last?.id)
+        await model.newer()
+        #expect(model.sessions.count == 200)
+        #expect(model.sessions.first?.started == now)
+        await model.open(.session(id: oldest, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        #expect(model.selectedSession == oldest && model.sessions.count == 5 && model.canGoNewer)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func rejectedDeviceNameKeepsSessionAndCanBeRetried() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000), id = UUID()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: true), charger: "synthetic-charger", now: now)
+        #expect(!(await model.createDevice(name: "")))
+        #expect(model.selectedSession == id && model.mutationError != nil)
+        #expect(await model.createDevice(name: "Synthetic Device"))
+        #expect(model.selectedSession == id && model.mutationError == nil)
+        let assignment = try await recorder.read { try $0.assignment(session: id) }
+        if case .manual = assignment { } else { Issue.record("Expected manual assignment") }
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func fixedLaneCoordinatesMatchDisplayedPortOrder() {
+        #expect(HistoryTimeline.lane(for: .c1) == 5)
+        #expect(HistoryTimeline.lane(for: .a2) == 0)
+        #expect(HistoryTimeline.port(at: 4.1) == .c2)
+        #expect(HistoryTimeline.port(at: -1) == nil)
+    }
+}
+
+private final class BrowserReadGate: @unchecked Sendable {
+    private let lock = NSCondition()
+    private var opened = false
+    private var entered = false
+    var started: Bool { lock.lock(); defer { lock.unlock() }; return entered }
+    func wait() { lock.lock(); entered = true; lock.broadcast(); while !opened { lock.wait() }; lock.unlock() }
+    func release() { lock.lock(); opened = true; lock.broadcast(); lock.unlock() }
+}
+
+extension HistoryViewTests {
+    @Test func closingWindowInvalidatesPendingDeepLink() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000), id = UUID(), gate = BrowserReadGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let blocker = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let model = HistoryBrowserModel(recorder: recorder)
+        let opening = Task { await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: true), charger: "synthetic-charger", now: now) }
+        while model.charger == nil { await Task.yield() }
+        model.close(); gate.release(); _ = try await blocker.value; await opening.value
+        #expect(model.selectedSession == nil && model.focusRequest == nil)
+        await recorder.finish()
+    }
+}
+
+private actor BrowserAsyncGate {
+    private(set) var entered = false
+    private var continuation: CheckedContinuation<Void, Never>?
+    func wait() async { entered = true; await withCheckedContinuation { continuation = $0 } }
+    func release() { continuation?.resume(); continuation = nil }
+}
+
+extension HistoryViewTests {
+    @Test func closeAfterDeepLinkRefreshDoesNotRestoreSelection() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000), id = UUID(), gate = BrowserAsyncGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, beforeDeepLinkSelection: { await gate.wait() })
+        let opening = Task { await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: true), charger: "synthetic-charger", now: now) }
+        while !(await gate.entered) { await Task.yield() }
+        model.close(); await gate.release(); await opening.value
+        #expect(model.selectedSession == nil && model.focusRequest == nil)
+        await recorder.finish()
+    }
+
+    @Test func committedNameIsSuccessWhenShutdownPreventsDisplayRefresh() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appending(path: "history.sqlite")
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.open(at: path) })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID(), gate = BrowserReadGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let write = Task { await model.createDevice(name: "Synthetic Durable Device") }
+        while !model.mutationPending { await Task.yield() }
+        recorder.beginFinish(); gate.release(); _ = try await blocked.value
+        let success = await write.value; await recorder.finish()
+        #expect(success)
+        let reopened = try HistoryStore.open(at: path)
+        #expect(try reopened.devices().map(\.name) == ["Synthetic Durable Device"])
+    }
+}
+
+extension HistoryViewTests {
+    @Test func failedWriteDoesNotPutOldErrorOnNewSelection() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), first = UUID(), second = UUID(), gate = BrowserReadGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(first, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .open(second, "synthetic-charger", .c2, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: first, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        await recorder.idle()
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let write = Task { await model.createDevice(name: "") }
+        while !model.mutationPending { await Task.yield() }
+        let selection = Task { await model.select(second) }
+        while model.selectedSession != second { await Task.yield() }
+        gate.release(); _ = try await blocked.value
+        #expect(!(await write.value)); await selection.value
+        #expect(model.selectedSession == second && model.mutationError == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func deviceConfirmationsCancelAndApplyAcrossChargers() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), first = UUID(), second = UUID()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(first, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .open(second, "synthetic-other", .c2, UUID(), nil, 20, point, nil, nil, false)]) }
+        let source = try await recorder.mutate { try $0.createAndAssign(name: "Synthetic Source", session: first, at: now) }
+        try await recorder.mutate { try $0.assign(session: second, device: source.id, at: now) }
+        let target = try await recorder.mutate { try $0.createDevice(name: "Synthetic Target") }
+        let model = HistoryBrowserModel(recorder: recorder)
+        let merge = HistoryDeviceConfirmation.merge(source, target)
+        model.requestConfirmation(merge)
+        #expect(model.confirmation?.title == "Merge Synthetic Source into Synthetic Target on all chargers?")
+        model.cancelConfirmation()
+        #expect(try await recorder.read { try $0.assignment(session: first) } == .manual(source.id, now))
+        #expect(try await recorder.read { try $0.assignment(session: second) } == .manual(source.id, now))
+        model.requestConfirmation(merge)
+        let mergeRequest = try #require(model.confirmation)
+        let mergeAction = try #require(model.consumeConfirmation(mergeRequest))
+        #expect(await mergeAction())
+        #expect(try await recorder.read { try $0.assignment(session: first) } == .manual(target.id, now))
+        #expect(try await recorder.read { try $0.assignment(session: second) } == .manual(target.id, now))
+        let deletion = HistoryDeviceConfirmation.delete(target)
+        model.requestConfirmation(deletion)
+        #expect(model.confirmation?.title == "Delete Synthetic Target on all chargers? Its sessions become unassigned.")
+        await model.open(nil, charger: "synthetic-other", now: now)
+        #expect(model.confirmation?.id == nil)
+        #expect(try await recorder.read { try $0.device(id: target.id) } == target)
+        model.requestConfirmation(deletion)
+        model.cancelConfirmation()
+        #expect(try await recorder.read { try $0.device(id: target.id) } == target)
+        model.requestConfirmation(deletion)
+        let deleteRequest = try #require(model.confirmation)
+        let deleteAction = try #require(model.consumeConfirmation(deleteRequest))
+        #expect(await deleteAction())
+        #expect(try await recorder.read { try $0.assignment(session: first) } == .unassigned)
+        #expect(try await recorder.read { try $0.assignment(session: second) } == .unassigned)
+        #expect(try await recorder.read { try $0.devices() }.isEmpty)
+        await recorder.finish()
+    }
+}
+
+private actor HeldAnalysis {
+    private(set) var starts = 0
+    private(set) var active = 0
+    private(set) var maximum = 0
+    private var continuation: CheckedContinuation<Void, Never>?
+    func run(_ capture: HistoryCapture, _ points: [HistoryReading]) async -> HistoryStats {
+        starts += 1; active += 1; maximum = max(maximum, active)
+        if starts == 1 { await withCheckedContinuation { continuation = $0 } }
+        let result = HistoryStats.compute(readings: points, threshold: capture.threshold, leadingBreak: capture.leadingBreak, trailingBreak: capture.trailingBreak)
+        active -= 1; return result
+    }
+    func release() { continuation?.resume(); continuation = nil }
+}
+
+extension HistoryViewTests {
+    @Test(arguments: [false, true]) func liveAnalysisStaysSingleAcrossSelectionsAndRunsLatest(closeFirst: Bool) async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), a = UUID(), b = UUID(), held = HeldAnalysis()
+        let point = HistoryReading(at: now, powerCenti: 200, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(a, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .open(b, "synthetic-charger", .c2, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, makeCurveReader: { HistoryCurveReader(recorder: $0, analyze: { await held.run($0, $1) }) })
+        await model.open(.session(id: a, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        while await held.starts == 0 { await Task.yield() }
+        if closeFirst {
+            model.close()
+            await model.open(.session(id: b, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        } else { await model.select(b) }
+        for _ in 0..<100 { await Task.yield() }
+        #expect(await held.starts == 1)
+        await held.release()
+        while await held.starts < 2 { await Task.yield() }
+        for _ in 0..<200 { await Task.yield() }
+        #expect(await held.maximum == 1)
+        #expect(model.capture?.id == b && model.stats?.peakCentiwatts == 200)
+        await recorder.finish()
+    }
+    @Test func sameSessionCloseKeepsStoredStatsAfterHeldLiveResult() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID(), held = HeldAnalysis()
+        let point = HistoryReading(at: now, powerCenti: 200, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, makeCurveReader: { HistoryCurveReader(recorder: $0, analyze: { await held.run($0, $1) }) })
+        await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        while await held.starts == 0 { await Task.yield() }
+        try await recorder.mutate { try $0.apply([.interrupt(id), .close(id, .unplugged)]) }
+        await model.select(id)
+        #expect(model.stats?.hasGaps == true)
+        await held.release()
+        for _ in 0..<200 { await Task.yield() }
+        #expect(model.capture?.ended != nil && model.stats?.hasGaps == true)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func deepLinkFallsBackIfClearOvertakesDetailResolution() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID(), gate = BrowserAsyncGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, beforeDeepLinkSelection: { await gate.wait() })
+        let opening = Task { await model.open(.session(id: id, fallbackPort: .c2, focusNewDevice: true), charger: "synthetic-charger", now: now) }
+        while !(await gate.entered) { await Task.yield() }
+        recorder.clear(); await recorder.idle(); await gate.release(); await opening.value
+        #expect(model.port == .c2 && model.selectedSession == nil && model.focusRequest == nil && !model.canGoNewer)
+        await recorder.finish()
+    }
+    @Test func refreshClearsSelectionWhenItsRowNoLongerAppears() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: id, fallbackPort: nil, focusNewDevice: true), charger: "synthetic-charger", now: now)
+        recorder.clear(); await recorder.idle(); await model.refresh()
+        #expect(model.selectedSession == nil && model.capture == nil && model.focusRequest == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func staleConfirmationCannotDispatchAfterCancelOrChargerChange() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let device = try await recorder.mutate { try $0.createDevice(name: "Synthetic Confirmation") }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(nil, charger: "synthetic-charger", now: Date())
+        model.requestConfirmation(.delete(device))
+        let canceled = try #require(model.confirmation)
+        model.cancelConfirmation()
+        #expect(model.consumeConfirmation(canceled) == nil)
+        model.requestConfirmation(.delete(device))
+        let previousCharger = try #require(model.confirmation)
+        await model.open(nil, charger: "synthetic-other", now: Date())
+        #expect(model.consumeConfirmation(previousCharger) == nil)
+        model.requestConfirmation(.delete(device))
+        let current = try #require(model.confirmation)
+        model.cancelConfirmation(previousCharger)
+        model.confirmation = nil // SwiftUI may clear presentation before the primary callback.
+        let action = try #require(model.consumeConfirmation(current))
+        #expect(model.consumeConfirmation(current) == nil)
+        #expect(await action())
+        #expect(try await recorder.read { try $0.device(id: device.id) } == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func gapMarkerUsesMetadataBeforeSelectionAndClipsToVisibleSpan() {
+        let now = Date(timeIntervalSinceReferenceDate: 1000)
+        let interval = DateInterval(start: now.addingTimeInterval(-100), end: now)
+        let session = HistorySummary(id: UUID(), port: .c1, started: now.addingTimeInterval(-200), lastSample: now.addingTimeInterval(-80), ended: nil, readingCount: 2, energyCentiwattSeconds: 0, hasGaps: true, curveRetained: true, device: nil)
+        #expect(HistoryTimeline.gapMarker(session, in: interval) == now.addingTimeInterval(-90))
+    }
+}
+
+extension HistoryViewTests {
+    @Test func deepLinkFallsBackWhenNewRowsMoveTargetOffItsPage() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID(), gate = BrowserAsyncGate()
+        let point = HistoryReading(at: now.addingTimeInterval(-1000), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, beforeDeepLinkSelection: { await gate.wait() })
+        let opening = Task { await model.open(.session(id: id, fallbackPort: .c2, focusNewDevice: true), charger: "synthetic-charger", now: now) }
+        while !(await gate.entered) { await Task.yield() }
+        let newer = (0..<200).map { i in HistoryAction.open(UUID(), "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now.addingTimeInterval(Double(-i)), powerCenti: i, gapLimit: 60, afterBreak: false), nil, nil, false) }
+        try await recorder.mutate { try $0.apply(newer) }
+        await gate.release(); await opening.value
+        #expect(model.port == .c2 && model.selectedSession == nil && model.focusRequest == nil && !model.canGoNewer)
+        await recorder.finish()
+    }
+    @Test func deepLinkFallsBackWhenRangeExpiresDuringResolution() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID(), gate = BrowserAsyncGate()
+        let point = HistoryReading(at: now.addingTimeInterval(-86_399), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, beforeDeepLinkSelection: { await gate.wait() })
+        let opening = Task { await model.open(.session(id: id, fallbackPort: .c2, focusNewDevice: true), charger: "synthetic-charger", now: now) }
+        while !(await gate.entered) { await Task.yield() }
+        model.tick(now.addingTimeInterval(2)); await gate.release(); await opening.value
+        #expect(model.port == .c2 && model.selectedSession == nil && model.focusRequest == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func expiryClearsSelectionEvenWhileCaptureIsInFlight() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), id = UUID(), gate = BrowserReadGate()
+        let point = HistoryReading(at: now.addingTimeInterval(-86_399), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let selection = Task { await model.select(id) }
+        while model.selectedSession != id { await Task.yield() }
+        model.tick(now.addingTimeInterval(2)); gate.release(); _ = try await blocked.value
+        await selection.value; await recorder.idle(); await settle()
+        #expect(model.selectedSession == nil && model.capture == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test(arguments: [false, true]) func manualSelectionRetiresOlderDeepLink(duringValidation: Bool) async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let now = Date(), a = UUID(), b = UUID(), gate = BrowserAsyncGate()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(a, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .open(b, "synthetic-charger", .c2, UUID(), nil, 20, point, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, beforeDeepLinkSelection: { if !duringValidation { await gate.wait() } }, beforeDeepLinkValidation: { if duringValidation { await gate.wait() } })
+        let opening = Task { await model.open(.session(id: a, fallbackPort: .c3, focusNewDevice: true), charger: "synthetic-charger", now: now) }
+        while !(await gate.entered) { await Task.yield() }
+        model.selectManually(b)
+        while model.capture?.id != b { await Task.yield() }
+        await gate.release(); await opening.value; await settle()
+        #expect(model.selectedSession == b && model.capture?.id == b && model.focusRequest == nil && model.port == nil)
+        await recorder.finish()
+    }
+}

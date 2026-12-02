@@ -811,3 +811,53 @@ extension HistoryStoreTests {
         #expect(try store.assignment(session: fresh) == .untouched)
     }
 }
+
+extension HistoryStoreTests {
+    @Test func sessionOverviewIncludesRetainedCurveAndDeviceWithoutDetailQueries() throws {
+        let store = try HistoryStore.memory(), id = UUID(), now = Date()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)])
+        let device = try store.createAndAssign(name: "Synthetic Device", session: id, at: now)
+        let summary = try #require(try store.sessions(charger: "synthetic-charger", before: nil).first)
+        #expect(summary.curveRetained)
+        #expect(summary.device == device)
+    }
+}
+
+extension HistoryStoreTests {
+    @Test func digestGroupsWholeOverlappingSessionsAcrossPorts() throws {
+        let store = try HistoryStore.memory(), now = Date(), a = UUID(), b = UUID(), c = UUID()
+        let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try store.apply([.open(a, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .open(b, "synthetic-charger", .c2, UUID(), nil, 20, point, nil, nil, false), .open(c, "synthetic-other", .c1, UUID(), nil, 20, point, nil, nil, false)])
+        let device = try store.createAndAssign(name: "Synthetic Device", session: a, at: now)
+        try store.assign(session: b, device: device.id, at: now)
+        try store.assign(session: c, device: device.id, at: now)
+        let digest = try store.deviceDigest(charger: "synthetic-charger", range: DateInterval(start: now.addingTimeInterval(-1), end: now))
+        #expect(digest.count == 1)
+        #expect(digest.first?.device == device)
+        #expect(digest.first?.aggregate.sessionCount == 2)
+    }
+}
+
+extension HistoryStoreTests {
+    @Test func actualCurvePageSQLUsesPrimaryKeySeekWithoutTemporarySort() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.appending(path: "history.sqlite")
+        let store = try testHistoryStore(at: path)
+        _ = store
+        var db: OpaquePointer?
+        #expect(sqlite3_open_v2(path.path(percentEncoded: false), &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK)
+        let handle = try #require(db); defer { sqlite3_close(handle) }
+        for before in [false, true] {
+            let sql = "EXPLAIN QUERY PLAN " + HistoryStore.curvePageSQL(through: true, before: before)
+            var statement: OpaquePointer?
+            #expect(sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK)
+            let query = try #require(statement); defer { sqlite3_finalize(query) }
+            var details: [String] = []
+            while sqlite3_step(query) == SQLITE_ROW { if let text = sqlite3_column_text(query, 3) { details.append(String(cString: text)) } }
+            #expect(details.contains { $0.contains("SEARCH readings USING INDEX") && $0.contains("session_id=?") && $0.contains("at<?") })
+            #expect(!details.contains { $0.contains("TEMP B-TREE") })
+        }
+    }
+}
