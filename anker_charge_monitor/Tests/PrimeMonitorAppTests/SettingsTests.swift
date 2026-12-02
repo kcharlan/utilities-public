@@ -21,6 +21,241 @@ private final class SyntheticStateWrites {
     func openSettings() {}
 }
 @Suite @MainActor struct SettingsTests {
+    @Test func prematureReservationReleasePublishesDrainedConfirmation() {
+        var announcements: [String] = [], publishers: [@MainActor () -> Void] = []
+        let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })
+        let commits = SettingsEditCommits(feedback: feedback, enqueue: { publishers.append($0) })
+        commits.reserve([.defaultThreshold]); commits.queueConfirmation(.defaultThreshold)
+        publishers.forEach { $0() }
+        #expect(commits.hasPendingConfirmation(.defaultThreshold) && announcements.isEmpty)
+        commits.release([.defaultThreshold])
+        #expect(announcements == ["Updated"] && feedback.visible(.defaultThreshold))
+    }
+    @Test func savedProfileKeysSortByNameThenKey() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let keys = (1...4).map { DeviceKey(vendorID: 1, productID: UInt16($0)) }
+        var rules = rig.controller.chargeAlertSettings
+        for key in keys { rules.devices[key] = .off }
+        #expect(rig.controller.setChargeAlertSettings(rules) == .saved)
+        let path = rig.directory.appending(path: "devices.json")
+        try Data(#"{"schema":1,"brands":{},"vendors":{},"devices":{"0001:0001":"Synthetic Zulu","0001:0002":"Synthetic Alpha","0001:0003":"Synthetic Alpha","0001:0004":"Synthetic Beta"}}"#.utf8).write(to: path)
+        let catalog = DeviceCatalogStore(fileURL: path, seedURL: nil, scheduler: ManualScheduler()); catalog.load()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()), catalog: catalog)
+        #expect(view.profileKeys == [keys[1], keys[2], keys[3], keys[0]])
+        await rig.finish()
+    }
+    @Test(arguments: [false, true]) func forgetShowsSectionStatusOrGlobalWarning(_ fail: Bool) async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let key = DeviceKey(vendorID: 1, productID: 2), monitor = rig.controller
+        var rules = monitor.chargeAlertSettings; rules.devices[key] = .off
+        #expect(monitor.setChargeAlertSettings(rules) == .saved)
+        let view = SettingsView(monitor: monitor, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let target = try #require(monitor.savedRuleTarget(key))
+        let path = rig.directory.appending(path: "state.json")
+        if fail { try FileManager.default.removeItem(at: path); try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false) }
+        view.forgetSavedRule(target)
+        #expect(monitor.chargeAlertSettings.devices[key] == nil && view.profileKeys.isEmpty)
+        #expect(view.commits.feedback.visible(.deviceSection) == !fail)
+        #expect((monitor.alertSettingsProblem != nil) == fail)
+        if fail { try FileManager.default.removeItem(at: path) }
+        await rig.finish()
+    }
+    @Test func savedFallbackNamesDoNotCollide() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let path = rig.directory.appending(path: "devices.json")
+        try Data(#"{"schema":1,"brands":{},"vendors":{"0001":"Synthetic Vendor"},"devices":{}}"#.utf8).write(to: path)
+        let catalog = DeviceCatalogStore(fileURL: path, seedURL: nil, scheduler: ManualScheduler()); catalog.load()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()), catalog: catalog)
+        let first = DeviceKey(vendorID: 1, productID: 1), second = DeviceKey(vendorID: 1, productID: 2)
+        let a = view.savedRowPresentation(first, rule: .off), b = view.savedRowPresentation(second, rule: .off)
+        #expect(a.name == "Synthetic Vendor" && a.name == b.name && a.id != b.id)
+        #expect(a.secondary == first.catalogKey && b.secondary == second.catalogKey)
+        await rig.finish()
+    }
+    @Test func sameKeyCaptionExcludesPortUsingPlugInRule() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let monitor = rig.controller, view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let first = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: first)); await settle()
+        #expect(monitor.setChargeAlertRule(.custom(30), for: .c1) == .saved)
+        let key = DeviceKey(vendorID: 1, productID: 2)
+        let identity = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let identified = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: first, details: identified)); await settle()
+        var rules = monitor.chargeAlertSettings; rules.devices[key] = .off
+        #expect(monitor.setChargeAlertSettings(rules) == .saved)
+        let both = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1 || $0 == .c2, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 || $0 == .c2 ? 10 : 0) }
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity, .c2: identity], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: both, details: details)); await settle()
+        #expect(monitor.chargeAlertResolution(for: .c1).source == .plugIn)
+        #expect(monitor.chargeAlertResolution(for: .c2).source == .device)
+        #expect(view.connectedRow(.c2).caption == "Saved for this device on any port.")
+        await rig.finish()
+    }
+    @Test(arguments: [0, 1, 2]) func savedThresholdCallbacksRejectReplacedTargets(_ scenario: Int) async throws {
+        let writes = SyntheticStateWrites(), rig = try ControllerRig(write: writes.write); await rig.start()
+        let monitor = rig.controller, key = DeviceKey(vendorID: 1, productID: 2)
+        var rules = monitor.chargeAlertSettings; rules.devices[key] = .custom(42)
+        #expect(monitor.setChargeAlertSettings(rules) == .saved)
+        let target = try #require(monitor.savedRuleTarget(key))
+        let mounted = SavedRuleEditors(target: target, monitor: monitor, feedback: SettingsFeedback())
+        let save = mounted.save, retry = mounted.retry
+        let view = SettingsView(monitor: monitor, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        if scenario == 0 {
+            let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+            let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: .identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)], rawFields: [:])
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+            let empty = PortID.allCases.map { PortReading(port: $0, active: false, voltageMilli: 0, currentMilli: 0, powerCenti: 0) }
+            rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: empty)); await settle()
+        } else if scenario == 1 {
+            #expect(monitor.removeChargeAlertProfile(key) == .saved)
+            rules = monitor.chargeAlertSettings; rules.devices[key] = .custom(42)
+            #expect(monitor.setChargeAlertSettings(rules) == .saved)
+        } else {
+            #expect(monitor.setChargeAlertProfile(.off, for: key) == .saved)
+            #expect(monitor.setChargeAlertProfile(.custom(42), for: key) == .saved)
+        }
+        let replacement = try #require(monitor.savedRuleTarget(key))
+        #expect(replacement != target)
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        rules = monitor.chargeAlertSettings; rules.notify.toggle()
+        #expect(monitor.setChargeAlertSettings(rules) == .failed)
+        try FileManager.default.removeItem(at: path)
+        let before = writes.attempts
+        #expect(save(80) == .rejected)
+        #expect(retry() == .rejected)
+        view.setSavedMode(.off, target: target)
+        #expect(writes.attempts == before && monitor.chargeAlertSettings.devices[key] == .custom(42))
+        view.forgetSavedRule(target)
+        #expect(writes.attempts == before && monitor.chargeAlertSettings.devices[key] == .custom(42))
+        await rig.finish()
+    }
+    @Test(arguments: [false, true]) func failedConnectedPickerWarningDoesNotReturnAfterThresholdChangesBack(_ otherPort: Bool) async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let monitor = rig.controller, fields = ChargeRuleEditors()
+        let view = SettingsView(monitor: monitor, login: LoginItem(service: SnapshotLoginForSettingsTests()), ruleEditors: fields)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1 || $0 == .c2, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 || $0 == .c2 ? 10 : 0) }
+        let identityValue = PortIdentity.identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identityValue, .c2: identityValue], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        view.setRuleMode(.custom, port: .c1)
+        let identity = fields.identity(.c1, monitor: monitor)
+        func failureVisible() -> Bool { view.commits.feedback.ruleFailed(.c1, identity: identity, resolution: monitor.chargeAlertResolution(for: .c1), revision: monitor.saveRevision) }
+        #expect(failureVisible())
+        let editedPort: PortID = otherPort ? .c2 : .c1
+        let editor = ChargeThresholdEditor(value: 20, currentValue: { monitor.chargeAlertResolution(for: editedPort).thresholdCentiwatts ?? 20 }, revision: { monitor.saveRevision }, retry: fields.retry(editedPort, monitor: monitor), save: fields.save(editedPort, monitor: monitor, feedback: view.commits.feedback))
+        editor.edit("0.30"); #expect(editor.settle(discardInvalid: false) == .pending)
+        #expect(!failureVisible())
+        editor.focusGained(); editor.edit("0.20"); #expect(editor.settle(discardInvalid: false) == .pending)
+        #expect(!failureVisible())
+        let replacement = ChargeRuleEditors.Identity(connection: UUID(), device: identity.device, generation: UUID())
+        view.commits.feedback.ruleResult(.failed, port: .c1, identity: replacement, resolution: monitor.chargeAlertResolution(for: .c1), revision: monitor.saveRevision, valid: { true })
+        view.commits.feedback.clearRuleFailure(.c1, identity: identity)
+        #expect(view.commits.feedback.ruleFailed(.c1, identity: replacement, resolution: monitor.chargeAlertResolution(for: .c1), revision: monitor.saveRevision))
+        try FileManager.default.removeItem(at: path)
+        await rig.finish()
+    }
+    @Test func savedPresentationsUseStableKeysAndPersistedBadges() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let monitor = rig.controller, first = DeviceKey(vendorID: 1, productID: 1), second = DeviceKey(vendorID: 1, productID: 2)
+        var settings = monitor.chargeAlertSettings; settings.devices[first] = .off; settings.devices[second] = .custom(42)
+        #expect(monitor.setChargeAlertSettings(settings) == .saved)
+        let view = SettingsView(monitor: monitor, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        #expect(view.profileKeys == [first, second])
+        let a = view.savedRowPresentation(first, rule: .off), b = view.savedRowPresentation(second, rule: .custom(42))
+        #expect(a.id != b.id && a.secondary == nil && a.badge == "Saved" && a.summary == "Off")
+        #expect(b.badge == "Saved" && b.summary == "Custom 0.42 W")
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        #expect(monitor.setChargeAlertProfile(.custom(60), for: second) == .failed)
+        #expect(view.savedRowPresentation(second, rule: .custom(60)).badge == "Save pending")
+        try FileManager.default.removeItem(at: path)
+        await rig.finish()
+    }
+    @Test func savedGroupSettlesInDisplayOrderAndKeepsPendingMounts() {
+        let commits = SettingsEditCommits()
+        let first = SettingsEditCommits.Key.saved(.init(vendorID: 1, productID: 1))
+        let second = SettingsEditCommits.Key.saved(.init(vendorID: 1, productID: 2))
+        var order: [SettingsEditCommits.Key] = []
+        _ = commits.register(first) { _ in order.append(first); return .applied }
+        _ = commits.register(second) { _ in order.append(second); return .pending }
+        #expect(!commits.settleScope([first, second]))
+        #expect(order == [first, second] && commits.keys == [first, second])
+    }
+    @Test func laterWholeStateSaveRetiresEarlierPendingDraftWithoutRetry() {
+        let commits = SettingsEditCommits()
+        let first = SettingsEditCommits.Key.saved(.init(vendorID: 1, productID: 1))
+        let second = SettingsEditCommits.Key.saved(.init(vendorID: 1, productID: 2))
+        var revision = 0, attempts = 0, current = 20
+        let editor = ChargeThresholdEditor(value: 20, currentValue: { current }, revision: { revision }, retry: { attempts += 1; return .saved }, save: { value in attempts += 1; current = value; return .failed })
+        editor.edit("0.42")
+        _ = commits.register(first) { editor.settle(discardInvalid: $0) }
+        _ = commits.register(second) { _ in revision += 1; return .applied }
+        #expect(commits.settleScope([first, second]))
+        #expect(attempts == 1 && !editor.hasFailure)
+    }
+    @Test func savedFailureDoesNotSurviveAChangedRuleAtSameRevision() {
+        let feedback = SettingsFeedback(announce: { _ in }, schedule: { _ in {} })
+        let target = SavedRuleTarget(key: .init(vendorID: 1, productID: 2), generation: UUID())
+        feedback.savedResult(.failed, target: target, rule: .custom(20), revision: 3, valid: { true })
+        #expect(feedback.savedFailed(target, rule: .custom(20), revision: 3))
+        #expect(!feedback.savedFailed(target, rule: .custom(40), revision: 3))
+        #expect(!feedback.savedFailed(target, rule: .custom(20), revision: 4))
+        let replacement = SavedRuleTarget(key: target.key, generation: UUID())
+        feedback.savedResult(.failed, target: replacement, rule: .off, revision: 3, valid: { true })
+        feedback.clearSavedFailure(target)
+        #expect(feedback.savedFailed(replacement, rule: .off, revision: 3))
+        feedback.clear(.saved(target.key))
+        #expect(!feedback.savedFailed(replacement, rule: .off, revision: 3))
+    }
+    @Test func updatingHeaderKeepsTrackedRegistrationIdentity() {
+        let commits = SettingsEditCommits(), view = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 30))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 30), styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView?.addSubview(view)
+        var calls = 0
+        let token = commits.registerHeader(view, scope: [.defaultThreshold]) { calls = 1 }
+        let original = commits.header(at: NSPoint(x: 10, y: 10), in: window)
+        commits.updateHeader(token, scope: [.port(.c1)]) { calls = 2 }
+        #expect(original != nil && commits.containsHeader(original!))
+        #expect(original?.scope == [.port(.c1)])
+        original?.activate()
+        #expect(calls == 2)
+        commits.unregisterHeader(token)
+        #expect(!commits.containsHeader(original!))
+    }
+    @Test func savedTargetsRejectRecreatedAndModeChangedRules() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let monitor = rig.controller
+        let view = SettingsView(monitor: monitor, login: LoginItem(service: SnapshotLoginForSettingsTests()))
+        let key = DeviceKey(vendorID: 0xcafe, productID: 0xbeef)
+        var settings = monitor.chargeAlertSettings; settings.devices[key] = .custom(30)
+        #expect(monitor.setChargeAlertSettings(settings) == .saved)
+        let first = try #require(monitor.savedRuleTarget(key))
+        #expect(monitor.setChargeAlertProfile(.custom(40), for: key) == .saved)
+        #expect(monitor.savedRuleTarget(key) == first)
+        view.setSavedMode(.off, target: first)
+        let second = try #require(monitor.savedRuleTarget(key))
+        #expect(second != first)
+        view.setSavedMode(.custom, target: first); view.forgetSavedRule(first)
+        #expect(monitor.chargeAlertSettings.devices[key] == .off)
+        view.setSavedMode(.custom, target: second)
+        let third = try #require(monitor.savedRuleTarget(key))
+        #expect(monitor.chargeAlertSettings.devices[key] == .custom(monitor.chargeAlertSettings.thresholdCentiwatts))
+        view.forgetSavedRule(third)
+        settings = monitor.chargeAlertSettings; settings.devices[key] = .off
+        #expect(monitor.setChargeAlertSettings(settings) == .saved)
+        view.forgetSavedRule(third)
+        #expect(monitor.chargeAlertSettings.devices[key] == .off)
+        #expect(monitor.setChargeAlertProfile(.custom(0), for: key) == .rejected)
+        #expect(monitor.setChargeAlertProfile(.off, for: DeviceKey(vendorID: 1, productID: 1)) == .rejected)
+        await rig.finish()
+    }
     @Test(arguments: [0, 1, 2]) func failedConnectedThresholdRetryIsBoundToLiveWriteAndDevice(_ scenario: Int) async throws {
         let writes = SyntheticStateWrites()
         let rig = try ControllerRig(write: writes.write); await rig.start()
@@ -99,6 +334,8 @@ private final class SyntheticStateWrites {
         let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity, .c2: identity], rawFields: [:])
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
         view.setRuleMode(.custom, port: .c1)
+        #expect(view.rowCaption(.c1) == "Saved for this device on any port. Also applies to C2, the same model.")
+        #expect(view.connectedRow(.c1).badge == "Saved")
         let initialID = fields.identity(.c1, monitor: rig.controller)
         let old = ChargeThresholdEditor(value: 20, save: fields.save(.c1, monitor: rig.controller)); old.draft = "0.75"
         view.setRuleMode(.off, port: .c1); old.focusLost()
@@ -146,10 +383,12 @@ private final class SyntheticStateWrites {
         let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
         let connection = rig.controller.chargeAlertConnectionID(for: .c1)
-        #expect(view.rowCaption(.c1) == "Set until unplugged.")
+        #expect(view.rowCaption(.c1) == "Applies until unplugged.")
+        #expect(view.connectedRow(.c1).canPromote)
         view.promoteRule(.c1, connection: connection, device: key)
         #expect(rig.controller.chargeAlertSettings.devices[key] == .off)
         #expect(view.rowCaption(.c1) == "Saved for this device on any port.")
+        #expect(!view.connectedRow(.c1).canPromote && view.commits.feedback.visible(.port(.c1)))
         #expect(rig.controller.removeChargeAlertProfile(key) == .saved)
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: empty)); await settle()
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle()
@@ -167,10 +406,10 @@ private final class SyntheticStateWrites {
         let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
         let identified = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: identity], rawFields: [:])
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: identified)); await settle()
-        #expect(view.connectedLabel(.c1) == "C1 · 0001:0002")
+        #expect(view.connectedRow(.c1).name == "0001:0002" && view.connectedRow(.c1).secondary == "C1")
         let identifying = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: .identifying], rawFields: [:], switches: [.c1: false])
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: identifying)); await settle()
-        #expect(view.connectedLabel(.c1) == "C1 · 0001:0002")
+        #expect(view.connectedRow(.c1).name == "0001:0002" && view.connectedRow(.c1).secondary == "C1")
         #expect(rig.controller.chargeAlertPresent(.c1))
         view.setRuleMode(.off, port: .c1)
         #expect(rig.controller.chargeAlertSettings.devices[key] == .off)
@@ -206,7 +445,7 @@ private final class SyntheticStateWrites {
         try FileManager.default.removeItem(at: path)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
         view.promoteRule(.c1, connection: rig.controller.chargeAlertConnectionID(for: .c1), device: key)
-        #expect(rig.controller.alertSettingsProblem != nil && view.rowCaption(.c1) == "Saved for this device on any port.")
+        #expect(rig.controller.alertSettingsProblem != nil && view.rowCaption(.c1) == "The rule is in effect. Saving it is pending.")
         #expect(view.commits.feedback.ruleFailed(.c1, identity: fields.identity(.c1, monitor: rig.controller), resolution: rig.controller.chargeAlertResolution(for: .c1), revision: rig.controller.saveRevision))
         try FileManager.default.removeItem(at: path)
         #expect(rig.controller.setChargeAlertSettings(rig.controller.chargeAlertSettings) == .saved)
@@ -263,17 +502,17 @@ private final class SyntheticStateWrites {
         let rig = try ControllerRig(); await rig.start()
         let view = SettingsView(monitor: rig.controller, login: LoginItem(service: SnapshotLoginForSettingsTests()))
         #expect(view.emptyConnectedMessage == "No devices connected.")
-        #expect(view.emptyProfilesMessage == "No saved device rules.")
+        #expect(view.profileKeys.isEmpty)
         let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
         let key = DeviceKey(vendorID: 1, productID: 2)
         let details = ChargerDetails(faultBits: nil, identitySupport: nil,
                                      identities: [.c1: .identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)], rawFields: [:])
         rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
         #expect(view.emptyConnectedMessage == nil)
-        #expect(view.emptyProfilesMessage == "No saved device rules.")
+        #expect(view.profileKeys.isEmpty)
         #expect(rig.controller.setChargeAlertRule(.off, for: .c1) == .saved)
         #expect(rig.controller.chargeAlertSettings.devices[key] == .off)
-        #expect(view.emptyProfilesMessage == nil)
+        #expect(view.profileKeys.isEmpty)
         await rig.finish()
     }
     @Test func failedDraftRetryAndRestoringOriginalUseLatestSynchronizedValue() {

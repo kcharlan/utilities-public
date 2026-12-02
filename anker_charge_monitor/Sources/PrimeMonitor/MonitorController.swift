@@ -7,6 +7,7 @@ import PrimeMonitorCore
 enum PortControlBlock: Equatable, Sendable { case anotherPortChanging, disconnected, stale }
 enum ChargeAlertChange: Equatable { case snapshot, reset, notifyChanged, settings, acknowledgement }
 enum ChargeAlertSaveResult: Equatable { case rejected, failed, saved }
+struct SavedRuleTarget: Hashable { let key: DeviceKey; let generation: UUID }
 
 /// What an armed port action is bound to (plan "Confirmation"): the account,
 /// the charger selection and the connection, including the backend link seen by
@@ -43,6 +44,28 @@ struct PortControlGenerations: Hashable, Sendable {
     }
     private(set) var alertSettingsProblem: String?
     private(set) var saveRevision = 0
+    private(set) var persistedAlertProfiles: [DeviceKey: ChargeAlertRule] = [:]
+    private(set) var savedRuleGenerations: [DeviceKey: UUID] = [:]
+    var eligibleSavedRuleKeys: Set<DeviceKey> {
+        let connected = Set(PortID.allCases.filter { chargeAlertPresent($0) }.compactMap { chargeAlertDevice(for: $0) })
+        return Set(chargeAlertSettings.devices.keys).subtracting(connected)
+    }
+    func savedRuleTarget(_ key: DeviceKey) -> SavedRuleTarget? {
+        guard eligibleSavedRuleKeys.contains(key) else { return nil }
+        return savedRuleGenerations[key].map { SavedRuleTarget(key: key, generation: $0) }
+    }
+    func validSavedRuleTarget(_ target: SavedRuleTarget) -> Bool { savedRuleTarget(target.key) == target }
+    private func refreshSavedRuleTargets(previous: [DeviceKey: ChargeAlertRule]? = nil) {
+        let eligible = eligibleSavedRuleKeys
+        savedRuleGenerations = savedRuleGenerations.filter { eligible.contains($0.key) }
+        for key in eligible {
+            let modeChanged: Bool
+            if let previous, let old = previous[key], let current = chargeAlertSettings.devices[key] {
+                switch (old, current) { case (.off, .off), (.custom, .custom): modeChanged = false; default: modeChanged = true }
+            } else { modeChanged = false }
+            if savedRuleGenerations[key] == nil || modeChanged { savedRuleGenerations[key] = UUID() }
+        }
+    }
     @discardableResult func retryChargeAlertSettingsSave() -> ChargeAlertSaveResult {
         guard alertSettingsProblem != nil else { return .rejected }
         return persistState(alertSettings: true) ? .saved : .failed
@@ -64,7 +87,7 @@ struct PortControlGenerations: Hashable, Sendable {
         if notifyChanged { chargeAlertsChanged?(.notifyChanged) }
         else if PortID.allCases.contains(where: { old[$0]?.thresholdCentiwatts != nil && current[$0]?.thresholdCentiwatts == nil }) { chargeAlertsChanged?(.settings) }
     }
-    private func resetChargeAlerts() { chargeAlertTracker.reset(); chargeAlertsChanged?(.reset) }
+    private func resetChargeAlerts() { chargeAlertTracker.reset(); refreshSavedRuleTargets(); chargeAlertsChanged?(.reset) }
     func acknowledgeChargeAlerts() { acknowledgeChargeAlerts(tokens: Set(chargeAlertTracker.doneEpisodes.map(\.token))) }
     func acknowledgeChargeAlerts(tokens: Set<UUID>) {
         let eligible = Set(chargeAlertTracker.eligibleEpisodes.map(\.token)).intersection(tokens)
@@ -83,6 +106,7 @@ struct PortControlGenerations: Hashable, Sendable {
         appState.chargeAlerts = settings
         if let port { chargeAlertTracker.setPlugInRule(nil, for: port, settings: settings) }
         chargeAlertTracker.apply(settings: settings)
+        refreshSavedRuleTargets(previous: old.devices)
         let saved = persistState(alertSettings: true)
         reportAlertChanges(before, notifyChanged: old.notify != settings.notify)
         return saved ? .saved : .failed
@@ -102,6 +126,11 @@ struct PortControlGenerations: Hashable, Sendable {
     }
     @discardableResult func removeChargeAlertProfile(_ key: DeviceKey) -> ChargeAlertSaveResult {
         var settings = chargeAlertSettings; settings.devices[key] = nil
+        return setChargeAlertSettings(settings)
+    }
+    @discardableResult func setChargeAlertProfile(_ rule: ChargeAlertRule, for key: DeviceKey) -> ChargeAlertSaveResult {
+        guard eligibleSavedRuleKeys.contains(key) else { return .rejected }
+        var settings = chargeAlertSettings; settings.devices[key] = rule
         return setChargeAlertSettings(settings)
     }
     private let backend: any ChargerBackend
@@ -167,6 +196,8 @@ struct PortControlGenerations: Hashable, Sendable {
         self.now = now; self.scheduler = scheduler
         displayTime = now()
         let loaded = state.load(); appState = loaded.state; canSave = loaded.canSave
+        persistedAlertProfiles = loaded.state.chargeAlerts?.devices ?? [:]
+        savedRuleGenerations = Dictionary(uniqueKeysWithValues: (loaded.state.chargeAlerts?.devices ?? [:]).keys.map { ($0, UUID()) })
         stateProblem = loaded.problem
         if let configuration = loaded.state.credentials {
             do {
@@ -317,7 +348,9 @@ struct PortControlGenerations: Hashable, Sendable {
             feedPort(.snapshot(value, mark))
             if let outcome = portOutcome, let context = portContext,
                outcome.isCleared(by: value, mark: mark, in: context) { portOutcome = nil }
-            if chargeAlertTracker.receive(value, settings: chargeAlertSettings, closed: appState.closedInterval) {
+            let changed = chargeAlertTracker.receive(value, settings: chargeAlertSettings, closed: appState.closedInterval)
+            refreshSavedRuleTargets()
+            if changed {
                 if open { chargeAlertTracker.acknowledge(tokens: Set(chargeAlertTracker.doneEpisodes.map(\.token))) }
                 chargeAlertsChanged?(.snapshot)
             }
@@ -583,6 +616,7 @@ struct PortControlGenerations: Hashable, Sendable {
         }
         do {
             try state.save(appState)
+            persistedAlertProfiles = chargeAlertSettings.devices
             saveRevision += 1
             stateProblem = nil; alertSettingsProblem = nil
             return true

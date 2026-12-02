@@ -8,9 +8,9 @@ import PrimeMonitorCore
         await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
         let writes = SettingsWriteCounter()
         let rig = try ControllerRig(configured: false, write: writes.write)
-        var announcements: [String] = [], replies = 0
+        var announcements: [String] = [], replies = 0, pendingPublishers: [@MainActor () -> Void] = []
         let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })
-        let commits = SettingsEditCommits(feedback: feedback)
+        let commits = SettingsEditCommits(feedback: feedback, enqueue: { pendingPublishers.append($0) })
         var window: NSWindow?
         let settings = SettingsWindowController(controller: rig.controller, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0; $0.makeKeyAndOrderFront(nil) }, commits: commits)
         let delegate = AppDelegate(controller: rig.controller, acquireLease: { AppInstanceLease {} }, statusFactory: {
@@ -19,18 +19,28 @@ import PrimeMonitorCore
         delegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
         await delegate.startupTask?.value; await pumpRunLoop()
         let owned = try #require(window); defer { owned.orderOut(nil) }
-        _ = try await focusedThreshold(in: owned, value: "0.20")
+        let field = try await focusedThreshold(in: owned, value: "0.20")
         let beforeEdit = writes.attempts
         try await typeIntoFieldEditor(owned, "0.42")
+        let oldDelegate = try #require(field.delegate)
         if queued {
             _ = owned.makeFirstResponder(nil)
             #expect(commits.hasPendingConfirmation(.defaultThreshold))
+        } else {
+            #expect(field.currentEditor() != nil && commits.currentDraft(.defaultThreshold) == "0.42")
+            field.delegate = nil
         }
         #expect(delegate.applicationShouldTerminate(NSApp) == .terminateLater)
         #expect(!rig.events.stopped && rig.controller.chargeAlertSettings.thresholdCentiwatts == 42 && writes.attempts == beforeEdit + 1)
         #expect(StateStore(fileURL: rig.directory.appending(path: "state.json")).load().state.chargeAlerts?.thresholdCentiwatts == 42)
+        if !queued {
+            #expect(field.delegate == nil)
+            oldDelegate.controlTextDidEndEditing?(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        }
+        let actions = pendingPublishers; pendingPublishers.removeAll(); actions.forEach { $0() }
         await delegate.terminationTask?.value; await pumpRunLoop()
-        #expect(replies == 1 && announcements.isEmpty && !feedback.visible(.defaultThreshold))
+        #expect(replies == 1 && writes.attempts == beforeEdit + 1 && announcements.isEmpty && !feedback.visible(.defaultThreshold))
+        #expect(!nativeAccessibilityLabels(try #require(owned.contentView)).contains("Updated"))
         await rig.finish()
     }
     @Test func rejectedConcurrentLaunchDoesNotStartControllerOrShowWindow() async throws {

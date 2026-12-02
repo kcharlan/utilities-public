@@ -111,6 +111,15 @@ retaining them while a switch is reported off; an observed disconnect, a
 different identified key, or a session/charger reset clears them. Plug-in
 rules, episodes and acknowledgement remain in memory.
 
+Settings lists connected ports and saved profiles not represented by those
+ports. The controller owns saved-rule eligibility and per-key generations.
+Captured controls reject a target after it connects, is removed, or changes
+between Custom and Off. The last successfully persisted profile map is kept
+separately from in-memory settings for save-status badges. A failed whole-state
+write leaves the in-memory rule and warning intact until a later successful save.
+Disclosure boundaries settle registered editors in display order before hiding
+them and retire their mounts on successful collapse.
+
 `ChargeAlertNotifications` stages the controller's raw eligible episodes at each
 callback and serializes clear checks, classification, authorization and posting.
 The native `ChargeAlertNotifier` owns UserNotifications, separate diagnostic and

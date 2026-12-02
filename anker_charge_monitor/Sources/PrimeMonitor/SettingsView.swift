@@ -25,6 +25,7 @@ import PrimeMonitorCore
         let revision: Int
     }
     private var ruleFailures: [PortID: RuleFailure] = [:]
+    private var savedFailures: [DeviceKey: (SavedRuleTarget, Int, ChargeAlertRule)] = [:]
     private let announce: @MainActor (String) -> Void
     private let schedule: @MainActor (@escaping @MainActor () -> Void) -> () -> Void
     init(announce: @escaping @MainActor (String) -> Void = PanelView.postAnnouncement,
@@ -33,7 +34,10 @@ import PrimeMonitorCore
              return { task.cancel() }
          }) { self.announce = announce; self.schedule = schedule }
     func visible(_ key: Key) -> Bool { shown[key] != nil && (validity[key]?() ?? false) }
-    func clear(_ key: Key) { cancellations[key]?(); cancellations[key] = nil; shown[key] = nil; validity[key] = nil }
+    func clear(_ key: Key) {
+        cancellations[key]?(); cancellations[key] = nil; shown[key] = nil; validity[key] = nil
+        switch key { case .row(.port(let port)): ruleFailures[port] = nil; case .row(.saved(let device)): savedFailures[device] = nil; default: break }
+    }
     func show(_ key: Key, while valid: @escaping () -> Bool = { true }) {
         guard valid() else { return }
         cancellations[key]?()
@@ -55,14 +59,33 @@ import PrimeMonitorCore
         guard let failure = ruleFailures[port] else { return false }
         return failure.identity == identity && failure.resolution == resolution && failure.revision == revision
     }
+    func clearRuleFailure(_ port: PortID, identity: ChargeRuleEditors.Identity) {
+        if ruleFailures[port]?.identity == identity { ruleFailures[port] = nil }
+    }
+    func savedResult(_ result: ChargeAlertSaveResult, target: SavedRuleTarget, rule: ChargeAlertRule, revision: Int, valid: @escaping () -> Bool) {
+        switch result {
+        case .saved: clearSavedFailure(target); show(.saved(target.key), while: valid)
+        case .failed: clear(.saved(target.key)); savedFailures[target.key] = (target, revision, rule)
+        case .rejected: break
+        }
+    }
+    func savedFailed(_ target: SavedRuleTarget, rule: ChargeAlertRule, revision: Int) -> Bool {
+        guard let failure = savedFailures[target.key] else { return false }
+        return failure.0 == target && failure.1 == revision && failure.2 == rule
+    }
+    func clearSavedFailure(_ target: SavedRuleTarget) { if savedFailures[target.key]?.0 == target { savedFailures[target.key] = nil } }
 }
 
 @MainActor final class SettingsEditCommits {
-    enum Key: Hashable { case defaultThreshold, port(PortID) }
+    enum Key: Hashable {
+        case defaultThreshold, row(DeviceRuleRowID), deviceSection
+        static func port(_ port: PortID) -> Self { .row(.port(port)) }
+        static func saved(_ device: DeviceKey) -> Self { .row(.saved(device)) }
+    }
     final class Header {
         weak var view: NSView?
-        let scope: Set<Key>
-        let activate: () -> Void
+        var scope: Set<Key>
+        var activate: () -> Void
         init(view: NSView, scope: Set<Key>, activate: @escaping () -> Void) {
             self.view = view; self.scope = scope; self.activate = activate
         }
@@ -73,7 +96,10 @@ import PrimeMonitorCore
     private var pending: [Key: (UUID, () -> Bool)] = [:]
     private var reserved: Set<Key> = []
     private var silent: Set<Key> = []
-    init(feedback: SettingsFeedback = SettingsFeedback()) { self.feedback = feedback }
+    private let enqueue: @MainActor (@escaping @MainActor () -> Void) -> Void
+    init(feedback: SettingsFeedback = SettingsFeedback(), enqueue: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { action in
+        Task { @MainActor in await Task.yield(); action() }
+    }) { self.feedback = feedback; self.enqueue = enqueue }
     func register(_ key: Key, draft: (() -> String)? = nil, settle: @escaping (Bool) -> ChargeThresholdEditor.Outcome) -> UUID {
         let mount = UUID(); editors[key] = (mount, settle, draft); return mount
     }
@@ -85,15 +111,25 @@ import PrimeMonitorCore
     }
     func settleAll() { for key in Array(editors.keys) { settle(key, discardInvalid: true) } }
     @discardableResult func settleScope(_ keys: Set<Key>) -> Bool {
-        beginBoundary(keys); defer { endBoundary(keys) }
-        let outcomes = keys.map { settle($0) }
+        settleScope(Array(keys))
+    }
+    @discardableResult func settleScope(_ keys: [Key]) -> Bool {
+        let scope = Set(keys)
+        beginBoundary(scope); defer { endBoundary(scope) }
+        var outcomes = keys.map { settle($0) }
+        // A later whole-state write can persist an earlier failed draft. Recheck
+        // only pending editors after a later success; settle never retries a
+        // pending value and retires it if the shared save revision advanced.
+        for index in outcomes.indices where outcomes[index] == .pending && outcomes[(index + 1)...].contains(.applied) {
+            outcomes[index] = settle(keys[index])
+        }
         return !outcomes.contains(.invalid) && !outcomes.contains(.pending)
     }
+    func retire(_ keys: [Key]) { for key in keys { editors[key] = nil; pending[key] = nil; feedback.clear(key) } }
     func queueConfirmation(_ key: Key, while valid: @escaping () -> Bool = { true }) {
         guard !silent.contains(key) else { return }
         let token = UUID(); pending[key] = (token, valid)
-        Task { @MainActor [weak self] in
-            await Task.yield()
+        enqueue { [weak self] in
             self?.publishPending(key, token: token)
         }
     }
@@ -115,6 +151,9 @@ import PrimeMonitorCore
         let token = UUID(); headers[token] = Header(view: view, scope: scope, activate: activate); return token
     }
     func unregisterHeader(_ token: UUID) { headers[token] = nil }
+    func updateHeader(_ token: UUID, scope: Set<Key>, activate: @escaping () -> Void) {
+        headers[token]?.scope = scope; headers[token]?.activate = activate
+    }
     static func visibleArea(_ view: NSView) -> NSRect { view.visibleRect.intersection(view.bounds) }
     static func hit(_ view: NSView, at point: NSPoint) -> Bool {
         visibleArea(view).contains(view.convert(point, from: nil))
@@ -250,11 +289,20 @@ import PrimeMonitorCore
         Identity(connection: monitor.chargeAlertConnectionID(for: port), device: monitor.chargeAlertDevice(for: port),
                  generation: monitor.chargeAlertEditorGeneration(for: port))
     }
-    func save(_ port: PortID, monitor: MonitorController) -> (Int) -> ChargeAlertSaveResult {
+    func save(_ port: PortID, monitor: MonitorController, feedback: SettingsFeedback? = nil) -> (Int) -> ChargeAlertSaveResult {
         let bound = identity(port, monitor: monitor)
         return { [weak self] value in
             guard let self, self.valid(bound, port: port, monitor: monitor) else { return .rejected }
-            return monitor.setChargeAlertRule(.custom(value), for: port)
+            let previous = Dictionary(uniqueKeysWithValues: PortID.allCases.map {
+                ($0, (self.identity($0, monitor: monitor), monitor.chargeAlertResolution(for: $0)))
+            })
+            let result = monitor.setChargeAlertRule(.custom(value), for: port)
+            if result != .rejected {
+                for affected in PortID.allCases where previous[affected]?.1 != monitor.chargeAlertResolution(for: affected) {
+                    if let identity = previous[affected]?.0 { feedback?.clearRuleFailure(affected, identity: identity) }
+                }
+            }
+            return result
         }
     }
     func valid(_ bound: Identity, port: PortID, monitor: MonitorController) -> Bool {
@@ -268,6 +316,23 @@ import PrimeMonitorCore
             return monitor.retryChargeAlertSettingsSave()
         }
     }
+}
+
+@MainActor struct SavedRuleEditors {
+    let target: SavedRuleTarget
+    let monitor: MonitorController
+    let feedback: SettingsFeedback
+    var valid: Bool {
+        guard monitor.validSavedRuleTarget(target), case .custom = monitor.chargeAlertSettings.devices[target.key] else { return false }
+        return true
+    }
+    func save(_ value: Int) -> ChargeAlertSaveResult {
+        guard valid else { return .rejected }
+        let result = monitor.setChargeAlertProfile(.custom(value), for: target.key)
+        if result != .rejected { feedback.clearSavedFailure(target) }
+        return result
+    }
+    func retry() -> ChargeAlertSaveResult { valid ? monitor.retryChargeAlertSettingsSave() : .rejected }
 }
 
 @MainActor private final class ThresholdFieldReference {
@@ -449,28 +514,105 @@ private struct ChargeThresholdField: View {
     let retry: () -> Void
 }
 
+enum DeviceRuleRowID: Hashable { case port(PortID), saved(DeviceKey) }
+struct DeviceRuleRow: Identifiable {
+    let id: DeviceRuleRowID
+    let name: String
+    let secondary: String?
+    let badge: String?
+    let summary: String
+    let caption: String?
+    let canPromote: Bool
+}
+
+private struct DisclosureHeaderRegistration: NSViewRepresentable {
+    let commits: SettingsEditCommits
+    let scope: Set<SettingsEditCommits.Key>
+    let activate: () -> Void
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeNSView(context: Context) -> NSView { NSView() }
+    func updateNSView(_ view: NSView, context: Context) {
+        if let token = context.coordinator.token { commits.updateHeader(token, scope: scope, activate: activate) }
+        else { context.coordinator.token = commits.registerHeader(view, scope: scope, activate: activate) }
+        context.coordinator.commits = commits
+    }
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        if let token = coordinator.token { coordinator.commits?.unregisterHeader(token) }
+    }
+    @MainActor final class Coordinator { var token: UUID?; weak var commits: SettingsEditCommits? }
+}
+
+private struct DeviceDisclosureStyle: DisclosureGroupStyle {
+    let commits: SettingsEditCommits
+    let scope: Set<SettingsEditCommits.Key>
+    var testKeyboardShortcut = false
+    @Environment(\.isEnabled) private var isEnabled
+    init(commits: SettingsEditCommits, scope: Set<SettingsEditCommits.Key>, testKeyboardShortcut: Bool = false) {
+        self.commits = commits; self.scope = scope; self.testKeyboardShortcut = testKeyboardShortcut
+    }
+    func makeBody(configuration: Configuration) -> some View {
+        VStack(alignment: .leading) {
+            Button { configuration.isExpanded.toggle() } label: {
+                HStack {
+                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
+                    configuration.label
+                }.contentShape(Rectangle())
+            }.buttonStyle(.plain)
+                .modifier(DisclosureTestShortcut(enabled: testKeyboardShortcut))
+                .accessibilityValue(configuration.isExpanded ? "Expanded" : "Collapsed")
+                .background {
+                    if configuration.isExpanded && isEnabled {
+                        DisclosureHeaderRegistration(commits: commits, scope: scope, activate: { configuration.isExpanded.toggle() })
+                    }
+                }
+            if configuration.isExpanded { configuration.content.padding(.leading, 18) }
+        }
+    }
+}
+
+private struct DisclosureTestShortcut: ViewModifier {
+    let enabled: Bool
+    @ViewBuilder func body(content: Content) -> some View {
+        if enabled { content.keyboardShortcut(.space, modifiers: []) } else { content }
+    }
+}
+
 struct SettingsView: View {
     let monitor: MonitorController
     let login: LoginItem
     let catalog: DeviceCatalogStore
     let notifications: NotificationControls?
     let commits: SettingsEditCommits
+    let reduceMotionOverride: Bool?
+    let testShortcutRow: DeviceRuleRowID?
+    let testShortcutSavedGroup: Bool
     @State private var account: CredentialSettings
     @State private var ruleEditors: ChargeRuleEditors
+    @State private var expanded: Set<DeviceRuleRowID> = []
+    @State private var savedExpanded = false
+    @State private var forgetting: SavedRuleTarget?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let intervals = ClosedInterval.allCases
     static let textSizes = MenuBarTextSize.allCases
     static func textSizeLabel(_ size: MenuBarTextSize) -> String { "\(size.rawValue) pt" + (size == .default ? " (standard)" : "") }
     static let countryOptions = Locale.Region.isoRegions.map(\.identifier).sorted()
     static func supportedChargers(_ chargers: [ChargerInfo]) -> [ChargerInfo] { chargers.filter { $0.model == "A2345" } }
-    init(monitor: MonitorController, login: LoginItem, catalog: DeviceCatalogStore = DeviceCatalogStore(), ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), notifications: NotificationControls? = nil, commits: SettingsEditCommits = SettingsEditCommits()) {
+    init(monitor: MonitorController, login: LoginItem, catalog: DeviceCatalogStore = DeviceCatalogStore(), ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), notifications: NotificationControls? = nil, commits: SettingsEditCommits = SettingsEditCommits(), expanded: Set<DeviceRuleRowID> = [], savedExpanded: Bool = false, reduceMotionOverride: Bool? = nil, testShortcutRow: DeviceRuleRowID? = nil, testShortcutSavedGroup: Bool = false) {
         self.monitor = monitor; self.login = login; self.catalog = catalog; self.notifications = notifications; self.commits = commits
+        self.reduceMotionOverride = reduceMotionOverride
+        self.testShortcutRow = testShortcutRow
+        self.testShortcutSavedGroup = testShortcutSavedGroup
         _account = State(initialValue: CredentialSettings(monitor: monitor))
         _ruleEditors = State(initialValue: ruleEditors)
+        _expanded = State(initialValue: expanded); _savedExpanded = State(initialValue: savedExpanded)
     }
     var connectedPorts: [PortID] { PortID.allCases.filter { monitor.chargeAlertPresent($0) } }
-    var profileKeys: [DeviceKey] { monitor.chargeAlertSettings.devices.keys.sorted { $0.catalogKey < $1.catalogKey } }
+    var profileKeys: [DeviceKey] { monitor.eligibleSavedRuleKeys.sorted {
+        let a = profileName($0), b = profileName($1)
+        let order = a.localizedStandardCompare(b)
+        return order == .orderedSame ? $0.catalogKey < $1.catalogKey : order == .orderedAscending
+    } }
     var emptyConnectedMessage: String? { connectedPorts.isEmpty ? "No devices connected." : nil }
-    var emptyProfilesMessage: String? { profileKeys.isEmpty ? "No saved device rules." : nil }
     private var chargers: [ChargerInfo] {
         var values = Self.supportedChargers(monitor.chargers)
         if let saved = monitor.appState.charger, saved.model == "A2345", !values.contains(where: { $0.serial == saved.serial }) { values.append(saved) }
@@ -532,54 +674,6 @@ struct SettingsView: View {
                     Text(Self.alertHint(hold: monitor.chargeAlertSettings.holdSeconds, closed: monitor.appState.closedInterval))
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let problem = monitor.alertSettingsProblem { InlineWarning(message: problem) }
-                    Text("Connected devices").font(.headline)
-                    let ports = connectedPorts
-                    if let message = emptyConnectedMessage { Text(message).foregroundStyle(.secondary) }
-                    ForEach(ports, id: \.self) { port in
-                        let resolution = monitor.chargeAlertResolution(for: port)
-                        Picker(connectedLabel(port), selection: ruleModeBinding(port: port)) {
-                            Text("Default (\(DisplayFormatter.watts(centi: monitor.chargeAlertSettings.thresholdCentiwatts)))").tag(ChargeAlertResolution.Mode.default)
-                            Text("Custom").tag(ChargeAlertResolution.Mode.custom)
-                            Text("Off").tag(ChargeAlertResolution.Mode.off)
-                        }.pickerStyle(.menu).id(ChargeAlertTarget.current(port, monitor: monitor))
-                        if resolution.mode == .custom, let value = resolution.thresholdCentiwatts {
-                            let identity = ruleEditors.identity(port, monitor: monitor)
-                            ChargeThresholdField(label: "\(port.label) threshold", value: value, key: .port(port), commits: commits,
-                                                 currentValue: { monitor.chargeAlertResolution(for: port).thresholdCentiwatts ?? value }, revision: { monitor.saveRevision },
-                                                 valid: { ruleEditors.valid(identity, port: port, monitor: monitor) },
-                                                 retry: ruleEditors.retry(port, monitor: monitor), save: ruleEditors.save(port, monitor: monitor))
-                                .id(ruleEditors.identity(port, monitor: monitor))
-                        }
-                        if let caption = rowCaption(port) {
-                            Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                        }
-                        if monitor.chargeAlertDevice(for: port) != nil && resolution.source == .plugIn {
-                            let connection = monitor.chargeAlertConnectionID(for: port)
-                            let device = monitor.chargeAlertDevice(for: port)
-                            Button("Save for this device") { promoteRule(port, connection: connection, device: device) }
-                        }
-                        if commits.feedback.visible(.port(port)) { Label("Updated", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary) }
-                        if commits.feedback.ruleFailed(port, identity: ruleEditors.identity(port, monitor: monitor), resolution: resolution, revision: monitor.saveRevision) {
-                            InlineWarning(message: "Couldn't save. The rule is in effect for now.")
-                        }
-                    }
-                    Text("Saved device rules").font(.headline)
-                    let keys = profileKeys
-                    if let message = emptyProfilesMessage { Text(message).foregroundStyle(.secondary) }
-                    ForEach(keys, id: \.self) { key in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(profileLabel(key))
-                                if let rule = monitor.chargeAlertSettings.devices[key] {
-                                    Text(ruleLabel(rule)).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Button("Remove") { monitor.removeChargeAlertProfile(key) }
-                        }
-                    }
-                    Text("Rules for devices that identify themselves are saved and follow them to any port. Other devices keep a rule until unplugged. An empty port uses the default. Unplugging clears an alert without notifying.")
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if let notifications {
                         Button("Send test notification", action: notifications.sendTest)
                         if let error = notifications.error() {
@@ -587,6 +681,58 @@ struct SettingsView: View {
                             Button("Retry notifications", action: notifications.retry)
                         }
                     }
+                }
+                Section("Device alert rules") {
+                    let ports = connectedPorts
+                    if let message = emptyConnectedMessage { Text(message).foregroundStyle(.secondary) }
+                    ForEach(ports, id: \.self) { port in
+                        let resolution = monitor.chargeAlertResolution(for: port)
+                        let row = connectedRow(port)
+                        DisclosureGroup(isExpanded: rowExpansion(.port(port), keys: [.port(port)])) {
+                        Picker("Alert", selection: ruleModeBinding(port: port)) {
+                            Text("Default (\(DisplayFormatter.watts(centi: monitor.chargeAlertSettings.thresholdCentiwatts)))").tag(ChargeAlertResolution.Mode.default)
+                            Text("Custom").tag(ChargeAlertResolution.Mode.custom)
+                            Text("Off").tag(ChargeAlertResolution.Mode.off)
+                        }.pickerStyle(.menu).id(ChargeAlertTarget.current(port, monitor: monitor))
+                        if resolution.mode == .custom, let value = resolution.thresholdCentiwatts {
+                            let identity = ruleEditors.identity(port, monitor: monitor)
+                            ChargeThresholdField(label: "Threshold", value: value, key: .port(port), commits: commits,
+                                                 currentValue: { monitor.chargeAlertResolution(for: port).thresholdCentiwatts ?? value }, revision: { monitor.saveRevision },
+                                                 valid: { ruleEditors.valid(identity, port: port, monitor: monitor) },
+                                                 retry: ruleEditors.retry(port, monitor: monitor), save: ruleEditors.save(port, monitor: monitor, feedback: commits.feedback))
+                                .id(ruleEditors.identity(port, monitor: monitor))
+                        }
+                        if let caption = row.caption {
+                            Text(caption).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        if let device = monitor.chargeAlertDevice(for: port) { Text(device.catalogKey).font(.caption).foregroundStyle(.secondary) }
+                        if row.canPromote {
+                            let connection = monitor.chargeAlertConnectionID(for: port)
+                            let device = monitor.chargeAlertDevice(for: port)
+                            Button("Save for this device") { promoteRule(port, connection: connection, device: device) }.buttonStyle(.link)
+                        }
+                        if commits.feedback.visible(.port(port)) { Label("Updated", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary) }
+                        if commits.feedback.ruleFailed(port, identity: ruleEditors.identity(port, monitor: monitor), resolution: resolution, revision: monitor.saveRevision) {
+                            InlineWarning(message: "Couldn't save. The rule is in effect for now.")
+                        }
+                        } label: { rowLabel(row) }
+                            .disclosureGroupStyle(DeviceDisclosureStyle(commits: commits, scope: [.port(port)], testKeyboardShortcut: testShortcutRow == .port(port)))
+                    }
+                    let keys = profileKeys
+                    if !keys.isEmpty {
+                        let scopes = keys.map { SettingsEditCommits.Key.saved($0) }
+                        DisclosureGroup(isExpanded: savedGroupExpansion(scopes)) {
+                            ForEach(keys, id: \.self) { key in
+                                if let target = monitor.savedRuleTarget(key), let rule = monitor.chargeAlertSettings.devices[key] {
+                                    savedRow(target, rule: rule)
+                                }
+                            }
+                        } label: { Text("Other saved devices (\(keys.count))") }
+                            .disclosureGroupStyle(DeviceDisclosureStyle(commits: commits, scope: Set(scopes), testKeyboardShortcut: testShortcutSavedGroup))
+                        }
+                    if commits.feedback.visible(.deviceSection) { Label("Updated", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary) }
+                    Text("You can save rules for identified devices and use them on any port. Unplugging clears an alert without notifying.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 Section("Menu bar") {
                     Picker("Text size", selection: Binding(get: { monitor.appState.menuBarTextSize ?? .default }, set: { monitor.setMenuBarTextSize($0) })) {
@@ -613,6 +759,89 @@ struct SettingsView: View {
         var settings = monitor.chargeAlertSettings; edit(&settings); return monitor.setChargeAlertSettings(settings)
     }
     private func updateAlerts(_ edit: (inout ChargeAlertSettings) -> Void) { _ = saveAlerts(edit) }
+    private func rowExpansion(_ id: DeviceRuleRowID, keys: [SettingsEditCommits.Key]) -> Binding<Bool> {
+        Binding(get: { expanded.contains(id) }, set: { open in
+            if !open {
+                guard commits.settleScope(keys) else { return }
+                commits.retire(keys)
+            }
+            PanelMotion.perform(reduceMotion: reduceMotionOverride ?? reduceMotion) { if open { expanded.insert(id) } else { expanded.remove(id) } }
+        })
+    }
+    private func savedGroupExpansion(_ keys: [SettingsEditCommits.Key]) -> Binding<Bool> {
+        Binding(get: { savedExpanded }, set: { open in
+            if !open { guard commits.settleScope(keys) else { return }; commits.retire(keys) }
+            PanelMotion.perform(reduceMotion: reduceMotionOverride ?? reduceMotion) { savedExpanded = open }
+        })
+    }
+    @ViewBuilder private func rowLabel(_ row: DeviceRuleRow) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(row.name)
+                if let secondary = row.secondary { Text(secondary).font(.caption).foregroundStyle(.secondary) }
+            }
+            Spacer()
+            if let badge = row.badge { Text(badge).font(.caption).foregroundStyle(.secondary) }
+            Text(row.summary).foregroundStyle(.secondary)
+        }
+    }
+    func profileName(_ key: DeviceKey) -> String {
+        catalog.catalog.label(for: .identified(vendorID: key.vendorID, productID: key.productID, brandClass: nil, modelCode: nil)) ?? key.catalogKey
+    }
+    func connectedRow(_ port: PortID) -> DeviceRuleRow {
+        let resolution = monitor.chargeAlertResolution(for: port)
+        let device = monitor.chargeAlertDevice(for: port)
+        let name = monitor.chargeAlertIdentity(for: port).flatMap { catalog.catalog.label(for: $0) } ?? "Connected device"
+        let badge: String? = resolution.source == .plugIn ? "Until unplugged" : resolution.source == .device ? (device.flatMap { monitor.chargeAlertSettings.devices[$0] } == device.flatMap { monitor.persistedAlertProfiles[$0] } ? "Saved" : "Save pending") : nil
+        let summary = resolution.mode == .default ? "Default (\(DisplayFormatter.watts(centi: monitor.chargeAlertSettings.thresholdCentiwatts)))" : resolution.mode == .off ? "Off" : "Custom \(DisplayFormatter.watts(centi: resolution.thresholdCentiwatts ?? 0))"
+        return DeviceRuleRow(id: .port(port), name: name, secondary: port.label, badge: badge, summary: summary, caption: rowCaption(port), canPromote: device != nil && resolution.source == .plugIn)
+    }
+    func savedRowPresentation(_ key: DeviceKey, rule: ChargeAlertRule) -> DeviceRuleRow {
+        let name = profileName(key)
+        return DeviceRuleRow(id: .saved(key), name: name, secondary: name == key.catalogKey ? nil : key.catalogKey,
+                             badge: monitor.persistedAlertProfiles[key] == rule ? "Saved" : "Save pending", summary: ruleLabel(rule), caption: nil, canPromote: false)
+    }
+    private func savedRow(_ target: SavedRuleTarget, rule: ChargeAlertRule) -> some View {
+        let key = target.key, fieldKey = SettingsEditCommits.Key.saved(target.key)
+        let editors = SavedRuleEditors(target: target, monitor: monitor, feedback: commits.feedback)
+        let mode: ChargeAlertResolution.Mode = { if case .off = rule { return .off }; return .custom }()
+        return DisclosureGroup(isExpanded: rowExpansion(.saved(key), keys: [fieldKey])) {
+            Picker("Alert", selection: Binding(get: { mode }, set: { selection in
+                setSavedMode(selection, target: target)
+            })) { Text("Custom").tag(ChargeAlertResolution.Mode.custom); Text("Off").tag(ChargeAlertResolution.Mode.off) }.pickerStyle(.menu)
+            if case .custom(let value) = rule {
+                ChargeThresholdField(label: "Threshold", value: value, key: fieldKey, commits: commits,
+                    currentValue: { if case .custom(let value) = monitor.chargeAlertSettings.devices[key] { return value }; return value },
+                    revision: { monitor.saveRevision }, valid: { editors.valid }, retry: editors.retry, save: editors.save).id(target)
+            }
+            Button("Forget rule…") { forgetting = target }
+            if commits.feedback.visible(fieldKey) { Label("Updated", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary) }
+            if commits.feedback.savedFailed(target, rule: rule, revision: monitor.saveRevision) { InlineWarning(message: "Couldn't save. The rule is in effect for now.") }
+        } label: { rowLabel(savedRowPresentation(key, rule: rule)) }
+            .disclosureGroupStyle(DeviceDisclosureStyle(commits: commits, scope: [fieldKey], testKeyboardShortcut: testShortcutRow == .saved(key)))
+            .confirmationDialog("Forget the alert rule for \(profileName(key))?", isPresented: Binding(get: { forgetting == target && monitor.validSavedRuleTarget(target) }, set: { if !$0 { forgetting = nil } })) {
+                Button("Forget rule", role: .destructive) {
+                    forgetSavedRule(target); forgetting = nil
+                }
+                Button("Cancel", role: .cancel) { forgetting = nil }
+            } message: { Text("It can only be set again while the device is plugged in.") }
+    }
+    func setSavedMode(_ mode: ChargeAlertResolution.Mode, target: SavedRuleTarget) {
+        guard monitor.validSavedRuleTarget(target), let current = monitor.chargeAlertSettings.devices[target.key], mode != .default else { return }
+        let next: ChargeAlertRule = mode == .off ? .off : .custom(monitor.chargeAlertSettings.thresholdCentiwatts)
+        switch (current, mode) { case (.off, .off), (.custom, .custom): return; default: break }
+        commits.invalidateConfirmation(.saved(target.key))
+        commits.feedback.clear(.saved(target.key))
+        let result = monitor.setChargeAlertProfile(next, for: target.key)
+        if let live = monitor.savedRuleTarget(target.key) {
+            commits.feedback.savedResult(result, target: live, rule: next, revision: monitor.saveRevision, valid: { monitor.validSavedRuleTarget(live) })
+        }
+    }
+    func forgetSavedRule(_ target: SavedRuleTarget) {
+        guard monitor.validSavedRuleTarget(target) else { return }
+        let result = monitor.removeChargeAlertProfile(target.key)
+        if result == .saved { commits.feedback.show(.deviceSection) }
+    }
     func ruleModeBinding(port: PortID) -> Binding<ChargeAlertResolution.Mode> {
         let target = ChargeAlertTarget.current(port, monitor: monitor)
         return Binding(get: { monitor.chargeAlertResolution(for: port).mode }, set: { mode in
@@ -651,21 +880,17 @@ struct SettingsView: View {
         commits.feedback.ruleResult(result, port: port, identity: identity, resolution: monitor.chargeAlertResolution(for: port), revision: monitor.saveRevision,
                                     valid: { target.matches(port, monitor: monitor) && ruleEditors.identity(port, monitor: monitor) == identity })
     }
-    func connectedLabel(_ port: PortID) -> String {
-        let name = monitor.chargeAlertIdentity(for: port).flatMap { catalog.catalog.label(for: $0) } ?? "Connected device"
-        return "\(port.label) · \(name)"
-    }
     func rowCaption(_ port: PortID) -> String? {
-        if monitor.chargeAlertDevice(for: port) == nil { return "Until this device is unplugged." }
+        guard let device = monitor.chargeAlertDevice(for: port) else { return "This device hasn't identified itself. A custom or Off rule lasts until it's unplugged." }
         switch monitor.chargeAlertResolution(for: port).source {
-        case .device: return "Saved for this device on any port."
-        case .plugIn: return "Set until unplugged."
-        case .default: return nil
+        case .device:
+            guard monitor.chargeAlertSettings.devices[device] == monitor.persistedAlertProfiles[device] else { return "The rule is in effect. Saving it is pending." }
+            let others = connectedPorts.filter { $0 != port && monitor.chargeAlertDevice(for: $0) == device && monitor.chargeAlertResolution(for: $0).source == .device }
+            let suffix = others.isEmpty ? "" : " Also applies to \(others.map(\.label).joined(separator: ", ")), the same model."
+            return "Saved for this device on any port." + suffix
+        case .plugIn: return "Applies until unplugged."
+        case .default: return "Choosing Custom or Off saves a rule for this device."
         }
-    }
-    func profileLabel(_ key: DeviceKey) -> String {
-        let label = catalog.catalog.label(for: .identified(vendorID: key.vendorID, productID: key.productID, brandClass: nil, modelCode: nil)) ?? key.catalogKey
-        return label == key.catalogKey ? label : "\(label) (\(key.catalogKey))"
     }
     func ruleLabel(_ rule: ChargeAlertRule) -> String {
         switch rule { case .off: return "Off"; case .custom(let value): return "Custom \(DisplayFormatter.watts(centi: value))" }

@@ -182,6 +182,40 @@ actor AppBackend: ChargerBackend {
 }
 
 @Suite @MainActor struct MonitorControllerTests {
+    @Test func savedRuleWriteFailureRecoversAndConnectedDeviceUsesEdit() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let monitor = rig.controller, key = DeviceKey(vendorID: 1, productID: 2)
+        var settings = monitor.chargeAlertSettings; settings.devices[key] = .off
+        #expect(monitor.setChargeAlertSettings(settings) == .saved)
+        #expect(monitor.setChargeAlertProfile(.custom(0), for: key) == .rejected)
+        #expect(monitor.setChargeAlertProfile(.off, for: DeviceKey(vendorID: 1, productID: 9)) == .rejected)
+        #expect(monitor.setChargeAlertProfile(.custom(30), for: key) == .saved)
+        #expect(monitor.setChargeAlertProfile(.off, for: key) == .saved)
+        let old = try #require(monitor.savedRuleTarget(key))
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        #expect(monitor.setChargeAlertProfile(.custom(42), for: key) == .failed)
+        #expect(monitor.chargeAlertSettings.devices[key] == .custom(42))
+        #expect(monitor.persistedAlertProfiles[key] == .off && monitor.alertSettingsProblem != nil)
+        try FileManager.default.removeItem(at: path)
+        #expect(monitor.retryChargeAlertSettingsSave() == .saved)
+        #expect(monitor.persistedAlertProfiles[key] == .custom(42) && monitor.alertSettingsProblem == nil)
+        #expect(StateStore(fileURL: path).load().state.chargeAlerts?.devices[key] == .custom(42))
+        let beforeConnect = try #require(monitor.savedRuleTarget(key))
+        #expect(beforeConnect != old)
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 10 : 0) }
+        let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: [.c1: .identified(vendorID: 1, productID: 2, brandClass: nil, modelCode: nil)], rawFields: [:])
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings, details: details)); await settle()
+        #expect(monitor.savedRuleTarget(key) == nil)
+        #expect(monitor.setChargeAlertProfile(.off, for: key) == .rejected)
+        #expect(monitor.chargeAlertResolution(for: .c1).thresholdCentiwatts == 42)
+        let empty = PortID.allCases.map { PortReading(port: $0, active: false, voltageMilli: 0, currentMilli: 0, powerCenti: 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: empty)); await settle()
+        let replacement = try #require(monitor.savedRuleTarget(key))
+        #expect(replacement != beforeConnect)
+        await rig.finish()
+    }
     @Test func notifyToggleSignalsSynchronouslyEvenWithoutEpisodes() async throws {
         let rig = try ControllerRig(); await rig.start()
         var changes: [ChargeAlertChange] = []

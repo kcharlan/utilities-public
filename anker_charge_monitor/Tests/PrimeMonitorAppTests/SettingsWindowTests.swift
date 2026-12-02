@@ -4,6 +4,7 @@ import AppKit
 import ServiceManagement
 import SwiftUI
 import Testing
+import PrimeMonitorCore
 @testable import PrimeMonitor
 
 @MainActor final class LoginServiceStub: LoginService {
@@ -89,6 +90,9 @@ final class SettingsWriteCounter {
 @MainActor private func nativeScrollViews(_ view: NSView) -> [NSScrollView] {
     (view as? NSScrollView).map { [$0] } ?? view.subviews.flatMap(nativeScrollViews)
 }
+@MainActor func nativeAccessibilityLabels(_ view: NSView) -> [String] {
+    [view.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap(nativeAccessibilityLabels)
+}
 @MainActor func focusedThreshold(in window: NSWindow, value: String) async throws -> NSTextField {
     let content = try #require(window.contentView)
     let scroll = try #require(nativeScrollViews(content).first)
@@ -101,6 +105,123 @@ final class SettingsWriteCounter {
 }
 
 extension SettingsWindowTests {
+    @Test func disclosureBindingSettlesUnderReduceMotion() async throws {
+        await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
+        let rig = try ControllerRig(configured: false), key = DeviceKey(vendorID: 1, productID: 2)
+        var rules = rig.controller.chargeAlertSettings; rules.devices[key] = .custom(42)
+        #expect(rig.controller.setChargeAlertSettings(rules) == .saved)
+        let commits = SettingsEditCommits()
+        let view = SettingsView(monitor: rig.controller, login: LoginItem(service: LoginServiceStub()), commits: commits, expanded: [.saved(key)], savedExpanded: true, reduceMotionOverride: true, testShortcutRow: .saved(key))
+        let hosting = NSHostingController(rootView: view); hosting.sizingOptions = []
+        let window = NSWindow(contentViewController: hosting)
+        window.setContentSize(NSSize(width: 460, height: 600)); window.makeKeyAndOrderFront(nil)
+        defer { window.orderOut(nil) }
+        await pumpRunLoop()
+        let content = try #require(window.contentView), scroll = try #require(nativeScrollViews(content).first), document = try #require(scroll.documentView)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.maxY - scroll.contentView.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView); await pumpRunLoop()
+        let field = try #require(editableTextFields(in: content).first { $0.stringValue == "0.42" })
+        field.scrollToVisible(field.bounds); await pumpRunLoop()
+        #expect(window.makeFirstResponder(field)); await pumpRunLoop()
+        try await typeIntoFieldEditor(window, "0.55")
+        let space = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        #expect(hosting.view.performKeyEquivalent(with: space)); await pumpRunLoop()
+        #expect(rig.controller.chargeAlertSettings.devices[key] == .custom(55))
+        #expect(!commits.keys.contains(.saved(key)))
+        await rig.finish()
+    }
+    @Test(arguments: [false, true], [0, 1, 2, 3, 4, 5, 6]) func savedDisclosureSettlesFocusedEditor(group: Bool, scenario: Int) async throws {
+        await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
+        let writes = SettingsWriteCounter(), rig = try ControllerRig(configured: false, write: writes.write)
+        let key = DeviceKey(vendorID: 1, productID: 2), other = DeviceKey(vendorID: 1, productID: 3)
+        var rules = rig.controller.chargeAlertSettings; rules.devices[key] = .custom(42); rules.devices[other] = .off
+        #expect(rig.controller.setChargeAlertSettings(rules) == .saved)
+        let delivered = TrackedEventFixture()
+        var window: NSWindow?, announcements: [String] = [], queued: [@MainActor () -> Void] = []
+        let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })
+        let actualCommits = SettingsEditCommits(feedback: feedback, enqueue: { queued.append($0) })
+        let settings = SettingsWindowController(controller: rig.controller, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0; $0.makeKeyAndOrderFront(nil) }, applicationActive: { true }, windowActive: { _ in true }, track: { window, handle in
+            if scenario == 5 || scenario == 6 {
+                _ = window.makeFirstResponder(nil)
+                #expect(actualCommits.hasPendingConfirmation(.saved(key)))
+                let actions = queued; queued.removeAll(); actions.forEach { $0() }
+                #expect(announcements.isEmpty && !feedback.visible(.saved(key)))
+            }
+            _ = handle(delivered.event)
+        }, commits: actualCommits, initialExpanded: [.saved(key)], initialSavedExpanded: true, testShortcutRow: group ? nil : .saved(key), testShortcutSavedGroup: group)
+        settings.show()
+        let owned = try #require(window); defer { owned.orderOut(nil) }
+        await pumpRunLoop()
+        let content = try #require(owned.contentView)
+        let scroll = try #require(nativeScrollViews(content).first)
+        let document = try #require(scroll.documentView)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.maxY - scroll.contentView.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView); await pumpRunLoop()
+        let field = try #require(editableTextFields(in: content).first { $0.stringValue == "0.42" })
+        let oldDelegate = try #require(field.delegate)
+        var writtenWhileMounted = false, diskAtWrite: ChargeAlertRule?
+        writes.afterWrite = { url in
+            writtenWhileMounted = actualCommits.keys.contains(.saved(key))
+            diskAtWrite = StateStore(fileURL: url).load().state.chargeAlerts?.devices[key]
+        }
+        field.scrollToVisible(field.bounds); await pumpRunLoop()
+        #expect(owned.makeFirstResponder(field)); await pumpRunLoop()
+        try await typeIntoFieldEditor(owned, scenario == 1 ? "bad" : "0.55")
+        // Hold the original delegate's active focus session across the boundary.
+        // AppKit cannot consume its end callback while the delegate is detached.
+        if scenario == 0 {
+            #expect(field.currentEditor() != nil && actualCommits.currentDraft(.saved(key)) == "0.55")
+            field.delegate = nil
+        }
+        let path = rig.directory.appending(path: "state.json")
+        if scenario == 2 {
+            try FileManager.default.removeItem(at: path)
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        }
+        if scenario == 3 || scenario == 4 {
+            _ = owned.makeFirstResponder(nil)
+            #expect(actualCommits.hasPendingConfirmation(.saved(key)))
+        }
+        let scope: Set<SettingsEditCommits.Key> = group ? [.saved(key), .saved(other)] : [.saved(key)]
+        let candidate = stride(from: 0.0, through: owned.contentView!.bounds.height, by: 4).flatMap { y in
+            stride(from: 0.0, through: owned.contentView!.bounds.width, by: 4).map { NSPoint(x: $0, y: y) }
+        }.first { actualCommits.header(at: $0, in: owned)?.scope == scope }
+        let point = try #require(candidate)
+        let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: point, modifierFlags: [], timestamp: 0, windowNumber: owned.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+        delivered.event = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: scenario == 4 || scenario == 6 ? .zero : point, modifierFlags: [], timestamp: 0, windowNumber: owned.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
+        owned.sendEvent(down); await pumpRunLoop()
+        if scenario == 4 || scenario == 6 {
+            #expect(rig.controller.chargeAlertSettings.devices[key] == .custom(55))
+            #expect(actualCommits.keys.contains(.saved(key)) && announcements == ["Updated"])
+            await rig.finish(); return
+        }
+        if scenario == 1 || scenario == 2 {
+            #expect(actualCommits.currentDraft(.saved(key)) == (scenario == 1 ? "bad" : "0.55"))
+            if scenario == 2 { try FileManager.default.removeItem(at: path) }
+            #expect(owned.makeFirstResponder(field)); await pumpRunLoop()
+            try await typeIntoFieldEditor(owned, "0.60")
+            _ = owned.makeFirstResponder(nil); queued.forEach { $0() }; queued.removeAll(); await pumpRunLoop()
+            #expect(rig.controller.chargeAlertSettings.devices[key] == .custom(60))
+            #expect(writes.attempts == (scenario == 2 ? 3 : 2) && announcements == ["Updated"])
+            await rig.finish(); return
+        }
+        #expect(rig.controller.chargeAlertSettings.devices[key] == .custom(55))
+        #expect(writes.attempts == 2 && !actualCommits.keys.contains(.saved(key)))
+        #expect(writtenWhileMounted && diskAtWrite == .custom(55))
+        if scenario == 0 { #expect(field.delegate == nil) }
+        oldDelegate.controlTextDidEndEditing?(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        let actions = queued; queued.removeAll(); actions.forEach { $0() }; await pumpRunLoop()
+        #expect(writes.attempts == 2 && announcements.isEmpty && !feedback.visible(.saved(key)))
+        #expect(!nativeAccessibilityLabels(content).contains("Updated"))
+        let hosting = try #require(owned.contentViewController as? NSHostingController<SettingsView>)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: document.bounds.maxY - scroll.contentView.bounds.height))
+        scroll.reflectScrolledClipView(scroll.contentView); await pumpRunLoop()
+        let space = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: owned.windowNumber, context: nil, characters: " ", charactersIgnoringModifiers: " ", isARepeat: false, keyCode: 49))
+        #expect(hosting.view.performKeyEquivalent(with: space))
+        for _ in 0..<10 where actualCommits.currentDraft(.saved(key)) == nil { await pumpRunLoop() }
+        #expect(actualCommits.currentDraft(.saved(key)) == "0.55")
+        await rig.finish()
+    }
     @Test(arguments: [false, true]) func retiredHeaderNeverFallsBackToCloseButton(_ timeout: Bool) async throws {
         await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
         let rig = try ControllerRig(configured: false)
@@ -275,26 +396,40 @@ extension SettingsWindowTests {
         let writes = SettingsWriteCounter()
         let rig = try ControllerRig(configured: false, write: writes.write)
         defer { try? FileManager.default.removeItem(at: rig.directory) }
-        var announcements: [String] = []
+        var announcements: [String] = [], pendingPublishers: [@MainActor () -> Void] = []
         let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })
-        let commits = SettingsEditCommits(feedback: feedback)
+        let commits = SettingsEditCommits(feedback: feedback, enqueue: { pendingPublishers.append($0) })
         var window: NSWindow?
         let settings = SettingsWindowController(controller: rig.controller, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0; $0.makeKeyAndOrderFront(nil) }, commits: commits)
         settings.show(); await pumpRunLoop()
         let owned = try #require(window); defer { owned.orderOut(nil) }
         let field = try await focusedThreshold(in: owned, value: "0.20")
         try await typeIntoFieldEditor(owned, "0.42")
+        let oldDelegate = try #require(field.delegate)
         if queued {
             _ = owned.makeFirstResponder(nil)
             #expect(commits.hasPendingConfirmation(.defaultThreshold))
+        } else {
+            #expect(field.currentEditor() != nil && commits.currentDraft(.defaultThreshold) == "0.42")
+            field.delegate = nil
         }
-        owned.close(); await pumpRunLoop()
+        owned.close()
+        if !queued {
+            #expect(field.delegate == nil)
+            oldDelegate.controlTextDidEndEditing?(Notification(name: NSControl.textDidEndEditingNotification, object: field))
+        }
+        let actions = pendingPublishers; pendingPublishers.removeAll(); actions.forEach { $0() }
+        await pumpRunLoop()
         #expect(writes.attempts == 1 && rig.controller.chargeAlertSettings.thresholdCentiwatts == 42)
+        #expect(StateStore(fileURL: rig.directory.appending(path: "state.json")).load().state.chargeAlerts?.thresholdCentiwatts == 42)
         #expect(announcements.isEmpty && !feedback.visible(.defaultThreshold))
+        #expect(!nativeAccessibilityLabels(try #require(owned.contentView)).contains("Updated"))
+        field.delegate = oldDelegate
         settings.show(); await pumpRunLoop()
         #expect(owned.makeFirstResponder(field)); await pumpRunLoop()
         try await typeIntoFieldEditor(owned, "0.50")
-        _ = owned.makeFirstResponder(nil); await pumpRunLoop()
+        _ = owned.makeFirstResponder(nil)
+        let later = pendingPublishers; pendingPublishers.removeAll(); later.forEach { $0() }; await pumpRunLoop()
         #expect(writes.attempts == 2 && announcements == ["Updated"] && feedback.visible(.defaultThreshold))
     }
     @Test(arguments: [false, true]) func titleBarClosePressSettlesThreshold(queued: Bool) async throws {
@@ -376,7 +511,7 @@ extension SettingsWindowTests {
         #expect(owned.isVisible && rig.controller.chargeAlertSettings.thresholdCentiwatts == 20)
         await rig.finish()
     }
-    @Test func closeShortcutDuringTrackedPressUsesApplicationMenu() async throws {
+    @Test(arguments: [false, true]) func closeShortcutDuringTrackedPressUsesApplicationMenu(queued: Bool) async throws {
         await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
         let writes = SettingsWriteCounter()
         let rig = try ControllerRig(configured: false, write: writes.write)
@@ -384,11 +519,19 @@ extension SettingsWindowTests {
         let oldMenu = NSApp.mainMenu; defer { NSApp.mainMenu = oldMenu }
         NSApp.mainMenu = ApplicationMenu.make()
         var window: NSWindow?
-        var announcements: [String] = []
+        var announcements: [String] = [], pendingPublishers: [@MainActor () -> Void] = []
         let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })
-        let commits = SettingsEditCommits(feedback: feedback)
+        let commits = SettingsEditCommits(feedback: feedback, enqueue: { pendingPublishers.append($0) })
         let delivered = TrackedEventFixture()
-        let settings = SettingsWindowController(controller: rig.controller, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0; $0.makeKeyAndOrderFront(nil) }, applicationActive: { true }, windowActive: { _ in true }, track: { _, handle in _ = handle(delivered.event) }, commits: commits)
+        let settings = SettingsWindowController(controller: rig.controller, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0; $0.makeKeyAndOrderFront(nil) }, applicationActive: { true }, windowActive: { _ in true }, track: { window, handle in
+            if queued {
+                _ = window.makeFirstResponder(nil)
+                #expect(commits.hasPendingConfirmation(.defaultThreshold))
+                let actions = pendingPublishers; pendingPublishers.removeAll(); actions.forEach { $0() }
+                #expect(commits.hasPendingConfirmation(.defaultThreshold) && announcements.isEmpty && !feedback.visible(.defaultThreshold))
+            }
+            _ = handle(delivered.event)
+        }, commits: commits)
         settings.show(); await pumpRunLoop()
         let owned = try #require(window); defer { owned.orderOut(nil) }
         let closeItem = try #require(NSApp.mainMenu?.items.first { $0.submenu?.items.contains(where: { $0.keyEquivalent == "w" }) == true }?.submenu?.items.first { $0.keyEquivalent == "w" })
@@ -401,6 +544,8 @@ extension SettingsWindowTests {
         delivered.event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: owned.windowNumber, context: nil, characters: "w", charactersIgnoringModifiers: "w", isARepeat: false, keyCode: 13))
         owned.sendEvent(down)
         #expect(!owned.isVisible && rig.controller.chargeAlertSettings.thresholdCentiwatts == 42 && writes.attempts == 1)
+        #expect(StateStore(fileURL: rig.directory.appending(path: "state.json")).load().state.chargeAlerts?.thresholdCentiwatts == 42)
+        #expect(announcements.isEmpty && !feedback.visible(.defaultThreshold))
         let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0, windowNumber: owned.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
         owned.sendEvent(up)
         await pumpRunLoop()
@@ -408,17 +553,25 @@ extension SettingsWindowTests {
         #expect(announcements.isEmpty && !feedback.visible(.defaultThreshold))
         await rig.finish()
     }
-    @Test func quitShortcutDuringTrackedPressSettlesThroughDelegate() async throws {
+    @Test(arguments: [false, true]) func quitShortcutDuringTrackedPressSettlesThroughDelegate(queued: Bool) async throws {
         await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
         let writes = SettingsWriteCounter()
         let rig = try ControllerRig(configured: false, write: writes.write)
         _ = NSApplication.shared
         let oldMenu = NSApp.mainMenu; defer { NSApp.mainMenu = oldMenu }
         NSApp.mainMenu = ApplicationMenu.make()
-        var announcements: [String] = [], replies = 0, window: NSWindow?
+        var announcements: [String] = [], replies = 0, window: NSWindow?, pendingPublishers: [@MainActor () -> Void] = []
         let feedback = SettingsFeedback(announce: { announcements.append($0) }, schedule: { _ in {} })
-        let commits = SettingsEditCommits(feedback: feedback), delivered = TrackedEventFixture()
-        let settings = SettingsWindowController(controller: rig.controller, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0; $0.makeKeyAndOrderFront(nil) }, applicationActive: { true }, windowActive: { _ in true }, track: { _, handle in _ = handle(delivered.event) }, commits: commits)
+        let commits = SettingsEditCommits(feedback: feedback, enqueue: { pendingPublishers.append($0) }), delivered = TrackedEventFixture()
+        let settings = SettingsWindowController(controller: rig.controller, login: LoginItem(service: LoginServiceStub()), activate: {}, present: { window = $0; $0.makeKeyAndOrderFront(nil) }, applicationActive: { true }, windowActive: { _ in true }, track: { window, handle in
+            if queued {
+                _ = window.makeFirstResponder(nil)
+                #expect(commits.hasPendingConfirmation(.defaultThreshold))
+                let actions = pendingPublishers; pendingPublishers.removeAll(); actions.forEach { $0() }
+                #expect(commits.hasPendingConfirmation(.defaultThreshold) && announcements.isEmpty && !feedback.visible(.defaultThreshold))
+            }
+            _ = handle(delivered.event)
+        }, commits: commits)
         let delegate = AppDelegate(controller: rig.controller, acquireLease: { AppInstanceLease {} }, statusFactory: {
             StatusItemController(controller: rig.controller, settings: settings, monitorGlobalMouse: { _ in nil }, activate: {})
         }, reply: { _ in replies += 1 })
@@ -437,6 +590,8 @@ extension SettingsWindowTests {
         delivered.event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.command], timestamp: 0, windowNumber: owned.windowNumber, context: nil, characters: "q", charactersIgnoringModifiers: "q", isARepeat: false, keyCode: 12))
         owned.sendEvent(down)
         #expect(target.calls == 1 && writes.attempts == before + 1 && rig.controller.chargeAlertSettings.thresholdCentiwatts == 42)
+        #expect(StateStore(fileURL: rig.directory.appending(path: "state.json")).load().state.chargeAlerts?.thresholdCentiwatts == 42)
+        #expect(announcements.isEmpty && !feedback.visible(.defaultThreshold))
         let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: point, modifierFlags: [], timestamp: 0, windowNumber: owned.windowNumber, context: nil, eventNumber: 2, clickCount: 1, pressure: 0))
         owned.sendEvent(up)
         #expect(owned.isVisible && writes.attempts == before + 1)
