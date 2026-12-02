@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 import PrimeMonitorCore
 
 struct AppState: Codable, Equatable {
@@ -8,10 +9,12 @@ struct AppState: Codable, Equatable {
     /// Optional so state saved before 0.2.0 decodes; nil means the default size.
     var menuBarTextSize: MenuBarTextSize? = nil
     var chargeAlerts: ChargeAlertSettings? = nil
-    init(charger: ChargerInfo?, closedInterval: ClosedInterval, credentials: CredentialSelection? = nil, menuBarTextSize: MenuBarTextSize? = nil, chargeAlerts: ChargeAlertSettings? = nil) {
+    var recordHistory: Bool? = nil
+    init(charger: ChargerInfo?, closedInterval: ClosedInterval, credentials: CredentialSelection? = nil, menuBarTextSize: MenuBarTextSize? = nil, chargeAlerts: ChargeAlertSettings? = nil, recordHistory: Bool? = nil) {
         self.charger = charger; self.closedInterval = closedInterval
         self.credentials = credentials; self.menuBarTextSize = menuBarTextSize
         self.chargeAlerts = chargeAlerts
+        self.recordHistory = recordHistory
     }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -20,6 +23,7 @@ struct AppState: Codable, Equatable {
         credentials = try values.decodeIfPresent(CredentialSelection.self, forKey: .credentials)
         menuBarTextSize = try values.decodeIfPresent(Int.self, forKey: .menuBarTextSize).flatMap(MenuBarTextSize.init(rawValue:))
         chargeAlerts = try? values.decodeIfPresent(ChargeAlertSettings.self, forKey: .chargeAlerts)
+        recordHistory = try? values.decodeIfPresent(Bool.self, forKey: .recordHistory)
     }
     static let initial = AppState(charger: nil, closedInterval: .default)
 }
@@ -37,10 +41,9 @@ struct StateStore {
     init(fileURL: URL, write: @escaping (URL, Data) throws -> Void = { try PrivateFile.replace($0, with: $1, temporaryPrefix: ".state-") }) {
         self.fileURL = fileURL; self.write = write
     }
-    init() {
-        self.init(fileURL: FileManager.default.homeDirectoryForCurrentUser
-            .appending(path: "Library/Application Support/Prime Monitor/state.json", directoryHint: .notDirectory))
-    }
+    static var defaultFileURL: URL { FileManager.default.homeDirectoryForCurrentUser
+        .appending(path: "Library/Application Support/Prime Monitor/state.json", directoryHint: .notDirectory) }
+    init() { self.init(fileURL: Self.defaultFileURL) }
     func load() -> StateLoad {
         let data: Data
         do { data = try Data(contentsOf: fileURL) }
@@ -69,17 +72,44 @@ struct StateStore {
 /// a same-directory 0600 temporary file and a rename, so open readers keep
 /// the bytes they had. `exclusive` refuses to replace an existing file (EEXIST).
 enum PrivateFile {
-    static func replace(_ fileURL: URL, with data: Data, temporaryPrefix: String, exclusive: Bool = false) throws {
-        let directory = fileURL.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path(percentEncoded: false))
-        let temporary = directory.appending(path: "\(temporaryPrefix)\(UUID().uuidString).tmp", directoryHint: .notDirectory)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        guard FileManager.default.createFile(atPath: temporary.path(percentEncoded: false), contents: nil, attributes: [.posixPermissions: 0o600]) else { throw CocoaError(.fileWriteUnknown) }
-        try data.write(to: temporary)
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temporary.path(percentEncoded: false))
-        let source = temporary.path(percentEncoded: false), destination = fileURL.path(percentEncoded: false)
-        let moved = exclusive ? renamex_np(source, destination, UInt32(RENAME_EXCL)) : rename(source, destination)
-        guard moved == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    enum DurablePhase: Equatable { case fileSynced, renamed, directorySynced, parentSynced, finalFileSynced }
+    static func replace(_ fileURL: URL, with data: Data, temporaryPrefix: String, exclusive: Bool = false, durable: Bool = false, hook: (DurablePhase) throws -> Void = { _ in }) throws {
+        let dir = try PrivateDirectory.open(fileURL.deletingLastPathComponent())
+        defer { close(dir) }
+        let temporary = "\(temporaryPrefix)\(UUID().uuidString).tmp"
+        let fd = openat(dir, temporary, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw posixFailure() }
+        defer { close(fd); unlinkat(dir, temporary, 0) }
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let count = Darwin.write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                if count < 0 && errno == EINTR { continue }
+                guard count > 0 else { throw posixFailure() }
+                offset += count
+            }
+        }
+        guard fchmod(fd, 0o600) == 0 else { throw posixFailure() }
+        if durable {
+            var actual = Data(count: data.count)
+            let count = actual.withUnsafeMutableBytes { pread(fd, $0.baseAddress, $0.count, 0) }
+            guard count == data.count, actual == data else { throw POSIXError(.EIO) }
+            guard fcntl(fd, F_FULLFSYNC) == 0 else { throw posixFailure() }
+            try hook(.fileSynced)
+        }
+        let moved = exclusive ? renameatx_np(dir, temporary, dir, fileURL.lastPathComponent, UInt32(RENAME_EXCL)) : renameat(dir, temporary, dir, fileURL.lastPathComponent)
+        guard moved == 0 else { throw posixFailure() }
+        if durable {
+            try hook(.renamed)
+            guard fsync(dir) == 0 else { throw posixFailure() }
+            try hook(.directorySynced)
+            let parent = Darwin.open(fileURL.deletingLastPathComponent().deletingLastPathComponent().path(percentEncoded: false), O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+            guard parent >= 0 else { throw posixFailure() }
+            defer { close(parent) }
+            guard fsync(parent) == 0 else { throw posixFailure() }
+            try hook(.parentSynced)
+            guard fcntl(fd, F_FULLFSYNC) == 0 else { throw posixFailure() }
+            try hook(.finalFileSynced)
+        }
     }
 }

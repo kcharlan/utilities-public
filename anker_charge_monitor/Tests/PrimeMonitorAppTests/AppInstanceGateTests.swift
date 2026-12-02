@@ -34,3 +34,44 @@ import Testing
         #expect(throws: (any Error).self) { try AppInstanceGate.acquire(at: path.appending(path: "bad", directoryHint: .notDirectory)) }
     }
 }
+
+extension AppInstanceGateTests {
+    @Test func linkedRuntimeDirectoryIsRejectedWithoutTouchingTarget() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appending(path: "target", directoryHint: .isDirectory)
+        let link = root.appending(path: "linked", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let before = try FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))[.posixPermissions] as? Int
+        var composed = false
+        #expect(throws: (any Error).self) {
+            try PrimeMonitorApp.withInstanceGate(acquire: { try AppInstanceGate.acquire(at: link.appending(path: "instance.lock")) }) { _ in composed = true }
+        }
+        #expect(!composed)
+        #expect(try FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))[.posixPermissions] as? Int == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.path(percentEncoded: false)).isEmpty)
+    }
+}
+
+extension AppInstanceGateTests {
+    @Test func rejectedStartupDoesNotComposeStateOrCatalog() throws {
+        var constructed = false
+        #expect(throws: AppInstanceGateError.alreadyRunning) {
+            try PrimeMonitorApp.withInstanceGate(acquire: { throw AppInstanceGateError.alreadyRunning }) { _ in constructed = true }
+        }
+        #expect(!constructed)
+    }
+}
+
+extension AppInstanceGateTests {
+    @Test func wrongOwnerIsRejectedBeforeLockCreation() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        let before = try FileManager.default.attributesOfItem(atPath: root.path(percentEncoded: false))[.posixPermissions] as? Int
+        #expect(throws: (any Error).self) { try AppInstanceGate.acquire(at: root.appending(path: "instance.lock"), owner: { _ in false }) }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: root.path(percentEncoded: false)).isEmpty)
+        #expect(try FileManager.default.attributesOfItem(atPath: root.path(percentEncoded: false))[.posixPermissions] as? Int == before)
+    }
+}

@@ -5,6 +5,23 @@ import AnkerCloud
 @testable import PrimeMonitor
 
 @Suite @MainActor struct LiveCheckTests {
+    @Test func modeCompositionKeepsLiveCheckFilelessAndUsesInjectedStateDirectory() async throws {
+        let rig = try ControllerRig()
+        let state = StateStore(fileURL: rig.directory.appending(path: "state.json"))
+        let historyURL = rig.directory.appending(path: "history.sqlite")
+        var constructed = 0
+        await PrimeMonitorApp.runMode(liveCheck: true, state: state, makeHistory: { url in
+            constructed += 1; return ChargeHistoryRecorder(makeStore: { try HistoryStore.open(at: url) })
+        }, live: {
+            _ = await LiveCheck.run(controller: rig.controller, acquireLease: { AppInstanceLease {} }, timeout: 0, output: { _ in })
+        }, gui: { _ in Issue.record("Live check entered GUI composition") })
+        #expect(constructed == 0 && !FileManager.default.fileExists(atPath: historyURL.path(percentEncoded: false)))
+        await PrimeMonitorApp.runMode(liveCheck: false, state: state, live: { Issue.record("GUI entered live check") }, gui: { history in
+            history.start(recording: false); await history.idle(); #expect(history.available); await history.finish()
+        })
+        #expect(FileManager.default.fileExists(atPath: historyURL.path(percentEncoded: false)))
+        await rig.finish()
+    }
     @Test func exitCodes() async throws {
         let empty = try ControllerRig(configured: false)
         var released = false
@@ -13,6 +30,7 @@ import AnkerCloud
         let rig = try ControllerRig()
         #expect(await LiveCheck.run(controller: rig.controller, acquireLease: { throw CocoaError(.fileReadUnknown) }, timeout: 0, output: { _ in }) == 5)
         #expect(await LiveCheck.run(controller: rig.controller, acquireLease: { AppInstanceLease {} }, timeout: 0, output: { _ in }) == 3)
+        #expect(!FileManager.default.fileExists(atPath: rig.directory.appending(path: "history.sqlite").path(percentEncoded: false)))
         await rig.finish()
     }
     @Test func rejectedConcurrentRunDoesNotStart() async throws {
@@ -54,7 +72,8 @@ import AnkerCloud
     @Test func printsEveryPortThenExitsZero() async throws {
         let (output, snapshot) = try await liveCheckOutput(fixture: "synthetic_0a00_frames.txt")
         #expect(output == Self.rowZeroReadings + ["Details: unavailable"])
-        #expect(output[2].contains(DisplayFormatter.watts(centi: snapshot.readings[2].powerCenti)))
+        let third = try #require(output.dropFirst(2).first)
+        #expect(third.contains(DisplayFormatter.watts(centi: snapshot.readings[2].powerCenti)))
     }
     /// Owner-gate evidence: the live check prints decoded detail beside raw payloads.
     @Test func printsDetailEvidenceFromWireFrame() async throws {
@@ -133,16 +152,15 @@ import AnkerCloud
     /// Runs the live check on a row (default zero) of a synthetic AnkerCloud fixture corpus.
     private func liveCheckOutput(fixture: String, row index: Int = 0) async throws -> ([String], ChargerSnapshot) {
         let rig = try ControllerRig(); var output: [String] = []
-        let task = Task { await LiveCheck.run(controller: rig.controller, acquireLease: { AppInstanceLease {} }, timeout: 2, output: { output.append($0) }) }
-        await settle(); await rig.events.send(.network(true)); await settle()
         let root = URL(filePath: #filePath, directoryHint: .notDirectory).deletingLastPathComponent().deletingLastPathComponent()
         let text = try String(contentsOf: root.appending(path: "AnkerCloudTests/Fixtures/\(fixture)", directoryHint: .notDirectory), encoding: .utf8)
         let row = try #require(text.split(separator: "\n").dropFirst(index).first)
         var bytes: [UInt8] = []; var position = row.startIndex
         while position < row.endIndex { let next = row.index(position, offsetBy: 2); bytes.append(try #require(UInt8(row[position..<next], radix: 16))); position = next }
         let snapshot = try #require(PortDecoder.snapshot(from: HexFrame.parse(bytes), receivedAt: rig.clock.date))
-        rig.backend.output.snapshot(snapshot)
-        #expect(await task.value == 0)
+        await rig.backend.replyToRequest(with: snapshot)
+        rig.events.eventOnStart = .network(true)
+        #expect(await LiveCheck.run(controller: rig.controller, acquireLease: { AppInstanceLease {} }, output: { output.append($0) }) == 0)
         await rig.finish()
         return (output, snapshot)
     }

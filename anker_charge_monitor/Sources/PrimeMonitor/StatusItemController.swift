@@ -5,12 +5,17 @@ import SwiftUI
 import Observation
 import PrimeMonitorCore
 
-@MainActor @Observable final class PopoverFocus { var generation = UUID() }
+@MainActor @Observable final class PopoverFocus {
+    var generation = UUID(); var active = true
+    func isCurrent(_ generation: UUID) -> Bool { active && self.generation == generation }
+}
 struct StatusContent: View {
     let controller: MonitorController
     var catalog = DeviceCatalogStore()
+    var history: ChargeHistoryRecorder? = nil
     var detail = PortDetailState()
     let settings: SettingsWindowController
+    var historyWindow: HistoryWindowController? = nil
     let focus: PopoverFocus
     var dismiss: () -> Void = {}
     /// The panel's single cancellation action (Escape): disarms an armed port
@@ -19,10 +24,12 @@ struct StatusContent: View {
     var cancel: (() -> Void)?
     var sizeChanged: (NSSize) -> Void = { _ in }
     var body: some View {
-        PanelView(monitor: controller, catalog: catalog, detail: detail, openSettings: showSettings, cancelAction: cancel).fixedSize(horizontal: false, vertical: true)
+        let generation = focus.generation
+        PanelView(monitor: controller, catalog: catalog, detail: detail, openSettings: showSettings, openHistory: showHistory, history: history, historyActive: focus.active, historyIsActive: { focus.isCurrent(generation) }, cancelAction: cancel).fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: NSSize.self, of: { $0.size }, action: sizeChanged)
     }
     func showSettings() { dismiss(); settings.show() }
+    func showHistory(_ selection: HistorySelection?) { dismiss(); historyWindow?.show(selection) }
     func makeHostingController() -> StatusHostingController {
         let hosting = StatusHostingController(rootView: self)
         hosting.cancel = cancel ?? dismiss
@@ -70,6 +77,8 @@ extension PopoverPresenting {
     private weak var hostedContent: NSView?
     private let focus = PopoverFocus()
     private let settings: SettingsWindowController
+    private let historyWindow: HistoryWindowController?
+    private let history: ChargeHistoryRecorder?
     private let notifications: NotificationCenter
     private let workspaceNotifications: NotificationCenter
     private let screens: () -> [StatusScreen]
@@ -86,9 +95,9 @@ extension PopoverPresenting {
     /// System uptime when the visible session began, on the NSEvent clock.
     private var sessionBegan: TimeInterval = 0
     private var iconPressStartedWhileOpen = false
-    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(),
+    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), history: ChargeHistoryRecorder? = nil,
          item suppliedItem: NSStatusItem? = nil, panel suppliedPanel: StatusPanel? = nil,
-         settings suppliedSettings: SettingsWindowController? = nil, notifications: NotificationCenter = .default,
+         settings suppliedSettings: SettingsWindowController? = nil, historyWindow suppliedHistoryWindow: HistoryWindowController? = nil, notifications: NotificationCenter = .default,
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
          screens: @escaping () -> [StatusScreen] = { NSScreen.screens.map { StatusScreen(frame: $0.frame, visibleFrame: $0.visibleFrame) } },
          anchor: (() -> NSRect?)? = nil,
@@ -105,10 +114,12 @@ extension PopoverPresenting {
          activate: @escaping () -> Void = { NSApp.activate() }) {
         self.controller = controller
         self.catalog = catalog
+        self.history = history
         let item = suppliedItem ?? NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         self.item = item
         panel = suppliedPanel ?? StatusPanel()
-        settings = suppliedSettings ?? SettingsWindowController(controller: controller, catalog: catalog)
+        settings = suppliedSettings ?? SettingsWindowController(controller: controller, catalog: catalog, history: history)
+        historyWindow = suppliedHistoryWindow ?? history.map { HistoryWindowController(monitor: controller, recorder: $0) }
         self.notifications = notifications
         self.workspaceNotifications = workspaceNotifications
         self.screens = screens
@@ -121,7 +132,7 @@ extension PopoverPresenting {
             return window.convertToScreen(button.convert(button.bounds, to: nil))
         }
         super.init()
-        let hosting = StatusContent(controller: controller, catalog: catalog, detail: detail, settings: settings, focus: focus,
+        let hosting = StatusContent(controller: controller, catalog: catalog, history: history, detail: detail, settings: settings, historyWindow: historyWindow, focus: focus,
                                     dismiss: { [weak self] in self?.dismiss() }, cancel: { [weak self] in self?.cancel() }).makeHostingController()
         hostedContent = hosting.view
         let content = StatusPanelContentController(hosting: hosting)
@@ -221,6 +232,7 @@ extension PopoverPresenting {
     private func presentPanel() {
         guard !panel.isVisible else { return }
         focus.generation = UUID()
+        focus.active = true
         positionPanel()
         controller.panelOpened(); catalog.panelOpened()
         panel.makeKeyAndOrderFront(nil)
@@ -231,6 +243,7 @@ extension PopoverPresenting {
     private func hidePanel() {
         guard panel.isVisible else { return }
         detail.disarm()
+        focus.active = false
         detail.settle(NamingContext(monitor: controller, store: catalog))
         panel.orderOut(nil)
         controller.panelClosed(); catalog.panelClosed()
@@ -277,12 +290,14 @@ extension PopoverPresenting {
         let preferred = (panel.contentViewController as? StatusPanelContentController)?.desiredContentSize ?? .zero
         let fitting = view.fittingSize
         let size = NSSize(width: preferred.width > 0 ? preferred.width : fitting.width, height: preferred.height > 0 ? preferred.height : fitting.height)
-        guard let frame = StatusPanelFrame.make(contentSize: size, anchor: anchor(), screens: screens()) else { return }
+        let limit = history != nil && detail.expanded != nil ? CGFloat(HistoryPolicy.panelHeightLimit) : nil
+        guard let frame = StatusPanelFrame.make(contentSize: size, anchor: anchor(), screens: screens(), heightLimit: limit) else { return }
         panel.setFrame(frame, display: panel.isVisible)
     }
     func setAppearance(_ appearance: NSAppearance?) {
         NSApp.appearance = appearance
         panel.appearance = appearance
         settings.setAppearance(appearance)
+        historyWindow?.setAppearance(appearance)
     }
 }

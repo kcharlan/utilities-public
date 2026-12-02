@@ -82,6 +82,7 @@ typealias SettingsEventTracker = @MainActor (NSWindow, @MainActor (NSEvent?) -> 
 @MainActor final class SettingsWindowController: NSObject, NSWindowDelegate {
     private let controller: MonitorController
     private let catalog: DeviceCatalogStore
+    private let history: ChargeHistoryRecorder?
     private let notifications: NotificationControls?
     let login: LoginItem
     private let activate: () -> Void
@@ -96,19 +97,19 @@ typealias SettingsEventTracker = @MainActor (NSWindow, @MainActor (NSEvent?) -> 
     private let initialSavedExpanded: Bool
     private let testShortcutRow: DeviceRuleRowID?
     private let testShortcutSavedGroup: Bool
-    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), login: LoginItem = LoginItem(), notifications: NotificationControls? = nil,
+    init(controller: MonitorController, catalog: DeviceCatalogStore = DeviceCatalogStore(), login: LoginItem = LoginItem(), history: ChargeHistoryRecorder? = nil, notifications: NotificationControls? = nil,
          activate: @escaping () -> Void = { NSApp.activate() },
          present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) },
          applicationActive: @escaping () -> Bool = { NSApp.isActive }, windowActive: @escaping (NSWindow) -> Bool = { $0.isKeyWindow }, track: SettingsEventTracker? = nil,
          commits: SettingsEditCommits = SettingsEditCommits(), initialExpanded: Set<DeviceRuleRowID> = [], initialSavedExpanded: Bool = false, testShortcutRow: DeviceRuleRowID? = nil, testShortcutSavedGroup: Bool = false) {
-        self.controller = controller; self.catalog = catalog; self.login = login; self.notifications = notifications
+        self.controller = controller; self.catalog = catalog; self.login = login; self.history = history; self.notifications = notifications
         self.activate = activate; self.present = present; self.applicationActive = applicationActive; self.windowActive = windowActive; self.track = track; self.commits = commits
         self.initialExpanded = initialExpanded; self.initialSavedExpanded = initialSavedExpanded
         self.testShortcutRow = testShortcutRow; self.testShortcutSavedGroup = testShortcutSavedGroup
     }
     func show() {
         if ownedWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(monitor: controller, login: login, catalog: catalog, notifications: notifications, commits: commits, expanded: initialExpanded, savedExpanded: initialSavedExpanded, testShortcutRow: testShortcutRow, testShortcutSavedGroup: testShortcutSavedGroup))
+            let hosting = NSHostingController(rootView: SettingsView(monitor: controller, login: login, catalog: catalog, history: history, notifications: notifications, commits: commits, expanded: initialExpanded, savedExpanded: initialSavedExpanded, testShortcutRow: testShortcutRow, testShortcutSavedGroup: testShortcutSavedGroup))
             // A grouped Form is flexible vertically and reports only its footer
             // as intrinsic height. The actual AppKit window owns its viewport.
             hosting.sizingOptions = []

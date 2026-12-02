@@ -577,10 +577,20 @@ private struct DisclosureTestShortcut: ViewModifier {
     }
 }
 
+@MainActor @Observable final class HistoryClearConfirmation {
+    private let history: ChargeHistoryRecorder?
+    private(set) var presented = false
+    init(history: ChargeHistoryRecorder?) { self.history = history }
+    func request() { if history?.available == true && history?.clearing == false { presented = true } }
+    func cancel() { presented = false }
+    func confirm() { presented = false; history?.clear() }
+}
+
 struct SettingsView: View {
     let monitor: MonitorController
     let login: LoginItem
     let catalog: DeviceCatalogStore
+    let history: ChargeHistoryRecorder?
     let notifications: NotificationControls?
     let commits: SettingsEditCommits
     let reduceMotionOverride: Bool?
@@ -591,18 +601,20 @@ struct SettingsView: View {
     @State private var expanded: Set<DeviceRuleRowID> = []
     @State private var savedExpanded = false
     @State private var forgetting: SavedRuleTarget?
+    @State private var clearConfirmation: HistoryClearConfirmation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     static let intervals = ClosedInterval.allCases
     static let textSizes = MenuBarTextSize.allCases
     static func textSizeLabel(_ size: MenuBarTextSize) -> String { "\(size.rawValue) pt" + (size == .default ? " (standard)" : "") }
     static let countryOptions = Locale.Region.isoRegions.map(\.identifier).sorted()
     static func supportedChargers(_ chargers: [ChargerInfo]) -> [ChargerInfo] { chargers.filter { $0.model == "A2345" } }
-    init(monitor: MonitorController, login: LoginItem, catalog: DeviceCatalogStore = DeviceCatalogStore(), ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), notifications: NotificationControls? = nil, commits: SettingsEditCommits = SettingsEditCommits(), expanded: Set<DeviceRuleRowID> = [], savedExpanded: Bool = false, reduceMotionOverride: Bool? = nil, testShortcutRow: DeviceRuleRowID? = nil, testShortcutSavedGroup: Bool = false) {
-        self.monitor = monitor; self.login = login; self.catalog = catalog; self.notifications = notifications; self.commits = commits
+    init(monitor: MonitorController, login: LoginItem, catalog: DeviceCatalogStore = DeviceCatalogStore(), ruleEditors: ChargeRuleEditors = ChargeRuleEditors(), history: ChargeHistoryRecorder? = nil, notifications: NotificationControls? = nil, commits: SettingsEditCommits = SettingsEditCommits(), expanded: Set<DeviceRuleRowID> = [], savedExpanded: Bool = false, reduceMotionOverride: Bool? = nil, testShortcutRow: DeviceRuleRowID? = nil, testShortcutSavedGroup: Bool = false) {
+        self.monitor = monitor; self.login = login; self.catalog = catalog; self.history = history; self.notifications = notifications; self.commits = commits
         self.reduceMotionOverride = reduceMotionOverride
         self.testShortcutRow = testShortcutRow
         self.testShortcutSavedGroup = testShortcutSavedGroup
         _account = State(initialValue: CredentialSettings(monitor: monitor))
+        _clearConfirmation = State(initialValue: HistoryClearConfirmation(history: history))
         _ruleEditors = State(initialValue: ruleEditors)
         _expanded = State(initialValue: expanded); _savedExpanded = State(initialValue: savedExpanded)
     }
@@ -733,6 +745,19 @@ struct SettingsView: View {
                     if commits.feedback.visible(.deviceSection) { Label("Updated", systemImage: "checkmark").font(.caption).foregroundStyle(.secondary) }
                     Text("You can save rules for identified devices and use them on any port. Unplugging clears an alert without notifying.")
                         .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+                Section("Charging history") {
+                    Toggle("Record charging history", isOn: Binding(get: { monitor.recordHistory }, set: { monitor.setRecordHistory($0) }))
+                        .disabled(history?.clearing == true || history?.isFinishing == true)
+                    if let problem = monitor.historySettingsProblem { InlineWarning(message: problem) }
+                    if let warning = history?.warning { InlineWarning(message: warning) }
+                    if let problem = history?.compactionProblem { InlineWarning(message: problem) }
+                    Button("Clear history…") { clearConfirmation.request() }
+                        .disabled(history?.available != true || history?.clearing == true || history?.isFinishing == true)
+                        .confirmationDialog("Clear all charging history?", isPresented: Binding(get: { clearConfirmation.presented }, set: { if !$0 { clearConfirmation.cancel() } })) {
+                            Button("Clear history", role: .destructive) { clearConfirmation.confirm() }
+                            Button("Cancel", role: .cancel) { clearConfirmation.cancel() }
+                        } message: { Text("This deletes every recorded session and your device names.") }
                 }
                 Section("Menu bar") {
                     Picker("Text size", selection: Binding(get: { monitor.appState.menuBarTextSize ?? .default }, set: { monitor.setMenuBarTextSize($0) })) {

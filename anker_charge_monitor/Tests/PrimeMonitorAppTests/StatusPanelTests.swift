@@ -154,7 +154,7 @@ private final class SyntheticActivatedApplication: NSRunningApplication, @unchec
     var currentAnchor = PanelFixture.icon
     /// nil when the caller supplied the catalog.
     let catalogFile: URL?
-    init(home: URL, catalog suppliedCatalog: DeviceCatalogStore? = nil) throws {
+    init(home: URL, catalog suppliedCatalog: DeviceCatalogStore? = nil, history: ChargeHistoryRecorder? = nil) throws {
         _ = NSApplication.shared
         rig = try ControllerRig()
         directory = rig.directory
@@ -170,7 +170,7 @@ private final class SyntheticActivatedApplication: NSRunningApplication, @unchec
             settingsPresentations += 1
             visibleAtSettingsPresentation = panel.isVisible
         })
-        status = StatusItemController(controller: controller, catalog: catalog,
+        status = StatusItemController(controller: controller, catalog: catalog, history: history,
  item: item, panel: panel, settings: settings, notifications: notifications, workspaceNotifications: workspaceNotifications,
             screens: { [Self.screen] }, anchor: { [weak self] in self?.currentAnchor },
             pointer: { [weak self] in self?.pointer ?? .zero },
@@ -573,13 +573,16 @@ private final class SyntheticActivatedApplication: NSRunningApplication, @unchec
 @MainActor private final class NamingPanel {
     let catalog: CatalogRig
     let fixture: PanelFixture
+    let history: ChargeHistoryRecorder
     var detail: PortDetailState { fixture.status.detail }
     var panel: OffscreenStatusPanel { fixture.panel }
     static let escape = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: 0, context: nil,
                                          characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53)!
     init() async throws {
         catalog = try CatalogRig()
-        fixture = try PanelFixture(home: FileManager.default.temporaryDirectory, catalog: catalog.store)
+        history = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        history.start(recording: true); await history.idle()
+        fixture = try PanelFixture(home: FileManager.default.temporaryDirectory, catalog: catalog.store, history: history)
         await fixture.rig.start()
         await detailReply(fixture.rig, syntheticDetails())
         fixture.begin()
@@ -594,7 +597,7 @@ private final class SyntheticActivatedApplication: NSRunningApplication, @unchec
         try await typeIntoFieldEditor(panel, text)
         #expect(detail.editing && detail.draft?.text == text && fieldEditing)
     }
-    func finish() async { fixture.status.dismiss(); catalog.store.panelClosed(); await fixture.rig.finish() }
+    func finish() async { fixture.status.dismiss(); catalog.store.panelClosed(); await fixture.rig.finish(); await history.finish() }
 }
 @MainActor struct StatusPanelNamingTests {
     /// Every cancellation route cancels the edit while naming, keeps the panel
@@ -1151,5 +1154,37 @@ private func path(_ operation: DeviceCatalogFileOperation) -> String {
         #expect(widths.allSatisfy { $0 < original - 4 })
         #expect(zip(MenuBarTextSize.allCases, widths).allSatisfy { $1 < titled($0) - 1 })
         #expect(zip(widths, widths.dropFirst()).allSatisfy { $0 < $1 })
+    }
+}
+
+extension StatusPanelGeometryTests {
+    @Test func historyViewportKeepsCompactWidthAndCapsHeight() throws {
+        let screen = StatusScreen(frame: NSRect(x: 0, y: 0, width: 1440, height: 1200), visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 1176))
+        let frame = try #require(StatusPanelFrame.make(contentSize: NSSize(width: 400, height: 1000), anchor: nil, screens: [screen], heightLimit: 760))
+        #expect(frame.width == 400)
+        #expect(frame.height == 760)
+    }
+}
+
+extension StatusPanelOwnershipTests {
+    @Test func expandedHistoryScrollsFullDocumentOnSmallScreen() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let fixture = try PanelFixture(home: FileManager.default.temporaryDirectory, history: recorder)
+        await fixture.rig.start()
+        fixture.rig.backend.output.snapshot(.init(receivedAt: fixture.rig.clock.date, readings: panelReadings)); await settle()
+        fixture.status.detail.toggle(.c4, NamingContext(monitor: fixture.rig.controller, store: fixture.status.catalog))
+        fixture.rig.backend.output.yield(.status(.error(String(repeating: "Synthetic warning. ", count: 100))))
+        fixture.begin(); await settle()
+        let content = try #require(fixture.panel.contentViewController as? StatusPanelContentController)
+        let scroll = try #require(content.view.subviews.first as? NSScrollView)
+        let document = try #require(scroll.documentView)
+        for _ in 0..<10 { document.layoutSubtreeIfNeeded(); await settle() }
+        #expect(content.desiredContentSize.height > fixture.panel.frame.height)
+        #expect(fixture.panel.frame.height <= PanelFixture.screen.visibleFrame.height)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.frame.height - scroll.contentView.bounds.height)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+        #expect(abs(scroll.documentVisibleRect.maxY - document.bounds.maxY) < 1)
+        fixture.status.dismiss(); await fixture.rig.finish(); await recorder.finish()
     }
 }

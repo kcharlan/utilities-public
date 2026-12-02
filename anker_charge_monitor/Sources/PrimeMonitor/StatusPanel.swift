@@ -37,11 +37,11 @@ enum StatusPanelFrame {
     }
     /// Places the panel under a placed icon, otherwise at the top right of the
     /// first screen, which carries the menu bar.
-    static func make(contentSize: NSSize, anchor: NSRect?, screens: [StatusScreen]) -> NSRect? {
+    static func make(contentSize: NSSize, anchor: NSRect?, screens: [StatusScreen], heightLimit: CGFloat? = nil) -> NSRect? {
         let placed = placedAnchor(anchor, screens: screens)
         guard let screen = placed?.screen ?? screens.first else { return nil }
         let visible = screen.visibleFrame
-        let size = NSSize(width: min(max(0, contentSize.width), visible.width), height: min(max(0, contentSize.height), visible.height))
+        let size = NSSize(width: min(max(0, contentSize.width), visible.width), height: min(max(0, contentSize.height), visible.height, heightLimit ?? .greatestFiniteMagnitude))
         let x = placed.map { $0.rect.midX - size.width / 2 } ?? (visible.maxX - size.width)
         let top = min(screen.menuBar.minY, visible.maxY)
         return NSRect(x: min(max(x, visible.minX), visible.maxX - size.width), y: min(max(top - size.height, visible.minY), visible.maxY - size.height), width: size.width, height: size.height)

@@ -3,6 +3,14 @@ import Testing
 import PrimeMonitorCore
 @testable import PrimeMonitor
 @Suite struct StateStoreTests {
+    @Test func recordingPreferenceRoundTripsAndMalformedValuePreservesSelection() throws {
+        let value = AppState(charger: appCharger, closedInterval: .m5, recordHistory: false)
+        #expect(try JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(value)) == value)
+        let bad = #"{"charger":{"serial":"synthetic-charger","model":"A2345","alias":"Desk","name":"Prime"},"closedInterval":300,"recordHistory":[]}"#
+        let decoded = try JSONDecoder().decode(AppState.self, from: Data(bad.utf8))
+        #expect(decoded.charger == appCharger)
+        #expect(decoded.recordHistory == nil)
+    }
     @Test func legacyAlertPortsAreDroppedOnNextSave() throws {
         let directory = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -123,5 +131,57 @@ import PrimeMonitorCore
         let loaded = store.load()
         #expect(loaded.problem != nil && loaded.canSave)
         #expect(FileManager.default.fileExists(atPath: store.fileURL.appendingPathExtension("bad").path(percentEncoded: false)))
+    }
+}
+
+extension StateStoreTests {
+    @Test func replacementRejectsLinkedDirectoryWithoutTouchingTarget() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let target = root.appending(path: "target", directoryHint: .isDirectory)
+        let link = root.appending(path: "linked", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o755])
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let before = try FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))[.posixPermissions] as? Int
+        #expect(throws: (any Error).self) { try PrivateFile.replace(link.appending(path: "state.json"), with: Data("synthetic".utf8), temporaryPrefix: ".state-") }
+        #expect(try FileManager.default.attributesOfItem(atPath: target.path(percentEncoded: false))[.posixPermissions] as? Int == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: target.path(percentEncoded: false)).isEmpty)
+    }
+}
+
+extension StateStoreTests {
+    @Test func durableReplacementReportsSynchronizationOrderAndFailureBoundaries() throws {
+        enum Injected: Error { case failure }
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "history.sqlite")
+        var phases: [PrivateFile.DurablePhase] = []
+        #expect(throws: Injected.failure) {
+            try PrivateFile.replace(url, with: Data("synthetic".utf8), temporaryPrefix: ".history-init-", exclusive: true, durable: true) { phase in
+                phases.append(phase)
+                if phase == .fileSynced { throw Injected.failure }
+            }
+        }
+        #expect(phases == [.fileSynced])
+        #expect(!FileManager.default.fileExists(atPath: url.path(percentEncoded: false)))
+        phases.removeAll()
+        #expect(throws: Injected.failure) {
+            try PrivateFile.replace(url, with: Data("synthetic".utf8), temporaryPrefix: ".history-init-", exclusive: true, durable: true) { phase in
+                phases.append(phase)
+                if phase == .renamed { throw Injected.failure }
+            }
+        }
+        #expect(phases == [.fileSynced, .renamed])
+        #expect(try Data(contentsOf: url) == Data("synthetic".utf8))
+    }
+}
+
+extension StateStoreTests {
+    @Test func durableReplacementFinishesAllSyncStepsInOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var phases: [PrivateFile.DurablePhase] = []
+        try PrivateFile.replace(root.appending(path: "history.sqlite"), with: Data("synthetic".utf8), temporaryPrefix: ".history-init-", exclusive: true, durable: true) { phases.append($0) }
+        #expect(phases == [.fileSynced, .renamed, .directorySynced, .parentSynced, .finalFileSynced])
     }
 }

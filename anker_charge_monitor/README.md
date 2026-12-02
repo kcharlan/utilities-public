@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.7.0 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.8.0 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -52,6 +52,8 @@ the bundle gate checks that nothing lands beside it. The target runs the builder
 under `tools/check_no_temp_leaks.sh --sweep-only`, which removes the build's
 empty per-user markers and fails if it leaves any Anker entry other than a
 directory in either temporary directory.
+The maintained captures include History's Ports, Devices, interrupted-curve,
+unselected coverage and summary-only views in both appearances.
 Remove the directory once you have reviewed the images.
 Signing commands are synthetic only inside isolated release tests; these tests
 cannot establish real certificate trust, vault access, physical input delivery,
@@ -231,7 +233,7 @@ charger, such as when its device page opens. That is an observation, not a
 guarantee: confirm a change on the device and in this panel.
 
 Only nonsecret provider configuration, charger selection, cadence, charging
-alert settings (including device profiles), and menu bar text size are saved in
+alert settings (including device profiles), the history recording preference, and menu bar text size are saved in
 `state.json` under
 `~/Library/Application Support/Prime Monitor/`, beside `instance.lock`.
 An unrecognised interval or text size falls back to the default without discarding the saved charger or credentials settings.
@@ -240,7 +242,6 @@ and modules retain `PrimeMonitor`; the bundle identifier remains
 `local.utilities.prime-monitor`. These internal names preserve settings across
 the display-name change. They do not promise continuity of 1Password/TCC grants.
 MQTT private identities use transient Security objects rather than disk files.
-
 
 Names for connected USB-C devices live in `devices.json` in the same directory.
 When it is absent, the app copies its bundled `device_catalog.json` there: the
@@ -269,6 +270,53 @@ Launch at login uses the native service and reports registration failures and
 approval requirements. Synthetic tests exercise its adapter contract. Confirm
 actual registration, system approval and logout/reboot behavior on the installed
 app separately; offline coverage does not establish those outcomes.
+
+## Charging history
+
+The GUI records charging history locally in `history.sqlite` beside `state.json`.
+Settings can turn recording off or clear all history and named devices after
+confirmation. Turning it off closes current sessions; existing history remains.
+Clearing leaves the recording preference unchanged. Back up or restore the database
+only while the app is stopped. If Settings reports that history files need
+attention, stop the app and move the database, any `-journal`, `-wal` and
+`-shm` files, and any unexpected `.history-init-*` entries together to a private
+backup before reopening to start fresh. The app preserves ambiguous files for
+recovery.
+
+Sessions follow observed port presence and identity. Switch-off, sleep, lost
+connections and missed writes interrupt the curve; an observed unplug, long gap,
+monitoring reset or recording toggle can end a session. Polling cadence follows
+the open-panel and closed-panel intervals described above, using
+[`PollPolicy.interval(panelOpen:closed:asleep:)`](Sources/PrimeMonitorCore/PollPolicy.swift).
+Identity and observed
+disconnect limits described in [architecture](docs/architecture.md#identity-and-persistence)
+also apply to history. The app cannot identify an unreported replacement or infer
+charging during gaps. It keeps whole closed curves for up to 30 days, subject to
+a two-million-reading cap, and closed summaries for 90 days. Long open sessions
+are split to bound their stored readings. Device labels are local and shared across
+chargers; a matching identified device may reuse a previous manual assignment.
+
+Use the History button in the panel to browse the selected charger's sessions
+by port or named device over rolling 24-hour, 7-day, 30-day and 90-day ranges.
+Sessions overlapping a range appear in full in the list and totals; the timeline
+clips their marks to the visible range. The keyboard-selectable list and timeline
+share a selection. Create a name from a selected session, assign an existing name
+or None, and rename, merge or delete names from Devices. Merge and delete affect
+the shared names across chargers. Enter commits a name and Escape discards its draft.
+
+Expand a port to see its current charging curve, estimated energy and recent
+sessions. The curve and charging bands describe observed time; interrupted
+readings are marked and do not contribute estimated energy. Choose an existing
+device name from the menu or open History to create one. An earlier-session row
+tries to open that session; if it is unavailable or outside the rolling ranges,
+the browser opens on its port. The port's History button opens that port's history.
+
+Estimated energy integrates reported power over observed intervals; interrupted
+intervals are excluded and shown as gaps rather than inferred charging. A retained
+curve may display only a bounded recent preview. When a curve expires or is evicted,
+the stored session summary remains until its own retention limit. Peak, weighted
+percentiles and charging bands appear once the session has enough readings and
+observed time; the bands describe observed intervals, not missing time.
 
 ## Signing and installation
 
@@ -357,7 +405,7 @@ source, installed metadata, panel footer and Settings versions agree.
 
 ## Privacy and development
 
-Never put owner patterns, real frames, readings, account identifiers, private
+Never put owner patterns, real frames, readings, charging history, account identifiers, private
 logs or configuration in this public checkout, including ignored paths. From
 this project directory run:
 
@@ -419,3 +467,12 @@ Paths below are repository-relative and commits identify the comparison source.
 | `brew_version/Tests/BrewVersionAppTests/NativeActionsTests.swift` notification service cases | `ChargeAlertNotifierTests.swift` | `7fdeef94` |
 | `brew_version/Tests/BrewVersionAppTests/NativeActionsTests.swift` login and Settings cases; `StatusPanelTests.swift` panel cases | `LoginItemTests.swift`, `SettingsWindowTests.swift`, `StatusPanelTests.swift` | `579ebb7` |
 | `brew_version/Tests/Snapshots/Snapshots.swift` render; `Tests/Snapshots/build.sh` builder; `Tests/ReleaseChecks/release.test.mjs` bundle cases | corresponding snapshot sources and `check_bundle.sh` | `579ebb7` |
+
+## Shared code with Telltale
+
+These adaptations are maintained separately. Compare the copies and carry over
+applicable fixes when either side changes.
+
+| Telltale source | Anker adaptation | Commit |
+| --- | --- | --- |
+| `telltale/Sources/TelltaleCore/Store/Store.swift` SQLite primitives | `Sources/PrimeMonitor/History/SQLite.swift` | `328b8ef5` |

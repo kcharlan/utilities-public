@@ -1,0 +1,74 @@
+import Charts
+import SwiftUI
+import PrimeMonitorCore
+
+/// Shared gap-aware curve for the history window and compact port panel.
+struct HistoryCurveView: View {
+    let preview: HistoryCurvePreview
+    let capture: HistoryCapture
+    var height: CGFloat = 120
+    var showPreviewLabel = true
+    var body: some View {
+        VStack(alignment: .leading) {
+            if preview.omittedPrefix && showPreviewLabel { Text("Recent curve preview").font(.caption).foregroundStyle(.secondary) }
+            Chart {
+                ForEach(Array(preview.segments.enumerated()), id: \.offset) { index, segment in
+                    ForEach(segment, id: \.at) { point in
+                        if segment.count == 1 { PointMark(x: .value("Time", point.at), y: .value("Power", Double(point.powerCenti) / 100)) }
+                        else { LineMark(x: .value("Time", point.at), y: .value("Power", Double(point.powerCenti) / 100), series: .value("Segment", index)) }
+                    }
+                }
+            }.chartYAxisLabel("W").foregroundStyle(Color.accentColor).frame(height: height)
+                .chartYAxis {
+                    if height < 100 { AxisMarks(values: .automatic(desiredCount: 3)) }
+                    else { AxisMarks() }
+                }
+                .chartOverlay { proxy in
+                    GeometryReader { geometry in
+                        if let anchor = proxy.plotFrame {
+                            let frame = geometry[anchor]
+                            Canvas { context, _ in
+                                for (earlier, later) in zip(preview.segments, preview.segments.dropFirst()) {
+                                    guard let start = earlier.last?.at, let end = later.first?.at,
+                                          let x1 = proxy.position(forX: start), let x2 = proxy.position(forX: end) else { continue }
+                                    let rect = CGRect(x: frame.minX + x1, y: frame.minY, width: max(1, x2 - x1), height: frame.height)
+                                    var gapContext = context; gapContext.clip(to: Path(rect))
+                                    var hatch = Path()
+                                    for x in stride(from: rect.minX - frame.height, through: rect.maxX, by: 8) {
+                                        hatch.move(to: CGPoint(x: x, y: rect.maxY)); hatch.addLine(to: CGPoint(x: x + frame.height, y: rect.minY))
+                                    }
+                                    gapContext.stroke(hatch, with: .color(.secondary.opacity(0.45)), lineWidth: 0.7)
+                                }
+                                for (enabled, date) in [(capture.leadingBreak, capture.started), (capture.trailingBreak, capture.lastSample)] where enabled {
+                                    guard let x = proxy.position(forX: date) else { continue }
+                                    let point = CGPoint(x: frame.minX + x, y: frame.minY + frame.height / 2)
+                                    context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.primary))
+                                }
+                            }.allowsHitTesting(false)
+                        }
+                    }
+                }
+            if preview.segments.count > 1 { Text("Hatching: readings interrupted").font(.caption).foregroundStyle(.secondary) }
+            if capture.leadingBreak || capture.trailingBreak { Text("Dot: uncovered edge").font(.caption).foregroundStyle(.secondary) }
+        }
+    }
+}
+
+/// Counted-time band geometry and labels shared by both history surfaces.
+struct HistoryBandsView: View {
+    let stats: HistoryStats
+    var body: some View {
+        if stats.meetsMinimums {
+            if stats.observedSeconds > 0 {
+                GeometryReader { geometry in
+                    HStack(spacing: 0) {
+                        Color.green.frame(width: geometry.size.width * stats.holdingSeconds / stats.observedSeconds)
+                        Color.accentColor.frame(width: geometry.size.width * stats.fullSpeedSeconds / stats.observedSeconds)
+                        Color.accentColor.opacity(0.4).frame(width: geometry.size.width * stats.taperingSeconds / stats.observedSeconds)
+                    }
+                }.frame(height: 7).accessibilityHidden(true)
+            }
+            Text("Holding full: \(DisplayFormatter.shortDuration(seconds: stats.holdingSeconds)) · Full speed: \(DisplayFormatter.shortDuration(seconds: stats.fullSpeedSeconds)) · Tapering: \(DisplayFormatter.shortDuration(seconds: stats.taperingSeconds))")
+        }
+    }
+}

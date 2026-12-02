@@ -941,3 +941,278 @@ func supportTwoMixedDetails() -> ChargerDetails {
         await p.rig.finish()
     }
 }
+
+extension PanelViewTests {
+    @Test func portHistorySeparatesOpenAndEarlierSessionsAfterClockChange() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let active = UUID(), previous = UUID(), now = Date(timeIntervalSince1970: 2_000)
+        try await recorder.mutate { store in
+            let later = HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false)
+            let earlier = HistoryReading(at: now.addingTimeInterval(-1_000), powerCenti: 200, gapLimit: 120, afterBreak: false)
+            try store.apply([.open(previous, "synthetic-charger", .c1, UUID(), nil, 20, later, nil, nil, false), .close(previous, .gap), .open(active, "synthetic-charger", .c1, UUID(), nil, 20, earlier, nil, nil, false)])
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        #expect(model.browser.capture?.id == active)
+        #expect(model.earlier.map(\.id) == [previous])
+        await model.refresh(charger: "synthetic-charger", port: .c2)
+        #expect(model.browser.capture == nil)
+        #expect(model.earlier.isEmpty)
+        model.close(); await recorder.finish()
+    }
+}
+
+extension PanelViewTests {
+    @Test func portHistoryRoutesSessionsAndFallsBackToPortAndUSBIdentity() async throws {
+        let rig = try ControllerRig()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), now = Date(timeIntervalSince1970: 1000), key = DeviceKey(vendorID: 0xfeed, productID: 0xbeef)
+        try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), key, 20, HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false), nil, nil, false), .close(id, .unplugged)])
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        let capture = try #require(model.earlier.first)
+        var route: HistorySelection?
+        let view = PortHistoryView(model: model, monitor: rig.controller, catalog: DeviceCatalogStore(), port: .c1, openHistory: { route = $0 })
+        #expect(view.name(capture) == "FEED:BEEF")
+        view.openSession(capture, focus: false)
+        guard case .session(let selected, let fallback, let focus)? = route else { Issue.record("Expected earlier session route"); return }
+        #expect(selected == id && fallback == .c1 && !focus)
+        view.openSession(capture, focus: true)
+        guard case .session(_, let newFallback, let newFocus)? = route else { Issue.record("Expected name editor route"); return }
+        #expect(newFallback == .c1 && newFocus)
+        view.openPort()
+        guard case .port(let port)? = route else { Issue.record("Expected port route"); return }
+        #expect(port == .c1)
+        model.close(); await recorder.finish(); await rig.finish()
+    }
+}
+
+extension PanelViewTests {
+    @Test func portHistoryAssignmentChangesTheCurrentSessionAndCanBeCleared() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), now = Date(timeIntervalSince1970: 1000)
+        let device = try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false), nil, nil, false)])
+            return try store.createAndAssign(name: "Synthetic Tablet", session: id, at: now)
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        #expect(model.browser.devices.contains(device))
+        #expect(await model.browser.assign(nil))
+        #expect(model.browser.capture?.assignment == .unassigned)
+        #expect(await model.browser.assign(device.id))
+        if case .manual(let assigned, _)? = model.browser.capture?.assignment { #expect(assigned == device.id) }
+        else { Issue.record("Expected a manual assignment") }
+        model.close(); await recorder.finish()
+    }
+}
+
+extension PanelViewTests {
+    @Test func portHistoryGatesStatsAndPreservesInterruptedCoverage() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), now = Date(timeIntervalSince1970: 1000)
+        try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now, powerCenti: 1000, gapLimit: 120, afterBreak: false), nil, nil, false)])
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        for _ in 0..<1000 where model.browser.stats == nil { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(model.browser.stats?.meetsMinimums == false)
+        try await recorder.mutate { store in
+            for index in 1...5 {
+                try store.apply([.append(id, HistoryReading(at: now.addingTimeInterval(Double(index) * 100), powerCenti: 1000 - index * 100, gapLimit: 120, afterBreak: index == 2))])
+            }
+        }
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        for _ in 0..<1000 where model.browser.stats?.meetsMinimums != true || model.browser.preview?.segments.count != 2 { try await Task.sleep(for: .milliseconds(1)) }
+        #expect(model.browser.stats?.meetsMinimums == true)
+        #expect(model.browser.stats?.hasGaps == true)
+        #expect(model.browser.preview?.segments.count == 2)
+        #expect(model.browser.capture?.intervalGap == true)
+        model.close(); await recorder.finish()
+    }
+}
+
+extension PanelViewTests {
+    @Test func panelRefreshesWhenHistoryBecomesAvailable() async throws {
+        let rig = try ControllerRig()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        let view = PanelView(monitor: rig.controller, openSettings: {}, history: recorder)
+        let before = view.historyRequest
+        recorder.start(recording: true); await recorder.idle()
+        #expect(recorder.available)
+        #expect(view.historyRequest != before)
+        await recorder.finish(); await rig.finish()
+    }
+}
+
+extension PanelViewTests {
+    @Test func assignmentRejectsSessionOutsideCapturedCharger() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), now = Date(timeIntervalSince1970: 1000)
+        let device = try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false), nil, nil, false)])
+            return try store.createAndAssign(name: "Synthetic Tablet", session: id, at: now)
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        model.browser.charger = "synthetic-other-charger"
+        #expect(!(await model.browser.assign(nil)))
+        let saved = try await recorder.read { try $0.assignment(session: id) }
+        if case .manual(let assigned, _)? = saved { #expect(assigned == device.id) }
+        else { Issue.record("Assignment changed across charger scope") }
+        model.close(); await recorder.finish()
+    }
+}
+
+private final class PanelHistoryReadGate: @unchecked Sendable {
+    private let releaseSignal = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var enteredValue = false
+    var started: Bool { lock.withLock { enteredValue } }
+    func wait() { lock.withLock { enteredValue = true }; releaseSignal.wait() }
+    func release() { releaseSignal.signal() }
+}
+
+extension PanelViewTests {
+    @Test func admittedAssignmentFinishesForItsOriginalChargerAfterSelectionChanges() async throws {
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), now = Date(timeIntervalSince1970: 1000)
+        try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false), nil, nil, false)])
+            _ = try store.createAndAssign(name: "Synthetic Tablet", session: id, at: now)
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        let gate = PanelHistoryReadGate()
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        var admitted = false
+        let assignment = Task { admitted = true; return await model.browser.assign(nil) }
+        while !admitted { await Task.yield() }
+        model.browser.charger = "synthetic-other-charger"
+        gate.release(); _ = try await blocked.value
+        #expect(await assignment.value)
+        #expect(try await recorder.read { try $0.assignment(session: id) } == .unassigned)
+        #expect(model.browser.mutationError == nil)
+        model.close(); await recorder.finish()
+    }
+}
+
+extension PanelViewTests {
+    @Test func stalePortHistoryCannotRouteBeforeRefreshBegins() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), now = Date(timeIntervalSince1970: 1000)
+        try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false), nil, nil, false), .close(id, .unplugged)])
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        let capture = try #require(model.earlier.first)
+        var route: HistorySelection?
+        let otherPort = PortHistoryView(model: model, monitor: rig.controller, catalog: DeviceCatalogStore(), port: .c2, openHistory: { route = $0 })
+        #expect(!otherPort.authorized)
+        otherPort.openSession(capture, focus: false)
+        #expect(route == nil)
+        let original = PortHistoryView(model: model, monitor: rig.controller, catalog: DeviceCatalogStore(), port: .c1, openHistory: { route = $0 })
+        #expect(original.authorized)
+        let otherCharger = ChargerInfo(serial: "synthetic-other-charger", model: "synthetic", alias: "Synthetic", name: "Synthetic")
+        await rig.controller.select(otherCharger)
+        #expect(!original.authorized)
+        original.openSession(capture, focus: false)
+        #expect(route == nil)
+        await rig.controller.select(ChargerInfo(serial: "synthetic-charger", model: "synthetic", alias: "Synthetic", name: "Synthetic"))
+        recorder.clear(); await recorder.idle()
+        #expect(!original.authorized)
+        original.openSession(capture, focus: false)
+        #expect(route == nil)
+        model.close(); await recorder.finish(); await rig.finish()
+    }
+}
+
+@MainActor private func panelNativeViews(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(panelNativeViews) }
+
+extension PanelViewTests {
+    @Test func hostedHistoryAccessibilityDescribesMetricsAndCoverage() async throws {
+        await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
+        let rig = try ControllerRig()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), now = Date(timeIntervalSince1970: 1000)
+        try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now, powerCenti: 1000, gapLimit: 120, afterBreak: false), nil, nil, true)])
+        }
+        let model = PortHistoryModel(recorder: recorder)
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        for _ in 0..<1000 where model.browser.stats == nil { try await Task.sleep(for: .milliseconds(1)) }
+        _ = NSApplication.shared
+        let view = NSHostingView(rootView: PortHistoryView(model: model, monitor: rig.controller, catalog: DeviceCatalogStore(), port: .c1, openHistory: { _ in }))
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 380, height: 700), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.contentView = nil; window.close() }
+        window.contentView = view; window.makeKeyAndOrderFront(nil); view.layoutSubtreeIfNeeded(); await pumpRunLoop()
+        let summary = try #require(panelNativeViews(view).first { $0.accessibilityLabel()?.contains("Estimated energy") == true })
+        #expect(summary.isAccessibilityElement() && summary.accessibilityRole() == .staticText)
+        let short = try #require(summary.accessibilityLabel())
+        #expect(short.contains("Started") && short.contains("Elapsed time") && short.contains("Observed time"))
+        #expect(short.contains("uncovered beginning") && !short.contains("uncovered end") && !short.contains("interrupted intervals"))
+        #expect(!short.contains("Highest reading") && !short.contains("Median") && !short.contains("Holding full"))
+        try await recorder.mutate { store in
+            for index in 1...5 {
+                try store.apply([.append(id, HistoryReading(at: now.addingTimeInterval(Double(index) * 100), powerCenti: 1000 - index * 100, gapLimit: 120, afterBreak: index == 2))])
+            }
+        }
+        await model.refresh(charger: "synthetic-charger", port: .c1)
+        for _ in 0..<1000 where model.browser.stats?.meetsMinimums != true { try await Task.sleep(for: .milliseconds(1)) }
+        await pumpRunLoop()
+        let interrupted = try #require(summary.accessibilityLabel())
+        #expect(interrupted.contains("uncovered beginning") && interrupted.contains("interrupted intervals") && !interrupted.contains("uncovered end"))
+        try await recorder.mutate { try $0.apply([.interrupt(id)]) }
+        await model.refresh(charger: "synthetic-charger", port: .c1); await pumpRunLoop()
+        let text = try #require(summary.accessibilityLabel())
+        #expect(text.contains("Started"))
+        #expect(text.contains("Estimated energy"))
+        #expect(text.contains("Elapsed time"))
+        #expect(text.contains("Observed time"))
+        #expect(text.contains("Highest reading") && text.contains("Median"))
+        #expect(text.contains("uncovered beginning") && text.contains("uncovered end") && text.contains("interrupted intervals"))
+        #expect(text.contains("10.00 W") && text.contains("Holding full"))
+        model.close(); await recorder.finish(); await rig.finish()
+    }
+}
+
+extension PanelViewTests {
+    @Test func portHistoryRouteRemainsAvailableWithoutStoreAndRevokesOldCallbacks() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let recorder = ChargeHistoryRecorder(makeStore: { throw HistoryStoreError.unavailable })
+        recorder.start(recording: true); await recorder.idle()
+        #expect(!recorder.available)
+        let model = PortHistoryModel(recorder: recorder), focus = PopoverFocus()
+        let generation = focus.generation
+        var activePort: PortID? = .c1, route: HistorySelection?
+        let view = PortHistoryView(model: model, monitor: rig.controller, catalog: DeviceCatalogStore(), port: .c1,
+                                   openHistory: { route = $0 }, isActive: { focus.isCurrent(generation) && activePort == .c1 }, routeCharger: "synthetic-charger")
+        #expect(!view.authorized && view.portRouteAuthorized)
+        view.openPort()
+        guard case .port(.c1)? = route else { Issue.record("Missing filtered route while store unavailable"); return }
+        route = nil; activePort = .c2; view.openPort(); #expect(route == nil)
+        activePort = .c1; focus.active = false; view.openPort(); #expect(route == nil)
+        focus.generation = UUID(); focus.active = true; view.openPort(); #expect(route == nil)
+        let freshGeneration = focus.generation
+        let fresh = PortHistoryView(model: model, monitor: rig.controller, catalog: DeviceCatalogStore(), port: .c1,
+                                    openHistory: { route = $0 }, isActive: { focus.isCurrent(freshGeneration) && activePort == .c1 }, routeCharger: "synthetic-charger")
+        await rig.controller.select(ChargerInfo(serial: "synthetic-other-charger", model: "synthetic", alias: "Synthetic", name: "Synthetic"))
+        fresh.openPort(); #expect(route == nil)
+        await recorder.finish(); await rig.finish()
+    }
+}

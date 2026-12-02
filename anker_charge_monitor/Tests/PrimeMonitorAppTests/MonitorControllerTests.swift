@@ -71,6 +71,8 @@ actor AppBackend: ChargerBackend {
         connectedChargers.append(charger); log.append("connect"); linkUp = true; output.connected(); output.yield(.status(.connected))
         if holdConnection { holdConnection = false; await withCheckedContinuation { connectionWait = $0 } }
     }
+    private var replyOnRequest: ChargerSnapshot?
+    func replyToRequest(with snapshot: ChargerSnapshot) { replyOnRequest = snapshot }
     var holdRequest = false
     private var requestWait: CheckedContinuation<Void, Never>?
     /// Holds the next status request in flight until `releaseRequest()`.
@@ -78,6 +80,7 @@ actor AppBackend: ChargerBackend {
     func releaseRequest() { requestWait?.resume(); requestWait = nil }
     func requestSnapshot() async throws {
         log.append("request")
+        if let snapshot = replyOnRequest { replyOnRequest = nil; output.snapshot(snapshot) }
         if holdRequest { holdRequest = false; await withCheckedContinuation { requestWait = $0 } }
     }
     /// Synthetic switch commands are recorded, never sent anywhere. `switchChargers`
@@ -138,7 +141,11 @@ actor AppBackend: ChargerBackend {
 @MainActor final class TestEvents: SystemEventSource {
     var handler: (@MainActor @Sendable (SystemEvent) async -> Void)?
     var stopped = false
-    func start(_ handler: @escaping @MainActor @Sendable (SystemEvent) async -> Void) { self.handler = handler; stopped = false }
+    var eventOnStart: SystemEvent?
+    func start(_ handler: @escaping @MainActor @Sendable (SystemEvent) async -> Void) {
+        self.handler = handler; stopped = false
+        if let eventOnStart { Task { await handler(eventOnStart) } }
+    }
     func stop() { stopped = true; handler = nil }
     func send(_ event: SystemEvent) async { await handler?(event) }
 }
@@ -182,6 +189,64 @@ actor AppBackend: ChargerBackend {
 }
 
 @Suite @MainActor struct MonitorControllerTests {
+    @Test func credentialEditClosesHistoryWithoutAnotherReading() async throws {
+        let rig = try ControllerRig()
+        let url = rig.directory.appending(path: "history.sqlite")
+        let history = ChargeHistoryRecorder(makeStore: { try HistoryStore.open(at: url) })
+        history.start(recording: true)
+        rig.controller.chargeHistoryChanged = { history.receive($0) }
+        await rig.start()
+        let readings = PortID.allCases.map { PortReading(port: $0, active: $0 == .c1, voltageMilli: 0, currentMilli: 0, powerCenti: $0 == .c1 ? 250 : 0) }
+        rig.backend.output.snapshot(.init(receivedAt: rig.clock.date, readings: readings)); await settle(); await history.idle()
+        rig.controller.setCredentialSelection(CredentialSelection(provider: "onePassword", settings: ["item": "Synthetic Item", "country": "ZZ"]))
+        await history.idle()
+        let capture = try await history.read { store in
+            let session = try store.sessions(charger: "synthetic-charger", before: nil).first!
+            return try store.capture(session: session.id, charger: "synthetic-charger")
+        }
+        #expect(capture?.reason == .monitoringReset)
+        await rig.controller.stop(); await history.finish(); await rig.finish()
+    }
+    @Test func historyCapturesAcceptedSnapshotsAndLinkEpochInterruptions() async throws {
+        let rig = try ControllerRig(); var events: [ChargeHistoryEvent] = []
+        rig.controller.chargeHistoryChanged = { events.append($0) }
+        await rig.start()
+        events.removeAll()
+        let reading = PortReading(port: .c1, active: true, voltageMilli: 0, currentMilli: 0, powerCenti: 250)
+        rig.backend.output.snapshot(ChargerSnapshot(receivedAt: rig.clock.date, readings: [reading])); await settle()
+        #expect(events.isEmpty)
+        let snapshot = ChargerSnapshot(receivedAt: rig.clock.date, readings: PortID.allCases.map { $0 == .c1 ? reading : PortReading(port: $0, active: false, voltageMilli: 0, currentMilli: 0, powerCenti: 0) })
+        rig.backend.output.snapshot(snapshot); await settle()
+        guard case .snapshot(let charger, let at, _, let ports) = try #require(events.last) else { Issue.record("Missing history snapshot"); await rig.finish(); return }
+        #expect(charger == "synthetic-charger" && at == rig.clock.date)
+        #expect(ports.first(where: { $0.port == .c1 })?.connectionID != nil)
+        #expect(ports.first(where: { $0.port == .c1 })?.powerCenti == 250)
+        rig.backend.output.yield(.snapshot(snapshot, ReceiveMark(connection: ConnectionEpoch(999), sequence: 99))); await settle()
+        #expect(events.count == 3 && events[1] == .interruption)
+        rig.backend.output.yield(.status(.error("Synthetic link failure"))); await settle()
+        rig.backend.output.yield(.status(.error("Synthetic link failure"))); await settle()
+        #expect(events.last == .interruption)
+        await rig.finish()
+        #expect(events.contains(.reset))
+    }
+    @Test func recordingTogglePublishesOnlyAfterSuccessfulSave() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        var events: [ChargeHistoryEvent] = []
+        rig.controller.chargeHistoryChanged = { events.append($0) }
+        rig.controller.setRecordHistory(false)
+        #expect(!rig.controller.recordHistory)
+        #expect(events == [.recording(false)])
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        let status = rig.controller.status
+        rig.controller.setRecordHistory(true)
+        #expect(!rig.controller.recordHistory)
+        #expect(events == [.recording(false)])
+        #expect(rig.controller.historySettingsProblem != nil)
+        #expect(rig.controller.status == status)
+        await rig.finish()
+    }
     @Test func savedRuleWriteFailureRecoversAndConnectedDeviceUsesEdit() async throws {
         let rig = try ControllerRig(); await rig.start()
         let monitor = rig.controller, key = DeviceKey(vendorID: 1, productID: 2)

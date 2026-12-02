@@ -1,5 +1,15 @@
 # Lessons learned
 
+## 2026-12-02: Bind rendered history actions to their original context
+
+Native menu callbacks can outlive a selection and run after a new selection, a
+charger change, or a history clear. Capture the rendered session, charger,
+context generation and dataset at creation, validate them at activation and
+dispatch, and validate the session scope again inside the queued store write.
+Fence completion by the editor identity and submitted text so an earlier result
+cannot clear or refocus a replacement draft. A session write already admitted
+may finish for its captured session while its UI result is discarded.
+
 ## 2026-12-02: Retire superseded picker failures on accepted threshold edits
 
 A failed picker write can share its revision and resolution with a later failed
@@ -655,3 +665,107 @@ failed drafts so they can be retried.
 
 A delayed picker selection also needs the rendered connection and device identity:
 otherwise it can write a replacement device's rule after the row has changed.
+
+### 2026-12-02: Remove a directory URL's trailing slash before O_NOFOLLOW
+
+A Foundation directory URL can render with a trailing slash. Passing that path
+straight to `open` allows the kernel to traverse a final directory symlink before
+`O_NOFOLLOW` applies. Strip the trailing slash, open the immediate directory with
+`O_DIRECTORY | O_NOFOLLOW`, and check ownership on the returned descriptor before
+changing its mode or opening children. The synthetic gate and private replacement
+tests cover a linked directory and verify its target remains unchanged.
+
+### 2026-12-02: Wait for the synthetic request before replying
+
+A fixed number of task yields does not prove that the monitor has installed its
+network handler or subscribed to backend events. Under a busy full suite, a
+fixture reply sent too early can be dropped and a live-check test times out.
+Prepare fixture data before the deadline, emit the network event when the handler
+is installed, and have the synthetic backend reply to its actual request. Keep the exact readout and exit-code
+assertions, and guard indexed output so a timeout reports a failure instead of
+crashing the whole test process.
+
+### 2026-12-02: Preserve Date precision through history storage
+
+Foundation's `Date` uses its reference-date interval internally. Converting one
+endpoint through Unix seconds can round away a fraction that the other endpoint
+still has, changing whether an interval exactly at the polling gap limit counts.
+Persist and query every history timestamp in the same reference-date representation,
+and compare incremental energy and coverage against the closed summary at the
+exact boundary. Run age pruning in the same transaction before a mutation learns
+from retained history, so expired manual assignments cannot train new labels.
+
+### 2026-12-02: Reveal both field and disclosure in hosted tests
+
+Adding a section below Settings rules changes the scroll range: scrolling an
+editor into view can leave its disclosure header clipped. For native interaction
+tests, search the bounded viewport range for a position where the editor and
+registered header are both visible, then retain the real hit test and event
+tracking assertions. A fixed bottom offset couples the test to unrelated sections.
+
+### 2026-12-02: Keep failed history barriers ahead of confirmed controls
+
+A failed persistence barrier must retain later controls, including a confirmed
+clear, in FIFO order. Reads can inspect committed data while that barrier is
+blocked, but later writes cannot bypass it. Seal new admissions before queuing
+one terminal close, and join that close from every shutdown caller so a second
+pump cannot race the database lifetime.
+An overloaded recorder still needs a retry signal from a later dropped point;
+otherwise a full queue can never wake after storage recovers. Between bounded
+reads, check new write admissions before serving another page, and distinguish
+a finish admitted during a read from a final retry already attempted.
+
+### 2026-12-02: Fence window requests and restore rejected editor focus
+
+A History deep link can still be waiting for the store when its window closes.
+Invalidate the browser request as well as its selected row at close, so the late
+result cannot reopen the editor. Return can also end AppKit field editing before
+an asynchronous name write reports failure. Keep the rejected draft and restore
+its field focus; the hosted-field regression drives real Return, retry and Escape.
+After a device mutation commits, a later display-read failure must not report
+that committed mutation as failed. A shutdown-during-refresh regression verifies
+both the success result and the durable synthetic device after reopening.
+
+### 2026-12-02: Keep analysis lifetime and presentation authority distinct
+
+Canceling a view's wait does not stop an analysis already executing elsewhere.
+Keep its single job until it actually finishes, coalesce later selections, and
+never publish a live result over a subsequently closed summary. A deep link also
+needs a fresh page and capture check after asynchronous work, including the latest
+display time and dataset generation. A native alert's presentation binding can
+clear before its callback; retain a separate, single-use authority that is revoked
+on cancel or context change and consumed synchronously before dispatching a write.
+History's own visible-window clock must advance even when monitoring has stopped.
+Editor drafts need their own browser-context fence even when no session is selected.
+An explicit list or chart selection must synchronously retire an older deep link,
+including its fallback. A view's asynchronous charger observation can lag the
+monitor itself; verify the authoritative charger both at a captured action and
+again when its queued work begins.
+
+### 2026-12-02: Observe history availability in a panel refresh key
+
+The panel can mount while the recorder is still opening its store. A read at
+that point fails, and opening the store does not increment its data revision.
+Include recorder availability in the observed refresh key so the same expanded
+port is read again when opening finishes. A synthetic regression holds revision
+constant and checks that the key changes when the recorder becomes available.
+
+### 2026-12-02: Scope queued session assignments to their charger
+
+A session ID can remain captured while a charger changes. Validate the session
+against the charger captured at admission on the store worker before changing
+its assignment. A correctly scoped write that already entered the queue may
+finish for its original session, but its completion must not update the new
+charger's presentation. Synthetic tests cover both the rejected mismatched
+session and a held write that completes after a charger change.
+
+### 2026-12-02: Fence panel history before asynchronous refresh
+
+An expanded row can render cached history before its replacement task runs.
+Tie displayed sessions and their actions to the port, charger and dataset that
+produced them, and check the live panel generation for callbacks. Keep the
+port-only History action available during store failure with its own captured
+charger and live-panel check. A regression invokes old actions before starting
+the replacement refresh. A separate hosted native accessibility test verifies
+that the chart's textual equivalent includes its figures and distinguishes
+uncovered edges from interrupted intervals, including minimum-gated statistics.
