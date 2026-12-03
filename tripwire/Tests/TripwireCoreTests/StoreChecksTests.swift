@@ -246,7 +246,7 @@ import TripwireTestSupport
       at: now)
     try store.setPaused(true, pageID: page.id, at: now)
     let paused = try #require(try store.page(page.id))
-    #expect(Copy.failureDetail(for: paused) == "Couldn't check 1 times in a row (timed out).")
+    #expect(Copy.failureDetail(for: paused) == "Couldn't check on the last try (timed out).")
     #expect(Copy.statusSentence(for: paused, relativeTime: "just now") == "Paused")
   }
 }

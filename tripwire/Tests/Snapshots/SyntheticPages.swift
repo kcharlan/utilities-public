@@ -38,6 +38,28 @@ import TripwireCore
     model.notifier = UserNotifier(service: SnapshotNotificationService())
     return model
   }
+  /// A check in progress on `checked`, a page confirming a difference seen just now, and a
+  /// finished check for the footer. Timed from the real clock so the countdown reads true.
+  static func startCheck(on name: String, stage: CheckStage, in model: PagesModel) throws {
+    let store = model.store
+    let now = Date()
+    func capture(_ page: PageRecord, _ text: String) -> Capture {
+      Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: text, rawImages: [])
+    }
+    func apply(_ page: PageRecord, _ result: Capture, at date: Date) throws -> (PageRecord, CheckDecision) {
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(result), second: .loaded(result), beganAt: date, failuresBeforeAlert: 3)
+      return (try store.apply(decision, to: page.id, expectedRevision: page.revision, at: date)!, decision)
+    }
+    var confirming = try store.addPage(name: "Confirming", url: URL(string: "https://example.invalid/confirming")!, mode: .any, phrase: nil, intervalSeconds: nil, at: now.addingTimeInterval(-7200))
+    (confirming, _) = try apply(confirming, capture(confirming, "Synthetic opening hours"), at: now.addingTimeInterval(-7200))
+    let before = confirming
+    let (after, decision) = try apply(confirming, capture(confirming, "Synthetic closing hours"), at: now.addingTimeInterval(-15))
+    guard after.pendingSince != nil else { fatalError("Confirming fixture is not pending") }
+    try model.reload()
+    model.activity.checkFinished(before: before, after: after, decision: decision)
+    guard let checked = model.pages.first(where: { $0.name == name }) else { fatalError("Missing fixture \(name)") }
+    model.activity.checkStage(stage, page: checked)
+  }
 }
 
 import UserNotifications

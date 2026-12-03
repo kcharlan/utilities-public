@@ -3,7 +3,7 @@ import SwiftUI
 import TripwireCore
 
 @main struct Snapshots {
-  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings"]
+  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail"]
   @MainActor static func main() throws {
     _ = NSApplication.shared
     guard CommandLine.arguments.count == 2 else { fatalError("Expected private output directory") }
@@ -25,6 +25,15 @@ import TripwireCore
         if scene == "quiet" {
           for page in model.pages where page.name != "Text" { try model.store.deletePage(pageID: page.id) }
           try model.reload()
+        }
+        if scene.hasPrefix("checking") {
+          // Fewer cards so the checked and confirming rows fit above the fold.
+          if scene == "checking" { for page in model.pages where ["Changed", "Paused"].contains(page.name) { try model.store.deletePage(pageID: page.id) }; try model.reload() }
+          let name = scene == "checking" ? "Text" : "Refused"
+          try SyntheticPages.startCheck(on: name, stage: scene == "checking" ? .secondLoad : .comparing, in: model)
+          if scene == "checking-detail" { model.selection = model.pages.first(where: { $0.name == name })?.id }
+          guard let current = model.activity.current, current.name == name, current.queued > 0, let next = current.nextPageID, next != current.pageID,
+            model.pages.contains(where: { ActivityCopy.confirming($0, now: Date()) != nil }), model.activity.lastFinished != nil else { fatalError("Check activity fixture is incomplete") }
         }
         if ["changed", "failing", "refused", "text"].contains(scene) {
           guard let page = model.pages.first(where: { $0.name.lowercased() == scene }) else { fatalError("Missing fixture for \(scene)") }

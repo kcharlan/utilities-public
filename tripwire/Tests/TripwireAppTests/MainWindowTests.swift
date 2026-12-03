@@ -30,22 +30,27 @@ import WebKit
   first.close()
 }
 
-@MainActor @Test func overviewReportsSchedulerState() throws {
+@MainActor @Test func statusLineReportsSchedulerAndCheckState() throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-overview-state-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
   let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
   let now = Date(timeIntervalSince1970: 1000)
   let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: now)
-  let model = try PagesModel(store: store, kick: {}, openURL: { _ in })
+  let model = try PagesModel(store: store, kick: {}, openURL: { _ in }, now: { now })
+  func line() -> String { CheckStatusLine(model: model, now: now).text }
   model.nextWake = nil
-  #expect(OverviewView(model: model, now: now).nextCheck == "No checks scheduled")
+  #expect(line() == "Nothing scheduled")
   model.nextWake = now
-  #expect(OverviewView(model: model, now: now).nextCheck == "Check due")
-  model.checking = page
-  #expect(OverviewView(model: model, now: now).nextCheck == "Checking now")
-  model.delete(page.id)
-  #expect(OverviewView(model: model, now: now).nextCheck == "Paste the address of a page to start watching.")
+  #expect(line() == "Check due")
+  model.nextWake = now.addingTimeInterval(600)
+  #expect(line() == "Next check in 10 minutes")
+  model.activity.checkStage(.firstLoad, page: page)
+  #expect(line() == "Checking Synthetic, first load of 2")
+  model.activity.checkEnded(page: page)
+  #expect(line() == "Next check \(ActivityCopy.relative(now.addingTimeInterval(600), now: now))")
+  model.pause(page)
+  #expect(line() == "Nothing scheduled")
 }
 
 @MainActor @Test func browserUsesInjectedStoreAndCloseRequestsOnlyOnce() throws {

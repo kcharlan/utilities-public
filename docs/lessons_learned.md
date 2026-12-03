@@ -2856,3 +2856,16 @@ and an empty refusal baseline saved by an older release adopts same-status
 refusal text silently instead of reporting every line as new. A refusal that
 turns readable is still compared with an empty capture, so anything-change
 watches keep alerting when the page starts loading even if its text matches.
+
+## 2026-12-03: Draw separators in the theme's line color on a custom dark palette
+
+Moving Tripwire's sidebar into an `NSSplitViewController` made the split divider,
+and the SwiftUI `Divider()`s above and below it, render as near-white lines in the
+dark snapshots, against a palette whose own line color is a dark green-grey. This
+was seen in the snapshot renderer (`NSHostingView` plus `cacheDisplay`); it was not
+checked in the running app. Tripwire now draws those separators in `Theme.line`:
+a one-point `Theme.line` fill in SwiftUI and an `NSSplitView` subclass whose
+`dividerColor` returns `NSColor(Theme.line)`, set as the controller's `splitView`
+before its view loads. When a window uses its own palette, give separators the
+palette's line color rather than the system separator, and inspect dark snapshots
+for stray light lines after any layout change.

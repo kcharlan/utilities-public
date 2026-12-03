@@ -19,3 +19,7 @@ extension SettingKey where Value == Int {
 extension SettingKey where Value == Appearance {
   public static var appearance: Self { Self(name: "appearance", defaultValue: .system) }
 }
+extension SettingKey where Value == Double {
+  /// The main window's sidebar width in points, clamped by the window when restored.
+  public static var sidebarWidth: Self { Self(name: "sidebarWidth", defaultValue: 210) }
+}
