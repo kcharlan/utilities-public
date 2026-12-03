@@ -39,7 +39,7 @@ public struct PageSnapshot: Sendable {
   }
 }
 public enum FailureKind: String, Sendable { case network, timeout, unstable, redirected, http }
-public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText }
+public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText, refusalText }
 public enum CheckOutcome: Equatable, Sendable {
   case baselineCaptured(Capture)
   case rebased(Capture, RebaseReason)
@@ -95,23 +95,17 @@ public enum CheckEvaluator {
     if let baseline, b.locationKey != baseline.locationKey && b.locationKey != page.addressKey {
       return fail(.redirected, b.finalURL)
     }
-    if b.isRefusal {
-      guard let baseline else { return success(.baselineCaptured(b)) }
-      return baseline.isRefusal ? success(.refusalContinues(b)) : fail(.http, String(b.status))
-    }
-    var rebase: RebaseReason?
-    if let baseline {
-      if baseline.isRefusal && page.mode != .any {
-        rebase = .firstReadableText
-      } else if !baseline.isRefusal && baseline.locationKey != page.addressKey
-        && b.locationKey == page.addressKey
-      {
-        rebase = .returnedToAddress
-      }
-    }
+    if b.isRefusal, let baseline, !baseline.isRefusal { return fail(.http, String(b.status)) }
+    // A refusal baseline is compared with a refusal of the same status at the same landing.
+    // Any other refusal baseline is not comparable with this capture.
+    let comparable =
+      page.baseline.map {
+        $0.isRefusal == b.isRefusal && $0.locationKey == b.locationKey
+          && !($0.isRefusal && ($0.status != b.status || $0.textLines.isEmpty))
+      } ?? false
     let selected = page.selectedNoise(for: b.locationKey)
     let reference: Set<String>
-    if let baseline, !baseline.isRefusal, baseline.locationKey == b.locationKey {
+    if let baseline, comparable {
       reference = Set(baseline.textLines).subtracting(selected.text)
     } else {
       reference = Set(a.textLines).union(b.textLines).subtracting(selected.text)
@@ -120,19 +114,47 @@ public enum CheckEvaluator {
     if reference.count >= noiseGuardMinimumLines
       && reference.intersection(learned.text).count * 2 > reference.count
     {
-      return fail(.unstable)
+      // A block page whose content rotates is compared on its status alone.
+      guard b.isRefusal else { return fail(.unstable) }
+      let blank = Capture(status: b.status, finalURL: b.finalURL, textLines: [], imageURLs: [])
+      guard baseline != nil else { return success(.baselineCaptured(blank)) }
+      return success(.refusalContinues(blank))
     }
     guard let baseline else { return success(.baselineCaptured(b), learned) }
+    if b.isRefusal {
+      if baseline.status != b.status || baseline.locationKey != b.locationKey {
+        return success(.refusalContinues(b), learned)
+      }
+      // A refusal baselined before refusal text was kept has no content; adopt the text silently.
+      if baseline.textLines.isEmpty && baseline.imageURLs.isEmpty
+        && !(b.textLines.isEmpty && b.imageURLs.isEmpty)
+      {
+        return success(.rebased(b, .refusalText), learned)
+      }
+    }
+    var rebase: RebaseReason?
+    if baseline.isRefusal && !b.isRefusal && page.mode != .any {
+      rebase = .firstReadableText
+    } else if !baseline.isRefusal && baseline.locationKey != page.addressKey
+      && b.locationKey == page.addressKey
+    {
+      rebase = .returnedToAddress
+    }
     if let rebase { return success(.rebased(b, rebase), learned) }
+    // A page that starts loading after a refusal is compared with nothing, as every line is new.
+    let base =
+      baseline.isRefusal && !b.isRefusal
+      ? Capture(status: baseline.status, finalURL: baseline.finalURL, textLines: [], imageURLs: [])
+      : baseline
     var d = Difference()
     var differs = false
     var rearm = false
     if page.mode == .any {
-      d = Comparison.difference(from: baseline, to: b, noise: selected.union(learned))
+      d = Comparison.difference(from: base, to: b, noise: selected.union(learned))
       differs = !d.isEmpty
     } else {
       let phrase = (page.phrase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let was = Comparison.contains(baseline, phrase: phrase)
+      let was = Comparison.contains(base, phrase: phrase)
       let now = Comparison.contains(b, phrase: phrase)
       differs = page.mode == .textDisappears ? was && !now : !was && now
       rearm = page.mode == .textDisappears ? !was && now : was && !now

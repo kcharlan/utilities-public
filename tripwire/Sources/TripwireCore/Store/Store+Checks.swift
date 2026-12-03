@@ -38,8 +38,13 @@ extension Store {
         try clearPending(pageID)
         try event(
           pageID, at: now,
-          text: reason == .returnedToAddress
-            ? "Now loads at its own address. Started fresh" : "Started watching readable text")
+          text: {
+            switch reason {
+            case .returnedToAddress: "Now loads at its own address. Started fresh"
+            case .firstReadableText: "Started watching readable text"
+            case .refusalText: "Now reads the page's text"
+            }
+          }())
       case .refusalContinues(let c):
         if p.baseline?.locationKey != c.locationKey || p.baseline?.status != c.status {
           try saveBaseline(pageID, capture: c, at: now)

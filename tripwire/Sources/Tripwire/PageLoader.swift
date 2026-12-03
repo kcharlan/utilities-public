@@ -180,6 +180,23 @@ struct LoaderTiming: Sendable {
     guard webView === view, navigation === currentNavigation else { return }
     finish(.failed(.network(error.localizedDescription)))
   }
+  /// Declares `shown(element, minimum)` and `readable(document)` for the settle and capture
+  /// scripts. `shown` is the rendered-visibility rule: a box larger than `minimum` CSS pixels,
+  /// computed visibility `visible`, and no `display: none` or zero opacity on the element or an
+  /// ancestor in its own document. `readable` returns the document followed, in document order,
+  /// by each shown iframe's same-origin document and its own frames. A cross-origin frame has no
+  /// readable `contentDocument` and is skipped.
+  private static let readableDocuments = """
+    const shown = (e, minimum) => { const view = e.ownerDocument.defaultView, r = e.getBoundingClientRect();
+      if (r.width <= minimum || r.height <= minimum || view.getComputedStyle(e).visibility !== 'visible') return false;
+      for (let n = e; n; n = n.parentElement) { const s = view.getComputedStyle(n); if (s.display === 'none' || Number(s.opacity) === 0) return false; }
+      return true; };
+    const readable = d => [d, ...Array.from(d.querySelectorAll('iframe')).flatMap(f => {
+      if (!shown(f, 0)) return [];
+      let inner = null;
+      try { inner = f.contentDocument; } catch (_) { return []; }
+      return inner && inner.body ? readable(inner) : []; })];
+    """
   private func scheduleTick(_ token: Int) {
     tickTask = Task { [weak self, timing] in
       try? await Task.sleep(for: timing.tick)
@@ -191,7 +208,11 @@ struct LoaderTiming: Sendable {
     guard token == generation, !capturing, let view else { return }
     evaluate(
       view,
-      "window.scrollTo(0, document.documentElement.scrollHeight); [document.documentElement.scrollHeight, document.body.innerText.length]"
+      """
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      (() => { \(Self.readableDocuments)
+        return [document.documentElement.scrollHeight, readable(document).reduce((n, d) => n + d.body.innerText.length, 0)]; })()
+      """
     ) { [weak self] value, error in
       guard let self, token == self.generation, !self.capturing else { return }
       guard error == nil, let values = value as? [Int], values.count == 2 else {
@@ -215,10 +236,10 @@ struct LoaderTiming: Sendable {
     evaluate(
       view,
       """
-      (() => { if (!document.body) throw new Error('No readable body');
-        const visible = e => { const r=e.getBoundingClientRect(); if (!e.complete || !e.naturalWidth || r.width <= 40 || r.height <= 40 || getComputedStyle(e).visibility !== 'visible') return false;
-          for (let n=e; n; n=n.parentElement) { const s=getComputedStyle(n); if (s.display === 'none' || Number(s.opacity) === 0) return false; } return true; };
-        return {text:document.body.innerText, url:location.href, images:Array.from(document.images).filter(visible).map(e=>e.currentSrc || e.src)}; })()
+      (() => { if (!document.body) throw new Error('No readable body'); \(Self.readableDocuments)
+        const documents = readable(document);
+        return {text:documents.map(d => d.body.innerText).join('\\n'), url:location.href,
+          images:documents.flatMap(d => Array.from(d.images)).filter(e => e.complete && e.naturalWidth && shown(e, 40)).map(e=>e.currentSrc || e.src)}; })()
       """
     ) { [weak self] value, error in
       guard let self, token == self.generation else { return }

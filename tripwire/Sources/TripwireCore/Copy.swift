@@ -26,23 +26,36 @@ extension Copy {
     case .starting: return "First check pending"
     case .refused:
       let status = page.baseline?.status ?? 0
+      let note = "The baseline is an HTTP \(status) refusal."
+      // A refusal page with text is watched like any other text.
+      if let baseline = page.baseline, !baseline.textLines.isEmpty {
+        if page.mode == .any {
+          return "\(note) Tripwire can alert if its text changes or the page starts loading."
+        }
+        return "\(note) \(phraseSentence(page, baseline, relativeTime))"
+      }
       let explanation =
         page.mode == .any
         ? "Tripwire can alert if the page starts loading."
         : "Tripwire is waiting for readable text."
-      return "The baseline is an HTTP \(status) refusal. \(explanation)"
+      return "\(note) \(explanation)"
     case .watching:
       guard page.mode != .any, let baseline = page.baseline else {
         return "No change. Checked \(relativeTime)"
       }
-      let phrase = page.phrase ?? ""
-      let contains = Comparison.contains(baseline, phrase: phrase)
-      if page.mode == .textDisappears {
-        return (contains ? "Still says “\(phrase)”" : "“\(phrase)” isn't on the page")
-          + ". Checked \(relativeTime)"
-      }
-      return (contains ? "Already says “\(phrase)”" : "Doesn't say “\(phrase)” yet")
+      return phraseSentence(page, baseline, relativeTime)
+    }
+  }
+  static func phraseSentence(_ page: PageRecord, _ baseline: Capture, _ relativeTime: String)
+    -> String
+  {
+    let phrase = page.phrase ?? ""
+    let contains = Comparison.contains(baseline, phrase: phrase)
+    if page.mode == .textDisappears {
+      return (contains ? "Still says “\(phrase)”" : "“\(phrase)” isn't on the page")
         + ". Checked \(relativeTime)"
     }
+    return (contains ? "Already says “\(phrase)”" : "Doesn't say “\(phrase)” yet")
+      + ". Checked \(relativeTime)"
   }
 }

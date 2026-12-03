@@ -2827,3 +2827,32 @@ An isolated loopback WebKit harness can pass while the shipped app's property li
 still blocks ordinary HTTP. Validate the production and packed transport settings,
 including the Boolean type and scope, when the advertised address policy requires
 an App Transport Security exception.
+
+## 2026-12-03: Give a Dock app the standard Window menu items
+
+Tripwire's application menu was ported from menu bar apps, which own no Window
+menu commands beyond Close Window. As a regular Dock app it needs Minimize
+(`performMiniaturize:`, Command-M) and Zoom (`performZoom:`) with a nil target,
+followed by a separator and the app's own items, and that menu must be set as
+`NSApp.windowsMenu` so AppKit lists open windows there. Without Minimize,
+Command-M beeps. When porting a menu from a menu bar app, compare it with the
+standard Window menu, and test the items' actions and key equivalents and the
+`windowsMenu` assignment rather than only the custom items.
+
+## 2026-12-03: Read same-origin frames, and keep refusal content
+
+A watched page's main document was an empty shell whose visible text lived in a
+same-origin iframe, so reading only `document.body.innerText` captured nothing.
+Tripwire now walks visible iframes' `contentDocument` recursively for settling,
+text and images; cross-origin frames have no readable document and stay unread.
+A loopback fixture needs a second listener port to produce a cross-origin frame,
+and the test should confirm that frame was actually requested. The same page
+also answered HTTP 403, and a refusal status then discarded captured text,
+so reading frames alone did not make it readable. Check the status path before
+attributing an empty capture to the DOM. Refusals now keep their content. Two
+guards keep that from creating false alerts: a pair of refusal loads that fails
+the noise guard is compared on status alone (block pages often rotate tokens),
+and an empty refusal baseline saved by an older release adopts same-status
+refusal text silently instead of reporting every line as new. A refusal that
+turns readable is still compared with an empty capture, so anything-change
+watches keep alerting when the page starts loading even if its text matches.

@@ -9,10 +9,13 @@ import Testing
     rawImages: ["https://example.invalid/i?q=1#f", "data:x"])
   #expect(c.textLines == ["alpha beta", String(repeating: "x", count: 500)])
   #expect(c.imageURLs == ["https://example.invalid/i"])
-  #expect(
-    Capture.make(
-      status: 403, finalURL: "https://example.invalid/", rawText: "hidden", rawImages: []
-    ).textLines.isEmpty)
+  // A refusal keeps its readable content (changed in 0.1.1; refusals were captured empty).
+  let refusal = Capture.make(
+    status: 403, finalURL: "https://example.invalid/", rawText: " block \n page ",
+    rawImages: ["https://example.invalid/b.png?x=1"])
+  #expect(refusal.isRefusal)
+  #expect(refusal.textLines == ["block", "page"])
+  #expect(refusal.imageURLs == ["https://example.invalid/b.png"])
   #expect(
     Capture.make(
       status: 200, finalURL: "https://example.invalid/",

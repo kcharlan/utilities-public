@@ -35,16 +35,16 @@ The exploratory spike was discarded. Use synthetic fixtures for verification.
   before opening the database.
 - **Console**. Group pages as specified in [Console window](#task-3-console-window).
   Leave manual reordering, import, export and an acceptance app out of this release.
-- **Release identity**. Version 0.1.0, build 1, identifier `local.utilities.tripwire`.
+- **Release identity**. Version 0.1.1, build 2, identifier `local.utilities.tripwire`. The bundle icon is `Resources/AppIcon.icns`, drawn by `tools/make_icon.swift`.
 
 ## 3. Layout
 
 ```
 tripwire/
   Package.swift  Makefile  README.md  .gitignore
-  Resources/Info.plist
+  Resources/Info.plist  Resources/AppIcon.icns
   docs/mockups/tripwire_mockup.html          (exists)
-  tools/install.sh  tools/resolve_signing_identity.sh
+  tools/install.sh  tools/resolve_signing_identity.sh  tools/make_icon.swift
   Sources/TripwireCore/                      (no AppKit, WebKit or SwiftUI imports)
     Release.swift  Paths.swift  Interval.swift  Records.swift  Copy.swift  Settings.swift
     Compare/Capture.swift  Compare/Comparison.swift  Compare/CheckEvaluator.swift
@@ -192,7 +192,7 @@ one space and trim; drop empty lines; truncate each line to `maxLineLength`; kee
 `maxLines`. For images, parse the resolved address, accept HTTP(S), strip query and
 fragment, and omit an unparseable address or one whose normalized UTF-8 length exceeds
 `maxImageURLBytes`. Then apply the array cap. Arrays keep page order. A refusal
-capture retains the address and status with empty content arrays.
+capture is normalized like any other and keeps its text and images (since 0.1.1).
 
 `PageAddress.validate` trims input and requires an absolute HTTP(S) URL with a nonempty
 host and no userinfo. For landing keys, lowercase the host and remove one trailing slash
@@ -263,7 +263,7 @@ public struct PageSnapshot: Sendable {
     public var failureAcknowledged: Bool; public var failureNotified: Bool
 }
 public enum FailureKind: String, Sendable { case network, timeout, unstable, redirected, http }
-public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText }
+public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText, refusalText }
 public enum CheckOutcome: Equatable, Sendable {
     case baselineCaptured(Capture)               // first baseline
     case rebased(Capture, RebaseReason)
@@ -302,22 +302,31 @@ bookkeeping appropriate to the outcome.
 - **Disagreeing loads.** Let `a` and `b` be the loaded captures, with `b` current.
   Different landing keys or statuses give `.failed(.unstable, "")`.
 - **Landing and refusal.** Given a baseline, a different landing key other than
-  `page.addressKey` gives `.failed(.redirected, b.finalURL)`. With no baseline, a
-  refusal immediately gives `.baselineCaptured(b)`. A refusal after a readable
-  baseline gives `.failed(.http, String(b.status))`. A refusal after a refusal
-  baseline gives `.refusalContinues(b)`. When a refused page becomes readable,
-  an anything-change watch follows ordinary difference and confirmation, while a
+  `page.addressKey` gives `.failed(.redirected, b.finalURL)`. A refusal after a readable
+  baseline gives `.failed(.http, String(b.status))`. The noise guard below applies to
+  refusals too. After it, with no baseline a refusal gives `.baselineCaptured(b)`. A
+  refusal after a refusal baseline with another status or landing gives
+  `.refusalContinues(b)`. A refusal with content, after a refusal baseline of the same
+  status and landing that has no lines and no images (captured before 0.1.1), gives
+  `.rebased(b, .refusalText)` silently. Otherwise a refusal after a same-status,
+  same-landing refusal baseline is compared like a readable page. When a refused page becomes readable,
+  an anything-change watch compares it with an empty capture (every line is new) and follows
+  ordinary difference and confirmation, while a
   text watch prepares `.rebased(b, .firstReadableText)`. A readable page returning
   from a readable redirected baseline to its entered address prepares
   `.rebased(b, .returnedToAddress)`.
 - **Noise guard.** Use `page.noise` when `b.locationKey == page.automaticNoiseLocationKey`
-  and `page.userNoise` otherwise. Take the readable baseline's text set as the reference
-  only when the baseline is from this landing. Otherwise use the union of both new
+  and `page.userNoise` otherwise. Take the baseline's text set as the reference
+  only when the baseline is from this landing and is readable with a readable `b`, or is a
+  refusal with text and the same status as a refusing `b`. Otherwise use the union of both new
   captures' text sets. Subtract the selected noise from the reference. Compute the
   candidate from `Comparison.noise(between: a, and: b)` minus the same selected noise.
   If the reference meets
   `noiseGuardMinimumLines` and `reference.intersection(candidate.text).count * 2 > reference.count`,
-  return `.failed(.unstable, "")`. Otherwise learn the candidate as `newNoise` and
+  return `.failed(.unstable, "")`, except when both loads are refusals: then treat
+  both as empty (status and final URL kept) and return `.baselineCaptured` of that empty
+  capture with no baseline or `.refusalContinues` of it otherwise, so a block page with
+  rotating content is compared on its status alone. Otherwise learn the candidate as `newNoise` and
   use the selected noise plus `newNoise` as `noise` for the current comparison.
   After the guard, return `.baselineCaptured(b)` for a first baseline or the
   prepared `.rebased` outcome when applicable. Otherwise compare.
@@ -368,7 +377,7 @@ Treat `pending_since` and `pending_location_key` as a pair. Clearing one clears 
 | every outcome | set `last_check_at = now` |
 | every outcome with `observedLandingKey` | if the key differs from `automatic_noise_location_key`, remove old automatic noise and store the new location key; append learned rows and trim the oldest automatic rows to `automaticNoiseLimit` |
 | `baselineCaptured` | insert the baseline; event "Started watching"; `next = now + interval` |
-| `rebased` | replace the baseline; close an open change with `'reset'`; clear pending confirmation; record "Now loads at its own address. Started fresh" for `.returnedToAddress` or "Started watching readable text" for `.firstReadableText`; `next = now + interval` |
+| `rebased` | replace the baseline; close an open change with `'reset'`; clear pending confirmation; record "Now loads at its own address. Started fresh" for `.returnedToAddress` or "Started watching readable text" for `.firstReadableText` or "Now reads the page's text" for `.refusalText`; `next = now + interval` |
 | `refusalContinues` | replace the refusal baseline if the landing or status changed; close any open change with `'reverted'` and record "Page unavailable again" if closed; clear pending confirmation; `next = now + interval` |
 | `unchanged` | `pending_since = NULL`; replace the baseline when `rebaseline` is set; `next = now + interval` |
 | `pending` | set `pending_since = now` and `pending_location_key = observedLandingKey`; `next = now + confirmationDelay` |
@@ -562,7 +571,8 @@ with no window: it opens the store, checks due pages and writes results.
 - `ApplicationMenu.swift`: port `ApplicationMenu.install` from
   [Telltale's menu](../telltale/Sources/Telltale/ApplicationMenu.swift). Add
   "Settings…" (Command-comma) above Quit and "Show Tripwire" (Command-0) in the
-  Window menu. Connect the closures when the console is available.
+  Window menu, after the standard Minimize (Command-M), Zoom and a separator, and make that
+  menu `NSApp.windowsMenu`. Keep Close Window. Connect the closures when the console is available.
 - `PageLoader.swift`:
 
   ```swift
@@ -591,13 +601,18 @@ with no window: it opens the store, checks due pages and writes results.
   `HTTPURLResponse.statusCode` in `decidePolicyFor navigationResponse`, which always allows.
   Handle `webViewWebContentProcessDidTerminate` as a network failure. Then every
   `tick` run `window.scrollTo(0, document.documentElement.scrollHeight)` and read
-  `document.documentElement.scrollHeight` and `document.body.innerText.length`; stop when
-  both are unchanged for `stableTicks` consecutive ticks or `settleLimit` has passed. Then
-  read in one script `document.body.innerText`, `location.href`, and the resolved source
-  (`currentSrc || src`) of each loaded image whose rendered width and height exceed
-  40 CSS pixels. Reject an image with no successful load, no rendered box, a hidden
-  computed visibility, or zero effective opacity from itself or an ancestor. Include
-  rendered images above the current viewport.
+  `document.documentElement.scrollHeight` and the total `body.innerText` length of the readable
+  documents; stop when both are unchanged for `stableTicks` consecutive ticks or `settleLimit`
+  has passed. The readable documents are the main document followed, in document order, by
+  each visible iframe's same-origin `contentDocument` and, recursively, its own frames. Skip a
+  cross-origin frame (no readable `contentDocument`) and an iframe hidden by the image rule
+  below (zero size, hidden computed visibility, `display: none` or zero opacity on itself or
+  an ancestor). Then read in one script the readable documents' `body.innerText` joined in
+  that order, `location.href`, and the resolved source (`currentSrc || src`) of each loaded
+  image in those documents whose rendered width and height exceed 40 CSS pixels. Reject an
+  image with no successful load, no rendered box, a hidden computed visibility, or zero
+  effective opacity from itself or an ancestor. Include rendered images above the current
+  viewport.
 
   Keep the latest main-frame status and capture from that same document. A new main-frame
   navigation supersedes the previous finish and restarts settling within the original
@@ -707,9 +722,11 @@ Writes by WebKit helpers outside the monitored paths remain unverified.
 Fail the loader gate if the renderer cannot navigate under isolation, if the
 sandbox probe fails or if a write outside scratch is attributed to the test.
 
-Assert rendered text, images (visible, hidden and size boundary), scrolling lazy
-content, real main-frame HTTP status, a scripted replacement navigation, refusal with
-an empty body, network failure, navigation and script deadlines, cancellation, and
+Assert rendered text, images (visible, hidden and size boundary), same-origin iframe text
+and images (a shell page, nested frames, a skipped cross-origin frame on a second loopback
+port and skipped hidden frames), scrolling lazy content, real main-frame HTTP status, a
+scripted replacement navigation, refusal with an empty body, refusal with a body and a
+same-origin iframe (text kept), network failure, navigation and script deadlines, cancellation, and
 the browser identity in [Decisions](#2-decisions). A fixture writes
 `document.visibilityState` into rendered text for the visibility assertion. If
 the off-screen fixture reports hidden, try the main screen origin
@@ -954,7 +971,7 @@ Task checks from the repository root, except where the project guide gives a wor
 | watching, text appears, phrase absent | "Doesn't say “<phrase>” yet. Checked <relative time>" |
 | watching, text appears, phrase present | "Already says “<phrase>”. Checked <relative time>" |
 | starting | "First check pending" |
-| refused | "The baseline is an HTTP <status> refusal." Append "Tripwire can alert if the page starts loading." for anything-change and "Tripwire is waiting for readable text." for text modes. |
+| refused | "The baseline is an HTTP <status> refusal." When the baseline has text, append "Tripwire can alert if its text changes or the page starts loading." for anything-change, or the watching sentence for the phrase state for text modes. Otherwise append "Tripwire can alert if the page starts loading." for anything-change and "Tripwire is waiting for readable text." for text modes. |
 | couldn't check | "Couldn't check <n> times in a row (<failure sentence>)." then " Acknowledged." when it is |
 | paused | "Paused" |
 
@@ -983,8 +1000,11 @@ and `seen` ("Mark as seen"), and `tripwire.failure` with `acknowledge` ("Acknowl
 ### 7.3 Limits to state in the README
 
 - Describe what the [loader](#task-2-app-shell-page-loader-and-scheduler) can read:
-  content in the main document at capture time. Iframes, virtual lists that discard
-  rows, pages that wait for a click, and content arriving after settling can be missed.
+  content in the main document and its visible same-origin iframes at capture time.
+  Cross-origin iframes are not read. Cross-origin iframes, virtual lists that discard rows,
+  pages that wait for a click, and content arriving after settling can be missed. Pages
+  watched before same-origin iframes were read show one change when their baseline gains
+  the frame text.
 - Describe the [capture limits](#52-capture-comparecaptureswift) and
   [comparison rules](#53-comparison-comparecomparisonswift). Explain that replacing
   image bytes at a stable address is invisible to this comparison.

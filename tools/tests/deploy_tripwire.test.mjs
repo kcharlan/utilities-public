@@ -1,4 +1,5 @@
 // Port: deploy_telltale.test.mjs; Tripwire identity and activation, without font or collector fixtures.
+// Added: the required app icon input, following Telltale's required font inputs.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,6 +15,7 @@ const repoRoot=fileURLToPath(new URL('../../',import.meta.url));
 const plist=fs.readFileSync(path.join(repoRoot,'tripwire/Resources/Info.plist'));
 const release=Object.fromEntries([...fs.readFileSync(path.join(repoRoot,'tripwire/Sources/TripwireCore/Release.swift'),'utf8').matchAll(/static let (\w+) = "([^"]+)"/g)].map(m=>[m[1],m[2]]));
 const fingerprint='A'.repeat(40);
+const icon='Resources/AppIcon.icns';
 function fixture(t) {
   const base=fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(),'synthetic-tripwire-deploy-')));
   t.after(()=>fs.rmSync(base,{recursive:true,force:true}));
@@ -24,8 +26,8 @@ function fixture(t) {
   fs.mkdirSync(path.join(repo,'tools'));
   for(const name of ['deploy_tripwire.mjs','deployment_files.mjs','deploy_brew_version.mjs','transaction.mjs','macos_app_deployment.mjs','check_no_temp_leaks.sh'])fs.copyFileSync(path.join(repoRoot,'tools',name),path.join(repo,'tools',name));
   for(const name of ['install.sh','resolve_signing_identity.sh'])write('tools/'+name,fs.readFileSync(path.join(repoRoot,'tripwire/tools',name)),0o755);
-  write('Package.swift','// conspicuously synthetic package\n');write('Resources/Info.plist',plist);
-  write('Makefile',`release:\n\tmkdir -p 'build/release/Tripwire.app/Contents/MacOS'\n\tclang -mmacosx-version-min=27.0 Sources/main.c -o 'build/release/Tripwire.app/Contents/MacOS/Tripwire'\n\tcp Resources/Info.plist 'build/release/Tripwire.app/Contents/Info.plist'\n`);
+  write('Package.swift','// conspicuously synthetic package\n');write('Resources/Info.plist',plist);write(icon,'conspicuously synthetic AppIcon.icns\n');
+  write('Makefile',`release:\n\tmkdir -p 'build/release/Tripwire.app/Contents/MacOS' 'build/release/Tripwire.app/Contents/Resources'\n\tclang -mmacosx-version-min=27.0 Sources/main.c -o 'build/release/Tripwire.app/Contents/MacOS/Tripwire'\n\tcp Resources/Info.plist 'build/release/Tripwire.app/Contents/Info.plist'\n\tcp -p Resources/AppIcon.icns 'build/release/Tripwire.app/Contents/Resources/AppIcon.icns'\n`);
   const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
   git('init','-q','-b','main');git('config','user.name','Synthetic Test');git('config','user.email','synthetic@example.invalid');
   const release=label=>{write('Sources/main.c',`#include <stdio.h>\nint main(void){puts("synthetic ${label} must never execute");return 91;}\n`);git('add','.');git('commit','-qm','Synthetic '+label);};
@@ -52,10 +54,11 @@ test('deploy contract restates TripwireRelease and the tracked Info.plist',()=>{
   for(const [key,value] of Object.entries(contract)) assert.equal(info[key],value,key);
 });
 
-test('app source inventory includes maintained installer/signing and root dependencies',()=>{
-  for(const name of ['Package.swift','Makefile','Sources/a.swift','Tests/a.sh','Resources/Info.plist','tools/install.sh','tools/resolve_signing_identity.sh']) assert.equal(buildInput('tripwire/'+name),true,name);
+test('app source inventory includes maintained installer/signing, icon and root dependencies',()=>{
+  for(const name of ['Package.swift','Makefile','Sources/a.swift','Tests/a.sh','Resources/Info.plist',icon,'tools/install.sh','tools/resolve_signing_identity.sh']) assert.equal(buildInput('tripwire/'+name),true,name);
   for(const name of ['tools/check_no_temp_leaks.sh','tools/macos_app_deployment.mjs','tools/deployment_files.mjs','tools/deploy_brew_version.mjs','tools/deploy_tripwire.mjs']) assert.equal(buildInput(name),true,name);
   for(const name of ['README.md','docs/tripwire_design_spec.md','.gitignore','.build/a','build/release/a']) assert.equal(buildInput('tripwire/'+name),false,name);
+  assert.ok(requiredInputs.includes('tripwire/'+icon));
 });
 
 test('first install, update, current, rebuild and independent rollback preserve receipts and held readers',t=>{
@@ -79,7 +82,7 @@ test('dry run and audit do not compile, query identities or change any source/de
 
 test('source and app/receipt byte and mode drift fail audit',t=>{
   const f=fixture(t);ok(f.run());
-  for(const file of [path.join(f.project,'Sources/main.c'),path.join(f.repo,'tools/deployment_files.mjs'),path.join(f.app,'Contents/MacOS/Tripwire'),f.receipt]){
+  for(const file of [path.join(f.project,'Sources/main.c'),path.join(f.project,icon),path.join(f.repo,'tools/deployment_files.mjs'),path.join(f.app,'Contents/MacOS/Tripwire'),path.join(f.app,'Contents/Resources/AppIcon.icns'),f.receipt]){
     const bytes=fs.readFileSync(file),mode=fs.statSync(file).mode&0o7777;
     fs.appendFileSync(file,'synthetic drift');assert.equal(f.run('--audit').status,1,file);fs.writeFileSync(file,bytes);
     fs.chmodSync(file,0o600);if(mode!==0o600)assert.equal(f.run('--audit').status,1,file);fs.chmodSync(file,mode);ok(f.run('--audit'));
@@ -124,13 +127,15 @@ test('missing app rebuilds; rollback and updates preserve runtime directories',t
 });
 
 test('untracked, missing, symlink ancestors and staged deletion cannot supply build inputs',t=>{
-  for(const mode of ['missing','link','deletion','untracked']){
+  for(const mode of ['missing','link','deletion','untracked','icon']){
     const f=fixture(t),source=path.join(f.project,'Sources');
     if(mode==='missing')fs.unlinkSync(path.join(source,'main.c'));
     if(mode==='link'){fs.renameSync(source,source+'-saved');fs.symlinkSync(source+'-saved',source);}
     if(mode==='deletion')f.git('rm','--cached','tripwire/Sources/main.c');
     if(mode==='untracked')fs.appendFileSync(path.join(source,'main.c'),'// unstaged');
+    if(mode==='icon')f.git('rm','--cached','tripwire/'+icon);
     const result=f.run();assert.equal(result.status,1,mode+result.stdout+result.stderr);
+    if(mode==='icon')assert.match(result.stderr,/Required app build input missing: tripwire\/Resources\/AppIcon\.icns/);
   }
 });
 

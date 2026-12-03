@@ -38,9 +38,6 @@ public struct Capture: Codable, Equatable, Sendable {
   public static func make(status: Int, finalURL: String, rawText: String, rawImages: [String])
     -> Capture
   {
-    guard !CheckEvaluator.refusalStatuses.contains(status) else {
-      return Capture(status: status, finalURL: finalURL, textLines: [], imageURLs: [])
-    }
     let lines = rawText.components(separatedBy: .newlines).lazy.map { collapseWhitespace($0) }
       .filter { !$0.isEmpty }.prefix(maxLines).map { String($0.prefix(maxLineLength)) }
     let images = rawImages.lazy.compactMap { raw -> String? in

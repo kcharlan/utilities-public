@@ -5,7 +5,11 @@ import TripwireCore
 
 /// NSApplication.run does not install SwiftUI App's standard command menus.
 @MainActor enum ApplicationMenu {
-  static func install() { NSApp.mainMenu = make() }
+  static func install() {
+    let menu = make()
+    NSApp.mainMenu = menu
+    NSApp.windowsMenu = menu.item(withTitle: "Window")?.submenu
+  }
   static func make() -> NSMenu {
     let root = NSMenu()
     let name = TripwireRelease.displayName
@@ -33,6 +37,10 @@ import TripwireCore
     root.addItem(edit)
     let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
     let windowMenu = NSMenu(title: "Window")
+    windowMenu.addItem(
+      withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    windowMenu.addItem(withTitle: "Zoom", action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+    windowMenu.addItem(.separator())
     windowMenu.addItem(withTitle: "Show Tripwire", action: #selector(AppDelegate.showTripwire(_:)), keyEquivalent: "0")
     windowMenu.addItem(
       withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
