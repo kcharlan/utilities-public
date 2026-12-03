@@ -10,6 +10,19 @@ final class FixtureServer: @unchecked Sendable {
   private let lock = NSLock()
   private var connections: [NWConnection] = []
   private var unexpected: [String] = []
+  private var served: [String] = []
+  /// Port of a second loopback listener; a different port is a different origin.
+  private var crossOriginPort: UInt16 = 0
+  func setCrossOriginPort(_ port: UInt16) {
+    lock.lock()
+    crossOriginPort = port
+    lock.unlock()
+  }
+  func servedPaths() -> [String] {
+    lock.lock()
+    defer { lock.unlock() }
+    return served
+  }
   init() throws {
     let parameters = NWParameters.tcp
     parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
@@ -57,17 +70,71 @@ final class FixtureServer: @unchecked Sendable {
         connection.cancel()
         return
       }
+      self.lock.lock()
+      self.served.append(path)
+      let crossOrigin = "http://127.0.0.1:\(self.crossOriginPort)"
+      self.lock.unlock()
       let status: String
       let type: String
       let body: String
       switch path {
+      case "/shell":
+        status = "200 OK"
+        type = "text/html"
+        body =
+          "<!doctype html><body><iframe width=\"600\" height=\"400\" src=\"/framed\"></iframe></body>"
+      case "/framed":
+        status = "200 OK"
+        type = "text/html"
+        body =
+          "<!doctype html><body><p>synthetic framed text</p><img width=\"60\" height=\"60\" src=\"/framed.svg\"></body>"
+      case "/nested":
+        status = "200 OK"
+        type = "text/html"
+        body =
+          "<!doctype html><body><p>synthetic outer start</p><iframe width=\"600\" height=\"400\" src=\"/nested-middle\"></iframe><p>synthetic outer end</p></body>"
+      case "/nested-middle":
+        status = "200 OK"
+        type = "text/html"
+        body =
+          "<!doctype html><body><p>synthetic middle</p><iframe width=\"400\" height=\"200\" src=\"/nested-inner\"></iframe></body>"
+      case "/nested-inner":
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body><p>synthetic inner</p></body>"
+      case "/cross":
+        status = "200 OK"
+        type = "text/html"
+        body =
+          "<!doctype html><body><p>synthetic cross host</p><iframe width=\"600\" height=\"400\" src=\"\(crossOrigin)/cross-frame\"></iframe></body>"
+      case "/cross-frame":
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body><p>synthetic cross-origin text</p></body>"
+      case "/hidden-frames":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><p>synthetic hidden host</p>\
+          <iframe style="display:none" width="600" height="400" src="/hidden-frame"></iframe>\
+          <iframe style="opacity:0" width="600" height="400" src="/hidden-frame"></iframe>\
+          <iframe style="visibility:hidden" width="600" height="400" src="/hidden-frame"></iframe>\
+          <iframe style="border:0" width="0" height="0" src="/hidden-frame"></iframe>\
+          <div style="opacity:0"><iframe width="600" height="400" src="/hidden-frame"></iframe></div>\
+          <iframe width="600" height="400" src="/final"></iframe></body>
+          """
+      case "/hidden-frame":
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body><p>synthetic hidden frame text</p></body>"
       case "/":
         status = "200 OK"
         type = "text/html"
         body = """
           <!doctype html><body><div id="visibility"></div><img width="60" height="60" src="/visible.svg"><img width="40" height="60" src="/small.svg"><img style="opacity:0" width="60" height="60" src="/transparent.svg"><div style="opacity:0"><img width="60" height="60" src="/parent-hidden.svg"></div><div style="visibility:hidden"><img style="visibility:visible" width="60" height="60" src="/override.svg"></div><div style="height:2500px"></div><div id="lazy"></div><script>document.getElementById('visibility').innerText='visibility:'+document.visibilityState; window.onscroll=()=>document.getElementById('lazy').innerText='synthetic lazy';</script></body>
           """
-      case "/visible.svg", "/small.svg", "/transparent.svg", "/parent-hidden.svg", "/override.svg":
+      case "/visible.svg", "/small.svg", "/transparent.svg", "/parent-hidden.svg", "/override.svg",
+        "/framed.svg":
         status = "200 OK"
         type = "image/svg+xml"
         body =
@@ -92,6 +159,11 @@ final class FixtureServer: @unchecked Sendable {
         status = "403 Forbidden"
         type = "text/html"
         body = ""
+      case "/refusal-body":
+        status = "403 Forbidden"
+        type = "text/html"
+        body =
+          "<!doctype html><body><p>synthetic refusal text</p><iframe width=\"600\" height=\"400\" src=\"/framed\"></iframe></body>"
       case "/refusal-redirect":
         status = "403 Forbidden"
         type = "text/html"
@@ -133,7 +205,16 @@ final class FixtureServer: @unchecked Sendable {
       exit(1)
     }
   }
+  let crossServer = try FixtureServer()
+  defer {
+    let unexpected = crossServer.finish()
+    if !unexpected.isEmpty {
+      fputs("Unexpected cross-origin routes: \(unexpected)\n", stderr)
+      exit(1)
+    }
+  }
   let port = try await server.start()
+  server.setCrossOriginPort(try await crossServer.start())
   func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
   let timing = LoaderTiming(
     navigationTimeout: .seconds(3), tick: .milliseconds(100), stableTicks: 2,
@@ -157,12 +238,37 @@ final class FixtureServer: @unchecked Sendable {
       == Set([url("/visible.svg").absoluteString, url("/override.svg").absoluteString])
   else { throw NSError(domain: "render", code: 1) }
   print("visibility: \(page.textLines.filter { $0.hasPrefix("visibility:") })")
+  func framed(_ path: String) async -> Capture? {
+    let result = await loader.load(url(path))
+    print("\(path): \(result)")
+    if case .loaded(let capture) = result { return capture }
+    return nil
+  }
+  guard let shell = await framed("/shell"), shell.status == 200,
+    shell.textLines == ["synthetic framed text"],
+    shell.imageURLs == [url("/framed.svg").absoluteString]
+  else { throw NSError(domain: "same-origin iframe", code: 1) }
+  guard let nested = await framed("/nested"),
+    nested.textLines == [
+      "synthetic outer start", "synthetic outer end", "synthetic middle", "synthetic inner",
+    ]
+  else { throw NSError(domain: "nested same-origin iframes", code: 1) }
+  guard let cross = await framed("/cross"), cross.status == 200,
+    cross.textLines == ["synthetic cross host"], crossServer.servedPaths().contains("/cross-frame")
+  else { throw NSError(domain: "cross-origin iframe", code: 1) }
+  guard let hidden = await framed("/hidden-frames"),
+    hidden.textLines == ["synthetic hidden host", "synthetic final"]
+  else { throw NSError(domain: "hidden iframes", code: 1) }
   guard case .loaded(let replacement) = await loader.load(url("/replace")),
     replacement.finalURL.hasSuffix("/final"), replacement.textLines.contains("synthetic final")
   else { throw NSError(domain: "replacement", code: 1) }
   guard case .loaded(let refusal) = await loader.load(url("/refusal")), refusal.status == 403,
     refusal.textLines.isEmpty
   else { throw NSError(domain: "refusal", code: 1) }
+  guard let refusalBody = await framed("/refusal-body"), refusalBody.status == 403,
+    refusalBody.textLines == ["synthetic refusal text", "synthetic framed text"],
+    refusalBody.imageURLs == [url("/framed.svg").absoluteString]
+  else { throw NSError(domain: "refusal with body", code: 1) }
   guard case .loaded(let redirected) = await loader.load(url("/refusal-redirect")),
     redirected.status == 200, redirected.finalURL.hasSuffix("/final")
   else { throw NSError(domain: "refusal replacement", code: 1) }

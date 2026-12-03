@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 # Port: telltale/Tests/ReleaseChecks/check_bundle.sh; Tripwire identity, without font fixtures.
+# Added: the app icon and its property-list key in the release bundle.
 # Fake signing commands exist ONLY in this private test PATH;
 # these are structural tests, never evidence of a trusted real signature.
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -118,6 +119,9 @@ vtool -show-build "$exe" | rg -q '\bminos 27\.0\b'
 [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" = '27.0' ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = 'local.utilities.tripwire' ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = false ]
+# The bundle carries the tracked icon under the name its property list declares.
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")" = 'AppIcon' ]
+cmp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 /usr/bin/plutil -extract NSAppTransportSecurity json -o - "$app/Contents/Info.plist" |
  jq -e '. == {"NSAllowsArbitraryLoadsInWebContent": true}' >/dev/null
 # Keep an open reader of the prior executable: release must replace, not truncate.
@@ -128,6 +132,7 @@ exec 9< "$exe"
 old_inode=$(stat -f %i "$exe")
 make release >> "$scratch/release.log" 2>&1
 [ ! -e "$app/Contents/Resources/synthetic-stale.txt" ]
+cmp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 [ "$(stat -f %i "$exe")" != "$old_inode" ]
 cat <&9 > "$scratch/held"; cmp "$scratch/prior" "$scratch/held"; exec 9<&-
 # A string with the same printed value must not satisfy the boolean contract.

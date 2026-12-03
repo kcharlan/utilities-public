@@ -305,7 +305,7 @@ new_fixture() {
   cp "$REPO_UNDER_TEST/telltale/Resources/Info.plist" "$FIXTURE_REPO/telltale/Resources/Info.plist"
   chmod 644 "$FIXTURE_REPO/telltale/Resources/Info.plist"
 
-  for native_input in Package.swift Makefile Sources/synthetic.swift tools/install.sh tools/resolve_signing_identity.sh; do
+  for native_input in Package.swift Makefile Sources/synthetic.swift tools/install.sh tools/resolve_signing_identity.sh Resources/AppIcon.icns; do
     write_synthetic_file "$FIXTURE_REPO/tripwire/$native_input" "invented tripwire $native_input"
     chmod 644 "$FIXTURE_REPO/tripwire/$native_input"
   done
@@ -1975,7 +1975,7 @@ test_native_tripwire_deployment() {
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'tripwire artifact drift'
   assert_contains "$AUDIT_STDERR" 'tripwire native deployment unverified'
-  for source in tripwire/Sources/synthetic.swift tripwire/tools/install.sh tools/deploy_tripwire.mjs; do
+  for source in tripwire/Sources/synthetic.swift tripwire/tools/install.sh tripwire/Resources/AppIcon.icns tools/deploy_tripwire.mjs; do
     new_fixture
     git -C "$FIXTURE_REPO" rm -q --cached "$source"
     run_audit

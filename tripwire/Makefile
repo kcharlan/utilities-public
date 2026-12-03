@@ -33,6 +33,7 @@ release-bundle:
 		cp -p "$$(swift build -c release -Xswiftc -warnings-as-errors --show-bin-path)/Tripwire" "$$app_tmp"; \
 		mv "$$app_tmp" "build/release/Tripwire.app/Contents/MacOS/Tripwire"; \
 		cp Resources/Info.plist "build/release/Tripwire.app/Contents/Info.plist"; \
+		cp Resources/AppIcon.icns "build/release/Tripwire.app/Contents/Resources/AppIcon.icns"; \
 		codesign --force --sign "$$identity" --timestamp=none "build/release/Tripwire.app"; \
 		codesign --verify --strict "build/release/Tripwire.app"
 

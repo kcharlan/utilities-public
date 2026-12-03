@@ -703,6 +703,7 @@ audit_native_deployment tripwire tools/deploy_tripwire.mjs \
   tripwire-source-inventory tripwire 'tripwire native' \
   'tripwire native deployment unverified (source, app or receipt drift)' \
   tripwire/Package.swift tripwire/Makefile tripwire/Resources/Info.plist \
+  tripwire/Resources/AppIcon.icns \
   tripwire/tools/install.sh tripwire/tools/resolve_signing_identity.sh \
   tools/deploy_tripwire.mjs tools/deploy_brew_version.mjs tools/deployment_files.mjs tools/transaction.mjs tools/check_no_temp_leaks.sh tools/macos_app_deployment.mjs
 
