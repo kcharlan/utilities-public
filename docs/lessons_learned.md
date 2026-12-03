@@ -2820,3 +2820,10 @@ race rather than treating an immediate query or a timer as a completion callback
 If a replacement fails before it reaches the system, its old delivery remains visible:
 submit cleanup for the obsolete delivery while retaining the new request for retry, and
 guard that cleanup against a newer generation that has already been queued.
+
+## Test transport policy in the shipped bundle
+
+An isolated loopback WebKit harness can pass while the shipped app's property list
+still blocks ordinary HTTP. Validate the production and packed transport settings,
+including the Boolean type and scope, when the advertised address policy requires
+an App Transport Security exception.

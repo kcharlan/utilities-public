@@ -10,4 +10,7 @@
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><false/>
 <key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>NSAppTransportSecurity</key><dict>
+<key>NSAllowsArbitraryLoadsInWebContent</key><true/>
+</dict>
 </dict></plist>

@@ -1,4 +1,5 @@
 import Foundation
+import CoreFoundation
 import Testing
 @testable import TripwireCore
 
@@ -11,4 +12,9 @@ import Testing
   #expect(plist["CFBundleShortVersionString"] as? String == TripwireRelease.version)
   #expect(plist["CFBundleVersion"] as? String == "1")
   #expect(plist["LSUIElement"] as? Bool == false)
+  let transport = try #require(plist["NSAppTransportSecurity"] as? [String: Any])
+  #expect(Set(transport.keys) == ["NSAllowsArbitraryLoadsInWebContent"])
+  let webContent = try #require(transport["NSAllowsArbitraryLoadsInWebContent"])
+  #expect(CFGetTypeID(webContent as CFTypeRef) == CFBooleanGetTypeID())
+  #expect(webContent as? Bool == true)
 }

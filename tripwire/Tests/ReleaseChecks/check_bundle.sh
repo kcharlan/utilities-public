@@ -118,6 +118,8 @@ vtool -show-build "$exe" | rg -q '\bminos 27\.0\b'
 [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" = '27.0' ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = 'local.utilities.tripwire' ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = false ]
+/usr/bin/plutil -extract NSAppTransportSecurity json -o - "$app/Contents/Info.plist" |
+ jq -e '. == {"NSAllowsArbitraryLoadsInWebContent": true}' >/dev/null
 # Keep an open reader of the prior executable: release must replace, not truncate.
 printf 'synthetic prior executable\n' > "$scratch/prior"
 rm -- "${exe:?}"; cp "$scratch/prior" "$exe"; chmod 755 "$exe"
