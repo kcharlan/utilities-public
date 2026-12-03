@@ -5,9 +5,14 @@ import TripwireCore
 
 @MainActor @Observable final class PagesModel: CheckEffects {
   let store: Store
+  let login: LoginItem?
+  var notifier: UserNotifier?
+  var recordChanged: ((PageRecord, PageRecord?) -> Void)?
   private let kick: () -> Void
   private let openURL: (URL) -> Void
   private let now: () -> Date
+  private let setBadge: (String?) -> Void
+  private(set) var openChangeCount = 0
   var pages: [PageRecord] = []
   private(set) var hasSnapshot = false
   var selection: Int64?
@@ -24,37 +29,49 @@ import TripwireCore
   var appearanceChanged: ((Appearance) -> Void)?
   var openBrowser: ((PageRecord) -> Void)?
   var clearSignIn: (() async throws -> Void)?
-  init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init) throws {
-    self.store = store; self.kick = kick; self.openURL = openURL; self.now = now
-    do { try reload() } catch { self.error = error.localizedDescription }
+  init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }) throws {
+    self.store = store; self.kick = kick; self.openURL = openURL; self.now = now; self.login = login; self.setBadge = setBadge
+    do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
     do { nextWake = try store.nextCheckDate() } catch { self.error = error.localizedDescription }
   }
   func reload() throws {
     let snapshot = try store.transaction {
       (try store.pages(), try store.value(.defaultIntervalSeconds),
-       try store.value(.failuresBeforeAlert), try store.value(.appearance))
+       try store.value(.failuresBeforeAlert), try store.value(.appearance), try store.openChangeCount())
     }
-    (pages, defaultInterval, failureThreshold, appearance) = snapshot
+    (pages, defaultInterval, failureThreshold, appearance, openChangeCount) = snapshot
+    setBadge(openChangeCount == 0 ? nil : String(openChangeCount))
     hasSnapshot = true
   }
+  private func updateBadge() throws {
+    openChangeCount = try store.openChangeCount()
+    setBadge(openChangeCount == 0 ? nil : String(openChangeCount))
+  }
   func retryLoad() { do { try reload(); error = nil } catch { self.error = error.localizedDescription } }
-  @discardableResult func perform(_ action: () throws -> Void, schedule: Bool = true) -> Bool {
+  @discardableResult func perform(pageIDs: [Int64] = [], _ action: () throws -> Void, schedule: Bool = true) -> Bool {
     guard hasSnapshot else { return false }
     error = nil
+    let before = pageIDs.compactMap { try? store.page($0) }
     do { try action() } catch { self.error = error.localizedDescription; return false }
+    for page in before {
+      do { recordChanged?(page, try store.page(page.id)) } catch { self.error = error.localizedDescription }
+    }
     if schedule { kick() }
-    do { try reload() } catch { self.error = error.localizedDescription }
+    do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
     return true
   }
   func delete(_ id: Int64) {
-    perform { try store.deletePage(pageID: id); if selection == id { selection = nil } }
+    perform(pageIDs: [id]) { try store.deletePage(pageID: id); if selection == id { selection = nil } }
   }
   func pause(_ page: PageRecord) { perform { try store.setPaused(!page.paused, pageID: page.id, at: now()) } }
   func check(_ id: Int64) { perform { try store.requestCheck(pageID: id, at: now()) } }
   func checkAll() { perform { try store.requestCheckAll(at: now()) } }
-  func seen(_ id: Int64) { perform { try store.markSeen(pageID: id, at: now()) } }
-  func seenAll() { perform { try store.markAllSeen(at: now()) } }
-  func acknowledge(_ id: Int64) { perform { try store.acknowledgeFailure(pageID: id, at: now()) } }
+  func seen(_ id: Int64) { perform(pageIDs: [id]) { try store.markSeen(pageID: id, at: now()) } }
+  func seenAll() {
+    do { let ids = try store.openChangePageIDs(); perform(pageIDs: ids) { try store.markAllSeen(at: now()) } }
+    catch { self.error = error.localizedDescription }
+  }
+  func acknowledge(_ id: Int64) { perform(pageIDs: [id]) { try store.acknowledgeFailure(pageID: id, at: now()) } }
   func open(_ page: PageRecord) { openURL(page.url) }
   func clearSignInData() async {
     guard hasSnapshot, !clearing, let clearSignIn else { return }
@@ -63,7 +80,7 @@ import TripwireCore
     do { try await clearSignIn() } catch { self.error = error.localizedDescription }
   }
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
-    do { try reload() } catch { self.error = error.localizedDescription }
+    do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
   }
   @discardableResult func saveSettings(interval: Int, threshold: Int, appearance: Appearance) -> Bool {
     perform {

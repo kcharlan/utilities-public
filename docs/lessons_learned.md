@@ -2809,3 +2809,14 @@ Keep the last complete console snapshot, and distinguish a committed action from
 a failed refresh so retrying an editor cannot duplicate the committed action.
 Apply that availability guard to menu commands as well as the visible toolbar,
 and let a successful commit, rather than the absence of an error, close a sheet.
+
+## Treat notification removal as an asynchronous submission
+
+UserNotifications removal calls return before the system performs removal, so serializing
+calls in an app does not prove that removal completed. Same-identifier posting already
+replaces a delivered or pending notification; avoid a redundant removal before an ordinary
+replacement. When a later post must follow an actual invalidation, document the remaining
+race rather than treating an immediate query or a timer as a completion callback.
+If a replacement fails before it reaches the system, its old delivery remains visible:
+submit cleanup for the obsolete delivery while retaining the new request for retry, and
+guard that cleanup against a newer generation that has already been queued.

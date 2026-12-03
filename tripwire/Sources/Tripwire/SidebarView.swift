@@ -10,7 +10,7 @@ struct SidebarView: View {
   var body: some View {
     ScrollView {
       VStack(alignment: .leading, spacing: 10) {
-        Button("All pages") { model.selection = nil }.buttonStyle(.plain).fontWeight(model.selection == nil ? .bold : .regular)
+        Button { model.selection = nil } label: { HStack { Text("All pages"); Spacer(); if model.openChangeCount > 0 { Text(String(model.openChangeCount)) } } }.buttonStyle(.plain).fontWeight(model.selection == nil ? .bold : .regular)
         ForEach(0..<4, id: \.self) { group in
           let pages = pages(in: group)
           if !pages.isEmpty {

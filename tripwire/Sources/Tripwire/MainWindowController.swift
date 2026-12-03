@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import TripwireCore
 
-@MainActor final class MainWindowController: NSObject {
+@MainActor final class MainWindowController: NSObject, NSWindowDelegate {
   static let defaultSize = NSSize(width: 1060, height: 700)
   static let minimumSize = NSSize(width: 820, height: 560)
   let model: PagesModel
@@ -17,6 +17,7 @@ import TripwireCore
       let new = NSWindow(contentViewController: hosting)
       new.title = "Tripwire"; new.styleMask = [.titled, .closable, .miniaturizable, .resizable]
       new.isReleasedWhenClosed = false; new.collectionBehavior.insert(.moveToActiveSpace)
+      new.delegate = self
       new.setContentSize(Self.defaultSize); new.contentMinSize = Self.minimumSize; new.center(); window = new
     }
     window?.appearance = Theme.appearance(model.appearance)
@@ -24,4 +25,5 @@ import TripwireCore
   }
   func showSettings() { show(); if model.hasSnapshot { model.showSettings = true } }
   func updateAppearance(_ appearance: Appearance) { window?.appearance = Theme.appearance(appearance) }
+  func windowDidBecomeKey(_ notification: Notification) { model.login?.refresh() }
 }

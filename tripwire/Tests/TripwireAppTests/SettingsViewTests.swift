@@ -40,3 +40,50 @@ import TripwireCore
   #expect(!model.clearing)
   #expect(model.error == "The Tripwire database hasn't been created yet.")
 }
+
+import UserNotifications
+@MainActor private final class SettingsNotifications: NotificationService {
+  var fail = true
+  var requests: [UNNotificationRequest] = []
+  func install(delegate: any UNUserNotificationCenterDelegate) {}
+  func registerCategories() {}
+  func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
+  func requestAuthorization() async throws -> Bool { true }
+  func post(_ request: UNNotificationRequest) async throws {
+    if fail { throw SettingsError.failed }
+    requests.append(request)
+  }
+  func remove(identifiers: [String]) {}
+}
+private enum SettingsError: Error { case failed }
+@MainActor private final class SettingsLogin: LoginService {
+  var status: LoginStatus = .notRegistered
+  var opens = 0
+  func register() throws { status = .requiresApproval }
+  func unregister() throws { status = .notRegistered }
+  func openSettings() { opens += 1 }
+}
+@MainActor @Test func settingsWiresNotificationRetryAndLoginControls() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-settings-controls-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let login = SettingsLogin()
+  let model = try PagesModel(store: store, kick: {}, openURL: { _ in }, login: LoginItem(service: login))
+  let service = SettingsNotifications()
+  let notifier = UserNotifier(service: service); model.notifier = notifier
+  let view = SettingsView(model: model)
+  view.setLoginEnabled(true)
+  #expect(model.login?.requiresApproval == true)
+  view.openLoginSettings()
+  #expect(login.opens == 1)
+  view.setLoginEnabled(false)
+  #expect(model.login?.enabled == false)
+  view.sendTestNotification()
+  await notifier.drain()
+  #expect(notifier.lastError != nil)
+  service.fail = false
+  await view.retryNotifications()
+  #expect(notifier.lastError == nil)
+  #expect(service.requests.map(\.identifier) == ["test"])
+}

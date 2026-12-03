@@ -29,7 +29,7 @@ struct PageDetailView: View {
       if let change = page.openChange {
         Text("What changed since you last looked").font(.headline)
         DifferenceList(difference: change.difference) { row in
-          if let kind = row.kind { model.perform { try model.store.ignore(value: row.value, kind: kind, pageID: page.id, at: Date()) } }
+          if let kind = row.kind { model.perform(pageIDs: [page.id]) { try model.store.ignore(value: row.value, kind: kind, pageID: page.id, at: Date()) } }
         }
       }
       Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
@@ -39,7 +39,7 @@ struct PageDetailView: View {
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
       }
       Button("Open in Tripwire's browser") { model.openBrowser?(page) }.disabled(model.clearing)
-      Button("Start fresh from the page as it is now") { model.perform { try model.store.resetBaseline(pageID: page.id, at: Date()) } }
+      Button("Start fresh from the page as it is now") { model.perform(pageIDs: [page.id]) { try model.store.resetBaseline(pageID: page.id, at: Date()) } }
       let noise = (try? model.store.noise(pageID: page.id)) ?? []
       DisclosureGroup("Ignored lines (\(noise.count))", isExpanded: $showIgnored) {
         ForEach(Array(noise.enumerated()), id: \.offset) { _, row in

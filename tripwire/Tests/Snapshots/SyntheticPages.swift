@@ -34,6 +34,24 @@ import TripwireCore
     let textCapture = capture(text, "Waiting for something")
     text = try apply(text, .loaded(textCapture), .loaded(textCapture), at: now)
     _ = (refused, text)
-    return try PagesModel(store: store, kick: {}, openURL: { _ in })
+    let model = try PagesModel(store: store, kick: {}, openURL: { _ in }, login: LoginItem(service: SnapshotLoginService()))
+    model.notifier = UserNotifier(service: SnapshotNotificationService())
+    return model
   }
+}
+
+import UserNotifications
+@MainActor private struct SnapshotLoginService: LoginService {
+  var status: LoginStatus { .notRegistered }
+  func register() throws {}
+  func unregister() throws {}
+  func openSettings() {}
+}
+@MainActor private struct SnapshotNotificationService: NotificationService {
+  func install(delegate: any UNUserNotificationCenterDelegate) {}
+  func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
+  func requestAuthorization() async throws -> Bool { true }
+  func post(_ request: UNNotificationRequest) async throws {}
+  func remove(identifiers: [String]) {}
+  func registerCategories() {}
 }

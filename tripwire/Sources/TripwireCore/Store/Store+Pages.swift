@@ -1,6 +1,15 @@
 import Foundation
 
 extension Store {
+  public func openChangeCount() throws -> Int {
+    try query("SELECT COUNT(*) FROM changes WHERE closed_at IS NULL") { $0.int(0) }.first ?? 0
+  }
+  public func openChangePageIDs() throws -> [Int64] {
+    try query("SELECT page_id FROM changes WHERE closed_at IS NULL") { Int64($0.int(0)) }
+  }
+}
+
+extension Store {
   public func page(_ id: Int64) throws -> PageRecord? {
     try query(
       "SELECT id,name,url,mode,phrase,interval_seconds,paused,revision,created_at,last_check_at,next_check_at,pending_since,pending_location_key,automatic_noise_location_key,consecutive_failures,failure_kind,failure_detail,failure_episode_id,failure_acknowledged,failure_notified FROM pages WHERE id=?",

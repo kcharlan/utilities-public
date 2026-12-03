@@ -48,7 +48,7 @@ struct PageEditorView: View {
     if commit(draft) { dismiss() }
   }
   func commit(_ draft: PageDraft) -> Bool {
-    model.perform {
+    model.perform(pageIDs: page.map { [$0.id] } ?? []) {
       let id = try draft.save(store: model.store, pageID: page?.id, at: Date())
       if page == nil { model.selection = id }
     }

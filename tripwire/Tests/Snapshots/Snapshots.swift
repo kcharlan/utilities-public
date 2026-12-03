@@ -34,7 +34,7 @@ import TripwireCore
         if scene == "editor" { root = AnyView(PageEditorView(model: model, page: nil, initialError: "Enter a full HTTP or HTTPS address without a username or password.")) }
         else if scene == "settings" { root = AnyView(SettingsView(model: model)) }
         else { root = AnyView(MainView(model: model)) }
-        let size = scene == "editor" ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 380) : NSSize(width: 1060, height: 700)
+        let size = scene == "editor" ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 500) : NSSize(width: 1060, height: 700)
         let path = home.appendingPathComponent("\(scene)-\(dark ? "dark" : "light").png")
         backgrounds.append(try render(root, size: size, dark: dark, path: path))
       }

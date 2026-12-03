@@ -840,17 +840,20 @@ appearance. Inspect the PNGs beside the mockup and remove that invocation's scra
 - Keep retry entries per request identifier for the running app. Retry through a button
   next to the notifier error in Settings. Store the episode identity with each request
   and revalidate that its episode is current before posting or retrying. Serialize
-  posts, replacements and removals for the same identifier. When invalidated, discard
-  retry entries and remove pending and delivered copies. If invalidation arrived during
-  an awaited post, remove that obsolete copy before posting any later generation.
+  submissions of posts, replacements and removals for the same identifier. When invalidated,
+  discard retry entries and request removal of pending and delivered copies. If invalidation
+  arrived during an awaited post, request removal of that obsolete copy before submitting
+  any later generation. Native removals are asynchronous and can race a later post; a banner
+  can consequently be lost, while the console retains the current state.
 - Obtain notification effects from persisted transitions. Use the runner's records for
   checks and the model's pre- and post-action records for user mutations. Post a change when a new
   open row is committed and remove its request when that row closes or is deleted.
   Updates to the same open row remain silent. A new failure episode invalidates any
   recovery from the previous episode. Post a failure or recovery when the evaluator
   sets its flag, using the episode from the after or before record respectively.
-  Acknowledging, recovering, deleting or changing the address invalidates that failure
-  request. A recovery replaces the failure under the same request identifier. Keep a
+  Acknowledging, deleting or changing the address invalidates that failure request.
+  A recovery supersedes the failure by posting with the same request identifier, relying on
+  the system's replacement behavior rather than requesting a separate removal. Keep a
   retryable recovery current only until the next failure, address change or deletion.
 - Resolve responses against current records. For a change's default click or Open page,
   call the ordinary open action. Mark as seen and Acknowledge run only if the supplied
