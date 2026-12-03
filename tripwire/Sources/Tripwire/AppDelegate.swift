@@ -89,7 +89,9 @@ import WebKit
         notificationService.install(delegate: notifier)
         notifier.start()
       }
-      scheduler.stateChanged = { [weak model] checking, next in model?.checking = checking; model?.nextWake = next }
+      scheduler.stateChanged = { [weak model] _, next in model?.nextWake = next }
+      runner.activity = model.activity
+      effects.add(model.activity)
       model.appearanceChanged = { [weak self, weak console] value in
         console?.updateAppearance(value)
         self?.browsers.forEach { $0.window.appearance = Theme.appearance(value) }

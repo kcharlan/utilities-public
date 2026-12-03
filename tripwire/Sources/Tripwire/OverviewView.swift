@@ -53,40 +53,34 @@ struct OverviewView: View {
     VStack(alignment: .leading, spacing: 16) {
       WireStripView(model: model)
       Text(model.pages.isEmpty ? "Add a page to start watching" : changed.isEmpty ? "Nothing has changed" : "\(changed.count) \(changed.count == 1 ? "page has" : "pages have") changed since you last looked").font(.title2.weight(.semibold))
-      Text(nextCheck).foregroundStyle(Theme.dim)
+      if model.pages.isEmpty { Text("Paste the address of a page to start watching.").foregroundStyle(Theme.dim) }
       if model.pages.isEmpty { Button("Add page") { model.adding = true } }
       if changed.count > 1 { Button("Mark all as seen") { model.seenAll() } }
       ForEach(changed) { page in
         VStack(alignment: .leading, spacing: 10) {
           HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
           Text(page.url.host() ?? "").foregroundStyle(Theme.dim)
+          if model.activity.isChecking(page.id) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
           if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
           if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
-          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page.id) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) } }; Button("Details") { model.selection = page.id } }
+          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page.id) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }; Button("Details") { model.selection = page.id } }
         }.cardStyle(rail: Theme.flag)
       }
       ForEach(warnings) { page in
         VStack(alignment: .leading, spacing: 10) {
           HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
-          Text(Copy.failureDetail(for: page) ?? "Couldn't check").foregroundStyle(Theme.warning)
-          HStack { Button("Acknowledge") { model.acknowledge(page.id) }; Button("Check now") { model.check(page.id) }; Button("Open page") { model.open(page) } }
+          PageStatusText(model: model, page: page, relativeTime: relative(page.lastCheckAt), now: now, idleText: Copy.failureDetail(for: page) ?? "Couldn't check").foregroundStyle(Theme.warning)
+          HStack { Button("Acknowledge") { model.acknowledge(page.id) }; Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)); Button("Open page") { model.open(page) } }
         }.cardStyle(rail: Theme.warning)
       }
       if !quiet.isEmpty {
         Text("Everything else").font(.headline)
         ForEach(quiet) { page in
-          QuietPageRow(model: model, page: page, relativeTime: relative(page.lastCheckAt))
+          QuietPageRow(model: model, page: page, relativeTime: relative(page.lastCheckAt), now: now)
           Divider()
         }
       }
     }
-  }
-  var nextCheck: String {
-    if model.pages.isEmpty { return "Paste the address of a page to start watching." }
-    if model.checking != nil { return "Checking now" }
-    guard let date = model.nextWake else { return "No checks scheduled" }
-    if date <= now { return "Check due" }
-    return "Next check \(relative(date))"
   }
   func relative(_ date: Date?) -> String {
     guard let date else { return "never" }
@@ -97,10 +91,11 @@ struct QuietPageRow: View {
   let model: PagesModel
   let page: PageRecord
   let relativeTime: String
+  let now: Date
   var body: some View {
     Button { model.selection = page.id } label: {
-      HStack { StatusMark(page: page); Text(page.name); Spacer(); VStack(alignment: .trailing) { Text(Copy.statusSentence(for: page, relativeTime: relativeTime)); if page.paused, let failure = Copy.failureDetail(for: page) { Text(failure).foregroundStyle(Theme.warning) } } }.frame(maxWidth: .infinity)
-    }.buttonStyle(.plain).accessibilityLabel(PagePresentation(page).accessibilityLabel)
+      HStack { StatusMark(page: page); Text(page.name); Spacer(); VStack(alignment: .trailing) { PageStatusText(model: model, page: page, relativeTime: relativeTime, now: now, alignment: .trailing); if page.paused, let failure = Copy.failureDetail(for: page) { Text(failure).foregroundStyle(Theme.warning) } } }.frame(maxWidth: .infinity)
+    }.buttonStyle(.plain).accessibilityLabel(ActivityCopy.accessibilityLabel(for: page, activity: model.activity, now: now))
   }
 }
 extension View {

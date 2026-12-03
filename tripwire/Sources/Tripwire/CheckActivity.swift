@@ -1,0 +1,146 @@
+import Foundation
+import Observation
+import TripwireCore
+
+/// The part of a check that is running. A check whose first load fails skips the second.
+enum CheckStage: Equatable, Sendable { case firstLoad, secondLoad, comparing }
+
+/// The runner reports each stage of a check, then that it ended, however it ended.
+@MainActor protocol CheckActivityReporting: AnyObject {
+  func checkStage(_ stage: CheckStage, page: PageRecord)
+  func checkEnded(page: PageRecord)
+}
+
+/// What the window shows about checking: the check in progress and the last finished one.
+@MainActor @Observable final class CheckActivity: CheckActivityReporting, CheckEffects {
+  struct Current: Equatable {
+    var pageID: Int64
+    var name: String
+    var stage: CheckStage
+    /// Other pages due now, after this one.
+    var queued: Int
+    /// The page scheduled to be checked after this one, if any.
+    var nextPageID: Int64?
+  }
+  struct Finished: Equatable {
+    var name: String
+    var result: String
+    var at: Date
+  }
+  typealias Queue = (_ excluding: Int64, _ now: Date) throws -> (queued: Int, next: Int64?)
+  private(set) var current: Current?
+  private(set) var lastFinished: Finished?
+  private let queue: Queue
+  private let now: () -> Date
+  init(queue: @escaping Queue, now: @escaping () -> Date = Date.init) {
+    self.queue = queue
+    self.now = now
+  }
+  convenience init(store: Store, now: @escaping () -> Date = Date.init) {
+    self.init(
+      queue: { id, date in
+        (try store.dueCount(at: date, excluding: [id]), try store.nextScheduledPageID(excluding: [id]))
+      }, now: now)
+  }
+  func checkStage(_ stage: CheckStage, page: PageRecord) {
+    var next = Current(pageID: page.id, name: page.name, stage: stage, queued: 0, nextPageID: nil)
+    if let (queued, nextID) = try? queue(page.id, now()) {
+      next.queued = queued
+      next.nextPageID = nextID
+    }
+    current = next
+  }
+  /// Recounts the queue after requests made while a check runs, such as Check all now.
+  func refreshQueue() {
+    guard var current, let (queued, nextID) = try? queue(current.pageID, now()) else { return }
+    current.queued = queued
+    current.nextPageID = nextID
+    self.current = current
+  }
+  func checkEnded(page: PageRecord) {
+    if current?.pageID == page.id { current = nil }
+  }
+  func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
+    lastFinished = Finished(name: after.name, result: Copy.checkResult(decision.outcome), at: now())
+  }
+  func isChecking(_ pageID: Int64) -> Bool { current?.pageID == pageID }
+}
+
+/// Sentences for check activity, shared by the header, rows, detail view and accessibility.
+enum ActivityCopy {
+  static func stagePhrase(_ stage: CheckStage) -> String {
+    switch stage {
+    case .firstLoad: "first load of 2"
+    case .secondLoad: "second load of 2"
+    case .comparing: "comparing"
+    }
+  }
+  static func stageSentence(_ stage: CheckStage) -> String {
+    switch stage {
+    case .firstLoad: "Loading the page."
+    case .secondLoad: "Reading the page a second time to rule out noise."
+    case .comparing: "Comparing with what you last saw."
+    }
+  }
+  /// The always-visible status line.
+  static func statusLine(
+    current: CheckActivity.Current?, nextWake: Date?, hasScheduledPages: Bool, now: Date
+  ) -> String {
+    if let current {
+      var line = "Checking \(current.name), \(stagePhrase(current.stage))"
+      if current.queued > 0 {
+        line += ", then \(current.queued) more \(current.queued == 1 ? "page" : "pages")"
+      }
+      return line
+    }
+    guard hasScheduledPages, let nextWake else { return "Nothing scheduled" }
+    if nextWake <= now { return "Check due" }
+    return "Next check \(relative(nextWake, now: now))"
+  }
+  static func checkingSentence(_ stage: CheckStage) -> String { "Checking now. \(stageSentence(stage))" }
+  static func lastResult(_ sentence: String) -> String { "Last result: \(sentence)" }
+  /// For a page awaiting confirmation; nil when it is not confirming.
+  static func confirming(_ page: PageRecord, now: Date) -> String? {
+    guard page.pendingSince != nil, !page.paused, let due = page.nextCheckAt else { return nil }
+    let seconds = Int(due.timeIntervalSince(now).rounded(.up))
+    if seconds <= 0 { return "Looks different. Confirming now." }
+    if seconds >= 90 {
+      let minutes = Int((Double(seconds) / 60).rounded())
+      return "Looks different. Confirming in \(minutes) \(minutes == 1 ? "minute" : "minutes")."
+    }
+    return "Looks different. Confirming in \(seconds) \(seconds == 1 ? "second" : "seconds")."
+  }
+  /// A page's accessibility label with the activity the window shows for it.
+  @MainActor static func accessibilityLabel(
+    for page: PageRecord, activity: CheckActivity, now: Date
+  ) -> String {
+    let base = PagePresentation(page).accessibilityLabel
+    if let current = activity.current, current.pageID == page.id {
+      return "\(base), \(checkingSentence(current.stage))"
+    }
+    if let confirming = confirming(page, now: now) { return "\(base), \(confirming)" }
+    return base
+  }
+  static func footerFinished(_ finished: CheckActivity.Finished?, now: Date) -> String {
+    guard let finished else { return "" }
+    return "Last finished: \(finished.name), \(finished.result), \(relative(finished.at, now: now))"
+  }
+  static func relative(_ date: Date, now: Date) -> String {
+    let formatter = RelativeDateTimeFormatter()
+    formatter.dateTimeStyle = .named
+    return formatter.localizedString(for: date, relativeTo: now)
+  }
+}
+
+/// "Tripwire <version> (<build>)" from the running app bundle, or the source release identity
+/// when the process is not Tripwire's bundle (tests and snapshots).
+enum AppVersion {
+  static func text(bundle: Bundle = .main) -> String {
+    let info = bundle.infoDictionary ?? [:]
+    guard bundle.bundleIdentifier == TripwireRelease.bundleIdentifier,
+      let version = info["CFBundleShortVersionString"] as? String,
+      let build = info["CFBundleVersion"] as? String
+    else { return "\(TripwireRelease.displayName) \(TripwireRelease.version) (\(TripwireRelease.build))" }
+    return "\(TripwireRelease.displayName) \(version) (\(build))"
+  }
+}

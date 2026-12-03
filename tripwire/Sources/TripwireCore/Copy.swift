@@ -1,6 +1,4 @@
 public enum Copy {
-  public static let refusalExplanation =
-    "If the site keeps refusing Tripwire, this watch may never alert. Try Open in Tripwire's browser, or watch another page on the same site."
   public static func failureSentence(kind: FailureKind, detail: String) -> String {
     switch kind {
     case .network: detail
@@ -10,12 +8,26 @@ public enum Copy {
     case .http: "the site answered HTTP \(detail)"
     }
   }
+  /// The result of a committed check, as the main window's footer names it.
+  public static func checkResult(_ outcome: CheckOutcome) -> String {
+    switch outcome {
+    case .unchanged, .refusalContinues: "no change"
+    case .changed, .changeUpdated, .stillChanged: "changed"
+    case .pending, .awaitingConfirmation: "looks different, confirming"
+    case .failed: "couldn't check"
+    case .baselineCaptured, .rebased: "started watching"
+    case .reverted: "changed back"
+    }
+  }
 }
 extension Copy {
   public static func failureDetail(for page: PageRecord) -> String? {
     guard page.consecutiveFailures > 0, let kind = page.failureKind else { return nil }
     let sentence = failureSentence(kind: kind, detail: page.failureDetail ?? "")
-    return "Couldn't check \(page.consecutiveFailures) times in a row (\(sentence))."
+    let count =
+      page.consecutiveFailures == 1
+      ? "on the last try" : "\(page.consecutiveFailures) times in a row"
+    return "Couldn't check \(count) (\(sentence))."
       + (page.failureAcknowledged ? " Acknowledged." : "")
   }
   public static func statusSentence(for page: PageRecord, relativeTime: String) -> String {
@@ -26,19 +38,16 @@ extension Copy {
     case .starting: return "First check pending"
     case .refused:
       let status = page.baseline?.status ?? 0
-      let note = "The baseline is an HTTP \(status) refusal."
-      // A refusal page with text is watched like any other text.
-      if let baseline = page.baseline, !baseline.textLines.isEmpty {
-        if page.mode == .any {
-          return "\(note) Tripwire can alert if its text changes or the page starts loading."
-        }
-        return "\(note) \(phraseSentence(page, baseline, relativeTime))"
+      // A refusal page with text is read and watched like any other text.
+      guard let baseline = page.baseline, !baseline.textLines.isEmpty else {
+        return
+          "The site answers HTTP \(status) with nothing to read. Tripwire alerts when that changes; a site that keeps refusing Tripwire will not."
       }
-      let explanation =
-        page.mode == .any
-        ? "Tripwire can alert if the page starts loading."
-        : "Tripwire is waiting for readable text."
-      return "\(note) \(explanation)"
+      let note = "The site answers with an error page (HTTP \(status))."
+      if page.mode == .any {
+        return "\(note) Tripwire reads it and alerts when it changes or the page loads normally."
+      }
+      return "\(note) \(phraseSentence(page, baseline, relativeTime))"
     case .watching:
       guard page.mode != .any, let baseline = page.baseline else {
         return "No change. Checked \(relativeTime)"

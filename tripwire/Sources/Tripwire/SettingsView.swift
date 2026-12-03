@@ -38,7 +38,7 @@ struct SettingsView: View {
         Button("Clear sign-in data") { confirmClear = true }.disabled(!model.hasSnapshot || model.clearing)
       }.formStyle(.grouped)
       if let error { Text(error).foregroundStyle(Theme.warning) }
-      HStack { Spacer(); Button("Cancel") { dismiss() }; Button("Save") { save() }.disabled(!model.hasSnapshot).keyboardShortcut(.defaultAction) }
+      HStack { Text(AppVersion.text()).font(.caption).foregroundStyle(Theme.dim); Spacer(); Button("Cancel") { dismiss() }; Button("Save") { save() }.disabled(!model.hasSnapshot).keyboardShortcut(.defaultAction) }
     }.padding(20).frame(width: 500, height: 500).background(Theme.card).foregroundStyle(Theme.ink)
       .confirmationDialog("Clear sign-in data?", isPresented: $confirmClear) {
         Button("Clear sign-in data", role: .destructive) {

@@ -35,7 +35,7 @@ The exploratory spike was discarded. Use synthetic fixtures for verification.
   before opening the database.
 - **Console**. Group pages as specified in [Console window](#task-3-console-window).
   Leave manual reordering, import, export and an acceptance app out of this release.
-- **Release identity**. Version 0.1.1, build 2, identifier `local.utilities.tripwire`. The bundle icon is `Resources/AppIcon.icns`, drawn by `tools/make_icon.swift`.
+- **Release identity**. Version 0.1.2, build 3 (`TripwireRelease.version` and `.build`), identifier `local.utilities.tripwire`. The bundle icon is `Resources/AppIcon.icns`, drawn by `tools/make_icon.swift`.
 
 ## 3. Layout
 
@@ -761,7 +761,15 @@ desktop elements. Read [Lessons for the ports](#74-lessons-for-the-ports).
   for window reuse and presentation. Use a 1060 × 700 initial content size and
   an 820 × 560 minimum. Keep the regular activation policy. Wire Reopen and
   Show Tripwire to the console. Settings opens its sheet on the console, from the
-  menu or toolbar. Use the mockup's toolbar and column layout for `MainView.swift`.
+  menu or toolbar. Use the mockup's toolbar and column layout for `MainView.swift`, with the header
+  status line and a footer (since 0.1.2). `MainSplitController.swift` hosts the sidebar
+  and page area in an `NSSplitViewController` with a draggable divider in `Theme.line`:
+  sidebar 180 to 420 points, page area at least 480. It saves the rounded sidebar width
+  in the store as `SettingKey.sidebarWidth` (default 210) and restores it, clamped,
+  whenever the view appears. The footer shows `AppVersion.text()`, "Tripwire
+  <version> (<build>)" from the running bundle's Info.plist (falling back to
+  `TripwireRelease`), and "Last finished: <page>, <result>, <relative time>" from
+  `Copy.checkResult`; Settings shows the same version line.
 - `SidebarView.swift`: follow the mockup's `side()` and `.mark` styles. Group by
   [PageStatus](#56-records-for-the-interface-recordsswift) in the mockup group order,
   with refusal in Couldn't check and starting in Watching. Sort within a group by
@@ -784,8 +792,9 @@ desktop elements. Read [Lessons for the ports](#74-lessons-for-the-ports).
   for more than one open change and an
   "Add page" button in the empty state. Update relative time each minute. Use the
   scheduler's effective next date, including a back-off expiry, for the next-check
-  label. Show "Checking now" during a load, "Check due" when idle with a due date,
-  and "No checks scheduled" when pages exist but none is scheduled.
+  label in the header status line ([check activity](#check-activity-since-012)); the
+  overview has no line of its own. Show "Paste the address of a page to start
+  watching." under the empty state.
 - `PageDetailView.swift`: use the mockup's `detail()`, with the
   [status copy](#71-status-and-failure-sentences-copyswift) and independent failure
   indicator. Check now is available while active. Mark as seen follows the
@@ -830,8 +839,49 @@ Derive the expected PNGs from the scene and appearance matrix in `Snapshots.swif
 Render the overview with a changed-and-failing page and a paused page with a retained
 failure. Show their independent marks on the sidebar, wire and overview. Also render
 quiet and empty overviews, changed, failing, refused and text-mode detail views,
-the editor with an error, and Settings. Check visible pixels and distinct light
+the editor with an error, and Settings. Since 0.1.2 also render a check in progress on
+the overview, with a "next" page and a page confirming, and one on a detail view; every
+main-window scene shows the footer. Check visible pixels and distinct light
 and dark appearances.
+
+#### Check activity (since 0.1.2)
+
+`CheckActivity.swift` holds an observable `CheckActivity` that the model owns and the
+app composition injects: it is the runner's weak `activity` reporter
+(`CheckActivityReporting`) and a check-effects member, so the core imports no AppKit.
+The runner reports `firstLoad`, then `secondLoad` only when the first load loaded,
+then `comparing`, and `checkEnded` from a `defer`, so the activity clears however the
+check ends (finished, discarded, cancelled or failing on the store). Each stage
+records the page id and name, the count of other unpaused pages due now
+(`Store.dueCount(at:excluding:)`) and the next scheduled page other than this one
+(`Store.nextScheduledPageID(excluding:)`), whether due or not; `reload` recounts them.
+A finished check records its page, `Copy.checkResult` and time for the footer. A page
+with `pending_since` set, unpaused and scheduled, is confirming until `next_check_at`.
+
+`ActivityCopy` holds the sentences:
+- header: "Checking <name>, first load of 2 | second load of 2 | comparing", then
+  ", then <n> more page(s)" when others are due; idle "Next check <relative>",
+  "Check due" or "Nothing scheduled";
+- rows and detail while checking: "Checking now. Loading the page." | "Reading the page
+  a second time to rule out noise." | "Comparing with what you last saw.", with the
+  previous sentence beneath as "Last result: …";
+- confirming, in `Theme.warning`: "Looks different. Confirming in <n> seconds.", in
+  minutes from 90 seconds, "Confirming now." once due, refreshed every 5 seconds.
+
+`ActivityViews.swift` draws the ring (the only animation, still under Reduce Motion),
+the header line, the footer and `PageStatusText`. The checked sidebar row shows the ring
+in place of its mark on `Theme.addedBackground`; the next page carries a "next" tag;
+the wire strip circles the checked mark with a dashed `Theme.wire` ring. Check now is
+disabled for the page being checked. Accessibility labels add the checking or
+confirming sentence, and "checked next". `CheckActivityTests` covers the runner's stage
+order, clearing after a store failure and a discarded result, the queue, every
+sentence, the footer, the version text and the split view's limits, restore and clamp.
+
+The console differs from the mockup in these ways, which the mockup does not show:
+the header status line replaces the overview's next-check line; the sidebar divider
+is draggable and saved; there is a footer with the version and last finished check;
+and check activity (ring, "next" tag, dashed wire ring, checking and confirming
+sentences) is drawn as described above.
 
 Tests: `PagesModelTests` covers startup, state and scheduling from store actions,
 and [status copy](#71-status-and-failure-sentences-copyswift). `MainWindowTests`
@@ -971,13 +1021,12 @@ Task checks from the repository root, except where the project guide gives a wor
 | watching, text appears, phrase absent | "Doesn't say “<phrase>” yet. Checked <relative time>" |
 | watching, text appears, phrase present | "Already says “<phrase>”. Checked <relative time>" |
 | starting | "First check pending" |
-| refused | "The baseline is an HTTP <status> refusal." When the baseline has text, append "Tripwire can alert if its text changes or the page starts loading." for anything-change, or the watching sentence for the phrase state for text modes. Otherwise append "Tripwire can alert if the page starts loading." for anything-change and "Tripwire is waiting for readable text." for text modes. |
-| couldn't check | "Couldn't check <n> times in a row (<failure sentence>)." then " Acknowledged." when it is |
+| refused | When the baseline has text, "The site answers with an error page (HTTP <status>)." followed by "Tripwire reads it and alerts when it changes or the page loads normally." for anything-change, or the watching sentence for the phrase state for text modes. When it has none, in every mode: "The site answers HTTP <status> with nothing to read. Tripwire alerts when that changes; a site that keeps refusing Tripwire will not." |
+| couldn't check | "Couldn't check <n> times in a row (<failure sentence>)." ("on the last try" for a single failure) then " Acknowledged." when it is |
 | paused | "Paused" |
 
-The detail view's explanation for `refused` is "If the site keeps refusing Tripwire,
-this watch may never alert. Try Open in Tripwire's browser, or watch another page
-on the same site."
+Since 0.1.2 the detail view shows no separate refusal explanation; the status sentence
+carries it.
 
 Failure sentences by `FailureKind`: `network` "<system error text>"; `timeout` "timed out";
 `unstable` "the page loaded differently twice in a row"; `redirected` "the page sent

@@ -58,12 +58,12 @@ import TripwireCore
   #expect((0..<4).map { SidebarView(model: model).pages(in: $0).map(\.id) } == [[page.id], [2], [3], [4]])
   #expect([page, refused, starting, paused].map { PagePresentation($0).group } == [0, 1, 2, 3])
   try expectIndependentMarks(model: model, page: page)
-  PageDetailView(model: model, page: page).acknowledge()
+  PageDetailView(model: model, page: page, now: Date()).acknowledge()
   #expect(try store.page(page.id)?.failureAcknowledged == true)
   try store.setPaused(true, pageID: page.id, at: Date())
   page = try #require(try store.page(page.id))
   #expect(PagePresentation(page).overviewKind == .change)
-  PageDetailView(model: model, page: page).seen()
+  PageDetailView(model: model, page: page, now: Date()).seen()
   page = try #require(try store.page(page.id))
   #expect(page.openChange == nil)
   try model.reload()
@@ -79,7 +79,7 @@ import TripwireCore
 
 @MainActor private func expectQuietRowFailureMark(model: PagesModel, page: PageRecord) throws {
   func amberPixels(_ page: PageRecord) throws -> Int {
-    let hosting = NSHostingView(rootView: QuietPageRow(model: model, page: page, relativeTime: "never").background(Color.white))
+    let hosting = NSHostingView(rootView: QuietPageRow(model: model, page: page, relativeTime: "never", now: Date()).background(Color.white))
     let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 800, height: 60), styleMask: [.borderless], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.appearance = NSAppearance(named: .aqua)

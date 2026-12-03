@@ -159,18 +159,30 @@ private func evaluate(
     }
     #expect(
       sentence(try refusedPage(.textDisappears, "the phrase"))
-        == "The baseline is an HTTP 403 refusal. Still says “phrase”. Checked just now")
+        == "The site answers with an error page (HTTP 403). Still says “phrase”. Checked just now")
     #expect(
       sentence(try refusedPage(.textAppears, "other text"))
-        == "The baseline is an HTTP 403 refusal. Doesn't say “phrase” yet. Checked just now")
+        == "The site answers with an error page (HTTP 403). Doesn't say “phrase” yet. Checked just now")
     #expect(
       sentence(try refusedPage(.any, "block text"))
-        == "The baseline is an HTTP 403 refusal. Tripwire can alert if its text changes or the page starts loading.")
-    #expect(
-      sentence(try refusedPage(.textAppears, ""))
-        == "The baseline is an HTTP 403 refusal. Tripwire is waiting for readable text.")
-    #expect(
-      sentence(try refusedPage(.any, ""))
-        == "The baseline is an HTTP 403 refusal. Tripwire can alert if the page starts loading.")
+        == "The site answers with an error page (HTTP 403). Tripwire reads it and alerts when it changes or the page loads normally.")
+    let nothingToRead =
+      "The site answers HTTP 403 with nothing to read. Tripwire alerts when that changes; a site that keeps refusing Tripwire will not."
+    for mode in [WatchMode.any, .textAppears, .textDisappears] {
+      #expect(sentence(try refusedPage(mode, "")) == nothingToRead)
+    }
   }
+}
+@Test func checkResultNamesEveryOutcome() {
+  let capture = refusal("synthetic")
+  let cases: [(CheckOutcome, String)] = [
+    (.unchanged(rebaseline: nil), "no change"), (.refusalContinues(capture), "no change"),
+    (.changed(capture, Difference()), "changed"), (.changeUpdated(capture, Difference()), "changed"),
+    (.stillChanged(capture), "changed"), (.pending, "looks different, confirming"),
+    (.awaitingConfirmation, "looks different, confirming"),
+    (.failed(kind: .timeout, detail: "synthetic"), "couldn't check"),
+    (.baselineCaptured(capture), "started watching"),
+    (.rebased(capture, .returnedToAddress), "started watching"), (.reverted, "changed back"),
+  ]
+  for (outcome, result) in cases { #expect(Copy.checkResult(outcome) == result) }
 }

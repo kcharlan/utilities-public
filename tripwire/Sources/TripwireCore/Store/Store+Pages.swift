@@ -170,7 +170,9 @@ extension Store {
       "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=? WHERE id=? AND paused=0",
       [.date(now), .int(pageID)])
   }
-  private func scheduleQuery(excluding: Set<Int64>, dueAt: Date?) throws -> (Int64, Date)? {
+  /// The WHERE clause shared by the schedule queries: unpaused, scheduled pages, optionally due by
+  /// `dueAt`, other than `excluding`.
+  private func scheduleFilter(excluding: Set<Int64>, dueAt: Date?) -> (String, [SQLValue]) {
     let excluded = excluding.sorted()
     let exclusion =
       excluded.isEmpty
@@ -179,9 +181,12 @@ extension Store {
         + ")"
     let due = dueAt == nil ? "" : " AND next_check_at <= ?"
     let parameters = excluded.map { SQLValue.int($0) } + (dueAt.map { [SQLValue.date($0)] } ?? [])
+    return (" WHERE paused=0 AND next_check_at IS NOT NULL" + exclusion + due, parameters)
+  }
+  private func scheduleQuery(excluding: Set<Int64>, dueAt: Date?) throws -> (Int64, Date)? {
+    let (filter, parameters) = scheduleFilter(excluding: excluding, dueAt: dueAt)
     return try query(
-      "SELECT id,next_check_at FROM pages WHERE paused=0 AND next_check_at IS NOT NULL" + exclusion
-        + due + " ORDER BY next_check_at,id LIMIT 1", parameters
+      "SELECT id,next_check_at FROM pages" + filter + " ORDER BY next_check_at,id LIMIT 1", parameters
     ) { (Int64($0.int(0)), $0.date(1)) }.first
   }
   public func nextDuePage(at now: Date, excluding: Set<Int64> = []) throws -> PageRecord? {
@@ -190,6 +195,15 @@ extension Store {
   }
   public func nextCheckDate(excluding: Set<Int64> = []) throws -> Date? {
     try scheduleQuery(excluding: excluding, dueAt: nil)?.1
+  }
+  /// The unpaused page scheduled soonest, other than `excluding`, whether or not it is due.
+  public func nextScheduledPageID(excluding: Set<Int64> = []) throws -> Int64? {
+    try scheduleQuery(excluding: excluding, dueAt: nil)?.0
+  }
+  /// Unpaused pages due at `now`, other than `excluding`.
+  public func dueCount(at now: Date, excluding: Set<Int64> = []) throws -> Int {
+    let (filter, parameters) = scheduleFilter(excluding: excluding, dueAt: now)
+    return try query("SELECT COUNT(*) FROM pages" + filter, parameters) { $0.int(0) }.first ?? 0
   }
   public func markSeen(pageID: Int64, at now: Date) throws {
     try transaction {

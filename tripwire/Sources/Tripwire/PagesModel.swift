@@ -19,7 +19,7 @@ import TripwireCore
   var defaultInterval = 3600
   var failureThreshold = 3
   var appearance: Appearance = .system
-  var checking: PageRecord?
+  let activity: CheckActivity
   var nextWake: Date?
   var error: String?
   var showSettings = false
@@ -31,6 +31,7 @@ import TripwireCore
   var clearSignIn: (() async throws -> Void)?
   init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }) throws {
     self.store = store; self.kick = kick; self.openURL = openURL; self.now = now; self.login = login; self.setBadge = setBadge
+    activity = CheckActivity(store: store, now: now)
     do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
     do { nextWake = try store.nextCheckDate() } catch { self.error = error.localizedDescription }
   }
@@ -42,6 +43,7 @@ import TripwireCore
     (pages, defaultInterval, failureThreshold, appearance, openChangeCount) = snapshot
     setBadge(openChangeCount == 0 ? nil : String(openChangeCount))
     hasSnapshot = true
+    activity.refreshQueue()
   }
   private func updateBadge() throws {
     openChangeCount = try store.openChangeCount()
