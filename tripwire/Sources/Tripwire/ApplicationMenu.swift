@@ -11,7 +11,7 @@ import TripwireCore
     let name = TripwireRelease.displayName
     let app = NSMenuItem(title: name, action: nil, keyEquivalent: "")
     let appMenu = NSMenu(title: name)
-    appMenu.addItem(withTitle: "Settings…", action: nil, keyEquivalent: ",")
+    appMenu.addItem(withTitle: "Settings…", action: #selector(AppDelegate.showSettings(_:)), keyEquivalent: ",")
     appMenu.addItem(.separator())
     appMenu.addItem(
       withTitle: "Quit \(name)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -33,7 +33,7 @@ import TripwireCore
     root.addItem(edit)
     let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
     let windowMenu = NSMenu(title: "Window")
-    windowMenu.addItem(withTitle: "Show Tripwire", action: nil, keyEquivalent: "0")
+    windowMenu.addItem(withTitle: "Show Tripwire", action: #selector(AppDelegate.showTripwire(_:)), keyEquivalent: "0")
     windowMenu.addItem(
       withTitle: "Close Window", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
     window.submenu = windowMenu

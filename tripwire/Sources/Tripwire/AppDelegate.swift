@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import TripwireCore
+import WebKit
 
 @MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
   private let paths: TripwirePaths
@@ -10,6 +11,14 @@ import TripwireCore
   private let endActivity: (any NSObjectProtocol) -> Void
   private let quit: () -> Void
   private let reportFailure: (String) -> Void
+  private let dataStore: WKWebsiteDataStore?
+  private let makeBrowser: (PageRecord, WKWebsiteDataStore, Appearance, @escaping (BrowserWindowController) -> Void) -> BrowserWindowController
+  private let presentBrowser: (BrowserWindowController) -> Void
+  private let presentConsoleWindow: (NSWindow) -> Void
+  private let presentConsole: Bool
+  private var browsers: [BrowserWindowController] = []
+  private(set) var model: PagesModel?
+  private(set) var console: MainWindowController?
   private var lease: AppInstanceLease?
   private var events: SystemEvents?
   private var activity: (any NSObjectProtocol)?
@@ -19,6 +28,10 @@ import TripwireCore
   private(set) var effects: CheckEffectsGroup?
   init(
     paths: TripwirePaths, makeLoader: @escaping () -> any PageLoading,
+    dataStore: WKWebsiteDataStore? = nil, presentConsole: Bool = false,
+    makeBrowser: @escaping (PageRecord, WKWebsiteDataStore, Appearance, @escaping (BrowserWindowController) -> Void) -> BrowserWindowController = { BrowserWindowController(page: $0, dataStore: $1, appearance: $2, closed: $3) },
+    presentBrowser: @escaping (BrowserWindowController) -> Void = { $0.show() },
+    presentConsoleWindow: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil); NSApp.activate() },
     eventSources: [any SystemEventSource]? = nil,
     beginActivity: @escaping () -> any NSObjectProtocol = {
       ProcessInfo.processInfo.beginActivity(
@@ -33,6 +46,11 @@ import TripwireCore
     }
   ) {
     self.paths = paths
+    self.dataStore = dataStore
+    self.makeBrowser = makeBrowser
+    self.presentBrowser = presentBrowser
+    self.presentConsoleWindow = presentConsoleWindow
+    self.presentConsole = presentConsole
     self.makeLoader = makeLoader
     sources = eventSources
     self.beginActivity = beginActivity
@@ -49,6 +67,35 @@ import TripwireCore
         store: store, loader: makeLoader(), effects: effects, now: Date.init,
         reportFailure: reportFailure)
       let scheduler = CheckScheduler(store: store, runner: runner, reportFailure: reportFailure)
+      let model = try PagesModel(store: store, kick: { [weak scheduler] in scheduler?.kick() })
+      let console = MainWindowController(model: model, present: presentConsoleWindow)
+      effects.add(model)
+      scheduler.stateChanged = { [weak model] checking, next in model?.checking = checking; model?.nextWake = next }
+      model.appearanceChanged = { [weak self, weak console] value in
+        console?.updateAppearance(value)
+        self?.browsers.forEach { $0.window.appearance = Theme.appearance(value) }
+      }
+      model.openBrowser = { [weak self, weak model] page in
+        guard let self, let model, !model.clearing, let dataStore = self.dataStore else { return }
+        let browser = self.makeBrowser(page, dataStore, model.appearance) { [weak self, weak model] browser in
+          guard let self, let model else { return }
+          model.perform { try model.store.requestCheckAfterSignIn(pageID: browser.page.id, at: Date()) }
+          self.browsers.removeAll { $0 === browser }
+        }
+        self.browsers.append(browser); self.presentBrowser(browser)
+      }
+      model.clearSignIn = { [weak self, weak model, weak scheduler] in
+        guard let self, let model, let scheduler, let dataStore = self.dataStore else { return }
+        let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: {
+          self.browsers.forEach { $0.closeWithoutCheck() }; self.browsers.removeAll()
+        }, clearData: {
+          await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
+        }, requestChecks: {
+          try model.store.requestCheckAll(at: Date())
+          try model.reload()
+        })
+        try await cleaner.clear()
+      }
       let events =
         sources.map { SystemEvents(sources: $0) { [weak scheduler] in scheduler?.kick() } }
         ?? SystemEvents { [weak scheduler] in scheduler?.kick() }
@@ -56,10 +103,13 @@ import TripwireCore
       self.effects = effects
       self.runner = runner
       self.scheduler = scheduler
+      self.model = model
+      self.console = console
       self.events = events
       events.start()
       activity = beginActivity()
       scheduler.start()
+      if presentConsole { console.show() }
     } catch AppInstanceGateError.alreadyRunning { quit() } catch {
       lease?.release()
       lease = nil
@@ -68,6 +118,9 @@ import TripwireCore
     }
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { console?.show(); return true }
+  @objc func showTripwire(_ sender: Any?) { console?.show() }
+  @objc func showSettings(_ sender: Any?) { console?.showSettings() }
   func applicationWillTerminate(_ notification: Notification) {
     scheduler?.stop()
     events?.stop()

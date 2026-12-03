@@ -2,6 +2,10 @@ import AppKit
 import Foundation
 import Testing
 import TripwireCore
+import SQLite3
+
+import WebKit
+
 
 @testable import Tripwire
 
@@ -44,4 +48,88 @@ import TripwireCore
   let attributes = try FileManager.default.attributesOfItem(atPath: paths.appLock.path)
   #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o644)
   #expect(try Data(contentsOf: paths.appLock) == Data("synthetic".utf8))
+}
+
+@MainActor @Test func savedAppearanceUpdatesOpenConsoleAndBrowser() throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-appearance-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let dataStore = WKWebsiteDataStore.nonPersistent()
+  var browser: BrowserWindowController?
+  var consolePresentations = 0
+  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { NoLoad() }, dataStore: dataStore,
+    makeBrowser: { page, data, appearance, closed in
+      BrowserWindowController(page: page, dataStore: data, appearance: appearance, load: { _, _ in }, closed: closed)
+    }, presentBrowser: { browser = $0 }, presentConsoleWindow: { _ in consolePresentations += 1 }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+  delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
+  defer { delegate.applicationWillTerminate(Notification(name: .init("test"))) }
+  let store = try #require(delegate.store)
+  let model = try #require(delegate.model)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  try model.reload()
+  model.openBrowser?(page)
+  let openBrowser = try #require(browser)
+  let console = try #require(delegate.console)
+  console.show()
+  #expect(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false))
+  #expect(consolePresentations == 2)
+  model.saveSettings(interval: 3600, threshold: 3, appearance: .dark)
+  #expect(console.window?.appearance?.name == .darkAqua)
+  #expect(openBrowser.window.appearance?.name == .darkAqua)
+  model.saveSettings(interval: 3600, threshold: 3, appearance: .system)
+  #expect(console.window?.appearance == nil)
+  #expect(openBrowser.window.appearance == nil)
+  console.window?.close()
+  openBrowser.closeWithoutCheck()
+}
+
+@MainActor @Test func malformedFuturePageDoesNotPreventHealthyDueCheck() async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-malformed-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let paths = TripwirePaths(home: home)
+  let store = try Store.open(paths.database, mode: .readWrite)
+  let now = Date()
+  let url = try #require(URL(string: "https://example.invalid"))
+  let due = try store.addPage(name: "Due synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now.addingTimeInterval(-60))
+  let later = try store.addPage(name: "Later synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now.addingTimeInterval(3600))
+  var handle: OpaquePointer?
+  #expect(sqlite3_open(paths.database.path, &handle) == SQLITE_OK)
+  defer { sqlite3_close(handle) }
+  let sql = "INSERT INTO baselines(page_id,captured_at,capture) VALUES(\(later.id),0,'invalid synthetic JSON')"
+  #expect(sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK)
+  var quit = 0
+  let delegate = AppDelegate(paths: paths, makeLoader: { NoLoad() }, presentConsoleWindow: { _ in }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: { quit += 1 }, reportFailure: { _ in })
+  delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
+  defer { delegate.applicationWillTerminate(Notification(name: .init("test"))) }
+  #expect(quit == 0)
+  #expect(delegate.model?.error != nil)
+  #expect(delegate.model?.hasSnapshot == false)
+  var actionRan = false
+  #expect(delegate.model?.perform { actionRan = true } == false)
+  #expect(!actionRan)
+  let model = try #require(delegate.model)
+  model.error = nil
+  delegate.showSettings(nil)
+  #expect(!model.showSettings)
+  #expect(!SettingsView(model: model).commit(interval: 120, threshold: 5, appearance: .dark))
+  #expect(try store.value(.defaultIntervalSeconds) == 3600)
+  var cleared = false
+  model.clearSignIn = { cleared = true }
+  await model.clearSignInData()
+  #expect(!cleared)
+  for _ in 0..<2000 where (try? store.page(due.id)?.lastCheckAt) == nil { await Task.yield() }
+  #expect(try store.page(due.id)?.lastCheckAt != nil)
+  #expect(sqlite3_exec(handle, "DELETE FROM baselines WHERE page_id=\(later.id)", nil, nil, nil) == SQLITE_OK)
+  delegate.model?.retryLoad()
+  #expect(delegate.model?.hasSnapshot == true)
+  #expect(delegate.model?.pages.count == 2)
+  #expect(delegate.model?.error == nil)
+  delegate.showSettings(nil)
+  #expect(model.showSettings)
+  #expect(SettingsView(model: model).commit(interval: 120, threshold: 5, appearance: .dark))
+  #expect(try store.value(.defaultIntervalSeconds) == 120)
+  delegate.console?.window?.close()
 }

@@ -296,3 +296,93 @@ import TripwireCore
   #expect(try store.page(newlyDue.id)?.baseline != nil)
   scheduler.stop()
 }
+
+@MainActor @Test func drainWaitsForCancelledCheckToFinish() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-drain-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(timeIntervalSince1970: 1000)
+  _ = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let runner = CheckRunner(store: store, loader: SchedulerLoader(), effects: SchedulerEffects(), now: { now }, reportFailure: { _ in })
+  var started = false
+  var finish: CheckedContinuation<Void, Never>?
+  var drained = false
+  let scheduler = CheckScheduler(store: store, runner: runner, now: { now }, reportFailure: { _ in }, check: { _ in
+    started = true
+    await withCheckedContinuation { finish = $0 }
+    return true
+  })
+  scheduler.start()
+  for _ in 0..<1000 where !started { await Task.yield() }
+  #expect(started)
+  let task = Task { await scheduler.stopAndDrain(); drained = true }
+  for _ in 0..<100 { await Task.yield() }
+  #expect(!drained)
+  finish?.resume()
+  await task.value
+  #expect(drained)
+  #expect(scheduler.checking == nil)
+}
+
+@MainActor @Test func clearingSignInWaitsForLoadAndResumesAfterFailure() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-clearing-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let runner = CheckRunner(store: store, loader: SchedulerLoader(), effects: SchedulerEffects(), now: { now }, reportFailure: { _ in })
+  var calls = 0
+  var finish: CheckedContinuation<Void, Never>?
+  let scheduler = CheckScheduler(store: store, runner: runner, now: { now }, reportFailure: { _ in }, check: { _ in
+    calls += 1
+    if calls == 1 { await withCheckedContinuation { finish = $0 } }
+    else { try? store.setPaused(true, pageID: page.id, at: now) }
+    return true
+  })
+  var closed = false
+  var cleared = false
+  let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: { closed = true }, clearData: {
+    cleared = true
+    throw StoreError.notInitialized
+  }, requestChecks: {})
+  scheduler.start()
+  for _ in 0..<1000 where calls == 0 { await Task.yield() }
+  let task = Task { try await cleaner.clear() }
+  for _ in 0..<100 { await Task.yield() }
+  #expect(!closed && !cleared)
+  finish?.resume()
+  do { try await task.value; Issue.record("Expected clearing error") } catch {}
+  #expect(closed && cleared)
+  for _ in 0..<1000 where calls < 2 { await Task.yield() }
+  #expect(calls == 2)
+  scheduler.stop()
+}
+
+@MainActor @Test func successfulSignInClearRequestsNormalChecksAndRestarts() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-clear-success-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: now.addingTimeInterval(500))
+  let runner = CheckRunner(store: store, loader: SchedulerLoader(), effects: SchedulerEffects(), now: { now }, reportFailure: { _ in })
+  var checked = false
+  var steps: [String] = []
+  let scheduler = CheckScheduler(store: store, runner: runner, now: { now }, reportFailure: { _ in }, check: { candidate in
+    checked = candidate.id == page.id
+    try? store.setPaused(true, pageID: candidate.id, at: now)
+    return true
+  })
+  let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: { steps.append("closed") }, clearData: { steps.append("cleared") }, requestChecks: {
+    steps.append("requested")
+    try store.requestCheckAll(at: now)
+  })
+  scheduler.start()
+  try await cleaner.clear()
+  for _ in 0..<1000 where !checked { await Task.yield() }
+  #expect(steps == ["closed", "cleared", "requested"])
+  #expect(checked)
+  scheduler.stop()
+}

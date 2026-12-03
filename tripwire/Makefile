@@ -1,5 +1,5 @@
 # Port: telltale/Makefile, build and test recipes.
-.PHONY: build test test-suite clean
+.PHONY: build test test-suite clean snapshots
 LEAK_CHECK := $(CURDIR)/../tools/check_no_temp_leaks.sh
 TEMP_NAMES := (^|_)tripwire[-_]
 PROJECT_TMPDIR := $(CURDIR)/.build/tmp/
@@ -12,3 +12,6 @@ test-suite:
 	@set -e; for script in Tests/ReleaseChecks/*.sh; do echo "== $$script"; "$$script"; done
 clean:
 	rm -rf .build build
+
+snapshots:
+	@"$(LEAK_CHECK)" --sweep-only --names '$(TEMP_NAMES)' Tests/Snapshots/build.sh

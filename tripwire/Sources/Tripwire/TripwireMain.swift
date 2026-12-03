@@ -33,7 +33,8 @@ enum LaunchCommand: Equatable {
     let app = NSApplication.shared
     app.setActivationPolicy(.regular)
     ApplicationMenu.install()
-    let delegate = AppDelegate(paths: .live(), makeLoader: { PageLoader(dataStore: .default()) })
+    let dataStore = WKWebsiteDataStore.default()
+    let delegate = AppDelegate(paths: .live(), makeLoader: { PageLoader(dataStore: dataStore) }, dataStore: dataStore, presentConsole: true)
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
   }

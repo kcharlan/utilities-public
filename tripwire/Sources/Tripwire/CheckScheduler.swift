@@ -48,6 +48,11 @@ import TripwireCore
     loop?.cancel()
     wakeWaiter()
   }
+  func stopAndDrain() async {
+    let current = loop
+    stop()
+    await current?.value
+  }
   func kick() { if waiter != nil { wakeWaiter() } else { signal = true } }
   private func wakeWaiter(_ expectedID: UUID? = nil) {
     guard expectedID == nil || expectedID == waiterID else { return }

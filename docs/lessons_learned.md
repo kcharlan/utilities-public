@@ -2792,3 +2792,20 @@ Validate a database version before persistent journal changes, and bind and read
 TEXT with explicit byte lengths so embedded NULs survive. A schedule request must
 compute eligibility and the due date in one database write; use two connections
 and a controlled interleaving to test a concurrent pause and confirmation.
+
+## Keep empty states independent of stale scheduler state
+
+A scheduler can still report an in-flight check or its previous wake date while a
+user deletes the final watched item. Choose the empty-state copy from the current
+collection before consulting that asynchronous status, and cover that transition
+with a test that leaves the old scheduler state in place.
+
+## Keep console decoding independent of scheduling
+
+Loading a console can encounter a damaged record outside the scheduler's next
+due work. Surface that loading error without terminating the scheduler, and
+exercise startup with both the damaged future record and a healthy due record.
+Keep the last complete console snapshot, and distinguish a committed action from
+a failed refresh so retrying an editor cannot duplicate the committed action.
+Apply that availability guard to menu commands as well as the visible toolbar,
+and let a successful commit, rather than the absence of an error, close a sheet.

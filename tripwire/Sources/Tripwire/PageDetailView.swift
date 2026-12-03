@@ -1,0 +1,69 @@
+import SwiftUI
+import TripwireCore
+
+@MainActor struct PageDeletion {
+  let page: PageRecord
+  let model: PagesModel
+  func confirm() { model.delete(page.id) }
+}
+struct PageDetailView: View {
+  let model: PagesModel
+  let page: PageRecord
+  @State private var deleting: PageDeletion?
+  @State private var showIgnored = false
+  var body: some View {
+    VStack(alignment: .leading, spacing: 15) {
+      HStack { Text(page.name).font(.title2.weight(.semibold)); StatusMark(page: page) }
+      Text(Copy.statusSentence(for: page, relativeTime: (page.openChange?.detectedAt ?? page.lastCheckAt)?.formatted(.relative(presentation: .named)) ?? "never")).foregroundStyle(Theme.dim)
+      if PagePresentation(page).hasSecondaryFailure, let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
+      if page.status == .refused { Text(Copy.refusalExplanation) }
+      HStack {
+        Button("Open page") { model.open(page) }
+        if page.openChange != nil { Button("Mark as seen") { seen() } }
+        if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { acknowledge() } }
+        if !page.paused { Button("Check now") { model.check(page.id) } }
+        Button(page.paused ? "Resume" : "Pause") { model.pause(page) }
+        Button("Edit") { model.editing = page }
+        Button("Delete", role: .destructive) { deleting = PageDeletion(page: page, model: model) }
+      }
+      if let change = page.openChange {
+        Text("What changed since you last looked").font(.headline)
+        DifferenceList(difference: change.difference) { row in
+          if let kind = row.kind { model.perform { try model.store.ignore(value: row.value, kind: kind, pageID: page.id, at: Date()) } }
+        }
+      }
+      Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
+        GridRow { Text("Page address").foregroundStyle(Theme.dim); Text(page.url.absoluteString).textSelection(.enabled) }
+        if let baseline = page.baseline, PageAddress.locationKey(page.url) != baseline.locationKey { GridRow { Text("Lands on").foregroundStyle(Theme.dim); Text(baseline.finalURL) } }
+        GridRow { Text("Alert me when").foregroundStyle(Theme.dim); Text(modeDescription) }
+        GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
+      }
+      Button("Open in Tripwire's browser") { model.openBrowser?(page) }.disabled(model.clearing)
+      Button("Start fresh from the page as it is now") { model.perform { try model.store.resetBaseline(pageID: page.id, at: Date()) } }
+      let noise = (try? model.store.noise(pageID: page.id)) ?? []
+      DisclosureGroup("Ignored lines (\(noise.count))", isExpanded: $showIgnored) {
+        ForEach(Array(noise.enumerated()), id: \.offset) { _, row in
+          HStack { Text(row.value); Spacer(); Button("Stop ignoring") { model.perform { try model.store.stopIgnoring(value: row.value, kind: row.kind, pageID: page.id, at: Date()) } } }
+        }
+        if noise.contains(where: { $0.source == .auto }) { Button("Stop ignoring all automatic ones") { model.perform { try model.store.clearAutoNoise(pageID: page.id, at: Date()) } } }
+      }
+      Text("History").font(.headline)
+      ForEach((try? model.store.events(pageID: page.id)) ?? []) { event in HStack { Text(event.at, style: .relative).foregroundStyle(Theme.dim); Text(event.text) } }
+    }.confirmationDialog("Delete this page and its history?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { target in
+      Button("Delete page", role: .destructive) { target.confirm() }
+    }
+  }
+  func seen() { model.seen(page.id) }
+  func acknowledge() { model.acknowledge(page.id) }
+  var modeDescription: String {
+    switch page.mode {
+    case .any: "Anything changes"
+    case .textAppears: "“\(page.phrase ?? "")” appears"
+    case .textDisappears: "“\(page.phrase ?? "")” disappears"
+    }
+  }
+  var intervalDescription: String {
+    if let seconds = page.intervalSeconds { return "Custom (\(Interval(seconds: seconds)?.phrase ?? ""))" }
+    return "Default (\(Interval(seconds: model.defaultInterval)?.phrase ?? ""))"
+  }
+}
