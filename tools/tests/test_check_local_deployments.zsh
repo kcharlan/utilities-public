@@ -268,7 +268,7 @@ new_fixture() {
   cp -p -- "$REPO_UNDER_TEST/tools/deployment_copies.json" "$REPO_UNDER_TEST/tools/deploy_copies.mjs" "$FIXTURE_REPO/tools/"
   cp -p -- "$REPO_UNDER_TEST/tools/deploy_colophon.mjs" "$REPO_UNDER_TEST/tools/deploy_storage_monitor.mjs" "$REPO_UNDER_TEST/tools/deploy_brew_version.mjs" "$REPO_UNDER_TEST/tools/deployment_files.mjs" "$FIXTURE_REPO/tools/"
   cp -p -- "$REPO_UNDER_TEST/tools/deploy_anker_charge_monitor.mjs" "$FIXTURE_REPO/tools/"
-  cp -p -- "$REPO_UNDER_TEST/tools/deploy_telltale.mjs" "$REPO_UNDER_TEST/tools/check_no_temp_leaks.sh" "$FIXTURE_REPO/tools/"
+  cp -p -- "$REPO_UNDER_TEST/tools/deploy_telltale.mjs" "$REPO_UNDER_TEST/tools/deploy_tripwire.mjs" "$REPO_UNDER_TEST/tools/check_no_temp_leaks.sh" "$FIXTURE_REPO/tools/"
   cp -p -- "$REPO_UNDER_TEST/tools/transaction.mjs" "$REPO_UNDER_TEST/tools/macos_app_deployment.mjs" "$FIXTURE_REPO/tools/"
   local native_input
   for native_input in Makefile src/main.c assets/MANIFEST tools/embed.pl vendor/yyjson/yyjson.c vendor/yyjson/yyjson.h vendor/zstd/zstd.h vendor/zstd/decompress/zstd_decompress.c; do
@@ -304,6 +304,14 @@ new_fixture() {
   done
   cp "$REPO_UNDER_TEST/telltale/Resources/Info.plist" "$FIXTURE_REPO/telltale/Resources/Info.plist"
   chmod 644 "$FIXTURE_REPO/telltale/Resources/Info.plist"
+
+  for native_input in Package.swift Makefile Sources/synthetic.swift tools/install.sh tools/resolve_signing_identity.sh; do
+    write_synthetic_file "$FIXTURE_REPO/tripwire/$native_input" "invented tripwire $native_input"
+    chmod 644 "$FIXTURE_REPO/tripwire/$native_input"
+  done
+  mkdir -p "$FIXTURE_REPO/tripwire/Resources"
+  cp "$REPO_UNDER_TEST/tripwire/Resources/Info.plist" "$FIXTURE_REPO/tripwire/Resources/Info.plist"
+  chmod 644 "$FIXTURE_REPO/tripwire/Resources/Info.plist"
 
   local mapping source_relative deployed_name source_file deployed_file
   for mapping in "${COPY_MAPPINGS[@]}"; do
@@ -382,6 +390,7 @@ new_fixture() {
   "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/brew-version-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
   "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/anker-charge-monitor-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
   "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/telltale-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
+  "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/tripwire-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
 
   local tracked_file
   for project in "${HOME_PROJECTS[@]}"; do
@@ -1809,7 +1818,8 @@ test_native_required_installers() {
     'tools/deploy_storage_monitor.mjs|storage_monitor' \
     'tools/deploy_brew_version.mjs|brew-version native' \
     'tools/deploy_anker_charge_monitor.mjs|anker-charge-monitor native' \
-    'tools/deploy_telltale.mjs|telltale native'; do
+    'tools/deploy_telltale.mjs|telltale native' \
+    'tools/deploy_tripwire.mjs|tripwire native'; do
     new_fixture
     installer="${mapping%%|*}"
     label="${mapping#*|}"
@@ -1829,6 +1839,8 @@ test_telltale_leak_checker_required() {
   assert_status 1 "$AUDIT_STATUS" 'Telltale checker removed from index'
   assert_contains "$AUDIT_STDERR" 'telltale native source inventory unverified'
   assert_not_contains "$AUDIT_STDOUT" 'OK: telltale native deployment'
+  assert_contains "$AUDIT_STDERR" 'tripwire native source inventory unverified'
+  assert_not_contains "$AUDIT_STDOUT" 'OK: tripwire native deployment'
 }
 queue_case test_telltale_leak_checker_required
 
@@ -1838,7 +1850,7 @@ test_native_transaction_helper_required() {
   git -C "$FIXTURE_REPO" rm -q --cached tools/transaction.mjs
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'transaction helper removed from index'
-  for label in 'colophon native' 'storage_monitor' 'brew-version native' 'anker-charge-monitor native' 'telltale native'; do
+  for label in 'colophon native' 'storage_monitor' 'brew-version native' 'anker-charge-monitor native' 'telltale native' 'tripwire native'; do
     assert_contains "$AUDIT_STDERR" "$label source inventory unverified"
     assert_not_contains "$AUDIT_STDOUT" "OK: $label deployment"
   done
@@ -1851,7 +1863,7 @@ test_native_shared_app_helper_required() {
   git -C "$FIXTURE_REPO" rm -q --cached tools/macos_app_deployment.mjs
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'shared app helper removed from index'
-  for label in 'anker-charge-monitor native' 'telltale native'; do
+  for label in 'anker-charge-monitor native' 'telltale native' 'tripwire native'; do
     assert_contains "$AUDIT_STDERR" "$label source inventory unverified"
     assert_not_contains "$AUDIT_STDOUT" "OK: $label deployment"
   done
@@ -1947,6 +1959,49 @@ test_native_telltale_deployment() {
   done
 }
 queue_case test_native_telltale_deployment
+
+test_native_tripwire_deployment() {
+  local source response
+  new_fixture
+  local before="$FIXTURE_ROOT/tripwire-before.snapshot" after="$FIXTURE_ROOT/tripwire-after.snapshot"
+  snapshot_fixture "$before"
+  run_audit
+  snapshot_fixture "$after"
+  assert_status 0 "$AUDIT_STATUS" 'synthetic tripwire baseline'
+  assert_contains "$AUDIT_STDOUT" 'OK: tripwire native deployment'
+  assert_fixture_unchanged "$before" "$after"
+  new_fixture
+  print 'synthetic drift' >> "$FIXTURE_HOME/Applications/Tripwire.app/Contents/MacOS/Tripwire"
+  run_audit
+  assert_status 1 "$AUDIT_STATUS" 'tripwire artifact drift'
+  assert_contains "$AUDIT_STDERR" 'tripwire native deployment unverified'
+  for source in tripwire/Sources/synthetic.swift tripwire/tools/install.sh tools/deploy_tripwire.mjs; do
+    new_fixture
+    git -C "$FIXTURE_REPO" rm -q --cached "$source"
+    run_audit
+    assert_status 1 "$AUDIT_STATUS" 'tripwire source deletion'
+    assert_contains "$AUDIT_STDERR" 'tripwire native source inventory unverified'
+  done
+  new_fixture
+  print 'synthetic staged drift' >> "$FIXTURE_REPO/tripwire/Sources/synthetic.swift"
+  git -C "$FIXTURE_REPO" add tripwire/Sources/synthetic.swift
+  run_audit
+  assert_status 1 "$AUDIT_STATUS" 'tripwire staged source drift'
+  assert_contains "$AUDIT_STDERR" 'tripwire native deployment unverified'
+  assert_not_contains "$AUDIT_STDOUT" 'OK: tripwire native deployment'
+  for response in \
+    "process.stdout.write('OK: tripwire native deployment')" \
+    "console.log('OK: tripwire native deployment'); console.error('synthetic warning')" \
+    "process.stdout.write('OK: tripwire native deployment\\n\\n')"; do
+    new_fixture
+    print -r -- "$response" > "$FIXTURE_REPO/tools/deploy_tripwire.mjs"
+    git -C "$FIXTURE_REPO" add tools/deploy_tripwire.mjs
+    run_audit
+    assert_status 1 "$AUDIT_STATUS" 'tripwire malformed child success'
+    assert_contains "$AUDIT_STDERR" 'tripwire native child protocol unverified'
+  done
+}
+queue_case test_native_tripwire_deployment
 
 test_copy_manifest_and_lifecycle() {
   new_fixture

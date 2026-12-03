@@ -35,3 +35,7 @@ release-bundle:
 		cp Resources/Info.plist "build/release/Tripwire.app/Contents/Info.plist"; \
 		codesign --force --sign "$$identity" --timestamp=none "build/release/Tripwire.app"; \
 		codesign --verify --strict "build/release/Tripwire.app"
+
+.PHONY: install deploy
+install deploy:
+	node ../tools/deploy_tripwire.mjs

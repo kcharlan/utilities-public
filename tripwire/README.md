@@ -30,3 +30,7 @@ Automatic noise learning ignores values that vary between paired loads. It can m
 ## Private state
 
 The database and lock live in `~/Library/Application Support/Tripwire/`; the directory is mode 0700 and regular database files are mode 0600. WebKit manages cookies and website data under the user's Library. Runtime state belongs outside this public checkout.
+
+## Installation
+
+The signed app installs at `/Applications/Tripwire.app` through `node tools/deploy_tripwire.mjs` or `make -C tripwire install`. See the [deployment guide](../docs/local_deployment_sync.md#tripwire-app-deployment) for dry-run, audit and rollback. The [Validation Matrix](../agents.md#validation-matrix) lists the installer lifecycle suite.

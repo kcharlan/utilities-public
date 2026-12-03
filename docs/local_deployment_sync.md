@@ -301,7 +301,7 @@ until the native version matching current source is deployed again.
 Installer lifecycle and fleet integration fixtures use invented data:
 
 ```sh
-node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_calculator_pages.test.mjs
+node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_calculator_pages.test.mjs
 zsh tools/tests/test_check_local_deployments.zsh
 ```
 
@@ -392,6 +392,24 @@ at login registration for the `/Applications` copy require operator checks.
 Synthetic tests establish none of those live outcomes. The separately authorized
 `make -C anker_charge_monitor live-check` contacts the real vault and service;
 its output belongs only in private storage.
+
+## Tripwire app deployment
+
+The signed app installs at `/Applications/Tripwire.app`. It uses the shared macOS app deployment helper, with Node.js, Swift 6 and the macOS 27 SDK. Validate the complete [project suite](../tripwire/README.md) and the installer and fleet checks in the [Validation Matrix](../agents.md#validation-matrix), review and merge, then deploy from validated merged main with owner authorization.
+
+```sh
+node tools/deploy_tripwire.mjs --dry-run
+node tools/deploy_tripwire.mjs
+node tools/deploy_tripwire.mjs --audit
+zsh tools/check_local_deployments.zsh
+node tools/deploy_tripwire.mjs --rollback /private/path/to/copy-backup
+```
+
+`make -C tripwire install` and `deploy` invoke the same CLI. The default stable signing identity is `CodexBar Local`; `SIGN_IDENTITY` accepts an exact identity name or full fingerprint. The deployer checks the independently declared bundle identifier `local.utilities.tripwire`, executable, version, macOS 27 minimum, regular-app activation (`LSUIElement=false`) and strict signature. It validates indexed build inputs and builds in private scratch. Dry-run does not build or query identities.
+
+The tracked inventory includes `Package.swift`, `Makefile`, regular files under `Sources`, `Resources`, `Tests` and `tools`, and the shared deployment and temp-leak helpers. Required inputs include the plist, installer, signing resolver and a source file. Working bytes and modes must match the index; source identity is checked again after the private build. `--repo`, `--scripts-dir`, `--apps-dir`, `--rebuild` and audit-only `--source-inventory` follow the native installer conventions, as do `UTILITIES_SCRIPTS_DIR` and `UTILITIES_APPS_DIR`. Audit checks provenance and artifact identity without building, signing or executing the app, and reports `OK: tripwire native deployment`.
+
+The private receipt is `~/Library/Scripts/.tripwire-native.json`; independent backups are under `~/.utilities-deploy-backups/tripwire/copy-*`. Activation replaces the whole bundle and restores the previous app and receipt if activation or publication fails. Rollback uses a verified backup. The deployer does not quit or launch Tripwire or modify its application support data; quit and reopen it to use the new release.
 
 ## Telltale app deployment
 

@@ -286,6 +286,8 @@ audited_scopes=(
   tools/deploy_anker_charge_monitor.mjs
   telltale
   tools/deploy_telltale.mjs
+  tripwire
+  tools/deploy_tripwire.mjs
   tools/macos_app_deployment.mjs
   tools/check_no_temp_leaks.sh
   colophon
@@ -696,6 +698,13 @@ audit_native_deployment telltale tools/deploy_telltale.mjs \
   telltale/Resources/Fonts/BarlowSemiCondensed-Regular.ttf telltale/Resources/Fonts/OFL.txt \
   telltale/tools/install.sh telltale/tools/resolve_signing_identity.sh \
   tools/deploy_telltale.mjs tools/deploy_brew_version.mjs tools/deployment_files.mjs tools/transaction.mjs tools/check_no_temp_leaks.sh tools/macos_app_deployment.mjs
+
+audit_native_deployment tripwire tools/deploy_tripwire.mjs \
+  tripwire-source-inventory tripwire 'tripwire native' \
+  'tripwire native deployment unverified (source, app or receipt drift)' \
+  tripwire/Package.swift tripwire/Makefile tripwire/Resources/Info.plist \
+  tripwire/tools/install.sh tripwire/tools/resolve_signing_identity.sh \
+  tools/deploy_tripwire.mjs tools/deploy_brew_version.mjs tools/deployment_files.mjs tools/transaction.mjs tools/check_no_temp_leaks.sh tools/macos_app_deployment.mjs
 
 for mapping in "${copy_mappings[@]}"; do
   source_relative="${mapping%%|*}"

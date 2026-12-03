@@ -94,6 +94,7 @@ Project-specific validation commands, applied with the Testing Scope above. A co
 - `tripwire` (native app; see its README):
   - `make -C tripwire test` runs the complete Swift and synthetic release-check suite under the shared temp-leak checker.
   - `make -C tripwire release` builds and strictly verifies the signed bundle. `make -C tripwire snapshots` renders the maintained synthetic scenes in private temporary space; inspect each image and remove the printed directory.
+  - Deployment changes require the Static deployment/fleet audit tooling below, including the Tripwire installer suite.
 - `telltale` (native app; see its README):
   - Full suite: `make -C telltale test` (all Swift tests, then every script in `telltale/Tests/ReleaseChecks/`: test-isolation scanner and its regressions, notification-check runner, vendored zstd digests, release/install structure checks, the temp-leak Makefile wiring test, and the snapshot and acceptance builders below inside a removed scratch). `build`, `release` and the whole test run are wrapped in `tools/check_no_temp_leaks.sh`, which runs them under a private `$TMPDIR` inside the project's ignored `.build/tmp/` that it then removes, fails if the run leaves any Telltale entry in `$TMPDIR` or the Darwin user temp dir, and removes only the run's new marker-only `TemporaryDirectory.*` there (the snapshot and acceptance builders keep their homes, sweep markers and check for stray files).
   - Release: `make -C telltale release` (signed `build/release/Telltale.app` with the stable-identity resolver and strict verification; never ad-hoc).
@@ -133,7 +134,7 @@ Project-specific validation commands, applied with the Testing Scope above. A co
 - Bash assertion guard: after editing any tracked Bash script, run `bash tools/tests/test_bash_assertions.sh` (fails on a standalone `[[ ... ]]` line in a `set -e` script, which macOS Bash 3.2 never treats as a failure).
 - Static deployment/fleet audit tooling:
   - `zsh tools/tests/test_check_home_residue.zsh` (synthetic home residue audit cases).
-  - `node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_calculator_pages.test.mjs tools/tests/deploy_copies.test.mjs tools/tests/transaction.test.mjs` (installer lifecycles and shared filesystem helpers).
+  - `node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_calculator_pages.test.mjs tools/tests/deploy_copies.test.mjs tools/tests/transaction.test.mjs` (installer lifecycles and shared filesystem helpers).
   - `node --test tools/tests/check_static_deployments.test.mjs`
   - `zsh tools/tests/test_check_local_deployments.zsh`
   - Changes to the static audit or its child runner also require Market Atlas's complete suites above. The app synthetic command does not implicitly run root suites.

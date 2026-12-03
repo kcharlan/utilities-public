@@ -1,7 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-# Port: telltale/Tests/ReleaseChecks/check_bundle.sh (itself an Anker and Brew Version port).
-# Adaptation: Tripwire identity and no fonts or installer assertions.
+# Port: telltale/Tests/ReleaseChecks/check_bundle.sh; Tripwire identity, without font fixtures.
 # Fake signing commands exist ONLY in this private test PATH;
 # these are structural tests, never evidence of a trusted real signature.
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -40,12 +39,43 @@ MOCK
 cat > "$scratch/bin/codesign" <<'MOCK'
 #!/bin/bash
 printf '%s\n' "$*" >> "$SYNTHETIC_SIGN_LOG"
+if [ "$#" -gt 3 ] && [ "$1" = --verify ]; then
+ [ "$#" = 5 ] && [ "$2" = --strict ] && [ "$3" = -R ] &&
+  [ "$4" = '=identifier "local.utilities.tripwire" and certificate leaf = H"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"' ] || {
+  echo 'FAIL: codesign requires the exact literal =identifier/certificate requirement argument' >&2; exit 94;
+ }
+fi
 if [[ "$*" = *--sign* ]]; then
  [[ "$*" = *'--sign AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA --timestamp=none'* ]] || exit 91
+fi
+if [[ "$*" = *--verify* && "${!#}" = "$TRIPWIRE_APPS_DIR/Tripwire.app" && -e "$TRIPWIRE_TEST_FAILURE" && -e "$TRIPWIRE_TEST_ACTIVATED" ]]; then
+ rm -- "${TRIPWIRE_TEST_FAILURE:?}" "${TRIPWIRE_TEST_ACTIVATED:?}"; exit 92
+fi
+if [[ "$*" = *--verify* && "${!#}" = "$TRIPWIRE_APPS_DIR/Tripwire.app" && "${SYNTHETIC_FAIL_POST_ACTIVATION:-0}" = 1 && -e "$TRIPWIRE_TEST_ACTIVATED" ]]; then exit 92; fi
+MOCK
+cat > "$scratch/bin/pgrep" <<'MOCK'
+#!/bin/bash
+exit "${SYNTHETIC_RUNNING:-1}"
+MOCK
+cat > "$scratch/bin/mv" <<'MOCK'
+#!/bin/bash
+if [[ "${SYNTHETIC_FAIL_STAGE_MOVE:-0}" = 1 && "$1" = *'.tripwire-stage-'*'/Tripwire.app' ]]; then exit 91; fi
+if [[ "${SYNTHETIC_FAIL_REJECT_MOVE:-0}" = 1 && "${!#}" = *'/rejected-app' ]]; then exit 91; fi
+if [[ "${SYNTHETIC_FAIL_RESTORE_MOVE:-0}" = 1 && "$1" = *'/displaced-app' ]]; then exit 91; fi
+/bin/mv "$@" || exit
+if [[ "$1" = *'.tripwire-stage-'*'/Tripwire.app' && "${!#}" = "$TRIPWIRE_APPS_DIR/Tripwire.app" ]]; then
+ touch "$TRIPWIRE_TEST_ACTIVATED"
+fi
+if [ "${!#}" = "$TRIPWIRE_APPS_DIR/Tripwire.app" ] && [ -e "$TRIPWIRE_TEST_CORRUPT" ]; then
+ rm -- "${TRIPWIRE_TEST_CORRUPT:?}"
+ /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier synthetic.invalid' "${!#}/Contents/Info.plist"
 fi
 MOCK
 chmod 700 "$scratch/bin/"*
 export PATH="$scratch/bin:$PATH" SYNTHETIC_SIGN_LOG="$scratch/sign.log"
+export TRIPWIRE_APPS_DIR="$scratch/home/Applications" TRIPWIRE_BACKUP_DIR="$scratch/backups" TRIPWIRE_TEST_FAILURE="$scratch/fail-activation"
+export TRIPWIRE_TEST_CORRUPT="$scratch/corrupt-activation"
+export TRIPWIRE_TEST_ACTIVATED="$scratch/activated"
 cd "$scratch/project"
 if SYNTHETIC_NO_IDENTITY=1 make release > "$scratch/missing.log" 2>&1; then echo 'FAIL: missing identity accepted'; exit 1; fi
 rg -q 'SIGN_IDENTITY' "$scratch/missing.log"
@@ -64,6 +94,14 @@ if SYNTHETIC_SECURITY_FAILURE=1 tools/resolve_signing_identity.sh 'CodexBar Loca
 for mode in SYNTHETIC_NO_IDENTITY SYNTHETIC_AMBIGUOUS SYNTHETIC_SECURITY_FAILURE; do
  if env "$mode=1" make release > "$scratch/pre-build.log" 2>&1; then echo 'FAIL: invalid release preflight accepted'; exit 1; fi
  [ ! -d .build ]
+ if env "$mode=1" tools/install.sh absent.app > "$scratch/pre-install.log" 2>&1; then echo 'FAIL: invalid install preflight accepted'; exit 1; fi
+ # Prove rejection came from the resolver, not from the absent source bundle.
+ case "$mode" in
+  SYNTHETIC_SECURITY_FAILURE) rg -q '^Cannot query code-signing identities;' "$scratch/pre-install.log" ;;
+  *) rg -q '^Signing identity missing or ambiguous\.' "$scratch/pre-install.log" ;;
+ esac
+ [ ! -e "$TRIPWIRE_APPS_DIR" ]
+ [ ! -e "$TRIPWIRE_BACKUP_DIR" ]
 done
 # Make command-line variables require $$ for a literal dollar.
 make signing-preflight SIGN_IDENTITY='Custom $$ ` Identity' > "$scratch/custom.log" 2>&1
@@ -79,6 +117,7 @@ exe="$app/Contents/MacOS/Tripwire"
 vtool -show-build "$exe" | rg -q '\bminos 27\.0\b'
 [ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist")" = '27.0' ]
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = 'local.utilities.tripwire' ]
+[ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = false ]
 # Keep an open reader of the prior executable: release must replace, not truncate.
 printf 'synthetic prior executable\n' > "$scratch/prior"
 rm -- "${exe:?}"; cp "$scratch/prior" "$exe"; chmod 755 "$exe"
@@ -89,7 +128,81 @@ make release >> "$scratch/release.log" 2>&1
 [ ! -e "$app/Contents/Resources/synthetic-stale.txt" ]
 [ "$(stat -f %i "$exe")" != "$old_inode" ]
 cat <&9 > "$scratch/held"; cmp "$scratch/prior" "$scratch/held"; exec 9<&-
-[ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" = false ]
+# A string with the same printed value must not satisfy the boolean contract.
+cp -Rp "$app" "$scratch/string-activation.app"
+/usr/bin/plutil -replace LSUIElement -string false "$scratch/string-activation.app/Contents/Info.plist"
+if tools/install.sh "$scratch/string-activation.app" > "$scratch/string-activation.log" 2>&1; then echo "FAIL: string activation accepted"; exit 1; fi
+[ ! -e "$TRIPWIRE_APPS_DIR" ]
+[ ! -e "$TRIPWIRE_BACKUP_DIR" ]
+# Successful activation, failed activation recovery, and notice preserve old readers.
+tools/install.sh "$app" > "$scratch/install.log"
+if [ -e "$TRIPWIRE_TEST_ACTIVATED" ] || [ -L "$TRIPWIRE_TEST_ACTIVATED" ]; then rm -- "${TRIPWIRE_TEST_ACTIVATED:?}"; fi
+installed="$TRIPWIRE_APPS_DIR/Tripwire.app"
+printf 'prior installed executable\n' > "$scratch/installed-prior"
+installed_exe="$installed/Contents/MacOS/Tripwire"
+rm -- "${installed_exe:?}"; cp "$scratch/installed-prior" "$installed_exe"; chmod 755 "$installed_exe"
+exec 8< "$installed/Contents/MacOS/Tripwire"
+prior_inode=$(stat -f %i "$installed")
+if SYNTHETIC_FAIL_STAGE_MOVE=1 tools/install.sh "$app" > "$scratch/move-fail.log" 2>&1; then echo 'FAIL: failed activation move accepted'; exit 1; fi
+[ "$(stat -f %i "$installed")" = "$prior_inode" ]
+cmp "$scratch/installed-prior" "$installed_exe"
+touch "$TRIPWIRE_TEST_FAILURE"
+if tools/install.sh "$app" > "$scratch/recover.log" 2>&1; then echo 'FAIL: activation failure accepted'; exit 1; fi
+rg -q 'previous app restored' "$scratch/recover.log"
+cmp "$scratch/installed-prior" "$installed/Contents/MacOS/Tripwire"
+touch "$TRIPWIRE_TEST_CORRUPT"
+if tools/install.sh "$app" > "$scratch/corrupt.log" 2>&1; then echo 'FAIL: corrupt activation metadata accepted'; exit 1; fi
+cmp "$scratch/installed-prior" "$installed/Contents/MacOS/Tripwire"
+SYNTHETIC_RUNNING=0 tools/install.sh "$app" > "$scratch/running.log"
+rg -q 'Quit and reopen Tripwire' "$scratch/running.log"
+cmp "$exe" "$installed/Contents/MacOS/Tripwire"
+cat <&8 > "$scratch/held-installed"; cmp "$scratch/installed-prior" "$scratch/held-installed"; exec 8<&-
+[ -z "$(find "$TRIPWIRE_APPS_DIR" -name '.tripwire-stage-*' -print)" ]
+prior_inode=$(stat -f %i "$installed")
+# Failed recovery moves preserve both bundles and name the failed operation.
+for failure in REJECT RESTORE; do
+ if [ -e "$TRIPWIRE_TEST_ACTIVATED" ]; then rm -- "${TRIPWIRE_TEST_ACTIVATED:?}"; fi
+ if env "SYNTHETIC_FAIL_${failure}_MOVE=1" SYNTHETIC_FAIL_POST_ACTIVATION=1 tools/install.sh "$app" > "$scratch/rename-fail.log" 2>&1; then echo 'FAIL: failed recovery move accepted'; exit 1; fi
+ stage=$(find "$TRIPWIRE_APPS_DIR" -maxdepth 1 -name '.tripwire-stage-*' -type d -print)
+ [ -n "$stage" ]
+ [ "$(stat -f %i "$stage/displaced-app")" = "$prior_inode" ]
+ if [ "$failure" = REJECT ]; then
+  rg -q 'Cannot displace rejected app; preserve' "$scratch/rename-fail.log"
+  [ -d "$installed" ]
+  rm -r -- "${installed:?}"
+ else
+  rg -q 'Cannot restore previous app; preserve' "$scratch/rename-fail.log"
+  [ ! -e "$installed" ]
+  [ -d "$stage/rejected-app" ]
+ fi
+ mv "$stage/displaced-app" "$installed"
+ rm -r -- "${stage:?}"
+done
+# The injected function records a synthetic failure without attempting OS removal.
+if [ -e "$TRIPWIRE_TEST_ACTIVATED" ]; then rm -- "${TRIPWIRE_TEST_ACTIVATED:?}"; fi
+prior_inode=$(stat -f %i "$installed")
+: > "$scratch/remove-attempts"
+export REMOVE_ATTEMPTS="$scratch/remove-attempts"
+if ( rm() { printf 'attempt\n' >> "$REMOVE_ATTEMPTS"; return 91; }; export -f rm
+     SYNTHETIC_FAIL_POST_ACTIVATION=1 tools/install.sh "$app" > "$scratch/remove-fail.log" 2>&1
+); then echo 'FAIL: target cleanup failure accepted'; exit 1; fi
+[ "$(wc -l < "$REMOVE_ATTEMPTS" | tr -d ' ')" = 1 ]
+rg -q 'Cannot remove stage:' "$scratch/remove-fail.log"
+stage=$(find "$TRIPWIRE_APPS_DIR" -maxdepth 1 -name '.tripwire-stage-*' -type d -print)
+[ -n "$stage" ]
+[ "$(stat -f %i "$installed")" = "$prior_inode" ]
+[ -d "$stage/rejected-app" ]
+rm -r -- "${stage:?}"
+: > "$scratch/remove-attempts"
+if ( rm() { printf 'attempt\n' >> "$REMOVE_ATTEMPTS"; return 91; }; export -f rm
+     tools/install.sh "$app" > "$scratch/stage-fail.log" 2>&1
+); then echo 'FAIL: stage cleanup failure accepted'; exit 1; fi
+[ "$(wc -l < "$REMOVE_ATTEMPTS" | tr -d ' ')" = 1 ]
+rg -q 'Cannot remove stage:' "$scratch/stage-fail.log"
+cmp "$exe" "$installed_exe"
+stage=$(find "$TRIPWIRE_APPS_DIR" -maxdepth 1 -name '.tripwire-stage-*' -type d -print)
+[ -n "$stage" ]
+rm -r -- "${stage:?}"
 rg -q -- '--force --sign AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA --timestamp=none' "$SYNTHETIC_SIGN_LOG"
 rg -q -- '--verify --strict' "$SYNTHETIC_SIGN_LOG"
-echo 'bundle structural checks passed (synthetic signing only)'
+echo 'bundle/install structural checks passed (synthetic signing only)'
