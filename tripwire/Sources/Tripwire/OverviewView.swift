@@ -1,0 +1,108 @@
+import SwiftUI
+import TripwireCore
+
+struct DifferenceRow: Identifiable {
+  let id: Int
+  let label: String
+  let value: String
+  let kind: NoiseKind?
+}
+extension Difference {
+  var rows: [DifferenceRow] {
+    var values: [(String, String, NoiseKind?)] = []
+    values += addedLines.map { ("Added", $0, .text) }
+    values += removedLines.map { ("Removed", $0, .text) }
+    values += addedImages.map { ("Image added", $0, .image) }
+    values += removedImages.map { ("Image removed", $0, .image) }
+    if let before = statusBefore, let after = statusAfter { values.append(("Status", "\(before) → \(after)", nil)) }
+    if let phrase, let watchedText { values.append(("Text", "“\(watchedText)” \(phrase == .appeared ? "appeared" : "disappeared")", nil)) }
+    return values.enumerated().map { DifferenceRow(id: $0.offset, label: $0.element.0, value: $0.element.1, kind: $0.element.2) }
+  }
+}
+struct DifferenceList: View {
+  let difference: Difference
+  var limit: Int? = nil
+  var ignore: ((DifferenceRow) -> Void)? = nil
+  var body: some View {
+    let rows = difference.rows
+    VStack(alignment: .leading, spacing: 5) {
+      ForEach(Array(rows.prefix(limit ?? rows.count))) { row in
+        HStack(alignment: .top) {
+          let removed = row.label.localizedCaseInsensitiveContains("removed")
+          let added = row.label.localizedCaseInsensitiveContains("added")
+          Text(row.label).font(.caption.weight(.semibold)).foregroundStyle(removed ? Theme.dim : added ? Theme.wire : Theme.flag).padding(.horizontal, 7).padding(.vertical, 2).background(removed ? Theme.side : added ? Theme.addedBackground : Theme.modifiedBackground, in: RoundedRectangle(cornerRadius: 4)).frame(width: 90, alignment: .leading)
+          Text(row.value).strikethrough(removed).foregroundStyle(removed ? Theme.dim : Theme.ink).textSelection(.enabled)
+          Spacer()
+          if row.kind != nil, let ignore { Button("Ignore this line") { ignore(row) } }
+        }
+      }
+      if let limit, rows.count > limit { Text("and \(rows.count - limit) more").foregroundStyle(Theme.dim) }
+    }
+  }
+}
+struct OverviewView: View {
+  let model: PagesModel
+  let now: Date
+  var changePages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .change } }
+  var warningPages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .warning } }
+  var quietPages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .quiet } }
+  var body: some View {
+    let changed = changePages
+    let warnings = warningPages
+    let quiet = quietPages
+    VStack(alignment: .leading, spacing: 16) {
+      WireStripView(model: model)
+      Text(model.pages.isEmpty ? "Add a page to start watching" : changed.isEmpty ? "Nothing has changed" : "\(changed.count) \(changed.count == 1 ? "page has" : "pages have") changed since you last looked").font(.title2.weight(.semibold))
+      Text(nextCheck).foregroundStyle(Theme.dim)
+      if model.pages.isEmpty { Button("Add page") { model.adding = true } }
+      if changed.count > 1 { Button("Mark all as seen") { model.seenAll() } }
+      ForEach(changed) { page in
+        VStack(alignment: .leading, spacing: 10) {
+          HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
+          Text(page.url.host() ?? "").foregroundStyle(Theme.dim)
+          if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
+          if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
+          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page.id) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) } }; Button("Details") { model.selection = page.id } }
+        }.cardStyle(rail: Theme.flag)
+      }
+      ForEach(warnings) { page in
+        VStack(alignment: .leading, spacing: 10) {
+          HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
+          Text(Copy.failureDetail(for: page) ?? "Couldn't check").foregroundStyle(Theme.warning)
+          HStack { Button("Acknowledge") { model.acknowledge(page.id) }; Button("Check now") { model.check(page.id) }; Button("Open page") { model.open(page) } }
+        }.cardStyle(rail: Theme.warning)
+      }
+      if !quiet.isEmpty {
+        Text("Everything else").font(.headline)
+        ForEach(quiet) { page in
+          QuietPageRow(model: model, page: page, relativeTime: relative(page.lastCheckAt))
+          Divider()
+        }
+      }
+    }
+  }
+  var nextCheck: String {
+    if model.pages.isEmpty { return "Paste the address of a page to start watching." }
+    if model.checking != nil { return "Checking now" }
+    guard let date = model.nextWake else { return "No checks scheduled" }
+    if date <= now { return "Check due" }
+    return "Next check \(relative(date))"
+  }
+  func relative(_ date: Date?) -> String {
+    guard let date else { return "never" }
+    return date.formatted(.relative(presentation: .named))
+  }
+}
+struct QuietPageRow: View {
+  let model: PagesModel
+  let page: PageRecord
+  let relativeTime: String
+  var body: some View {
+    Button { model.selection = page.id } label: {
+      HStack { StatusMark(page: page); Text(page.name); Spacer(); VStack(alignment: .trailing) { Text(Copy.statusSentence(for: page, relativeTime: relativeTime)); if page.paused, let failure = Copy.failureDetail(for: page) { Text(failure).foregroundStyle(Theme.warning) } } }.frame(maxWidth: .infinity)
+    }.buttonStyle(.plain).accessibilityLabel(PagePresentation(page).accessibilityLabel)
+  }
+}
+extension View {
+  func cardStyle(rail: Color) -> some View { self.padding(16).frame(maxWidth: .infinity, alignment: .leading).background(Theme.card, in: RoundedRectangle(cornerRadius: 10)).overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 2).fill(rail).frame(width: 4) }.overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line)) }
+}

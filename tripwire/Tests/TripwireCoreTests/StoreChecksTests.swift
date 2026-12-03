@@ -1,0 +1,566 @@
+import Foundation
+import Testing
+import TripwireTestSupport
+
+@testable import TripwireCore
+
+@Test func pageSchedulingAndRevision() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    #expect(page.nextCheckAt == now)
+    try store.setPaused(true, pageID: page.id, at: now)
+    let paused = try #require(try store.page(page.id))
+    #expect(paused.paused && paused.nextCheckAt == nil && paused.revision == 1)
+    #expect(
+      try store.apply(
+        CheckDecision(
+          outcome: .pending, observedLandingKey: "key", newNoise: Noise(), postFailureAlert: false,
+          postRecoveryNotice: false), to: page.id, expectedRevision: 0, at: now) == nil)
+  }
+}
+@Test func ignoringUsesNoiseForCaptureLanding() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    let base = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "old", rawImages: [])
+    let current = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "new", rawImages: [])
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(base), observedLandingKey: base.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    let d = Comparison.difference(from: base, to: current, noise: Noise())
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .changed(current, d), observedLandingKey: current.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    try store.ignore(value: "new", kind: .text, pageID: page.id, at: now)
+    #expect(try store.page(page.id)?.openChange?.difference.addedLines.isEmpty == true)
+    #expect(try store.noise(pageID: page.id).first?.source == .user)
+  }
+}
+@Test func refusalLandingRetainsUserNoiseAndClearsOldAutomaticNoise() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    let redirected = Capture.make(
+      status: 403, finalURL: "https://example.invalid/redirect", rawText: "", rawImages: [])
+    let entered = Capture.make(
+      status: 403, finalURL: "https://example.invalid", rawText: "", rawImages: [])
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(redirected), observedLandingKey: redirected.locationKey,
+        newNoise: Noise(), postFailureAlert: false, postRecoveryNotice: false), to: page.id,
+      expectedRevision: 0, at: now)
+    try store.run(
+      "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?, 'text', 'auto synthetic', 'auto', ?), (?, 'text', 'user synthetic', 'user', ?)",
+      [.int(page.id), .date(now), .int(page.id), .date(now)])
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .refusalContinues(entered), observedLandingKey: entered.locationKey,
+        newNoise: Noise(), postFailureAlert: false, postRecoveryNotice: false), to: page.id,
+      expectedRevision: 0, at: now)
+    #expect(try store.page(page.id)?.automaticNoiseLocationKey == entered.locationKey)
+    #expect(try store.page(page.id)?.baseline == entered)
+    #expect(try store.noise(pageID: page.id).map(\.value) == ["user synthetic"])
+    let recovery = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "readable", rawImages: [])
+    let p = try #require(try store.page(page.id))
+    let result = CheckEvaluator.evaluate(
+      p.snapshot(
+        noise: Noise(text: ["user synthetic"]), userNoise: Noise(text: ["user synthetic"])),
+      first: .loaded(recovery), second: .loaded(recovery), beganAt: now, failuresBeforeAlert: 3)
+    #expect(result.outcome == .pending)
+  }
+}
+@Test func schedulerDoesNotDecodeUnrelatedPages() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let url = try #require(URL(string: "https://example.invalid"))
+    let due = try store.addPage(
+      name: "Due", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let later = try store.addPage(
+      name: "Later", url: url, mode: .any, phrase: nil, intervalSeconds: nil,
+      at: now.addingTimeInterval(100))
+    try store.run(
+      "INSERT INTO baselines(page_id,captured_at,capture) VALUES(?,?,?)",
+      [.int(later.id), .date(now), .text("invalid JSON")])
+    #expect(try store.nextDuePage(at: now)?.id == due.id)
+    #expect(try store.nextCheckDate() == now)
+    #expect(try store.nextCheckDate(excluding: [due.id]) == now.addingTimeInterval(100))
+  }
+}
+@Test func editingResetAndManualConfirmationSchedule() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let url = try #require(URL(string: "https://example.invalid"))
+    let other = try #require(URL(string: "https://example.invalid/new"))
+    let page = try store.addPage(
+      name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: 3600, at: now)
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .pending, observedLandingKey: "landing", newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    try store.requestCheck(pageID: page.id, at: now.addingTimeInterval(10))
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(60))
+    try store.updatePage(
+      pageID: page.id, name: "Edited", url: other, mode: .any, phrase: nil, intervalSeconds: 7200,
+      at: now.addingTimeInterval(10))
+    let edited = try #require(try store.page(page.id))
+    #expect(edited.nextCheckAt == now.addingTimeInterval(10))
+    #expect(edited.revision == 1 && edited.pendingSince == nil)
+    try store.setPaused(true, pageID: page.id, at: now)
+    try store.resetBaseline(pageID: page.id, at: now)
+    #expect(try store.page(page.id)?.nextCheckAt == nil)
+    #expect(try store.page(page.id)?.revision == 3)
+  }
+}
+@Test func seenPromotesLatestCaptureAndCascadeDeletes() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    func c(_ text: String) -> Capture {
+      Capture.make(status: 200, finalURL: "https://example.invalid", rawText: text, rawImages: [])
+    }
+    let base = c("old")
+    let first = c("first")
+    let latest = c("latest")
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(base), observedLandingKey: base.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    let d = Comparison.difference(from: base, to: first, noise: Noise())
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .changed(first, d), observedLandingKey: first.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .stillChanged(latest), observedLandingKey: latest.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now.addingTimeInterval(5))
+    try store.markSeen(pageID: page.id, at: now.addingTimeInterval(6))
+    #expect(try store.page(page.id)?.baseline == latest)
+    #expect(try store.page(page.id)?.baselineAt == now.addingTimeInterval(5))
+    #expect(try store.page(page.id)?.openChange == nil)
+    try store.deletePage(pageID: page.id)
+    #expect(try store.events(pageID: page.id).isEmpty)
+    #expect(try store.query("SELECT COUNT(*) FROM baselines") { $0.int(0) }.first == 0)
+  }
+}
+@Test func noiseEditsRejectStaleResultsAndPreserveCard() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    func c(_ text: String) -> Capture {
+      Capture.make(status: 200, finalURL: "https://example.invalid", rawText: text, rawImages: [])
+    }
+    let base = c("base")
+    let changed = c("changed")
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(base), observedLandingKey: base.locationKey,
+        newNoise: Noise(text: ["rotation"]), postFailureAlert: false, postRecoveryNotice: false),
+      to: page.id, expectedRevision: 0, at: now)
+    let d = Comparison.difference(from: base, to: changed, noise: Noise())
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .changed(changed, d), observedLandingKey: changed.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    try store.clearAutoNoise(pageID: page.id, at: now.addingTimeInterval(1))
+    #expect(try store.page(page.id)?.openChange != nil)
+    #expect(
+      try store.apply(
+        CheckDecision(
+          outcome: .reverted, observedLandingKey: changed.locationKey, newNoise: Noise(),
+          postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+        at: now) == nil)
+    #expect(try store.page(page.id)?.openChange != nil)
+  }
+}
+@Test func firstFailureAndRecoveryAreRecorded() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    let failed = CheckDecision(
+      outcome: .failed(kind: .timeout, detail: ""), observedLandingKey: nil, newNoise: Noise(),
+      postFailureAlert: false, postRecoveryNotice: false)
+    let result = try #require(try store.apply(failed, to: page.id, expectedRevision: 0, at: now))
+    #expect(
+      result.consecutiveFailures == 1 && result.failureKind == .timeout
+        && result.failureEpisodeID != nil)
+    #expect(result.status == .couldntCheck)
+    #expect(try store.events(pageID: page.id).first?.text == "Couldn't check: timed out")
+    try store.acknowledgeFailure(pageID: page.id, at: now)
+    let baseline = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
+    let success = CheckDecision(
+      outcome: .baselineCaptured(baseline), observedLandingKey: baseline.locationKey,
+      newNoise: Noise(), postFailureAlert: false, postRecoveryNotice: true)
+    let recovered = try #require(
+      try store.apply(success, to: page.id, expectedRevision: 1, at: now))
+    #expect(
+      recovered.consecutiveFailures == 0 && recovered.failureEpisodeID == nil
+        && !recovered.failureAcknowledged)
+  }
+}
+@Test func statusCopyShowsFailureForRetainedEpisode() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .failed(kind: .timeout, detail: ""), observedLandingKey: nil, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    try store.setPaused(true, pageID: page.id, at: now)
+    let paused = try #require(try store.page(page.id))
+    #expect(Copy.failureDetail(for: paused) == "Couldn't check 1 times in a row (timed out).")
+    #expect(Copy.statusSentence(for: paused, relativeTime: "just now") == "Paused")
+  }
+}
+@Test func retentionAndUniqueOpenChange() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    let c = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "changed", rawImages: [])
+    var d = Difference()
+    d.addedLines = ["changed"]
+    let change = CheckDecision(
+      outcome: .changed(c, d), observedLandingKey: c.locationKey, newNoise: Noise(),
+      postFailureAlert: false, postRecoveryNotice: false)
+    _ = try store.apply(change, to: page.id, expectedRevision: 0, at: now)
+    #expect(throws: (any Error).self) {
+      try store.apply(change, to: page.id, expectedRevision: 0, at: now)
+    }
+    for i in 0..<205 {
+      try store.event(page.id, at: now.addingTimeInterval(Double(i)), text: "Synthetic event \(i)")
+    }
+    #expect(try store.events(pageID: page.id).count == 200)
+    #expect(try store.events(pageID: page.id).first?.text == "Synthetic event 204")
+    for i in 0..<55 {
+      _ = try store.closeChange(page.id, at: now.addingTimeInterval(Double(i)), resolution: "reset")
+      try store.run(
+        "INSERT INTO changes(page_id,detected_at,updated_at,difference,closed_at,resolution) VALUES(?,?,?,?,?,?)",
+        [
+          .int(page.id), .date(now), .date(now), .text(try StoreJSON.encode(d)),
+          .date(now.addingTimeInterval(Double(i))), .text("reset"),
+        ])
+    }
+    _ = try store.closeChange(page.id, at: now.addingTimeInterval(100), resolution: "reset")
+    #expect(
+      try store.query(
+        "SELECT COUNT(*) FROM changes WHERE page_id=? AND closed_at IS NOT NULL", [.int(page.id)]
+      ) { $0.int(0) }.first == 50)
+  }
+}
+@Test func refusalNoiseSurvivesSameLandingAndFailedRedirect() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    func c(_ path: String, _ status: Int, _ text: String = "") -> Capture {
+      Capture.make(
+        status: status, finalURL: "https://example.invalid\(path)", rawText: text, rawImages: [])
+    }
+    let original = c("/redirect", 403)
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(original), observedLandingKey: original.locationKey,
+        newNoise: Noise(), postFailureAlert: false, postRecoveryNotice: false), to: page.id,
+      expectedRevision: 0, at: now)
+    try store.run(
+      "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','automatic','auto',?),(?,'text','manual','user',?)",
+      [.int(page.id), .date(now), .int(page.id), .date(now)])
+    var record = try #require(try store.page(page.id))
+    let rows = try store.noise(pageID: page.id)
+    let snapshot = record.snapshot(
+      noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true))
+    #expect(snapshot.selectedNoise(for: original.locationKey).text == ["automatic", "manual"])
+    #expect(snapshot.selectedNoise(for: c("/", 200).locationKey).text == ["manual"])
+    let same = CheckEvaluator.evaluate(
+      snapshot, first: .loaded(original), second: .loaded(original), beganAt: now,
+      failuresBeforeAlert: 3)
+    _ = try store.apply(same, to: page.id, expectedRevision: 0, at: now)
+    #expect(try store.noise(pageID: page.id).count == 2)
+    let wrong = c("/other", 200, "new")
+    let failed = CheckEvaluator.evaluate(
+      snapshot, first: .loaded(wrong), second: .loaded(wrong), beganAt: now, failuresBeforeAlert: 3)
+    #expect(failed.outcome == .failed(kind: .redirected, detail: wrong.finalURL))
+    _ = try store.apply(failed, to: page.id, expectedRevision: 0, at: now)
+    record = try #require(try store.page(page.id))
+    #expect(record.automaticNoiseLocationKey == original.locationKey)
+    #expect(try store.noise(pageID: page.id).count == 2)
+  }
+}
+@Test func ignorePreservesEmbeddedNULAndDoesNotIgnorePrefix() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    let base = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "old", rawImages: [])
+    let current = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "a\na\u{0000}b", rawImages: [])
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(base), observedLandingKey: base.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    let d = Comparison.difference(from: base, to: current, noise: Noise())
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .changed(current, d), observedLandingKey: current.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    try store.ignore(value: "a\u{0000}b", kind: .text, pageID: page.id, at: now)
+    #expect(try store.noise(pageID: page.id).map(\.value) == ["a\u{0000}b"])
+    #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["a"])
+  }
+}
+@Test func automaticNoiseCapUsesKindValueAndInsertionOrder() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    let c = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
+    try store.transaction {
+      for i in 0..<4999 {
+        try store.run(
+          "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?, 'text', ?, 'auto', ?)",
+          [.int(page.id), .text("old \(i)"), .date(now.addingTimeInterval(1))])
+      }
+      try store.run(
+        "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?, 'text', 'user', 'user', ?)",
+        [.int(page.id), .date(now)])
+      try store.run(
+        "UPDATE pages SET automatic_noise_location_key=? WHERE id=?",
+        [.text(c.locationKey), .int(page.id)])
+    }
+    let learned = Noise(text: ["a", "z"], images: ["image"])
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(c), observedLandingKey: c.locationKey, newNoise: learned,
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    let rows = try store.noise(pageID: page.id)
+    #expect(rows.filter { $0.source == .auto }.count == 5000)
+    #expect(rows.contains { $0.value == "z" && $0.source == .auto })
+    #expect(!rows.contains { $0.value == "a" || $0.value == "image" })
+    #expect(rows.contains { $0.value == "user" && $0.source == .user })
+  }
+}
+@Test func recoveryConfirmationMovesToEnteredLanding() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    func c(_ path: String, _ status: Int, _ text: String) -> Capture {
+      Capture.make(
+        status: status, finalURL: "https://example.invalid\(path)", rawText: text, rawImages: [])
+    }
+    let refused = c("/redirect", 403, "")
+    let first = CheckEvaluator.evaluate(
+      page.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(refused),
+      second: .loaded(refused), beganAt: now, failuresBeforeAlert: 3)
+    _ = try store.apply(first, to: page.id, expectedRevision: 0, at: now)
+    try store.run(
+      "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','old automatic','auto',?),(?,'text','manual','user',?)",
+      [.int(page.id), .date(now), .int(page.id), .date(now)])
+    func snapshot() throws -> PageSnapshot {
+      let p = try #require(try store.page(page.id))
+      let rows = try store.noise(pageID: page.id)
+      return p.snapshot(noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true))
+    }
+    let recovered = c("/redirect", 200, "readable")
+    let pending = CheckEvaluator.evaluate(
+      try snapshot(), first: .loaded(recovered), second: .loaded(recovered), beganAt: now,
+      failuresBeforeAlert: 3)
+    #expect(pending.outcome == .pending)
+    _ = try store.apply(pending, to: page.id, expectedRevision: 0, at: now)
+    let later = now.addingTimeInterval(61)
+    let a = c("/", 200, "readable\nrotate-a")
+    let b = c("/", 200, "readable\nrotate-b")
+    let moved = CheckEvaluator.evaluate(
+      try snapshot(), first: .loaded(a), second: .loaded(b), beganAt: later, failuresBeforeAlert: 3)
+    #expect(moved.outcome == .pending)
+    #expect(moved.newNoise.text == ["rotate-a", "rotate-b"])
+    _ = try store.apply(moved, to: page.id, expectedRevision: 0, at: later)
+    let movedPage = try #require(try store.page(page.id))
+    #expect(movedPage.pendingSince == later && movedPage.pendingLocationKey == b.locationKey)
+    #expect(movedPage.automaticNoiseLocationKey == b.locationKey)
+    #expect(
+      Set(try store.noise(pageID: page.id).map(\.value)) == ["manual", "rotate-a", "rotate-b"])
+    let confirmed = CheckEvaluator.evaluate(
+      try snapshot(), first: .loaded(a), second: .loaded(b), beganAt: later.addingTimeInterval(60),
+      failuresBeforeAlert: 3)
+    if case .changed = confirmed.outcome {
+    } else {
+      Issue.record("expected confirmation at new landing")
+    }
+    _ = try store.apply(
+      confirmed, to: page.id, expectedRevision: 0, at: later.addingTimeInterval(60))
+    #expect(try store.page(page.id)?.openChange != nil)
+  }
+}
+@Test func ignoreDoesNotUseAutomaticNoiseFromAnotherLanding() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    func c(_ text: String) -> Capture {
+      Capture.make(status: 200, finalURL: "https://example.invalid", rawText: text, rawImages: [])
+    }
+    let base = c("old")
+    let current = c("new\nretained")
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(base), observedLandingKey: base.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    let d = Comparison.difference(from: base, to: current, noise: Noise())
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .changed(current, d), observedLandingKey: current.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    try store.run(
+      "UPDATE pages SET automatic_noise_location_key='another landing' WHERE id=?", [.int(page.id)])
+    try store.run(
+      "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','retained','auto',?)",
+      [.int(page.id), .date(now)])
+    try store.ignore(value: "new", kind: .text, pageID: page.id, at: now)
+    #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["retained"])
+  }
+}
+@Test func intervalChangesSignInAndStopIgnoringScheduleChecks() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    let c = Capture.make(
+      status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(c), observedLandingKey: c.locationKey,
+        newNoise: Noise(text: ["rotating"]), postFailureAlert: false, postRecoveryNotice: false),
+      to: page.id, expectedRevision: 0, at: now)
+    try store.setDefaultInterval(7200, at: now.addingTimeInterval(10))
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(7200))
+    try store.updatePage(
+      pageID: page.id, name: page.name, url: page.url, mode: .any, phrase: nil,
+      intervalSeconds: 120, at: now.addingTimeInterval(20))
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(120))
+    try store.stopIgnoring(
+      value: "rotating", kind: .text, pageID: page.id, at: now.addingTimeInterval(30))
+    #expect(try store.noise(pageID: page.id).isEmpty)
+    #expect(try store.page(page.id)?.revision == 1)
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(30))
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .pending, observedLandingKey: c.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 1,
+      at: now.addingTimeInterval(30))
+    try store.requestCheckAfterSignIn(pageID: page.id, at: now.addingTimeInterval(40))
+    let replacement = try #require(try store.page(page.id))
+    #expect(
+      replacement.revision == 2 && replacement.pendingSince == nil
+        && replacement.nextCheckAt == now.addingTimeInterval(40))
+    #expect(
+      try store.apply(
+        CheckDecision(
+          outcome: .unchanged(rebaseline: nil), observedLandingKey: c.locationKey,
+          newNoise: Noise(), postFailureAlert: false, postRecoveryNotice: false), to: page.id,
+        expectedRevision: 1, at: now) == nil)
+  }
+}
+@Test func replacementCheckAfterSignInUsesCurrentChangeState() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: now)
+    func c(_ text: String) -> Capture {
+      Capture.make(status: 200, finalURL: "https://example.invalid", rawText: text, rawImages: [])
+    }
+    let base = c("old")
+    let current = c("new")
+    let updated = c("newer")
+    _ = try store.apply(
+      CheckDecision(
+        outcome: .baselineCaptured(base), observedLandingKey: base.locationKey, newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
+      at: now)
+    try store.requestCheckAfterSignIn(pageID: page.id, at: now)
+    var p = try #require(try store.page(page.id))
+    var result = CheckEvaluator.evaluate(
+      p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(current),
+      second: .loaded(current), beganAt: now, failuresBeforeAlert: 3)
+    #expect(result.outcome == .pending)
+    _ = try store.apply(result, to: page.id, expectedRevision: p.revision, at: now)
+    p = try #require(try store.page(page.id))
+    result = CheckEvaluator.evaluate(
+      p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(current),
+      second: .loaded(current), beganAt: now.addingTimeInterval(60), failuresBeforeAlert: 3)
+    _ = try store.apply(
+      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(60))
+    try store.requestCheckAfterSignIn(pageID: page.id, at: now.addingTimeInterval(61))
+    p = try #require(try store.page(page.id))
+    result = CheckEvaluator.evaluate(
+      p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(updated),
+      second: .loaded(updated), beganAt: now.addingTimeInterval(61), failuresBeforeAlert: 3)
+    if case .changeUpdated = result.outcome {} else { Issue.record("expected open change update") }
+    _ = try store.apply(
+      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(61))
+    #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["newer"])
+  }
+}

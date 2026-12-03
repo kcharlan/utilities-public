@@ -1,0 +1,204 @@
+import Foundation
+import Testing
+
+@testable import TripwireCore
+
+@Test func confirmationIsLandingSpecificAndDueAtDeadline() {
+  let base = Capture.make(
+    status: 200, finalURL: "https://example.invalid/", rawText: "old", rawImages: [])
+  let current = Capture.make(
+    status: 200, finalURL: "https://example.invalid/", rawText: "new", rawImages: [])
+  let now = Date(timeIntervalSince1970: 1000)
+  var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+  page.pendingSince = now
+  page.pendingLocationKey = base.locationKey
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(current), second: .loaded(current), beganAt: now.addingTimeInterval(59),
+      failuresBeforeAlert: 3
+    ).outcome == .awaitingConfirmation)
+  if case .changed = CheckEvaluator.evaluate(
+    page, first: .loaded(current), second: .loaded(current), beganAt: now.addingTimeInterval(60),
+    failuresBeforeAlert: 3
+  ).outcome {
+  } else {
+    Issue.record("expected confirmed change")
+  }
+  page.pendingLocationKey = "other"
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(current), second: .loaded(current), beganAt: now.addingTimeInterval(60),
+      failuresBeforeAlert: 3
+    ).outcome == .pending)
+}
+@Test func failureAndRecoveryBookkeeping() {
+  let c = Capture.make(
+    status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
+  var p = PageSnapshot(addressKey: c.locationKey, mode: .any, baseline: c)
+  p.consecutiveFailures = 2
+  #expect(
+    CheckEvaluator.evaluate(
+      p, first: .failed(.timeout), second: nil, beganAt: .now, failuresBeforeAlert: 3
+    ).postFailureAlert)
+  p.failureNotified = true
+  #expect(
+    CheckEvaluator.evaluate(
+      p, first: .loaded(c), second: .loaded(c), beganAt: .now, failuresBeforeAlert: 3
+    ).postRecoveryNotice)
+}
+@Test func refusalRecoveryAndLandingNoise() {
+  let entered = "https://example.invalid/"
+  let redirect = "https://example.invalid/redirect"
+  func capture(_ url: String, _ status: Int, _ text: String) -> Capture {
+    Capture.make(status: status, finalURL: url, rawText: text, rawImages: [])
+  }
+  let readable = capture(redirect, 200, "a\nb\nc\nd")
+  let refusal = capture(entered, 403, "")
+  var page = PageSnapshot(
+    addressKey: capture(entered, 200, "").locationKey, mode: .any, baseline: readable)
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(refusal), second: .loaded(refusal), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .failed(kind: .http, detail: "403"))
+  page.baseline = capture(redirect, 403, "")
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(refusal), second: .loaded(refusal), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .refusalContinues(refusal))
+  let recovered = capture(entered, 200, "a\nb\nc\nd")
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(recovered), second: .loaded(recovered), beganAt: .now,
+      failuresBeforeAlert: 3
+    ).outcome == .pending)
+  page.mode = .textAppears
+  page.phrase = "a"
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(recovered), second: .loaded(recovered), beganAt: .now,
+      failuresBeforeAlert: 3
+    ).outcome == .rebased(recovered, .firstReadableText))
+  page.baseline = readable
+  page.mode = .any
+  let a = capture(entered, 200, "x\ny\nz\na")
+  let b = capture(entered, 200, "p\nq\nr\na")
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(a), second: .loaded(b), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .failed(kind: .unstable, detail: ""))
+  page.automaticNoiseLocationKey = readable.locationKey
+  page.noise = Noise(text: ["x", "y", "z", "p", "q", "r"])
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(a), second: .loaded(b), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .failed(kind: .unstable, detail: ""))
+}
+@Test func newOnlyNoiseDoesNotTriggerGuard() {
+  let baseline = Capture.make(
+    status: 200, finalURL: "https://example.invalid", rawText: "a\nb\nc\nd", rawImages: [])
+  let a = Capture.make(
+    status: 200, finalURL: "https://example.invalid", rawText: "a\nb\nc\nd\nx\ny", rawImages: [])
+  let b = Capture.make(
+    status: 200, finalURL: "https://example.invalid", rawText: "a\nb\nc\nd\np\nq", rawImages: [])
+  let page = PageSnapshot(addressKey: baseline.locationKey, mode: .any, baseline: baseline)
+  let decision = CheckEvaluator.evaluate(
+    page, first: .loaded(a), second: .loaded(b), beganAt: .now, failuresBeforeAlert: 3)
+  #expect(decision.outcome == .unchanged(rebaseline: nil))
+  #expect(decision.newNoise.text == ["x", "y", "p", "q"])
+}
+@Test func textModesRearmAndRecoverAfterRefusal() {
+  func c(_ text: String, status: Int = 200) -> Capture {
+    Capture.make(status: status, finalURL: "https://example.invalid", rawText: text, rawImages: [])
+  }
+  let present = c("the phrase")
+  let absent = c("other")
+  var page = PageSnapshot(
+    addressKey: present.locationKey, mode: .textDisappears, phrase: "phrase", baseline: absent)
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(present), second: .loaded(present), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .unchanged(rebaseline: present))
+  page.mode = .textAppears
+  page.baseline = present
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(absent), second: .loaded(absent), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .unchanged(rebaseline: absent))
+  page.baseline = c("", status: 403)
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(present), second: .loaded(present), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .rebased(present, .firstReadableText))
+  page.mode = .textDisappears
+  #expect(
+    CheckEvaluator.evaluate(
+      page, first: .loaded(present), second: .loaded(present), beganAt: .now, failuresBeforeAlert: 3
+    ).outcome == .rebased(present, .firstReadableText))
+}
+@Test func rebaseLearnsOnlyAfterNoiseGuard() {
+  func c(_ path: String, _ text: String) -> Capture {
+    Capture.make(
+      status: 200, finalURL: "https://example.invalid\(path)", rawText: text, rawImages: [])
+  }
+  let baseline = c("/redirect", "baseline")
+  let first = c("/", "a\nb\nc\nd\nrotating")
+  let second = c("/", "a\nb\nc\nd\nreplacement")
+  let page = PageSnapshot(addressKey: first.locationKey, mode: .any, baseline: baseline)
+  let learned = CheckEvaluator.evaluate(
+    page, first: .loaded(first), second: .loaded(second), beganAt: .now, failuresBeforeAlert: 3)
+  #expect(learned.outcome == .rebased(second, .returnedToAddress))
+  #expect(learned.newNoise.text == ["rotating", "replacement"])
+  let unstable = c("/", "other\nnew\ncontent\nelse")
+  let rejected = CheckEvaluator.evaluate(
+    page, first: .loaded(first), second: .loaded(unstable), beganAt: .now, failuresBeforeAlert: 3)
+  #expect(rejected.outcome == .failed(kind: .unstable, detail: ""))
+  #expect(rejected.newNoise == Noise())
+}
+@Test func evaluatorCoversLoadAndOpenChangeBranches() {
+  func c(_ path: String = "/", _ status: Int = 200, _ text: String = "old") -> Capture {
+    Capture.make(
+      status: status, finalURL: "https://example.invalid\(path)", rawText: text, rawImages: [])
+  }
+  let old = c()
+  let changed = c("/", 200, "new")
+  let refused = c("/", 403)
+  let now = Date(timeIntervalSince1970: 1000)
+  var page = PageSnapshot(addressKey: old.locationKey, mode: .any)
+  func evaluate(_ a: LoadResult, _ b: LoadResult?) -> CheckDecision {
+    CheckEvaluator.evaluate(page, first: a, second: b, beganAt: now, failuresBeforeAlert: 1)
+  }
+  #expect(evaluate(.loaded(old), .loaded(old)).outcome == .baselineCaptured(old))
+  #expect(evaluate(.loaded(refused), .loaded(refused)).outcome == .baselineCaptured(refused))
+  #expect(
+    evaluate(.loaded(old), .loaded(c("/", 201))).outcome == .failed(kind: .unstable, detail: ""))
+  #expect(
+    evaluate(.loaded(old), .loaded(c("/other"))).outcome == .failed(kind: .unstable, detail: ""))
+  #expect(
+    evaluate(.loaded(old), .failed(.network("synthetic failure"))).outcome
+      == .failed(kind: .network, detail: "synthetic failure"))
+  page.baseline = old
+  let d = Comparison.difference(from: old, to: changed, noise: Noise())
+  page.openChange = d
+  #expect(evaluate(.loaded(old), .loaded(old)).outcome == .reverted)
+  #expect(evaluate(.loaded(changed), .loaded(changed)).outcome == .stillChanged(changed))
+  let newer = c("/", 200, "newer")
+  #expect(
+    evaluate(.loaded(newer), .loaded(newer)).outcome
+      == .changeUpdated(newer, Comparison.difference(from: old, to: newer, noise: Noise())))
+  page.failureAcknowledged = true
+  #expect(!evaluate(.failed(.timeout), nil).postFailureAlert)
+  page.failureAcknowledged = false
+  page.failureNotified = true
+  #expect(!evaluate(.failed(.timeout), nil).postFailureAlert)
+  page.openChange = nil
+  page.mode = .textDisappears
+  page.phrase = "old"
+  page.pendingSince = now.addingTimeInterval(-60)
+  page.pendingLocationKey = old.locationKey
+  let flip = evaluate(.loaded(changed), .loaded(changed))
+  if case .changed(_, let difference) = flip.outcome {
+    #expect(difference.phrase == .disappeared && difference.watchedText == "old")
+  } else {
+    Issue.record("expected phrase flip")
+  }
+}

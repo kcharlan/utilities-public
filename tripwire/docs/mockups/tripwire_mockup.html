@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="system">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tripwire mockup</title>
+<style>
+:root{
+  --paper:#F3F5F2; --side:#E5EAE6; --card:#FFFFFF; --ink:#17201C; --ink2:#55625C; --ink3:#7C8882;
+  --line:#CDD5D0; --wire:#2B6B5A; --wire-bg:#E2EFEA; --flag:#D6246E; --flag-bg:#FBE3ED; --flag-ink:#8E1247;
+  --desk:#C9D2CD; --line2:#AEB9B3; --add-ink:#17493C; --warn:#B26A00; --warn-bg:#FBEFD9; --note:rgba(250,251,250,.97);
+}
+:root[data-theme=dark]{--paper:#1B211E;--side:#151A18;--card:#232B27;--ink:#E8EEEA;--ink2:#A9B5AF;--ink3:#7F8B85;--line:#35403A;--wire:#5FB79E;--wire-bg:#1F3A32;--flag:#F0559A;--flag-bg:#4A1930;--flag-ink:#FF9CC6;--desk:#0C100E;--line2:#4A5750;--add-ink:#9FE0CB;--warn:#F0B45A;--warn-bg:#3D2E12;--note:rgba(35,43,39,.97)}
+@media (prefers-color-scheme:dark){:root[data-theme=system]{--paper:#1B211E;--side:#151A18;--card:#232B27;--ink:#E8EEEA;--ink2:#A9B5AF;--ink3:#7F8B85;--line:#35403A;--wire:#5FB79E;--wire-bg:#1F3A32;--flag:#F0559A;--flag-bg:#4A1930;--flag-ink:#FF9CC6;--desk:#0C100E;--line2:#4A5750;--add-ink:#9FE0CB;--warn:#F0B45A;--warn-bg:#3D2E12;--note:rgba(35,43,39,.97)}}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{font:14px/1.45 -apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue",Arial,sans-serif;color:var(--ink);background:var(--desk);min-height:100vh;padding:20px 20px 28px;position:relative}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--wire);outline-offset:2px}
+.mock{max-width:1060px;margin:0 auto 12px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--ink2)}
+.mock button{border:1px dashed var(--ink3);background:transparent;border-radius:6px;padding:4px 10px}
+.win{max-width:1060px;margin:0 auto;background:var(--paper);border-radius:12px;border:1px solid var(--line2);box-shadow:0 18px 40px rgba(23,32,28,.22);overflow:hidden;position:relative}
+.bar{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid var(--line);background:var(--side)}
+.lights{display:flex;gap:7px;margin-right:6px}
+.lights i{width:12px;height:12px;border-radius:50%;background:var(--line2);display:block}
+.bar h1{font-size:14px;font-weight:600;margin:0;flex:1}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:7px;padding:5px 11px;font-size:13px}
+.btn:hover{border-color:#9EABA4}
+.btn.pri{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+.btn.danger{color:var(--flag-ink)}
+.body{display:grid;grid-template-columns:250px minmax(0,1fr);min-height:620px}
+.side{background:var(--side);border-right:1px solid var(--line);padding:10px 8px}
+.side h2{font-size:12px;font-weight:600;color:var(--ink3);margin:14px 8px 4px}
+.row{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:transparent;border-radius:7px;padding:6px 8px}
+.row:hover{background:rgba(23,32,28,.06)}
+.row[aria-current="true"]{background:var(--card);box-shadow:0 0 0 1px var(--line)}
+.row .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .sub{display:block;font-size:12px;color:var(--ink3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mark{width:10px;height:10px;flex:none;border-radius:50%;background:var(--wire)}
+.mark.changed{background:var(--flag);border-radius:2px;transform:rotate(45deg)}
+.mark.waiting{background:transparent;border:2px solid var(--wire)}
+.mark.error{background:var(--warn);border-radius:0;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.card.warn{border-left-color:var(--warn)}
+.inline{display:flex;gap:8px}.inline input{width:90px}
+.mark.paused{background:transparent;border:2px solid var(--ink3);border-radius:2px}
+.count{font-size:12px;font-weight:600;background:var(--flag);color:#fff;border-radius:9px;padding:0 6px;min-width:18px;text-align:center}
+.main{padding:18px 24px 28px;min-width:0}
+.strip{margin:0 0 6px}
+.strip svg{display:block;width:100%;height:92px;overflow:visible}
+.strip .node{cursor:pointer}
+.strip text{font-size:11.5px;fill:var(--ink2)}
+.strip .node.changed text{fill:var(--flag-ink);font-weight:600}
+h2.head{font-size:22px;font-weight:650;letter-spacing:-.01em;margin:6px 0 2px}
+.meta{color:var(--ink2);margin:0 0 18px;font-variant-numeric:tabular-nums}
+.card{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--flag);border-radius:4px 9px 9px 4px;padding:13px 16px;margin:0 0 12px}
+.card h3{font-size:15px;font-weight:600;margin:0}
+.card .when{font-size:12.5px;color:var(--ink2);margin:1px 0 9px}
+.diff{list-style:none;margin:0 0 12px;padding:0}
+.diff li{display:grid;grid-template-columns:74px minmax(0,1fr);gap:8px;padding:3px 0;font-size:13.5px}
+.tag{font-size:12px;font-weight:600;border-radius:4px;padding:1px 7px;justify-self:start;align-self:start}
+.tag.add{background:var(--wire-bg);color:var(--add-ink)}
+.tag.del{background:var(--side);color:var(--ink2)}
+.tag.mod{background:var(--flag-bg);color:var(--flag-ink)}
+.diff li.del span:last-child{text-decoration:line-through;color:var(--ink2)}
+.acts{display:flex;gap:8px;flex-wrap:wrap}
+.quiet{border-top:1px solid var(--line);margin-top:20px}
+.quiet h3{font-size:12px;font-weight:600;color:var(--ink3);margin:14px 0 4px}
+.qrow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line);width:100%;background:none;border-left:0;border-right:0;border-top:0;text-align:left}
+.qrow .nm{flex:1;min-width:0}
+.qrow .st{color:var(--ink2);font-size:13px;text-align:right}
+dl{display:grid;grid-template-columns:120px minmax(0,1fr);gap:6px 14px;margin:18px 0}
+dt{color:var(--ink2)} dd{margin:0;overflow-wrap:anywhere}
+.hist{list-style:none;padding:0;margin:6px 0 0}
+.hist li{display:flex;gap:12px;padding:6px 0;border-bottom:1px solid var(--line);font-size:13px}
+.hist time{color:var(--ink2);width:118px;flex:none;font-variant-numeric:tabular-nums}
+.sub2{font-size:13px;font-weight:600;margin:22px 0 2px}
+.sheetwrap{position:absolute;inset:0;background:rgba(23,32,28,.28);display:none;align-items:flex-start;justify-content:center;padding-top:60px}
+.sheetwrap.on{display:flex}
+.sheet{background:var(--paper);border-radius:11px;border:1px solid var(--line2);width:min(440px,92%);padding:18px 20px;box-shadow:0 14px 34px rgba(23,32,28,.3)}
+.sheet h3{margin:0 0 12px;font-size:15px}
+label{display:block;font-size:13px;color:var(--ink2);margin:10px 0 3px}
+input,select{font:inherit;width:100%;padding:6px 8px;border:1px solid var(--line2);border-radius:6px;background:var(--card);color:var(--ink)}
+.err{color:var(--flag-ink);font-size:12.5px;min-height:18px;margin-top:6px}
+.sheet .acts{justify-content:flex-end;margin-top:8px}
+.note{position:absolute;top:14px;right:14px;width:330px;background:var(--note);color:var(--ink);border:1px solid var(--line2);border-radius:14px;padding:10px 12px;box-shadow:0 10px 26px rgba(23,32,28,.25);display:none;text-align:left;z-index:5}
+.note.on{display:flex;gap:10px;animation:drop .25s ease-out}
+.note b{display:block;font-size:13px}.note span{font-size:13px;color:var(--ink2)}
+.icon{width:34px;height:34px;flex:none;border-radius:8px;background:var(--ink);position:relative}
+.icon:before{content:"";position:absolute;left:5px;right:5px;top:13px;height:9px;border-bottom:2px solid var(--flag);border-radius:0 0 12px 12px}
+.dock{max-width:1060px;margin:14px auto 0;display:flex;justify-content:center;align-items:center;gap:10px;font-size:12.5px;color:var(--ink2)}
+.dock .icon{width:44px;height:44px;border-radius:11px}
+.dock .icon:before{top:17px;left:7px;right:7px}
+.dock .badge{position:absolute;top:-6px;right:-6px;background:#E5332A;color:#fff;font-size:12px;font-weight:600;border-radius:10px;min-width:20px;height:20px;line-height:20px;text-align:center}
+.toast{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);background:var(--ink);color:var(--paper);border-radius:8px;padding:7px 14px;font-size:13px;display:none}
+.toast.on{display:block}
+@keyframes drop{from{transform:translateY(-12px);opacity:0}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.note.on{animation:none}}
+@media (max-width:720px){.body{grid-template-columns:1fr}.side{border-right:0;border-bottom:1px solid var(--line)}.note{position:static;width:auto;margin:0 0 10px}}
+</style>
+</head>
+<body>
+<div class="mock"><span>Mockup controls (not part of the app):</span>
+  <button id="sim">Simulate a change arriving</button><button id="reset">Reset</button></div>
+<button class="note" id="note" aria-live="polite"><i class="icon"></i><div><b id="noteT"></b><span id="noteB"></span></div></button>
+<div class="win">
+  <div class="bar"><div class="lights"><i></i><i></i><i></i></div><h1>Tripwire</h1>
+    <button class="btn" id="settings">Settings</button><button class="btn" id="checkAll">Check all now</button><button class="btn pri" id="add">Add page</button></div>
+  <div class="body"><nav class="side" id="side" aria-label="Watched pages"></nav><main class="main" id="main"></main></div>
+  <div class="sheetwrap" id="wrap"><form class="sheet" id="sheet" novalidate>
+    <h3 id="sheetT">Add page</h3>
+    <label for="fName">Name</label><input id="fName" placeholder="Example wishlist">
+    <label for="fUrl">Page address</label><input id="fUrl" placeholder="https://example.com/wishlist">
+    <label for="fMode">Alert me when</label><select id="fMode"><option value="any">Anything on the page changes</option><option value="gone">Some text disappears</option><option value="seen">Some text appears</option></select>
+    <div id="fTextW" hidden><label for="fText">Text to look for</label><input id="fText" placeholder="temporarily unavailable"></div>
+    <label for="fInt">Check</label><select id="fInt"><option value="def" id="fDef"></option><option value="custom">Custom</option></select>
+    <div id="fEveryW" hidden><label for="fN">Check every</label><div class="inline"><input id="fN" inputmode="numeric" placeholder="79"><select id="fU"><option>minutes</option><option>hours</option><option>days</option></select></div></div>
+    <div class="err" id="fErr" role="alert"></div>
+    <div class="acts"><button type="button" class="btn" id="cancel">Cancel</button><button class="btn pri" id="save">Add page</button></div>
+  </form></div>
+  <div class="sheetwrap" id="swrap"><form class="sheet" id="ssheet" novalidate>
+    <h3>Settings</h3>
+    <label for="sN">Check pages every (the default)</label><div class="inline"><input id="sN" inputmode="numeric"><select id="sU"><option>minutes</option><option>hours</option><option>days</option></select></div>
+    <label for="sF">Alert me when a page can't be checked this many times in a row</label><div class="inline"><input id="sF" inputmode="numeric"></div>
+    <label for="sT">Appearance</label><select id="sT"><option value="system">Match the system</option><option value="light">Light</option><option value="dark">Dark</option></select>
+    <div class="err" id="sErr" role="alert"></div>
+    <div class="acts"><button type="button" class="btn" id="scancel">Cancel</button><button class="btn pri">Save changes</button></div>
+  </form></div>
+  <div class="toast" id="toast" role="status"></div>
+</div>
+<div class="dock"><span style="position:relative;display:inline-block"><i class="icon" style="display:block"></i><span class="badge" id="badge"></span></span><span id="dockT"></span></div>
+<script>
+const seed=()=>[
+ {id:1,name:"Example wishlist",host:"wishlists.example",state:"changed",mode:"any",every:null,at:"Today, 2:14 pm",
+  diff:[["add","Added","Cast iron skillet, 12 inch"],["add","Added","Trail running socks, 3 pack"],["del","Removed","Bluetooth speaker"],["del","Removed","Espresso tamper"],["add","Added","Espresso tamper (purchased)"]],
+  hist:[["Today, 2:14 pm","3 lines added, 2 removed"],["Mon, 9:02 am","1 line added. Marked as seen Mon, 11:40 am"],["Sat, 6:31 pm","Started watching"]]},
+ {id:2,name:"Example shop list",host:"shop.example",state:"changed",mode:"any",every:null,at:"Today, 11:47 am",
+  diff:[["del","Removed","Ceramic pour-over set"],["del","Removed","Garden kneeler, wants 2, has 0"],["add","Added","Garden kneeler, wants 2, has 1"]],
+  hist:[["Today, 11:47 am","1 line added, 2 removed"],["Sat, 6:33 pm","Started watching"]]},
+ {id:3,name:"Second example wishlist",host:"wishlists.example",state:"ok",mode:"any",every:null,at:"",diff:[],
+  hist:[["Sun, 4:10 pm","3 lines added. Marked as seen Sun, 8:15 pm"],["Sat, 6:32 pm","Started watching"]]},
+ {id:4,name:"Club login works again",host:"members.example",state:"waiting",mode:"gone",text:"temporarily unavailable",every:{n:8,u:"hours"},at:"",diff:[],
+  hist:[["Tue, 8:00 am","Started watching. Page says “temporarily unavailable”"]]},
+ {id:5,name:"Library hold queue",host:"example.org",state:"paused",mode:"any",every:{n:1,u:"days"},at:"",diff:[],hist:[["Nov 28","Paused"]]},
+ {id:6,name:"Example workshop reservation status",host:"example.com",state:"error",mode:"any",every:{n:79,u:"minutes"},at:"",diff:[],fails:2,ack:false,
+  hist:[["Today, 1:05 pm","Couldn\u2019t load the page (timed out)"],["Today, 11:46 am","Couldn\u2019t load the page (timed out)"],["Nov 30","Started watching"]]}
+];
+let W=seed(),sel=0,nextId=7,editing=null,G={n:1,u:"hours",fails:3,theme:"system"};
+const fmt=e=>"every "+(e.n===1?e.u.slice(0,-1):e.n+" "+e.u),cap=s=>s[0].toUpperCase()+s.slice(1);
+const $=id=>document.getElementById(id),esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const stateText=w=>w.state==="changed"?"Changed "+w.at:w.state==="ok"?"No change. Checked 19 min ago":w.state==="error"?"Couldn\u2019t check "+w.fails+" times in a row (timed out)."+(w.ack?" Acknowledged.":""):w.state==="waiting"?"Still says “"+w.text+"”. Checked 3 h ago":"Paused";
+const modeText=w=>w.mode==="any"?"Anything on the page changes":w.mode==="gone"?"“"+w.text+"” disappears":"“"+w.text+"” appears";
+function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove("on"),2200)}
+function side(){
+  const groups=[["Changed","changed"],["Couldn\u2019t check","error"],["Watching",["ok","waiting"]],["Paused","paused"]];
+  let h=`<button class="row" data-sel="0" aria-current="${sel===0}"><span class="nm">All pages</span>${W.some(w=>w.state==="changed")?`<span class="count">${W.filter(w=>w.state==="changed").length}</span>`:""}</button>`;
+  for(const [label,st] of groups){const items=W.filter(w=>[].concat(st).includes(w.state));if(!items.length)continue;
+    h+=`<h2>${label}</h2>`+items.map(w=>`<button class="row" data-sel="${w.id}" aria-current="${sel===w.id}"><i class="mark ${w.state}"></i><span class="nm">${esc(w.name)}<span class="sub">${esc(w.host)}</span></span></button>`).join("")}
+  $("side").innerHTML=h;
+}
+function strip(){
+  const n=W.length,wd=760,pad=60,step=n>1?(wd-2*pad)/(n-1):0,y0=22;
+  const pts=W.map((w,i)=>[n>1?pad+i*step:wd/2,w.state==="changed"?y0+22:y0,w]);
+  let d=`M0 ${y0}`;pts.forEach(([x,y])=>{d+=y>y0?` L${x-26} ${y0} L${x} ${y} L${x+26} ${y0}`:` L${x} ${y0}`});d+=` L${wd} ${y0}`;
+  const nodes=pts.map(([x,y,w])=>{
+    const shape=w.state==="changed"?`<rect x="${x-6}" y="${y-6}" width="12" height="12" transform="rotate(45 ${x} ${y})" fill="var(--flag)"/>`
+      :w.state==="ok"?`<circle cx="${x}" cy="${y}" r="5.5" fill="var(--wire)"/>`
+      :w.state==="error"?`<polygon points="${x},${y-7} ${x+7},${y+6} ${x-7},${y+6}" fill="var(--warn)"/>`
+      :w.state==="waiting"?`<circle cx="${x}" cy="${y}" r="5" fill="var(--paper)" stroke="var(--wire)" stroke-width="2"/>`
+      :`<rect x="${x-5}" y="${y-5}" width="10" height="10" rx="1.5" fill="var(--paper)" stroke="var(--ink3)" stroke-width="2"/>`;
+    const words=w.name.split(" "),mid=Math.ceil(words.length/2),l1=words.slice(0,mid).join(" "),l2=words.slice(mid).join(" ");
+    return `<g class="node ${w.state}" data-sel="${w.id}" tabindex="0" role="button" aria-label="${esc(w.name)}: ${esc(stateText(w))}">${shape}<text x="${x}" y="64" text-anchor="middle">${esc(l1)}</text><text x="${x}" y="79" text-anchor="middle">${esc(l2)}</text></g>`}).join("");
+  return `<div class="strip"><svg viewBox="0 0 ${wd} 92" preserveAspectRatio="xMidYMid meet" aria-label="One wire, one mark per page. Pulled marks have changed."><path d="${d}" fill="none" stroke="var(--wire)" stroke-width="1.5" stroke-linejoin="round"/>${nodes}</svg></div>`;
+}
+const diffHtml=w=>`<ul class="diff">${w.diff.map(([k,l,t])=>`<li class="${k}"><span class="tag ${k}">${l}</span><span>${esc(t)}</span></li>`).join("")}</ul>`;
+function overview(){
+  const ch=W.filter(w=>w.state==="changed"),bad=W.filter(w=>w.state==="error"&&!w.ack),rest=W.filter(w=>w.state!=="changed"&&!bad.includes(w));
+  let h=strip()+`<h2 class="head">${ch.length?ch.length+(ch.length===1?" page has":" pages have")+" changed since you last looked":W.length?"Nothing has changed":"Add a page to start watching"}</h2><p class="meta">${W.length?"Checking "+fmt(G)+" unless a page says otherwise. Next check in 41 min.":"Paste the address of a wishlist or any page, and Tripwire tells you when it changes."}</p>`;
+  h+=ch.map(w=>`<article class="card"><h3>${esc(w.name)}</h3><p class="when">${esc(w.host)}, changed ${esc(w.at)}</p>${diffHtml(w)}<div class="acts"><button class="btn pri" data-act="open" data-id="${w.id}">Open page</button><button class="btn" data-act="seen" data-id="${w.id}">Mark as seen</button><button class="btn" data-sel="${w.id}">Details</button></div></article>`).join("");
+  h+=bad.map(w=>`<article class="card warn"><h3>${esc(w.name)}</h3><p class="when">${esc(w.host)}. ${esc(stateText(w))} Still checking ${fmt(w.every||G)}.</p><div class="acts"><button class="btn" data-act="ack" data-id="${w.id}">Acknowledge</button><button class="btn" data-act="check" data-id="${w.id}">Check now</button><button class="btn" data-act="open" data-id="${w.id}">Open page</button></div></article>`).join("");
+  if(rest.length)h+=`<section class="quiet"><h3>Everything else</h3>${rest.map(w=>`<button class="qrow" data-sel="${w.id}"><i class="mark ${w.state}"></i><span class="nm">${esc(w.name)}</span><span class="st">${esc(stateText(w))}</span></button>`).join("")}</section>`;
+  return h;
+}
+function detail(w){
+  return `<h2 class="head">${esc(w.name)}</h2><p class="meta">${esc(stateText(w))}</p>
+  <div class="acts"><button class="btn pri" data-act="open" data-id="${w.id}">Open page</button>${w.state==="changed"?`<button class="btn" data-act="seen" data-id="${w.id}">Mark as seen</button>`:""}
+  ${w.state==="error"&&!w.ack?`<button class="btn" data-act="ack" data-id="${w.id}">Acknowledge</button>`:""}
+  ${w.state!=="paused"?`<button class="btn" data-act="check" data-id="${w.id}">Check now</button>`:""}<button class="btn" data-act="pause" data-id="${w.id}">${w.state==="paused"?"Resume":"Pause"}</button><button class="btn" data-act="edit" data-id="${w.id}">Edit</button>${w.ask?`<button class="btn danger" data-act="del2" data-id="${w.id}">Delete page and its history</button><button class="btn" data-act="keep" data-id="${w.id}">Keep</button>`:`<button class="btn danger" data-act="del" data-id="${w.id}">Delete</button>`}</div>
+  ${w.state==="changed"?`<p class="sub2">What changed since you last looked</p>${diffHtml(w)}`:""}
+  <dl><dt>Page address</dt><dd>https://${esc(w.host)}/…</dd><dt>Alert me when</dt><dd>${esc(modeText(w))}</dd><dt>Check</dt><dd>${w.every?esc(cap(fmt(w.every)))+" (custom)":"Default ("+esc(fmt(G))+")"}</dd></dl>
+  <p class="sub2">History</p><ul class="hist">${w.hist.map(([t,x])=>`<li><time>${esc(t)}</time><span>${esc(x)}</span></li>`).join("")}</ul>`;
+}
+function render(){
+  const w=W.find(x=>x.id===sel);if(!w)sel=0;
+  side();$("main").innerHTML=w?detail(w):overview();
+  const c=W.filter(x=>x.state==="changed").length;$("badge").textContent=c;$("badge").style.display=c?"":"none";
+  $("dockT").textContent=c?"Dock icon shows how many pages have changed":"No badge when nothing has changed";
+}
+function act(a,id){const w=W.find(x=>x.id===id);if(!w)return;
+  if(a==="open")toast("Opens "+w.host+" in your browser");
+  if(a==="seen"){w.state="ok";w.hist.unshift(["Just now","Marked as seen"]);w.diff=[];toast("Marked as seen. You'll hear about the next change.")}
+  if(a==="ack"){w.ack=true;w.hist.unshift(["Just now","Acknowledged"]);toast("Acknowledged. Tripwire keeps checking and tells you when the page loads again.")}
+  if(a==="check")toast("Checked "+w.name+". No new change.");
+  if(a==="pause"){w.state=w.state==="paused"?(w.mode==="any"?"ok":"waiting"):"paused";w.ack=false;w.diff=[]}
+  if(a==="del"){w.ask=true}
+  if(a==="keep"){w.ask=false}
+  if(a==="del2"){W=W.filter(x=>x!==w);sel=0;toast("Deleted "+w.name)}
+  if(a==="edit"){openSheet(w);return}
+  render();
+}
+function openSheet(w){editing=w||null;$("sheetT").textContent=w?"Edit page":"Add page";$("save").textContent=w?"Save changes":"Add page";
+  $("fName").value=w?w.name:"";$("fUrl").value=w?"https://"+w.host+"/":"";$("fMode").value=w?w.mode:"any";$("fText").value=w&&w.text||"";$("fDef").textContent="Default ("+fmt(G)+")";$("fInt").value=w&&w.every?"custom":"def";$("fN").value=w&&w.every?w.every.n:"";$("fU").value=w&&w.every?w.every.u:"minutes";$("fEveryW").hidden=$("fInt").value!=="custom";
+  $("fTextW").hidden=$("fMode").value==="any";$("fErr").textContent="";$("wrap").classList.add("on");$("fName").focus()}
+const closeSheet=()=>{$("wrap").classList.remove("on");$("swrap").classList.remove("on")};
+$("settings").onclick=()=>{$("sN").value=G.n;$("sU").value=G.u;$("sF").value=G.fails;$("sT").value=G.theme;$("sErr").textContent="";$("swrap").classList.add("on");$("sN").focus()};
+$("scancel").onclick=()=>closeSheet();
+$("ssheet").onsubmit=e=>{e.preventDefault();const n=+$("sN").value,f=+$("sF").value;if(!Number.isInteger(n)||n<1||!Number.isInteger(f)||f<1){$("sErr").textContent="Enter whole numbers of 1 or more.";return}
+  G={n,u:$("sU").value,fails:f,theme:$("sT").value};document.documentElement.dataset.theme=G.theme;closeSheet();render();toast("Settings saved")};
+$("fMode").onchange=()=>{$("fTextW").hidden=$("fMode").value==="any"};
+$("fInt").onchange=()=>{$("fEveryW").hidden=$("fInt").value!=="custom";if(!$("fEveryW").hidden)$("fN").focus()};
+["fName","fUrl","fText","fN"].forEach(i=>$(i).oninput=()=>{$("fErr").textContent=""});
+$("sheet").onsubmit=e=>{e.preventDefault();const name=$("fName").value.trim(),mode=$("fMode").value,text=$("fText").value.trim();let u;
+  if(!name){$("fErr").textContent="Enter a name.";return}
+  try{u=new URL($("fUrl").value.trim());if(!/^https?:$/.test(u.protocol))throw 0}catch(_){$("fErr").textContent="Enter a full address starting with https://";return}
+  if(mode!=="any"&&!text){$("fErr").textContent="Enter the text to look for.";return}
+  let every=null;if($("fInt").value==="custom"){const n=+$("fN").value;if(!Number.isInteger(n)||n<1){$("fErr").textContent="Enter a whole number of 1 or more.";return}every={n,u:$("fU").value}}
+  if(editing){Object.assign(editing,{name,host:u.host,mode,text,every})}
+  else{const w={id:nextId++,name,host:u.host,state:mode==="any"?"ok":"waiting",mode,text,every,at:"",diff:[],hist:[["Just now","Started watching"]]};W.push(w);sel=w.id}
+  closeSheet();render()};
+$("cancel").onclick=closeSheet;$("add").onclick=()=>openSheet();
+document.addEventListener("keydown",e=>{if(e.key==="Escape")closeSheet();
+  if((e.key==="Enter"||e.key===" ")&&e.target.closest&&e.target.closest("g.node")){e.preventDefault();sel=+e.target.closest("g.node").dataset.sel;render()}});
+document.querySelector(".win").addEventListener("click",e=>{const a=e.target.closest("[data-act]"),s=e.target.closest("[data-sel]");
+  if(a)act(a.dataset.act,+a.dataset.id);else if(s){sel=+s.dataset.sel;render();if(e.detail===2&&sel)act("edit",sel)}});
+$("checkAll").onclick=()=>toast("Checked "+W.filter(w=>w.state!=="paused").length+" pages. No new changes.");
+$("sim").onclick=()=>{const w=W.find(x=>x.state==="ok");if(!w){toast("No unchanged page left to change. Reset first.");return}
+  w.state="changed";w.at="Today, 3:05 pm";w.diff=[["add","Added","Insulated travel mug"],["del","Removed","Puzzle, 1000 pieces"]];w.hist.unshift(["Today, 3:05 pm","1 line added, 1 removed"]);
+  $("noteT").textContent=w.name+" changed";$("noteB").textContent="1 line added, 1 removed. Click to open the page.";$("note").dataset.id=w.id;$("note").classList.add("on");render()};
+$("note").onclick=()=>{const id=+$("note").dataset.id;$("note").classList.remove("on");sel=id;render();act("open",id)};
+$("reset").onclick=()=>{W=seed();sel=0;$("note").classList.remove("on");render()};
+render();
+</script>
+</body>
+</html>

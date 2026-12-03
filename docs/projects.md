@@ -56,6 +56,7 @@ Projects are grouped by purpose rather than source-directory layout. Each linked
 | [Storage Monitor](../storage_monitor/README.md) | Local macOS web app + native helper | Indexes APFS storage and presents file exploration, snapshots, and cleanup actions. Requires an explicitly built native walker; the app does not compile it at startup. |
 | [Time Machine Snapshot Monitor](../time_machine_snapshot_monitor/README.md) | macOS background monitor + CLI | Alerts about local snapshots still mounted after backup activity stops. Scheduled operation is alert-only; repair is an explicit action. |
 | [Toggle Wi-Fi](../toggle_wifi/README.md) | macOS shell command | Resets Wi-Fi once per invocation. Wake detection and scheduling must be configured separately. |
+| [Tripwire](../tripwire/README.md) | Native macOS app | Watches rendered web pages for changes or phrase transitions, with a console and notifications. |
 
 ## Finance and calculators
 

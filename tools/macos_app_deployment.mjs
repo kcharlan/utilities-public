@@ -32,7 +32,7 @@ function expected(inputs) {
 function validate(app,expectation,identity,signature=true) {
   appTreeHash(app);
   const value=info(path.join(app,'Contents/Info.plist'));
-  const wanted={CFBundleIdentifier:contract.CFBundleIdentifier,CFBundleExecutable:executable,LSMinimumSystemVersion:contract.LSMinimumSystemVersion,LSUIElement:true,CFBundlePackageType:'APPL'};
+  const wanted={CFBundleIdentifier:contract.CFBundleIdentifier,CFBundleExecutable:executable,LSMinimumSystemVersion:contract.LSMinimumSystemVersion,LSUIElement:contract.LSUIElement,CFBundlePackageType:'APPL'};
   if(expectation) for(const key of ['CFBundleName','CFBundleDisplayName','CFBundleShortVersionString','CFBundleVersion']) wanted[key]=expectation[key];
   for(const [key,item] of Object.entries(wanted)) if(value[key]!==item) throw Error('App Info.plist contract mismatch: '+key);
   if(!(regular(path.join(app,'Contents/MacOS',executable)).mode & 0o111)) throw Error('App executable is not executable');

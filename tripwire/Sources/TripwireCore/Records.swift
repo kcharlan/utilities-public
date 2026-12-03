@@ -1,0 +1,72 @@
+import Foundation
+
+public struct OpenChange: Equatable, Sendable {
+  public var id: Int64
+  public var detectedAt: Date
+  public var updatedAt: Date
+  public var difference: Difference
+}
+public enum PageStatus: Equatable, Sendable {
+  case paused, changed, couldntCheck, refused, starting, watching
+}
+public struct PageRecord: Equatable, Sendable, Identifiable {
+  public var id: Int64
+  public var name: String
+  public var url: URL
+  public var mode: WatchMode
+  public var phrase: String?
+  public var intervalSeconds: Int?
+  public var paused: Bool
+  public var revision: Int
+  public var createdAt: Date
+  public var lastCheckAt: Date?
+  public var nextCheckAt: Date?
+  public var pendingSince: Date?
+  public var pendingLocationKey: String?
+  public var automaticNoiseLocationKey: String?
+  public var consecutiveFailures: Int
+  public var failureKind: FailureKind?
+  public var failureDetail: String?
+  public var failureEpisodeID: UUID?
+  public var failureAcknowledged: Bool
+  public var failureNotified: Bool
+  public var baseline: Capture?
+  public var baselineAt: Date?
+  public var openChange: OpenChange?
+  public var status: PageStatus {
+    if paused { return .paused }
+    if openChange != nil { return .changed }
+    if consecutiveFailures > 0 { return .couldntCheck }
+    guard let baseline else { return .starting }
+    return baseline.isRefusal ? .refused : .watching
+  }
+  public func snapshot(noise: Noise, userNoise: Noise) -> PageSnapshot {
+    PageSnapshot(
+      addressKey: PageAddress.locationKey(url), mode: mode, phrase: phrase, baseline: baseline,
+      noise: noise, userNoise: userNoise, automaticNoiseLocationKey: automaticNoiseLocationKey,
+      openChange: openChange?.difference, pendingSince: pendingSince,
+      pendingLocationKey: pendingLocationKey, consecutiveFailures: consecutiveFailures,
+      failureAcknowledged: failureAcknowledged, failureNotified: failureNotified)
+  }
+}
+public struct NoiseRecord: Equatable, Sendable {
+  public var kind: NoiseKind
+  public var value: String
+  public var source: NoiseSource
+  public var addedAt: Date
+}
+extension Noise {
+  public init(rows: [NoiseRecord], userOnly: Bool = false) {
+    let selected = rows.filter { !userOnly || $0.source == .user }
+    self.init(
+      text: Set(selected.filter { $0.kind == .text }.map(\.value)),
+      images: Set(selected.filter { $0.kind == .image }.map(\.value)))
+  }
+}
+public enum NoiseKind: String, Sendable { case text, image }
+public enum NoiseSource: String, Sendable { case auto, user }
+public struct EventRecord: Equatable, Sendable, Identifiable {
+  public var id: Int64
+  public var at: Date
+  public var text: String
+}

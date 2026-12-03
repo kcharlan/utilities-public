@@ -1,0 +1,246 @@
+import AppKit
+import Foundation
+import TripwireCore
+import WebKit
+
+@MainActor protocol PageLoading { func load(_ url: URL) async -> LoadResult }
+struct LoaderTiming: Sendable {
+  var navigationTimeout: Duration = .seconds(30)
+  var tick: Duration = .seconds(1)
+  var stableTicks = 3
+  var settleLimit: Duration = .seconds(40)
+}
+@MainActor final class PageLoader: NSObject, PageLoading, WKNavigationDelegate {
+  private let dataStore: WKWebsiteDataStore
+  private let timing: LoaderTiming
+  private let evaluate:
+    (WKWebView, String, @escaping @MainActor @Sendable (Any?, Error?) -> Void) -> Void
+  private var window: NSWindow?
+  private var view: WKWebView?
+  private var completion: CheckedContinuation<LoadResult, Never>?
+  private var deadline: Task<Void, Never>?
+  private var navigationDeadline: Task<Void, Never>?
+  private var tickTask: Task<Void, Never>?
+  private var settleTask: Task<Void, Never>?
+  private var generation = 0
+  private var loadID: UUID?
+  private var currentNavigation: WKNavigation?
+  private var status: Int?
+  private var responseURL: URL?
+  private var previous: [Int]?
+  private var stable = 0
+  private var capturing = false
+  private var finishedNavigation = false
+  init(
+    dataStore: WKWebsiteDataStore, timing: LoaderTiming = LoaderTiming(),
+    evaluate:
+      @escaping (WKWebView, String, @escaping @MainActor @Sendable (Any?, Error?) -> Void) -> Void =
+      { view, script, callback in
+        view.evaluateJavaScript(script, completionHandler: callback)
+      }
+  ) {
+    self.dataStore = dataStore
+    self.timing = timing
+    self.evaluate = evaluate
+  }
+  func makeConfiguration() -> WKWebViewConfiguration {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = dataStore
+    return configuration
+  }
+  func load(_ url: URL) async -> LoadResult {
+    guard completion == nil else { return .failed(.network("A load is already in progress")) }
+    let id = UUID()
+    return await withTaskCancellationHandler {
+      await withCheckedContinuation { continuation in
+        completion = continuation
+        loadID = id
+        guard !Task.isCancelled else {
+          finish(.failed(.timeout))
+          return
+        }
+        let frame = NSRect(x: 0, y: 0, width: 1280, height: 1600)
+        let window = NSWindow(
+          contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.isExcludedFromWindowsMenu = true
+        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        let view = WKWebView(
+          frame: NSRect(x: 0, y: 0, width: 1280, height: 1600), configuration: makeConfiguration())
+        view.navigationDelegate = self
+        window.contentView = view
+        self.window = window
+        self.view = view
+        status = nil
+        responseURL = nil
+        generation += 1
+        window.orderFrontRegardless()
+        deadline = Task { [weak self, timing] in
+          try? await Task.sleep(for: timing.navigationTimeout + timing.settleLimit)
+          guard !Task.isCancelled else { return }
+          self?.finishAtDeadline(id)
+        }
+        navigationDeadline = Task { [weak self, timing] in
+          try? await Task.sleep(for: timing.navigationTimeout)
+          guard !Task.isCancelled else { return }
+          self?.finish(.failed(.timeout), loadID: id)
+        }
+        view.load(URLRequest(url: url))
+      }
+    } onCancel: {
+      Task { @MainActor [weak self] in self?.finish(.failed(.timeout), loadID: id) }
+    }
+  }
+  private func finish(_ result: LoadResult, loadID expectedID: UUID? = nil) {
+    guard let completion, expectedID == nil || expectedID == loadID else { return }
+    self.completion = nil
+    loadID = nil
+    generation += 1
+    currentNavigation = nil
+    deadline?.cancel()
+    navigationDeadline?.cancel()
+    tickTask?.cancel()
+    settleTask?.cancel()
+    deadline = nil
+    navigationDeadline = nil
+    tickTask = nil
+    settleTask = nil
+    view?.stopLoading()
+    view?.navigationDelegate = nil
+    view = nil
+    window?.close()
+    window = nil
+    completion.resume(returning: result)
+  }
+  private func finishAtDeadline(_ id: UUID) {
+    guard id == loadID else { return }
+    if finishedNavigation, let status, CheckEvaluator.refusalStatuses.contains(status),
+      let url = responseURL
+    {
+      finish(
+        .loaded(
+          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [])),
+        loadID: id)
+    } else {
+      finish(.failed(.timeout), loadID: id)
+    }
+  }
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    guard webView === view, completion != nil else { return }
+    generation += 1
+    currentNavigation = navigation
+    status = nil
+    responseURL = nil
+    tickTask?.cancel()
+    settleTask?.cancel()
+    capturing = false
+    finishedNavigation = false
+  }
+  func webView(
+    _ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+    decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void
+  ) {
+    if webView === view, navigationResponse.isForMainFrame,
+      let response = navigationResponse.response as? HTTPURLResponse
+    {
+      status = response.statusCode
+      responseURL = response.url
+    }
+    decisionHandler(.allow)
+  }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard webView === view, completion != nil, navigation === currentNavigation else { return }
+    navigationDeadline?.cancel()
+    navigationDeadline = nil
+    finishedNavigation = true
+    previous = nil
+    stable = 0
+    let token = generation
+    settleTask = Task { [weak self, timing] in
+      try? await Task.sleep(for: timing.settleLimit)
+      guard !Task.isCancelled else { return }
+      self?.capture(token)
+    }
+    scheduleTick(token)
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    fail(webView, navigation, error)
+  }
+  func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+    withError error: Error
+  ) { fail(webView, navigation, error) }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    guard webView === view else { return }
+    finish(.failed(.network("Web content process terminated")))
+  }
+  private func fail(_ webView: WKWebView, _ navigation: WKNavigation?, _ error: Error) {
+    guard webView === view, navigation === currentNavigation else { return }
+    finish(.failed(.network(error.localizedDescription)))
+  }
+  private func scheduleTick(_ token: Int) {
+    tickTask = Task { [weak self, timing] in
+      try? await Task.sleep(for: timing.tick)
+      guard !Task.isCancelled else { return }
+      self?.tick(token)
+    }
+  }
+  private func tick(_ token: Int) {
+    guard token == generation, !capturing, let view else { return }
+    evaluate(
+      view,
+      "window.scrollTo(0, document.documentElement.scrollHeight); [document.documentElement.scrollHeight, document.body.innerText.length]"
+    ) { [weak self] value, error in
+      guard let self, token == self.generation, !self.capturing else { return }
+      guard error == nil, let values = value as? [Int], values.count == 2 else {
+        self.captureFailure(error)
+        return
+      }
+      self.stable = values == self.previous ? self.stable + 1 : 0
+      self.previous = values
+      if self.stable >= self.timing.stableTicks {
+        self.capture(token)
+      } else {
+        self.scheduleTick(token)
+      }
+    }
+  }
+  private func capture(_ token: Int) {
+    guard token == generation, !capturing, let view else { return }
+    capturing = true
+    tickTask?.cancel()
+    settleTask?.cancel()
+    evaluate(
+      view,
+      """
+      (() => { if (!document.body) throw new Error('No readable body');
+        const visible = e => { const r=e.getBoundingClientRect(); if (!e.complete || !e.naturalWidth || r.width <= 40 || r.height <= 40 || getComputedStyle(e).visibility !== 'visible') return false;
+          for (let n=e; n; n=n.parentElement) { const s=getComputedStyle(n); if (s.display === 'none' || Number(s.opacity) === 0) return false; } return true; };
+        return {text:document.body.innerText, url:location.href, images:Array.from(document.images).filter(visible).map(e=>e.currentSrc || e.src)}; })()
+      """
+    ) { [weak self] value, error in
+      guard let self, token == self.generation else { return }
+      guard error == nil, let object = value as? [String: Any],
+        let text = object["text"] as? String,
+        let url = object["url"] as? String, let images = object["images"] as? [String]
+      else {
+        self.captureFailure(error)
+        return
+      }
+      self.finish(
+        .loaded(
+          Capture.make(status: self.status ?? 0, finalURL: url, rawText: text, rawImages: images)))
+    }
+  }
+  private func captureFailure(_ error: Error?) {
+    if let status, CheckEvaluator.refusalStatuses.contains(status), let url = responseURL {
+      finish(
+        .loaded(
+          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [])))
+    } else {
+      finish(.failed(.network(error?.localizedDescription ?? "No readable page")))
+    }
+  }
+}

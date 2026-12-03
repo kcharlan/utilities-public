@@ -2779,3 +2779,51 @@ complete leaderboard feed for rows and categories, then reads the page for
 published maxima. Feed data remains useful when page metadata is unavailable,
 so unknown maxima and version do not hide scores or imply a change. Category
 additions and removals are reported separately from changes to shared scores.
+
+## Select scheduled work before decoding full records
+
+Choose the next due identifier and wake date in the database before decoding a
+page's stored payload. An unrelated damaged payload must not prevent the
+scheduler from finding a healthy due page; test both selection and exclusions.
+
+## Preserve state across SQLite checks and concurrent scheduling
+
+Validate a database version before persistent journal changes, and bind and read
+TEXT with explicit byte lengths so embedded NULs survive. A schedule request must
+compute eligibility and the due date in one database write; use two connections
+and a controlled interleaving to test a concurrent pause and confirmation.
+
+## Keep empty states independent of stale scheduler state
+
+A scheduler can still report an in-flight check or its previous wake date while a
+user deletes the final watched item. Choose the empty-state copy from the current
+collection before consulting that asynchronous status, and cover that transition
+with a test that leaves the old scheduler state in place.
+
+## Keep console decoding independent of scheduling
+
+Loading a console can encounter a damaged record outside the scheduler's next
+due work. Surface that loading error without terminating the scheduler, and
+exercise startup with both the damaged future record and a healthy due record.
+Keep the last complete console snapshot, and distinguish a committed action from
+a failed refresh so retrying an editor cannot duplicate the committed action.
+Apply that availability guard to menu commands as well as the visible toolbar,
+and let a successful commit, rather than the absence of an error, close a sheet.
+
+## Treat notification removal as an asynchronous submission
+
+UserNotifications removal calls return before the system performs removal, so serializing
+calls in an app does not prove that removal completed. Same-identifier posting already
+replaces a delivered or pending notification; avoid a redundant removal before an ordinary
+replacement. When a later post must follow an actual invalidation, document the remaining
+race rather than treating an immediate query or a timer as a completion callback.
+If a replacement fails before it reaches the system, its old delivery remains visible:
+submit cleanup for the obsolete delivery while retaining the new request for retry, and
+guard that cleanup against a newer generation that has already been queued.
+
+## Test transport policy in the shipped bundle
+
+An isolated loopback WebKit harness can pass while the shipped app's property list
+still blocks ordinary HTTP. Validate the production and packed transport settings,
+including the Boolean type and scope, when the advertised address policy requires
+an App Transport Security exception.

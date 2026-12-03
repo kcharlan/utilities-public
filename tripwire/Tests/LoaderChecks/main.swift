@@ -1,0 +1,260 @@
+import AppKit
+import Foundation
+@preconcurrency import Network
+import TripwireCore
+import WebKit
+
+final class FixtureServer: @unchecked Sendable {
+  let listener: NWListener
+  let queue = DispatchQueue(label: "synthetic.loopback")
+  private let lock = NSLock()
+  private var connections: [NWConnection] = []
+  private var unexpected: [String] = []
+  init() throws {
+    let parameters = NWParameters.tcp
+    parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+    listener = try NWListener(using: parameters)
+    listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
+  }
+  func start() async throws -> UInt16 {
+    try await withCheckedThrowingContinuation { continuation in
+      listener.stateUpdateHandler = { state in
+        switch state {
+        case .ready:
+          continuation.resume(returning: self.listener.port!.rawValue)
+          self.listener.stateUpdateHandler = nil
+        case .failed(let error):
+          continuation.resume(throwing: error)
+          self.listener.stateUpdateHandler = nil
+        default: break
+        }
+      }
+      listener.start(queue: queue)
+    }
+  }
+  private func accept(_ connection: NWConnection) {
+    lock.lock()
+    connections.append(connection)
+    lock.unlock()
+    connection.start(queue: queue)
+    connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) {
+      [weak self] data, _, _, _ in
+      guard let self, let data, let request = String(data: data, encoding: .utf8),
+        let path = request.components(separatedBy: " ").dropFirst().first
+      else {
+        connection.cancel()
+        return
+      }
+      if path == "/hang" { return }
+      if path == "/refusal-hang" {
+        connection.send(
+          content: Data(
+            "HTTP/1.1 403 Forbidden\r\nContent-Length: 100\r\nContent-Type: text/html\r\n\r\n".utf8),
+          completion: .contentProcessed { _ in })
+        return
+      }
+      if path == "/disconnect" {
+        connection.cancel()
+        return
+      }
+      let status: String
+      let type: String
+      let body: String
+      switch path {
+      case "/":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><div id="visibility"></div><img width="60" height="60" src="/visible.svg"><img width="40" height="60" src="/small.svg"><img style="opacity:0" width="60" height="60" src="/transparent.svg"><div style="opacity:0"><img width="60" height="60" src="/parent-hidden.svg"></div><div style="visibility:hidden"><img style="visibility:visible" width="60" height="60" src="/override.svg"></div><div style="height:2500px"></div><div id="lazy"></div><script>document.getElementById('visibility').innerText='visibility:'+document.visibilityState; window.onscroll=()=>document.getElementById('lazy').innerText='synthetic lazy';</script></body>
+          """
+      case "/visible.svg", "/small.svg", "/transparent.svg", "/parent-hidden.svg", "/override.svg":
+        status = "200 OK"
+        type = "image/svg+xml"
+        body =
+          "<svg xmlns='http://www.w3.org/2000/svg' width='60' height='60'><rect width='60' height='60' fill='red'/></svg>"
+      case "/replace":
+        status = "200 OK"
+        type = "text/html"
+        body = "<script>location.replace('/final')</script>"
+      case "/replace-hang":
+        status = "200 OK"
+        type = "text/html"
+        body = "<body>synthetic<script>setTimeout(()=>location.replace('/hang'),10)</script></body>"
+      case "/final":
+        status = "200 OK"
+        type = "text/html"
+        body = "<body>synthetic final</body>"
+      case "/stuck":
+        status = "200 OK"
+        type = "text/html"
+        body = "<body>synthetic<script>setTimeout(()=>{while(true){}},10)</script></body>"
+      case "/refusal":
+        status = "403 Forbidden"
+        type = "text/html"
+        body = ""
+      case "/refusal-redirect":
+        status = "403 Forbidden"
+        type = "text/html"
+        body = "<script>location.replace('/final')</script>"
+      case "/favicon.ico":
+        status = "404 Not Found"
+        type = "text/plain"
+        body = ""
+      default:
+        self.lock.lock()
+        self.unexpected.append(path)
+        self.lock.unlock()
+        status = "404 Not Found"
+        type = "text/plain"
+        body = ""
+      }
+      let bytes = Data(body.utf8)
+      let head =
+        "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
+      connection.send(
+        content: Data(head.utf8) + bytes, completion: .contentProcessed { _ in connection.cancel() }
+      )
+    }
+  }
+  func finish() -> [String] {
+    listener.cancel()
+    lock.lock()
+    defer { lock.unlock() }
+    connections.forEach { $0.cancel() }
+    return unexpected
+  }
+}
+@MainActor func run() async throws {
+  let server = try FixtureServer()
+  defer {
+    let unexpected = server.finish()
+    if !unexpected.isEmpty {
+      fputs("Unexpected routes: \(unexpected)\n", stderr)
+      exit(1)
+    }
+  }
+  let port = try await server.start()
+  func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
+  let timing = LoaderTiming(
+    navigationTimeout: .seconds(3), tick: .milliseconds(100), stableTicks: 2,
+    settleLimit: .seconds(3))
+  let dataStore = WKWebsiteDataStore.nonPersistent()
+  let loader = PageLoader(dataStore: dataStore, timing: timing)
+  let config = loader.makeConfiguration()
+  guard config.websiteDataStore === dataStore, !config.websiteDataStore.isPersistent else {
+    throw NSError(domain: "data store identity", code: 1)
+  }
+  let identityView = WKWebView(frame: .zero, configuration: config)
+  let defaultConfig = WKWebViewConfiguration()
+  defaultConfig.websiteDataStore = .nonPersistent()
+  let defaultView = WKWebView(frame: .zero, configuration: defaultConfig)
+  guard config.applicationNameForUserAgent == nil,
+    identityView.customUserAgent == defaultView.customUserAgent
+  else { throw NSError(domain: "identity", code: 1) }
+  guard case .loaded(let page) = await loader.load(url("/")), page.status == 200,
+    page.textLines.contains("synthetic lazy"), page.textLines.contains("visibility:visible"),
+    Set(page.imageURLs)
+      == Set([url("/visible.svg").absoluteString, url("/override.svg").absoluteString])
+  else { throw NSError(domain: "render", code: 1) }
+  print("visibility: \(page.textLines.filter { $0.hasPrefix("visibility:") })")
+  guard case .loaded(let replacement) = await loader.load(url("/replace")),
+    replacement.finalURL.hasSuffix("/final"), replacement.textLines.contains("synthetic final")
+  else { throw NSError(domain: "replacement", code: 1) }
+  guard case .loaded(let refusal) = await loader.load(url("/refusal")), refusal.status == 403,
+    refusal.textLines.isEmpty
+  else { throw NSError(domain: "refusal", code: 1) }
+  guard case .loaded(let redirected) = await loader.load(url("/refusal-redirect")),
+    redirected.status == 200, redirected.finalURL.hasSuffix("/final")
+  else { throw NSError(domain: "refusal replacement", code: 1) }
+  let clock = ContinuousClock()
+  let deadlineTiming = LoaderTiming(
+    navigationTimeout: .seconds(1), tick: .milliseconds(100), stableTicks: 2,
+    settleLimit: .seconds(5))
+  let deadlineLoader = PageLoader(dataStore: dataStore, timing: deadlineTiming)
+  for route in ["/hang", "/refusal-hang"] {
+    let start = clock.now
+    guard case .failed(.timeout) = await deadlineLoader.load(url(route)),
+      clock.now - start < .seconds(4)
+    else {
+      throw NSError(domain: "navigation deadline \(route)", code: 1)
+    }
+  }
+  var pollCallback: (@MainActor @Sendable (Any?, Error?) -> Void)?
+  var finalCallback: (@MainActor @Sendable (Any?, Error?) -> Void)?
+  var finalView: WKWebView?
+  var finalScript = ""
+  var finalCalls = 0
+  let settleTiming = LoaderTiming(
+    navigationTimeout: .seconds(5), tick: .milliseconds(100), stableTicks: 2,
+    settleLimit: .seconds(1))
+  let settleLoader = PageLoader(
+    dataStore: dataStore, timing: settleTiming,
+    evaluate: { view, script, callback in
+      if script.hasPrefix("window.scrollTo") {
+        pollCallback = callback
+      } else {
+        finalCalls += 1
+        finalView = view
+        finalScript = script
+        finalCallback = callback
+      }
+    })
+  let settleStart = clock.now
+  let settling = Task { await settleLoader.load(url("/final")) }
+  while finalCallback == nil, clock.now - settleStart < .seconds(4) {
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  guard let pollCallback, let finalCallback, let finalView else {
+    throw NSError(domain: "independent settle deadline", code: 1)
+  }
+  pollCallback(nil, NSError(domain: "synthetic late poll", code: 1))
+  try await Task.sleep(for: .milliseconds(200))
+  guard finalCalls == 1 else { throw NSError(domain: "late poll", code: 1) }
+  do {
+    let result = try await finalView.evaluateJavaScript(finalScript)
+    finalCallback(result, nil)
+  } catch {
+    finalCallback(nil, error)
+  }
+  guard case .loaded(let settled) = await settling.value,
+    settled.textLines.contains("synthetic final"), clock.now - settleStart < .seconds(4)
+  else { throw NSError(domain: "settle capture", code: 1) }
+  guard case .failed(.timeout) = await loader.load(url("/hang")) else {
+    throw NSError(domain: "timeout", code: 1)
+  }
+  guard case .failed(.timeout) = await loader.load(url("/replace-hang")) else {
+    throw NSError(domain: "replacement timeout", code: 1)
+  }
+  guard case .failed(.network) = await loader.load(url("/disconnect")) else {
+    throw NSError(domain: "network", code: 1)
+  }
+  let scriptStart = clock.now
+  guard case .failed(.timeout) = await loader.load(url("/stuck")),
+    clock.now - scriptStart >= .seconds(5), clock.now - scriptStart < .seconds(10)
+  else {
+    throw NSError(domain: "script deadline", code: 1)
+  }
+  let cancelled = Task { await loader.load(url("/hang")) }
+  try await Task.sleep(for: .milliseconds(100))
+  let cancelStart = clock.now
+  cancelled.cancel()
+  guard case .failed = await cancelled.value, clock.now - cancelStart < .seconds(2) else {
+    throw NSError(domain: "cancellation", code: 1)
+  }
+  guard case .loaded(let afterCancellation) = await loader.load(url("/final")),
+    afterCancellation.textLines.contains("synthetic final")
+  else { throw NSError(domain: "stale cancellation", code: 1) }
+  print("Synthetic loader checks passed")
+}
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+Task { @MainActor in
+  do {
+    try await run()
+    exit(0)
+  } catch {
+    fputs("Loader check failed: \(error)\n", stderr)
+    exit(1)
+  }
+}
+app.run()

@@ -1,0 +1,164 @@
+import Foundation
+
+public struct PageSnapshot: Sendable {
+  public var addressKey: String
+  public var mode: WatchMode
+  public var phrase: String?
+  public var baseline: Capture?
+  public var noise: Noise
+  public var userNoise: Noise
+  public var automaticNoiseLocationKey: String?
+  public var openChange: Difference?
+  public var pendingSince: Date?
+  public var pendingLocationKey: String?
+  public var consecutiveFailures: Int
+  public var failureAcknowledged: Bool
+  public var failureNotified: Bool
+  public init(
+    addressKey: String, mode: WatchMode, phrase: String? = nil, baseline: Capture? = nil,
+    noise: Noise = Noise(), userNoise: Noise = Noise(), automaticNoiseLocationKey: String? = nil,
+    openChange: Difference? = nil, pendingSince: Date? = nil, pendingLocationKey: String? = nil,
+    consecutiveFailures: Int = 0, failureAcknowledged: Bool = false, failureNotified: Bool = false
+  ) {
+    self.addressKey = addressKey
+    self.mode = mode
+    self.phrase = phrase
+    self.baseline = baseline
+    self.noise = noise
+    self.userNoise = userNoise
+    self.automaticNoiseLocationKey = automaticNoiseLocationKey
+    self.openChange = openChange
+    self.pendingSince = pendingSince
+    self.pendingLocationKey = pendingLocationKey
+    self.consecutiveFailures = consecutiveFailures
+    self.failureAcknowledged = failureAcknowledged
+    self.failureNotified = failureNotified
+  }
+  public func selectedNoise(for landing: String) -> Noise {
+    landing == automaticNoiseLocationKey ? noise : userNoise
+  }
+}
+public enum FailureKind: String, Sendable { case network, timeout, unstable, redirected, http }
+public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText }
+public enum CheckOutcome: Equatable, Sendable {
+  case baselineCaptured(Capture)
+  case rebased(Capture, RebaseReason)
+  case refusalContinues(Capture)
+  case unchanged(rebaseline: Capture?)
+  case pending, awaitingConfirmation
+  case changed(Capture, Difference)
+  case changeUpdated(Capture, Difference)
+  case stillChanged(Capture)
+  case reverted
+  case failed(kind: FailureKind, detail: String)
+}
+public struct CheckDecision: Equatable, Sendable {
+  public var outcome: CheckOutcome
+  public var observedLandingKey: String?
+  public var newNoise: Noise
+  public var postFailureAlert: Bool
+  public var postRecoveryNotice: Bool
+}
+public enum CheckEvaluator {
+  public static let confirmationDelay: TimeInterval = 60
+  public static let refusalStatuses: Set<Int> = Set([401, 403, 407, 429]).union(500...599)
+  public static let noiseGuardMinimumLines = 4
+  public static let automaticNoiseLimit = 5_000
+  public static func evaluate(
+    _ page: PageSnapshot, first: LoadResult, second: LoadResult?, beganAt: Date,
+    failuresBeforeAlert: Int
+  ) -> CheckDecision {
+    func fail(_ kind: FailureKind, _ detail: String = "") -> CheckDecision {
+      CheckDecision(
+        outcome: .failed(kind: kind, detail: detail), observedLandingKey: nil, newNoise: Noise(),
+        postFailureAlert: page.consecutiveFailures + 1 >= failuresBeforeAlert
+          && !page.failureNotified && !page.failureAcknowledged, postRecoveryNotice: false)
+    }
+    func loadFailure(_ result: LoadResult?) -> CheckDecision? {
+      guard case .failed(let failure) = result else { return nil }
+      switch failure {
+      case .network(let message): return fail(.network, message)
+      case .timeout: return fail(.timeout)
+      }
+    }
+    if let failure = loadFailure(first) ?? loadFailure(second) { return failure }
+    guard case .loaded(let a) = first, case .loaded(let b) = second else { return fail(.unstable) }
+    func success(_ outcome: CheckOutcome, _ newNoise: Noise = Noise()) -> CheckDecision {
+      CheckDecision(
+        outcome: outcome, observedLandingKey: b.locationKey, newNoise: newNoise,
+        postFailureAlert: false,
+        postRecoveryNotice: page.consecutiveFailures > 0
+          && (page.failureNotified || page.failureAcknowledged))
+    }
+    guard a.locationKey == b.locationKey, a.status == b.status else { return fail(.unstable) }
+    let baseline = page.baseline
+    if let baseline, b.locationKey != baseline.locationKey && b.locationKey != page.addressKey {
+      return fail(.redirected, b.finalURL)
+    }
+    if b.isRefusal {
+      guard let baseline else { return success(.baselineCaptured(b)) }
+      return baseline.isRefusal ? success(.refusalContinues(b)) : fail(.http, String(b.status))
+    }
+    var rebase: RebaseReason?
+    if let baseline {
+      if baseline.isRefusal && page.mode != .any {
+        rebase = .firstReadableText
+      } else if !baseline.isRefusal && baseline.locationKey != page.addressKey
+        && b.locationKey == page.addressKey
+      {
+        rebase = .returnedToAddress
+      }
+    }
+    let selected = page.selectedNoise(for: b.locationKey)
+    let reference: Set<String>
+    if let baseline, !baseline.isRefusal, baseline.locationKey == b.locationKey {
+      reference = Set(baseline.textLines).subtracting(selected.text)
+    } else {
+      reference = Set(a.textLines).union(b.textLines).subtracting(selected.text)
+    }
+    let learned = Comparison.noise(between: a, and: b).subtracting(selected)
+    if reference.count >= noiseGuardMinimumLines
+      && reference.intersection(learned.text).count * 2 > reference.count
+    {
+      return fail(.unstable)
+    }
+    guard let baseline else { return success(.baselineCaptured(b), learned) }
+    if let rebase { return success(.rebased(b, rebase), learned) }
+    var d = Difference()
+    var differs = false
+    var rearm = false
+    if page.mode == .any {
+      d = Comparison.difference(from: baseline, to: b, noise: selected.union(learned))
+      differs = !d.isEmpty
+    } else {
+      let phrase = (page.phrase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let was = Comparison.contains(baseline, phrase: phrase)
+      let now = Comparison.contains(b, phrase: phrase)
+      differs = page.mode == .textDisappears ? was && !now : !was && now
+      rearm = page.mode == .textDisappears ? !was && now : was && !now
+      if differs {
+        d.phrase = page.mode == .textDisappears ? .disappeared : .appeared
+        d.watchedText = phrase
+      }
+    }
+    let outcome: CheckOutcome
+    if let open = page.openChange {
+      if !differs {
+        outcome = .reverted
+      } else if d == open {
+        outcome = .stillChanged(b)
+      } else {
+        outcome = .changeUpdated(b, d)
+      }
+    } else if !differs {
+      outcome = .unchanged(rebaseline: rearm ? b : nil)
+    } else if let since = page.pendingSince, page.pendingLocationKey == b.locationKey {
+      outcome =
+        beganAt < since.addingTimeInterval(confirmationDelay)
+        ? .awaitingConfirmation : .changed(b, d)
+    } else {
+      outcome = .pending
+    }
+    return success(outcome, learned)
+  }
+}
