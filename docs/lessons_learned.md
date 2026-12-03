@@ -2779,3 +2779,16 @@ complete leaderboard feed for rows and categories, then reads the page for
 published maxima. Feed data remains useful when page metadata is unavailable,
 so unknown maxima and version do not hide scores or imply a change. Category
 additions and removals are reported separately from changes to shared scores.
+
+## Select scheduled work before decoding full records
+
+Choose the next due identifier and wake date in the database before decoding a
+page's stored payload. An unrelated damaged payload must not prevent the
+scheduler from finding a healthy due page; test both selection and exclusions.
+
+## Preserve state across SQLite checks and concurrent scheduling
+
+Validate a database version before persistent journal changes, and bind and read
+TEXT with explicit byte lengths so embedded NULs survive. A schedule request must
+compute eligibility and the due date in one database write; use two connections
+and a controlled interleaving to test a concurrent pause and confirmation.

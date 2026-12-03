@@ -1,0 +1,99 @@
+import Foundation
+
+public struct Noise: Equatable, Sendable {
+  public var text: Set<String>
+  public var images: Set<String>
+  public init(text: Set<String> = [], images: Set<String> = []) {
+    self.text = text
+    self.images = images
+  }
+  public func union(_ other: Noise) -> Noise {
+    Noise(text: text.union(other.text), images: images.union(other.images))
+  }
+  public func subtracting(_ other: Noise) -> Noise {
+    Noise(text: text.subtracting(other.text), images: images.subtracting(other.images))
+  }
+}
+public enum PhraseFlip: String, Codable, Sendable { case disappeared, appeared }
+public struct Difference: Codable, Equatable, Sendable {
+  public var addedLines: [String] = []
+  public var removedLines: [String] = []
+  public var addedImages: [String] = []
+  public var removedImages: [String] = []
+  public var statusBefore: Int?
+  public var statusAfter: Int?
+  public var phrase: PhraseFlip?
+  public var watchedText: String?
+  public init() {}
+  public var isEmpty: Bool {
+    addedLines.isEmpty && removedLines.isEmpty && addedImages.isEmpty && removedImages.isEmpty
+      && statusBefore == nil && statusAfter == nil && phrase == nil
+  }
+  public var summary: String {
+    func content(_ added: Int, _ removed: Int, _ noun: String) -> String? {
+      guard added + removed > 0 else { return nil }
+      func label(_ n: Int) -> String { "\(n) \(noun)\(n == 1 ? "" : "s")" }
+      if added > 0 && removed > 0 { return "\(label(added)) added, \(removed) removed" }
+      return added > 0 ? "\(label(added)) added" : "\(label(removed)) removed"
+    }
+    var parts = [
+      content(addedLines.count, removedLines.count, "line"),
+      content(addedImages.count, removedImages.count, "image"),
+    ].compactMap { $0 }
+    if let before = statusBefore, let after = statusAfter {
+      parts.append("status changed from \(before) to \(after)")
+    }
+    if let phrase, let watchedText {
+      parts.append(
+        "“\(watchedText)” \(phrase == .appeared ? "is now on the page" : "is no longer on the page")"
+      )
+    }
+    let result = parts.joined(separator: ", ")
+    guard let first = result.first, first.isLetter else { return result }
+    return first.uppercased() + result.dropFirst()
+  }
+}
+public enum Comparison {
+  private static func counts(_ values: [String]) -> [String: Int] {
+    values.reduce(into: [:]) { $0[$1, default: 0] += 1 }
+  }
+  private static func differences(_ a: [String], _ b: [String], excluding: Set<String>) -> (
+    [String], [String]
+  ) {
+    let ac = counts(a)
+    let bc = counts(b)
+    func extras(_ ordered: [String], _ left: [String: Int], _ right: [String: Int]) -> [String] {
+      var seen = Set<String>()
+      var result: [String] = []
+      for value in ordered where !excluding.contains(value) && seen.insert(value).inserted {
+        let count = max(0, left[value, default: 0] - right[value, default: 0])
+        result.append(contentsOf: repeatElement(value, count: count))
+      }
+      return result
+    }
+    return (extras(b, bc, ac), extras(a, ac, bc))
+  }
+  public static func noise(between a: Capture, and b: Capture) -> Noise {
+    let (la, lr) = differences(a.textLines, b.textLines, excluding: [])
+    let (ia, ir) = differences(a.imageURLs, b.imageURLs, excluding: [])
+    return Noise(text: Set(la + lr), images: Set(ia + ir))
+  }
+  public static func difference(from baseline: Capture, to current: Capture, noise: Noise)
+    -> Difference
+  {
+    var d = Difference()
+    (d.addedLines, d.removedLines) = differences(
+      baseline.textLines, current.textLines, excluding: noise.text)
+    (d.addedImages, d.removedImages) = differences(
+      baseline.imageURLs, current.imageURLs, excluding: noise.images)
+    if baseline.status != current.status {
+      d.statusBefore = baseline.status
+      d.statusAfter = current.status
+    }
+    return d
+  }
+  public static func contains(_ capture: Capture, phrase: String) -> Bool {
+    capture.textLines.joined(separator: " ").localizedCaseInsensitiveContains(
+      collapseWhitespace(phrase))
+  }
+}
