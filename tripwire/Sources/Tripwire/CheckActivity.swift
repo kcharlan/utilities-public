@@ -82,9 +82,10 @@ enum ActivityCopy {
     case .comparing: "Comparing with what you last saw."
     }
   }
+  static let pausedLine = "Paused while the screen is off or locked"
   /// The always-visible status line.
   static func statusLine(
-    current: CheckActivity.Current?, nextWake: Date?, hasScheduledPages: Bool, now: Date
+    current: CheckActivity.Current?, nextWake: Date?, hasScheduledPages: Bool, now: Date, paused: Bool
   ) -> String {
     if let current {
       var line = "Checking \(current.name), \(stagePhrase(current.stage))"
@@ -93,6 +94,7 @@ enum ActivityCopy {
       }
       return line
     }
+    if paused { return pausedLine }
     guard hasScheduledPages, let nextWake else { return "Nothing scheduled" }
     if nextWake <= now { return "Check due" }
     return "Next check \(relative(nextWake, now: now))"

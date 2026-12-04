@@ -386,3 +386,180 @@ import TripwireCore
   #expect(checked)
   scheduler.stop()
 }
+
+// MARK: Screen availability
+
+/// A scheduler over a synthetic store whose waits suspend until the test releases them.
+@MainActor private final class SuspendFixture {
+  struct State: Equatable {
+    var page: Int64?
+    var next: Date?
+    var paused: Bool
+  }
+  let home: URL
+  let store: Store
+  let page: PageRecord
+  let time = Date(timeIntervalSince1970: 1000)
+  var waits: [Date?] = []
+  var states: [State] = []
+  private var releases: [CheckedContinuation<Void, Never>] = []
+  init() throws {
+    home = FileManager.default.temporaryDirectory.appending(path: "tripwire-suspend-\(UUID())")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+    store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    page = try store.addPage(
+      name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+      phrase: nil, intervalSeconds: nil, at: time)
+  }
+  func scheduler(
+    resumeDelay: Duration = .zero, due: @escaping CheckScheduler.DueQuery,
+    check: @escaping (PageRecord) async -> Bool
+  ) -> CheckScheduler {
+    let time = time
+    let runner = CheckRunner(
+      store: store, loader: SchedulerLoader(), effects: SchedulerEffects(), now: { time },
+      reportFailure: { _ in })
+    let scheduler = CheckScheduler(
+      store: store, runner: runner, now: { time },
+      reportFailure: { _ in Issue.record("Unexpected error") }, due: due, next: { _ in nil },
+      wait: { [weak self] date in await self?.wait(date) }, check: check, resumeDelay: resumeDelay)
+    scheduler.stateChanged = { [weak self] page, next, paused in
+      self?.states.append(State(page: page?.id, next: next, paused: paused))
+    }
+    return scheduler
+  }
+  private func wait(_ date: Date?) async {
+    waits.append(date)
+    await withCheckedContinuation { releases.append($0) }
+  }
+  func finish(_ scheduler: CheckScheduler) {
+    scheduler.stop()
+    let pending = releases
+    releases = []
+    for release in pending { release.resume() }
+    try? FileManager.default.removeItem(at: home)
+  }
+}
+private func settle() async { for _ in 0..<50 { await Task.yield() } }
+
+@MainActor @Test func suspendedSchedulerParksUntilAvailable() async throws {
+  let fixture = try SuspendFixture()
+  var calls = 0
+  let scheduler = fixture.scheduler(due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
+    calls += 1
+    return true
+  }
+  defer { fixture.finish(scheduler) }
+  scheduler.setAvailable(false)
+  scheduler.start()
+  for _ in 0..<100 where fixture.waits.isEmpty { await Task.yield() }
+  await settle()
+  #expect(calls == 0)
+  #expect(fixture.waits == [nil])
+  #expect(fixture.states.last == SuspendFixture.State(page: nil, next: nil, paused: true))
+  scheduler.setAvailable(true)
+  for _ in 0..<100 where calls < 1 { await Task.yield() }
+  await settle()
+  #expect(calls == 1)
+  #expect(fixture.states.contains(SuspendFixture.State(page: fixture.page.id, next: nil, paused: false)))
+  #expect(fixture.states.last?.paused == false)
+}
+
+@MainActor @Test func becomingUnavailableCancelsCheckInProgress() async throws {
+  let fixture = try SuspendFixture()
+  var calls = 0
+  var sawCancellation = false
+  let scheduler = fixture.scheduler(due: { _, _ in calls < 2 ? fixture.page : nil }) { _ in
+    calls += 1
+    if calls == 1 {
+      try? await Task.sleep(for: .seconds(60))
+      sawCancellation = Task.isCancelled
+    }
+    return true
+  }
+  defer { fixture.finish(scheduler) }
+  scheduler.start()
+  for _ in 0..<100 where calls < 1 { await Task.yield() }
+  #expect(calls == 1)
+  scheduler.setAvailable(false)
+  for _ in 0..<100 where fixture.waits.isEmpty { await Task.yield() }
+  await settle()
+  #expect(sawCancellation)
+  #expect(calls == 1)
+  #expect(fixture.waits == [nil])
+  #expect(fixture.states.last == SuspendFixture.State(page: nil, next: nil, paused: true))
+  scheduler.setAvailable(true)
+  for _ in 0..<100 where calls < 2 { await Task.yield() }
+  #expect(calls == 2)
+}
+
+@MainActor @Test func unavailableAgainBeforeResumeDelayRunsNoCheck() async throws {
+  let fixture = try SuspendFixture()
+  var calls = 0
+  let scheduler = fixture.scheduler(resumeDelay: .milliseconds(100), due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
+    calls += 1
+    return true
+  }
+  defer { fixture.finish(scheduler) }
+  scheduler.setAvailable(false)
+  scheduler.start()
+  for _ in 0..<100 where fixture.waits.isEmpty { await Task.yield() }
+  scheduler.setAvailable(true)
+  await settle()
+  scheduler.setAvailable(false)
+  try await Task.sleep(for: .milliseconds(300))
+  await settle()
+  #expect(calls == 0)
+  #expect(fixture.states.last?.paused == true)
+}
+
+@MainActor @Test func unavailableWhileDrainingDoesNotRestart() async throws {
+  let fixture = try SuspendFixture()
+  var calls = 0
+  var release: CheckedContinuation<Void, Never>?
+  let scheduler = fixture.scheduler(due: { _, _ in calls < 2 ? fixture.page : nil }) { _ in
+    calls += 1
+    if calls == 1 { await withCheckedContinuation { release = $0 } }
+    return true
+  }
+  defer { fixture.finish(scheduler) }
+  scheduler.start()
+  for _ in 0..<100 where calls < 1 { await Task.yield() }
+  let drain = Task { await scheduler.stopAndDrain() }
+  await settle()
+  scheduler.setAvailable(false)
+  await settle()
+  release?.resume()
+  await drain.value
+  let drained = fixture.states.count
+  await settle()
+  #expect(calls == 1)
+  #expect(fixture.waits.isEmpty)
+  #expect(scheduler.checking == nil)
+  #expect(!fixture.states[drained...].contains { $0.page != nil })
+  #expect(fixture.states.last == SuspendFixture.State(page: nil, next: nil, paused: true))
+  scheduler.start()
+  for _ in 0..<100 where fixture.waits.isEmpty { await Task.yield() }
+  await settle()
+  #expect(calls == 1)
+  #expect(fixture.waits == [nil])
+  #expect(fixture.states.last == SuspendFixture.State(page: nil, next: nil, paused: true))
+}
+
+@MainActor @Test func kickWhileSuspendedRunsNoCheck() async throws {
+  let fixture = try SuspendFixture()
+  var calls = 0
+  let scheduler = fixture.scheduler(due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
+    calls += 1
+    return true
+  }
+  defer { fixture.finish(scheduler) }
+  scheduler.setAvailable(false)
+  scheduler.start()
+  for _ in 0..<100 where fixture.waits.isEmpty { await Task.yield() }
+  scheduler.kick()
+  for _ in 0..<100 where fixture.waits.count < 2 { await Task.yield() }
+  await settle()
+  #expect(calls == 0)
+  #expect(fixture.waits == [nil, nil])
+}

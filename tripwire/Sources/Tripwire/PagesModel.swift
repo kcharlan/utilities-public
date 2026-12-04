@@ -21,6 +21,7 @@ import TripwireCore
   var appearance: Appearance = .system
   let activity: CheckActivity
   var nextWake: Date?
+  var checksPaused = false
   var error: String?
   var showSettings = false
   var editing: PageRecord?

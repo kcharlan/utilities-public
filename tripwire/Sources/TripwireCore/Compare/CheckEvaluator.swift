@@ -82,15 +82,20 @@ public enum CheckEvaluator {
       }
     }
     if let failure = loadFailure(first) ?? loadFailure(second) { return failure }
-    guard case .loaded(let a) = first, case .loaded(let b) = second else { return fail(.unstable) }
+    guard case .loaded(let a) = first, case .loaded(let rawSecond) = second else {
+      return fail(.unstable)
+    }
     func success(_ outcome: CheckOutcome, _ newNoise: Noise = Noise()) -> CheckDecision {
       CheckDecision(
-        outcome: outcome, observedLandingKey: b.locationKey, newNoise: newNoise,
+        outcome: outcome, observedLandingKey: rawSecond.locationKey, newNoise: newNoise,
         postFailureAlert: false,
         postRecoveryNotice: page.consecutiveFailures > 0
           && (page.failureNotified || page.failureAcknowledged))
     }
-    guard a.locationKey == b.locationKey, a.status == b.status else { return fail(.unstable) }
+    guard a.locationKey == rawSecond.locationKey, a.status == rawSecond.status else {
+      return fail(.unstable)
+    }
+    let b = Comparison.restoringOmittedImages(from: a, into: rawSecond)
     let baseline = page.baseline
     if let baseline, b.locationKey != baseline.locationKey && b.locationKey != page.addressKey {
       return fail(.redirected, b.finalURL)
@@ -110,7 +115,7 @@ public enum CheckEvaluator {
     } else {
       reference = Set(a.textLines).union(b.textLines).subtracting(selected.text)
     }
-    let learned = Comparison.noise(between: a, and: b).subtracting(selected)
+    let learned = Comparison.noise(between: a, and: rawSecond).subtracting(selected)
     if reference.count >= noiseGuardMinimumLines
       && reference.intersection(learned.text).count * 2 > reference.count
     {

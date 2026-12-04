@@ -29,7 +29,7 @@ struct CheckStatusLine: View {
   var text: String {
     ActivityCopy.statusLine(
       current: model.activity.current, nextWake: model.nextWake,
-      hasScheduledPages: model.pages.contains { !$0.paused }, now: now)
+      hasScheduledPages: model.pages.contains { !$0.paused }, now: now, paused: model.checksPaused)
   }
   var body: some View {
     HStack(spacing: 6) {

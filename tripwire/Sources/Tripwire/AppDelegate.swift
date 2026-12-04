@@ -7,6 +7,7 @@ import WebKit
   private let paths: TripwirePaths
   private let makeLoader: () -> any PageLoading
   private let sources: [any SystemEventSource]?
+  private let checkResumeDelay: Duration
   private let beginActivity: () -> any NSObjectProtocol
   private let endActivity: (any NSObjectProtocol) -> Void
   private let quit: () -> Void
@@ -37,6 +38,7 @@ import WebKit
     presentBrowser: @escaping (BrowserWindowController) -> Void = { $0.show() },
     presentConsoleWindow: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil); NSApp.activate() },
     eventSources: [any SystemEventSource]? = nil,
+    checkResumeDelay: Duration = CheckScheduler.defaultResumeDelay,
     beginActivity: @escaping () -> any NSObjectProtocol = {
       ProcessInfo.processInfo.beginActivity(
         options: .userInitiatedAllowingIdleSystemSleep, reason: "Check watched pages")
@@ -60,6 +62,7 @@ import WebKit
     self.presentConsole = presentConsole
     self.makeLoader = makeLoader
     sources = eventSources
+    self.checkResumeDelay = checkResumeDelay
     self.beginActivity = beginActivity
     self.endActivity = endActivity
     self.quit = quit
@@ -73,7 +76,8 @@ import WebKit
       let runner = CheckRunner(
         store: store, loader: makeLoader(), effects: effects, now: Date.init,
         reportFailure: reportFailure)
-      let scheduler = CheckScheduler(store: store, runner: runner, reportFailure: reportFailure)
+      let scheduler = CheckScheduler(
+        store: store, runner: runner, reportFailure: reportFailure, resumeDelay: checkResumeDelay)
       let model = try PagesModel(store: store, kick: { [weak scheduler] in scheduler?.kick() }, login: login, setBadge: setBadge)
       let console = MainWindowController(model: model, present: presentConsoleWindow)
       effects.add(model)
@@ -89,7 +93,10 @@ import WebKit
         notificationService.install(delegate: notifier)
         notifier.start()
       }
-      scheduler.stateChanged = { [weak model] _, next in model?.nextWake = next }
+      scheduler.stateChanged = { [weak model] _, next, paused in
+        model?.nextWake = next
+        model?.checksPaused = paused
+      }
       runner.activity = model.activity
       effects.add(model.activity)
       model.appearanceChanged = { [weak self, weak console] value in
@@ -117,9 +124,11 @@ import WebKit
         })
         try await cleaner.clear()
       }
+      let wake: @MainActor () async -> Void = { [weak scheduler] in scheduler?.kick() }
+      let availability: @MainActor (Bool) -> Void = { [weak scheduler] in scheduler?.setAvailable($0) }
       let events =
-        sources.map { SystemEvents(sources: $0) { [weak scheduler] in scheduler?.kick() } }
-        ?? SystemEvents { [weak scheduler] in scheduler?.kick() }
+        sources.map { SystemEvents(sources: $0, wake: wake, availability: availability) }
+        ?? SystemEvents(wake: wake, availability: availability)
       self.store = store
       self.effects = effects
       self.runner = runner
@@ -139,7 +148,10 @@ import WebKit
     }
   }
   func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-  func applicationDidBecomeActive(_ notification: Notification) { login?.refresh() }
+  func applicationDidBecomeActive(_ notification: Notification) {
+    login?.refresh()
+    events?.userActive()
+  }
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { console?.show(); return true }
   @objc func showTripwire(_ sender: Any?) { console?.show() }
   @objc func showSettings(_ sender: Any?) { console?.showSettings() }
