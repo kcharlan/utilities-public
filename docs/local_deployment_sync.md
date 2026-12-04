@@ -45,6 +45,10 @@ The audit contract is:
   exactly `0600`. The n8n state check covers the top-level
   `~/.local/state/n8n-poc` directory at exactly `0700`; it does not recursively
   verify every descendant directory and file mode.
+- A failed native deployment check ends with the installer's first stderr line
+  (its reason) and, for the Anker, Telltale and Tripwire apps, the exact
+  redeploy command, such as `App source drift; redeploy with node
+  tools/deploy_telltale.mjs`.
 
 For maintained top-level projects, stale candidates come from pathname
 deletions in the current `HEAD` first-parent history. Rename detection is

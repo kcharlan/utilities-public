@@ -50,8 +50,8 @@ function readReceipt(file) {
 }
 function verify(inputs,expectation,app,receipt) {
   const r=readReceipt(receipt);
-  if(r.sourceHash!==inputs.sourceHash || r.version!==expectation.CFBundleShortVersionString) throw Error('App source drift');
-  if(appTreeHash(app)!==r.appTreeHash) throw Error('App bytes or mode drift');
+  if(r.sourceHash!==inputs.sourceHash || r.version!==expectation.CFBundleShortVersionString) throw Error('App source drift; redeploy with node tools/'+scriptName);
+  if(appTreeHash(app)!==r.appTreeHash) throw Error('App bytes or mode drift; redeploy with node tools/'+scriptName);
   validate(app,expectation,r.signingIdentity,false);
   return r;
 }

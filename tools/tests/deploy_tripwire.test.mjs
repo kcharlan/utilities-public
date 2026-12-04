@@ -234,7 +234,7 @@ test('committed temp-leak checker changes drift the receipt', t => {
   const f=fixture(t); ok(f.run());
   fs.appendFileSync(path.join(f.repo,'tools/check_no_temp_leaks.sh'),'\n# synthetic edit\n');
   f.git('commit','-qam','Synthetic checker edit');
-  const result=f.run('--audit'); assert.equal(result.status,1); assert.match(result.stderr,/App source drift/);
+  const result=f.run('--audit'); assert.equal(result.status,1); assert.match(result.stderr,/App source drift; redeploy with node tools\/deploy_tripwire\.mjs/);
 });
 test('rollback replaces a damaged installed app with the verified backup',t=>{
  const f=fixture(t);ok(f.run());const first=state(f);f.release('second');const saved=backup(ok(f.run()));

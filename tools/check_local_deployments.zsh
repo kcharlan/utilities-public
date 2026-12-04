@@ -660,7 +660,9 @@ audit_native_deployment() {
       report_failure "$label child protocol unverified"
     fi
   else
-    report_failure "$drift_message"
+    local reason=""
+    IFS= read -r reason < "$output.stderr" || true
+    report_failure "$drift_message${reason:+: $reason}"
   fi
 }
 

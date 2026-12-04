@@ -104,6 +104,13 @@ test('source and app/receipt byte and mode drift fail audit',t=>{
   fs.chmodSync(f.app,0o700);assert.equal(f.run('--audit').status,1);
 });
 
+test('committed source changes drift the receipt and name the redeploy command',t=>{
+  const f=fixture(t);ok(f.run());
+  fs.appendFileSync(path.join(f.project,'Sources/main.c'),'\n// synthetic edit\n');
+  f.git('commit','-qam','Synthetic source edit');
+  const result=f.run('--audit');assert.equal(result.status,1);assert.match(result.stderr,/App source drift; redeploy with node tools\/deploy_anker_charge_monitor\.mjs/);
+});
+
 test('committed deployer helper changes keep the receipt current', t => {
   const f=fixture(t); ok(f.run());
   for(const name of ['macos_app_deployment.mjs','deployment_files.mjs','transaction.mjs']) fs.appendFileSync(path.join(f.repo,'tools',name),'\n// synthetic helper edit\n');
