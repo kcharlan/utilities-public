@@ -496,7 +496,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
 @MainActor @Test func unavailableAgainBeforeResumeDelayRunsNoCheck() async throws {
   let fixture = try SuspendFixture()
   var calls = 0
-  let scheduler = fixture.scheduler(resumeDelay: .seconds(60), due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
+  let scheduler = fixture.scheduler(resumeDelay: .milliseconds(100), due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
     calls += 1
     return true
   }
@@ -507,6 +507,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   scheduler.setAvailable(true)
   await settle()
   scheduler.setAvailable(false)
+  try await Task.sleep(for: .milliseconds(300))
   await settle()
   #expect(calls == 0)
   #expect(fixture.states.last?.paused == true)
