@@ -1920,6 +1920,13 @@ test_native_anker_charge_monitor_deployment() {
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'anker silent installer failure'
   [[ "$(grep -F -- 'FAIL: anker-charge-monitor native deployment' "$AUDIT_STDERR")" == 'FAIL: anker-charge-monitor native deployment unverified (source, app or receipt drift)' ]] || fail 'anker silent installer failure: expected the bare drift message'
+  # An installer reason is printed verbatim: backslash sequences are not expanded as escapes.
+  new_fixture
+  print -r -- 'process.stderr.write(String.raw`synthetic reason a\tb\nc\\d %s`+"\n");process.exitCode=1' > "$FIXTURE_REPO/tools/deploy_anker_charge_monitor.mjs"
+  git -C "$FIXTURE_REPO" add tools/deploy_anker_charge_monitor.mjs
+  run_audit
+  assert_status 1 "$AUDIT_STATUS" 'anker installer reason with backslashes'
+  [[ "$(grep -F -- 'FAIL: anker-charge-monitor native deployment' "$AUDIT_STDERR")" == 'FAIL: anker-charge-monitor native deployment unverified (source, app or receipt drift): synthetic reason a\tb\nc\\d %s' ]] || fail 'anker installer reason: expected the reason printed verbatim on one line'
 }
 queue_case test_native_anker_charge_monitor_deployment
 

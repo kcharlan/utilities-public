@@ -11,7 +11,7 @@ WEBROOT_DIR="${UTILITIES_WEBROOT_DIR:-$HOME/webroot}"
 failures=0
 
 report_failure() {
-  print -u2 -- "FAIL: $*"
+  print -ru2 -- "FAIL: $*"
   failures=$((failures + 1))
 }
 
@@ -655,7 +655,7 @@ audit_native_deployment() {
     report_failure "$label source inventory unverified"
   elif node "$REPO_ROOT/$installer" --audit --repo "$REPO_ROOT" --scripts-dir "$SCRIPTS_DIR" --source-inventory "$inventory" > "$output.stdout" 2> "$output.stderr"; then
     if [[ ! -s "$output.stderr" && "$(stat -f '%z' "$output.stdout")" == "$success_bytes" && "$(cat "$output.stdout")" == "$success" ]]; then
-      print -- "$success"
+      print -r -- "$success"
     else
       report_failure "$label child protocol unverified"
     fi
@@ -774,7 +774,7 @@ for mapping in "${copy_mappings[@]}"; do
   fi
 
   if [[ "$artifact_ok" == true ]]; then
-    print -- "OK: $deployed_name"
+    print -r -- "OK: $deployed_name"
   fi
 done
 
@@ -1281,7 +1281,7 @@ for project in "${all_projects[@]}"; do
     report_failure \
       "$project deployment drift (missing files: $project_missing, deployment-type failures: $project_type_failures, byte differences: $project_byte_differences, mode differences: $project_mode_differences, stale formerly tracked files: $project_stale, source-state failures: $project_source_state_failures, operational errors: $project_operational_errors)"
   else
-    print -- "OK: $project_label tracked files"
+    print -r -- "OK: $project_label tracked files"
   fi
 done
 
