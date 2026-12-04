@@ -34,6 +34,7 @@ const november21 = require('../docs/ai_model_timeline_update_sources_2026_11_21.
 const november24 = require('../docs/ai_model_timeline_update_sources_2026_11_24.json');
 const november26 = require('../docs/ai_model_timeline_update_sources_2026_11_26.json');
 const december02 = require('../docs/ai_model_timeline_update_sources_2026_12_02.json');
+const december04 = require('../docs/ai_model_timeline_update_sources_2026_12_04.json');
 
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
@@ -103,10 +104,16 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Next period' }).click();
       await expect(page.locator('#period-label')).toHaveText('December 2026');
-      const decemberRows = december02.additions.filter(row => row.date.startsWith('2026-12'));
+      const decemberRows = [...december02.additions, ...december04.additions]
+        .map(row => december04.corrections.find(({before}) =>
+          before.model === row.model && before.lab === row.lab && before.date === row.date)?.after ?? row)
+        .filter(row => row.date.startsWith('2026-12'));
       await expect(page.locator('#report tr.release')).toHaveCount(decemberRows.length);
       for (const row of decemberRows) {
-        await expect(releaseRow(page,row).locator('td.source a')).toHaveAttribute('href', row.source);
+        const release = releaseRow(page,row);
+        await expect(release).toHaveCount(1);
+        await expect(release.locator('td.source a')).toHaveAttribute('href', row.source);
+        await expect(release.locator('td.tier')).toHaveText(row.tier);
       }
       await page.getByRole('button', { name: 'Previous period' }).click();
       await page.getByRole('button', { name: 'Previous period' }).click();

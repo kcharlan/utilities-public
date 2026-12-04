@@ -1,0 +1,325 @@
+{
+  "checked": "2026-12-04",
+  "latestRelease": "2026-12-04",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_02.json",
+  "preservedHistoricalRows": 729,
+  "additions": [
+    {
+      "model": "Qwen4-35B-A3B",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-04",
+      "tier": "open-weights",
+      "note": "Open-weight multimodal model for text, images and video with a 1M-token context. The public launch included Apache-2.0 weights and support across several inference runtimes.",
+      "source": "https://huggingface.co/blog/qwen4"
+    },
+    {
+      "model": "FLUNG 8B",
+      "lab": "Black Forest Labs",
+      "date": "2026-12-04",
+      "tier": "open-weights",
+      "note": "Experimental language model that refines blocks of text in parallel rather than decoding one token at a time. The weights are available for noncommercial research under CC BY-NC 4.0.",
+      "source": "https://huggingface.co/black-forest-labs/flung-8b"
+    },
+    {
+      "model": "MiniMax M4",
+      "lab": "MiniMax",
+      "date": "2026-12-03",
+      "tier": "flagship",
+      "note": "MiniMax's new multimodal flagship has 2.74T total parameters, 66B active per token and a 1M-token context. Hosted access opened first; MiniMax said downloadable weights would follow.",
+      "source": "https://platform.minimax.io/docs/release-notes/models"
+    },
+    {
+      "model": "FLUX 3.1 Image",
+      "lab": "Black Forest Labs",
+      "date": "2026-12-03",
+      "tier": "specialty",
+      "note": "Hosted image generation and editing model with mask-based edits, multiple reference images and output up to 16 megapixels. The API offers Fast and Quality modes.",
+      "source": "https://bfl.ai/blog/flux-3-1"
+    },
+    {
+      "model": "MAI-Transcribe-2.5",
+      "lab": "Microsoft",
+      "date": "2026-12-03",
+      "tier": "specialty",
+      "note": "Speech-to-text model launched in public preview in Azure Speech, with support for 65 languages and vocabulary biasing.",
+      "source": "https://techcommunity.microsoft.com/blog/azure-ai-foundry-blog/mai-transcribe-2-5-1-on-multilingual-accuracy-and-speed-at-0-10-per-hour-of-audi/4578746"
+    },
+    {
+      "model": "Molmo 3 family",
+      "lab": "Ai2",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "Open vision-language family released in 4B and 8B sizes, with weights, training data and code. It can estimate depth, identify surfaces and match points across different views of a scene.",
+      "source": "https://allenai.org/blog/molmo3"
+    },
+    {
+      "model": "MedGemma 2 family",
+      "lab": "Google",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "Gemma 4–based medical models released as 26B MoE and E4B checkpoints. The larger model targets server use and the smaller one targets on-device use.",
+      "source": "https://blog.google/innovation-and-ai/technology/health/medgemma-2/"
+    },
+    {
+      "model": "SOV-Omni-1-Mini",
+      "lab": "Salesforce",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "Open-weight speech-understanding model that pairs an audio encoder with a Gemma 4 31B backbone to reason over spoken requests and produce tool calls.",
+      "source": "https://huggingface.co/blog/salesforce-sovereign-intelligence/sov-omni-1-mini"
+    },
+    {
+      "model": "Gemini 4 Live",
+      "lab": "Google",
+      "date": "2026-12-02",
+      "tier": "specialty",
+      "note": "Real-time conversational voice model with adjustable reasoning and proactive video. Google began rolling it out in consumer products and previewed it in AI Studio and the Gemini Live API.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/"
+    },
+    {
+      "model": "Gemini 4 Live Translate",
+      "lab": "Google",
+      "date": "2026-12-02",
+      "tier": "specialty",
+      "note": "Dedicated real-time speech translation model covering more than 70 languages. Rolled out through the Gemini Live API and Google Translate, with access for eligible Google Meet users.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-4-live-gemini-4-live-translate/"
+    },
+    {
+      "model": "GLM-5.4 (public API)",
+      "lab": "Z.ai (Zhipu)",
+      "date": "2026-12-02",
+      "tier": "flagship",
+      "note": "Z.ai opened its general developer API for the same flagship that first shipped to Coding Plan subscribers. Downloadable weights were not part of this milestone.",
+      "source": "https://x.com/Zai_org/status/2127978422441767192"
+    },
+    {
+      "model": "Fish Audio S3 Pro",
+      "lab": "Fish Audio",
+      "date": "2026-12-02",
+      "tier": "specialty",
+      "note": "Hosted text-to-speech model for more reliable pronunciation across 68 languages, available through Fish Audio's app, website and API.",
+      "source": "https://fish.audio/blog/fish-audio-s3-pro/"
+    },
+    {
+      "model": "Fish Audio Transcribe Stream 2",
+      "lab": "Fish Audio",
+      "date": "2026-12-02",
+      "tier": "specialty",
+      "note": "Streaming speech-to-text model for real-time voice agents. Available through Fish Audio's WebSocket API.",
+      "source": "https://fish.audio/blog/fish-audio-transcribe-2/"
+    },
+    {
+      "model": "Fish Audio Transcribe 2 Pro",
+      "lab": "Fish Audio",
+      "date": "2026-12-02",
+      "tier": "specialty",
+      "note": "Separate speech-to-text model for completed recordings, available through Fish Audio's transcription API.",
+      "source": "https://fish.audio/blog/fish-audio-transcribe-2/"
+    },
+    {
+      "model": "MolmoWeb 2 family",
+      "lab": "Ai2",
+      "date": "2026-12-02",
+      "tier": "open-weights",
+      "note": "Visual browser-agent family from Ai2 with 4B, 9B and 27B checkpoints. Ai2 published weights, training data and code alongside its dedicated launch.",
+      "source": "https://allenai.org/blog/molmoweb2"
+    },
+    {
+      "model": "Flint 1.1",
+      "lab": "Recursive",
+      "date": "2026-12-02",
+      "tier": "open-weights",
+      "note": "Revised post-training for the same 39.8B-parameter Flint coding model, improving tool-call reliability across coding harnesses. Recursive published a new Apache-2.0 BF16 checkpoint.",
+      "source": "https://huggingface.co/RecursiveSI/flint-v1.1"
+    },
+    {
+      "model": "Alpamayo 2 Edge for Robotics",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "tier": "open-weights",
+      "note": "Robot-navigation variant of Alpamayo 2 Edge. NVIDIA released its 2.6B checkpoint for noncommercial academic research.",
+      "source": "https://huggingface.co/nvidia/Alpamayo2-Edge-Robotics"
+    }
+  ],
+  "corrections": [
+    {
+      "before": {
+        "model": "Kumo Transaction (announcement)",
+        "lab": "NVIDIA",
+        "date": "2026-12-01",
+        "tier": "specialty",
+        "note": "NVIDIA unveiled a foundation model for predictions from structured business data, including demand forecasting and transaction risk. The announcement described availability later that week.",
+        "source": "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+      },
+      "after": {
+        "model": "Kumo Transaction (announcement)",
+        "lab": "NVIDIA",
+        "date": "2026-12-01",
+        "tier": "specialty",
+        "note": "NVIDIA unveiled a toolkit for training transaction foundation models on structured business data. Its technical documentation clarifies that pretrained weights are not included.",
+        "source": "https://docs.nvidia.com/sdgm/structured-data-models/models/kumo-transaction"
+      }
+    }
+  ],
+  "levelChanges": [],
+  "dateEvidence": [
+    {
+      "models": [
+        "Qwen4-35B-A3B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/blog/qwen4",
+        "https://huggingface.co/api/models/Qwen/Qwen4-35B-A3B/commits/main"
+      ],
+      "result": "The December 3 initial commit contains weight files but does not establish when the repository became public. The day-zero public launch post is dated December 4."
+    },
+    {
+      "models": [
+        "FLUNG 8B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/api/models/black-forest-labs/flung-8b/commits/main",
+        "https://arxiv.org/abs/2612.06003"
+      ],
+      "result": "The December 3 arXiv submission predates the December 4 public weights upload and dated preprint."
+    },
+    {
+      "models": [
+        "MiniMax M4"
+      ],
+      "sourceURLs": [
+        "https://platform.minimax.io/docs/release-notes/models",
+        "https://www.minimax.io/blog/m4",
+        "https://ir.minimax.io/news-events/new-releases"
+      ],
+      "result": "The maker’s developer release notes date the hosted launch December 3. The investor relations listing dates the research post December 4. The research post says weights are forthcoming."
+    },
+    {
+      "models": [
+        "GLM-5.4 (public API)"
+      ],
+      "sourceURLs": [
+        "https://x.com/Zai_org/status/2127978422441767192",
+        "https://docs.z.ai/guides/llm/glm-5.4",
+        "https://z.ai/blog/glm-5.4?lang=en"
+      ],
+      "result": "The dated December 2 first-party post announces the public API. The November launch was for the Coding Plan and described the general API as forthcoming."
+    },
+    {
+      "models": [
+        "MolmoWeb 2 family",
+        "Molmo 3 family"
+      ],
+      "sourceURLs": [
+        "https://allenai.org/blog/beyond-the-model",
+        "https://allenai.org/blog/molmoweb2",
+        "https://allenai.org/blog/molmo3"
+      ],
+      "result": "The umbrella post is dated to the start of the rollout but describes the week in retrospect. The dedicated launch posts establish the December 2 and 3 weights milestones."
+    },
+    {
+      "models": [
+        "Flint 1.1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/RecursiveSI/flint-v1.1",
+        "https://huggingface.co/api/models/RecursiveSI/flint-v1.1/commits/main"
+      ],
+      "result": "The release commit dates the checkpoint December 2; the model card describes it as an update to Flint."
+    },
+    {
+      "models": [
+        "Alpamayo 2 Edge for Robotics"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/nvidia/Alpamayo2-Edge-Robotics",
+        "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+      ],
+      "result": "The dedicated card dates the robotics checkpoint December 1; the press release had only indicated availability later that week."
+    },
+    {
+      "models": [
+        "FLUX 3.1 Image",
+        "Fish Audio S3 Pro",
+        "MAI-Transcribe-2.5"
+      ],
+      "sourceURLs": [
+        "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+        "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+        "https://artificialanalysis.ai/speech-to-text/non-streaming/"
+      ],
+      "result": "Independent specialist boards establish the levels; manufacturer evaluations are not counted as independent evidence."
+    }
+  ],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month"
+    ],
+    "result": "The top 25 current intelligence-index model rows and named authors at or above 1% of text requests in OpenRouter’s latest complete week were already represented on the roster."
+  },
+  "exclusions": [
+    {
+      "candidate": "Amazon Ergo partner listings",
+      "reason": "The December 1 launch is already recorded; subsequent gateway listings did not establish a distinct model.",
+      "sources": [
+        "https://docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html",
+        "https://gateway.deemos.com/timeline/2026"
+      ]
+    },
+    {
+      "candidate": "GLM-5.4 on OpenRouter and AutoClaw",
+      "reason": "A third-party gateway listing and an app integration, not another checkpoint or public API launch.",
+      "sources": [
+        "https://openrouter.ai/z-ai/glm-5.4",
+        "https://autoclaw.z.ai/en/blog/model/GLM-5.4/"
+      ]
+    },
+    {
+      "candidate": "FLUX 3.1 Image Fast and Quality as separate entries",
+      "reason": "The maker documents two modes with the same features, not two distinct checkpoints.",
+      "sources": [
+        "https://bfl.ai/blog/flux-3-1"
+      ]
+    },
+    {
+      "candidate": "Praxis-1 arXiv report and LFM3 technical report",
+      "reason": "The reports document previously recorded releases, not new checkpoints or access.",
+      "sources": [
+        "https://arxiv.org/abs/2612.04352",
+        "https://runway.com/news/company-news/praxis-1-is-now-available",
+        "https://arxiv.org/abs/2612.00514",
+        "https://huggingface.co/blog/LiquidAI/lfm3"
+      ]
+    },
+    {
+      "candidate": "Kumo Transaction SDK availability",
+      "reason": "The technical documentation identifies the package as a training SDK, not a pretrained model release.",
+      "sources": [
+        "https://docs.nvidia.com/sdgm/structured-data-models/models/kumo-transaction"
+      ]
+    },
+    {
+      "candidate": "Mistral Crash Dynamics (Crashtral)",
+      "reason": "The maker confirms early customer access and future weights, but its page has no publication day and its structured publication date is a placeholder. The tracker date is not a maker date.",
+      "sources": [
+        "https://mistral.ai/news/mistral-crash-dynamics/",
+        "https://www.startrise.io/models/"
+      ]
+    },
+    {
+      "candidate": "Meta Muse Charm",
+      "reason": "Hardware using the existing Muse agent, not a distinct model.",
+      "sources": [
+        "https://ai.vi.ki/releases"
+      ]
+    },
+    {
+      "candidate": "JoyAI-VL-Preview",
+      "reason": "The current intelligence index lists it, but a dated maker release or announcement remains unverified.",
+      "sources": [
+        "https://artificialanalysis.ai/leaderboards/models"
+      ]
+    }
+  ]
+}
