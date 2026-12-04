@@ -1900,6 +1900,7 @@ test_native_anker_charge_monitor_deployment() {
   git -C "$FIXTURE_REPO" add anker_charge_monitor/Sources/synthetic.swift
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'anker staged source drift'
+  assert_contains "$AUDIT_STDERR" 'App source drift; redeploy with node tools/deploy_anker_charge_monitor.mjs'
   assert_contains "$AUDIT_STDERR" 'anker-charge-monitor native deployment unverified'
   assert_not_contains "$AUDIT_STDOUT" 'OK: anker-charge-monitor native deployment'
   for response in \
@@ -1913,6 +1914,12 @@ test_native_anker_charge_monitor_deployment() {
     assert_status 1 "$AUDIT_STATUS" 'anker malformed child success'
     assert_contains "$AUDIT_STDERR" 'anker-charge-monitor native child protocol unverified'
   done
+  new_fixture
+  print -r -- "process.exitCode=1" > "$FIXTURE_REPO/tools/deploy_anker_charge_monitor.mjs"
+  git -C "$FIXTURE_REPO" add tools/deploy_anker_charge_monitor.mjs
+  run_audit
+  assert_status 1 "$AUDIT_STATUS" 'anker silent installer failure'
+  [[ "$(grep -F -- 'FAIL: anker-charge-monitor native deployment' "$AUDIT_STDERR")" == 'FAIL: anker-charge-monitor native deployment unverified (source, app or receipt drift)' ]] || fail 'anker silent installer failure: expected the bare drift message'
 }
 queue_case test_native_anker_charge_monitor_deployment
 
@@ -1944,6 +1951,7 @@ test_native_telltale_deployment() {
   git -C "$FIXTURE_REPO" add telltale/Sources/synthetic.swift
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'telltale staged source drift'
+  assert_contains "$AUDIT_STDERR" 'App source drift; redeploy with node tools/deploy_telltale.mjs'
   assert_contains "$AUDIT_STDERR" 'telltale native deployment unverified'
   assert_not_contains "$AUDIT_STDOUT" 'OK: telltale native deployment'
   for response in \
@@ -1987,6 +1995,7 @@ test_native_tripwire_deployment() {
   git -C "$FIXTURE_REPO" add tripwire/Sources/synthetic.swift
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'tripwire staged source drift'
+  assert_contains "$AUDIT_STDERR" 'App source drift; redeploy with node tools/deploy_tripwire.mjs'
   assert_contains "$AUDIT_STDERR" 'tripwire native deployment unverified'
   assert_not_contains "$AUDIT_STDOUT" 'OK: tripwire native deployment'
   for response in \

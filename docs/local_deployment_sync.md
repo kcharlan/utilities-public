@@ -45,6 +45,10 @@ The audit contract is:
   exactly `0600`. The n8n state check covers the top-level
   `~/.local/state/n8n-poc` directory at exactly `0700`; it does not recursively
   verify every descendant directory and file mode.
+- A failed native deployment check ends with the installer's first stderr line
+  (its reason) and, for the Anker, Telltale and Tripwire apps, the exact
+  redeploy command, such as `App source drift; redeploy with node
+  tools/deploy_telltale.mjs`.
 
 For maintained top-level projects, stale candidates come from pathname
 deletions in the current `HEAD` first-parent history. Rename detection is
@@ -338,11 +342,9 @@ is always `/Applications`, with no home-directory fallback. Explicit test
 destinations stay outside the checkout; symlink ancestors are rejected.
 
 The admitted inventory is tracked Package.swift, Makefile and every regular
-Sources, Resources, Tests and tools file under `anker_charge_monitor/`, plus
-`tools/deploy_anker_charge_monitor.mjs`, `tools/macos_app_deployment.mjs`,
-`tools/deployment_files.mjs`, `tools/transaction.mjs` and the imported generic
-app hash owner `tools/deploy_brew_version.mjs`. It includes the
-actual release/installer/signing scripts. Working bytes and modes must equal
+Sources, Resources, Tests and tools file under `anker_charge_monitor/`, which
+includes the actual release/installer/signing scripts. Deployer scripts are not
+inputs: a change to them does not change the receipt's source hash. Working bytes and modes must equal
 the stage-zero index; missing, linked, sparse or unmerged inputs fail closed.
 Only those captured bytes are copied to private scratch for `make release`, which
 leaves nothing in either temp dir (see
@@ -407,7 +409,7 @@ node tools/deploy_tripwire.mjs --rollback /private/path/to/copy-backup
 
 `make -C tripwire install` and `deploy` invoke the same CLI. The default stable signing identity is `CodexBar Local`; `SIGN_IDENTITY` accepts an exact identity name or full fingerprint. The deployer checks the independently declared bundle identifier `local.utilities.tripwire`, executable, version, macOS 27 minimum, regular-app activation (`LSUIElement=false`) and strict signature. It validates indexed build inputs and builds in private scratch. Dry-run does not build or query identities.
 
-The tracked inventory includes `Package.swift`, `Makefile`, regular files under `Sources`, `Resources`, `Tests` and `tools`, and the shared deployment and temp-leak helpers. Required inputs include the plist, the app icon `Resources/AppIcon.icns` (the release recipe copies it into `Contents/Resources`), installer, signing resolver and a source file. Working bytes and modes must match the index; source identity is checked again after the private build. `--repo`, `--scripts-dir`, `--apps-dir`, `--rebuild` and audit-only `--source-inventory` follow the native installer conventions, as do `UTILITIES_SCRIPTS_DIR` and `UTILITIES_APPS_DIR`. Audit checks provenance and artifact identity without building, signing or executing the app, and reports `OK: tripwire native deployment`.
+The tracked inventory includes `Package.swift`, `Makefile`, regular files under `Sources`, `Resources`, `Tests` and `tools`, and `tools/check_no_temp_leaks.sh`, which the release recipe runs. Deployer scripts are not inputs: a change to them does not change the receipt's source hash. Required inputs include the plist, the app icon `Resources/AppIcon.icns` (the release recipe copies it into `Contents/Resources`), installer, signing resolver and a source file. Working bytes and modes must match the index; source identity is checked again after the private build. `--repo`, `--scripts-dir`, `--apps-dir`, `--rebuild` and audit-only `--source-inventory` follow the native installer conventions, as do `UTILITIES_SCRIPTS_DIR` and `UTILITIES_APPS_DIR`. Audit checks provenance and artifact identity without building, signing or executing the app, and reports `OK: tripwire native deployment`.
 
 The private receipt is `~/Library/Scripts/.tripwire-native.json`; independent backups are under `~/.utilities-deploy-backups/tripwire/copy-*`. Activation replaces the whole bundle and restores the previous app and receipt if activation or publication fails. Rollback uses a verified backup. The deployer does not quit or launch Tripwire or modify its application support data; quit and reopen it to use the new release.
 
@@ -449,14 +451,13 @@ symlink ancestors are rejected.
 
 The admitted inventory is tracked Package.swift, Makefile and every regular
 Sources, Resources, Tests and tools file under `telltale/`, plus
-`tools/check_no_temp_leaks.sh`, `tools/deploy_telltale.mjs`,
-`tools/deployment_files.mjs`, `tools/deploy_brew_version.mjs` (the generic app
-hash), `tools/transaction.mjs` and `tools/macos_app_deployment.mjs`.
+`tools/check_no_temp_leaks.sh`, which the release recipe runs. Deployer scripts
+are not inputs: a change to them does not change the receipt's source hash.
 Package.swift, the Makefile, `Resources/Info.plist`, the two Barlow Semi Condensed fonts and
 `Resources/Fonts/OFL.txt` (the release recipe copies all three into
 `Contents/Resources/Fonts`), `tools/install.sh`,
-`tools/resolve_signing_identity.sh`, a Sources file and all six root helpers are
-required. README and `docs/` are not inputs, and neither are the Codex logs, the
+`tools/resolve_signing_identity.sh`, a Sources file and the temp-leak
+checker are required. README and `docs/` are not inputs, and neither are the Codex logs, the
 database or the collector's job plist. Working bytes and modes must equal the
 stage-zero index. Only those captured bytes are copied to private scratch for
 `make release`, which leaves nothing in either temp dir (see

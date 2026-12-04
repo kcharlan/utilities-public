@@ -65,9 +65,9 @@ test('fixture suppresses inherited aggressive Git maintenance while retaining mu
   }
 });
 
-test('app source inventory includes maintained installer/signing and root dependencies',()=>{
+test('app source inventory includes maintained installer/signing and build inputs',()=>{
   for(const name of ['Package.swift','Makefile','Sources/a.swift','Tests/a.sh','Resources/Info.plist','tools/install.sh','tools/resolve_signing_identity.sh']) assert.equal(buildInput('anker_charge_monitor/'+name),true,name);
-  for(const name of ['tools/macos_app_deployment.mjs','tools/deployment_files.mjs','tools/deploy_brew_version.mjs','tools/deploy_anker_charge_monitor.mjs']) assert.equal(buildInput(name),true,name);
+  for(const name of ['tools/macos_app_deployment.mjs','tools/deployment_files.mjs','tools/deploy_brew_version.mjs','tools/deploy_anker_charge_monitor.mjs']) assert.equal(buildInput(name),false,name);
   for(const name of ['README.md','.build/a','build/release/a']) assert.equal(buildInput('anker_charge_monitor/'+name),false,name);
 });
 
@@ -96,7 +96,7 @@ for(const fail of [false,true]) test(`a ${fail?'failed':'successful'} release bu
 
 test('source and app/receipt byte and mode drift fail audit',t=>{
   const f=fixture(t);ok(f.run());
-  for(const file of [path.join(f.project,'Sources/main.c'),path.join(f.repo,'tools/deployment_files.mjs'),path.join(f.app,'Contents/MacOS/PrimeMonitor'),f.receipt]){
+  for(const file of [path.join(f.project,'Sources/main.c'),path.join(f.project,'tools/install.sh'),path.join(f.app,'Contents/MacOS/PrimeMonitor'),f.receipt]){
     const bytes=fs.readFileSync(file),mode=fs.statSync(file).mode&0o7777;
     fs.appendFileSync(file,'synthetic drift');assert.equal(f.run('--audit').status,1,file);fs.writeFileSync(file,bytes);
     fs.chmodSync(file,0o600);if(mode!==0o600)assert.equal(f.run('--audit').status,1,file);fs.chmodSync(file,mode);ok(f.run('--audit'));
@@ -104,6 +104,20 @@ test('source and app/receipt byte and mode drift fail audit',t=>{
   fs.chmodSync(f.app,0o700);assert.equal(f.run('--audit').status,1);
 });
 
+test('committed source changes drift the receipt and name the redeploy command',t=>{
+  const f=fixture(t);ok(f.run());
+  fs.appendFileSync(path.join(f.project,'Sources/main.c'),'\n// synthetic edit\n');
+  f.git('commit','-qam','Synthetic source edit');
+  const result=f.run('--audit');assert.equal(result.status,1);assert.match(result.stderr,/App source drift; redeploy with node tools\/deploy_anker_charge_monitor\.mjs/);
+});
+
+test('committed deployer helper changes keep the receipt current', t => {
+  const f=fixture(t); ok(f.run());
+  for(const name of ['macos_app_deployment.mjs','deployment_files.mjs','transaction.mjs']) fs.appendFileSync(path.join(f.repo,'tools',name),'\n// synthetic helper edit\n');
+  f.git('commit','-qam','Synthetic helper edit');
+  assert.equal(sourceInventory(f.repo).sourceHash,JSON.parse(fs.readFileSync(f.receipt,'utf8')).sourceHash);
+  assert.match(ok(f.run('--audit')).stdout,/OK: .* native deployment/);
+});
 test('missing app rebuilds; rollback and updates preserve runtime directories',t=>{
   const f=fixture(t),runtime=path.join(f.home,'Library/Application Support/Prime Monitor');fs.mkdirSync(runtime,{recursive:true});fs.writeFileSync(path.join(runtime,'synthetic-state'),'synthetic keep');const before=tree(runtime);
   ok(f.run());fs.rmSync(f.app,{recursive:true});ok(f.run());ok(f.run('--audit'));assert.deepEqual(tree(runtime),before);

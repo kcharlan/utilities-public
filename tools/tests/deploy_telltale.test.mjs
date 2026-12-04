@@ -66,9 +66,10 @@ test('deploy contract restates TelltaleRelease and the tracked Info.plist',()=>{
   assert.equal(release.collectorLabel,release.bundleIdentifier+'.collector');
 });
 
-test('app source inventory includes maintained installer/signing, fonts and root dependencies',()=>{
+test('app source inventory includes maintained installer/signing, fonts and build inputs',()=>{
   for(const name of ['Package.swift','Makefile','Sources/a.swift','Tests/a.sh','Resources/Info.plist',...fonts,'Resources/Fonts/SOURCE.md','tools/install.sh','tools/resolve_signing_identity.sh']) assert.equal(buildInput('telltale/'+name),true,name);
-  for(const name of ['tools/check_no_temp_leaks.sh','tools/macos_app_deployment.mjs','tools/deployment_files.mjs','tools/deploy_brew_version.mjs','tools/deploy_telltale.mjs']) assert.equal(buildInput(name),true,name);
+  assert.equal(buildInput('tools/check_no_temp_leaks.sh'),true);
+  for(const name of ['tools/macos_app_deployment.mjs','tools/deployment_files.mjs','tools/deploy_brew_version.mjs','tools/deploy_telltale.mjs']) assert.equal(buildInput(name),false,name);
   for(const name of ['README.md','docs/telltale_design_spec.md','.gitignore','.build/a','build/release/a']) assert.equal(buildInput('telltale/'+name),false,name);
   for(const name of fonts) assert.ok(requiredInputs.includes('telltale/'+name),name);
 });
@@ -94,7 +95,7 @@ test('dry run and audit do not compile, query identities or change any source/de
 
 test('source and app/receipt byte and mode drift fail audit',t=>{
   const f=fixture(t);ok(f.run());
-  for(const file of [path.join(f.project,'Sources/main.c'),path.join(f.project,fonts[0]),path.join(f.repo,'tools/deployment_files.mjs'),path.join(f.app,'Contents/MacOS/Telltale'),path.join(f.app,'Contents/Resources/Fonts/OFL.txt'),f.receipt]){
+  for(const file of [path.join(f.project,'Sources/main.c'),path.join(f.project,fonts[0]),path.join(f.project,'tools/install.sh'),path.join(f.app,'Contents/MacOS/Telltale'),path.join(f.app,'Contents/Resources/Fonts/OFL.txt'),f.receipt]){
     const bytes=fs.readFileSync(file),mode=fs.statSync(file).mode&0o7777;
     fs.appendFileSync(file,'synthetic drift');assert.equal(f.run('--audit').status,1,file);fs.writeFileSync(file,bytes);
     fs.chmodSync(file,0o600);if(mode!==0o600)assert.equal(f.run('--audit').status,1,file);fs.chmodSync(file,mode);ok(f.run('--audit'));
@@ -222,13 +223,18 @@ test('forward deployment refuses a non-main branch before touching destinations'
   const f=fixture(t); f.git('checkout','-b','synthetic-other');
   const before=tree(f.home), result=f.run(); assert.equal(result.status,1); assert.match(result.stderr,/require main/); assert.deepEqual(tree(f.home),before);
 });
-test('app inventory rejects drift in the transaction helper', t => {
-  const f=fixture(t); fs.writeFileSync(path.join(f.repo,'tools/transaction.mjs'),'synthetic drift');
-  assert.throws(()=>sourceInventory(f.repo),/working bytes differ/);
+test('committed deployer helper changes keep the receipt current', t => {
+  const f=fixture(t); ok(f.run());
+  for(const name of ['macos_app_deployment.mjs','deployment_files.mjs','transaction.mjs']) fs.appendFileSync(path.join(f.repo,'tools',name),'\n// synthetic helper edit\n');
+  f.git('commit','-qam','Synthetic helper edit');
+  assert.equal(sourceInventory(f.repo).sourceHash,JSON.parse(fs.readFileSync(f.receipt,'utf8')).sourceHash);
+  assert.match(ok(f.run('--audit')).stdout,/OK: .* native deployment/);
 });
-test('app inventory rejects drift in the shared app deployer', t => {
-  const f=fixture(t); fs.writeFileSync(path.join(f.repo,'tools/macos_app_deployment.mjs'),'synthetic drift');
-  assert.throws(()=>sourceInventory(f.repo),/working bytes differ/);
+test('committed temp-leak checker changes drift the receipt', t => {
+  const f=fixture(t); ok(f.run());
+  fs.appendFileSync(path.join(f.repo,'tools/check_no_temp_leaks.sh'),'\n# synthetic edit\n');
+  f.git('commit','-qam','Synthetic checker edit');
+  const result=f.run('--audit'); assert.equal(result.status,1); assert.match(result.stderr,/App source drift; redeploy with node tools\/deploy_telltale\.mjs/);
 });
 test('rollback replaces a damaged installed app with the verified backup',t=>{
  const f=fixture(t);ok(f.run());const first=state(f);f.release('second');const saved=backup(ok(f.run()));

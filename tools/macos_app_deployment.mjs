@@ -8,10 +8,10 @@ import {appTreeHash,makeRelease,replaceAppFromBackup} from './deploy_brew_versio
 import {runTransaction} from './transaction.mjs';
 
 export function createMacosAppDeployment(config) {
-  const {project, appName, executable, contract, helpers, requiredInputs, label, envPrefix, receiptName, backupName, removePrefix, receiptPrefix, buildPrefix, scriptName, repoRoot} = config;
-  const buildInput=name=>helpers.includes(name) || ['Package.swift','Makefile'].some(n=>name===project+'/'+n) || new RegExp('^'+project+'/(Sources|Resources|Tests|tools)/').test(name);
+  const {project, appName, executable, contract, buildHelpers, requiredInputs, label, envPrefix, receiptName, backupName, removePrefix, receiptPrefix, buildPrefix, scriptName, repoRoot} = config;
+  const buildInput=name=>buildHelpers.includes(name) || ['Package.swift','Makefile'].some(n=>name===project+'/'+n) || new RegExp('^'+project+'/(Sources|Resources|Tests|tools)/').test(name);
 function sourceInventory(repo,snapshot) {
-  const listing=snapshot?parseIndexSnapshot(snapshot):parseStagedListing(execFileSync('git',['-C',repo,'ls-files','--stage','--sparse','-z','--',project,...helpers],{encoding:'utf8'}));
+  const listing=snapshot?parseIndexSnapshot(snapshot):parseStagedListing(execFileSync('git',['-C',repo,'ls-files','--stage','--sparse','-z','--',project,...buildHelpers],{encoding:'utf8'}));
   const entries=normalizeEntries(listing.filter(e=>buildInput(e.name)));
   for(const name of requiredInputs) {
     if(!entries.some(e=>e.name===name)) throw Error('Required app build input missing: '+name);
@@ -50,8 +50,8 @@ function readReceipt(file) {
 }
 function verify(inputs,expectation,app,receipt) {
   const r=readReceipt(receipt);
-  if(r.sourceHash!==inputs.sourceHash || r.version!==expectation.CFBundleShortVersionString) throw Error('App source drift');
-  if(appTreeHash(app)!==r.appTreeHash) throw Error('App bytes or mode drift');
+  if(r.sourceHash!==inputs.sourceHash || r.version!==expectation.CFBundleShortVersionString) throw Error('App source drift; redeploy with node tools/'+scriptName);
+  if(appTreeHash(app)!==r.appTreeHash) throw Error('App bytes or mode drift; redeploy with node tools/'+scriptName);
   validate(app,expectation,r.signingIdentity,false);
   return r;
 }
