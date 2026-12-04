@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-02",
+ "checked": "2026-12-04",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -45,6 +45,163 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "Qwen4-35B-A3B",
+   "lab": "Alibaba (Qwen)",
+   "date": "2026-12-04",
+   "level": 2,
+   "field": "general",
+   "reason": "Roster lab, open-weight model in the main line"
+  },
+  {
+   "model": "FLUNG 8B",
+   "lab": "Black Forest Labs",
+   "date": "2026-12-04",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "MiniMax M4",
+   "lab": "MiniMax",
+   "date": "2026-12-03",
+   "level": 1,
+   "field": "general",
+   "reason": "Roster lab, top general model"
+  },
+  {
+   "model": "FLUX 3.1 Image",
+   "lab": "Black Forest Labs",
+   "date": "2026-12-03",
+   "level": 2,
+   "field": "image",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis text-to-image ranks 7 and 8 for Quality and Fast, respectively, on December 4."
+  },
+  {
+   "model": "MAI-Transcribe-2.5",
+   "lab": "Microsoft",
+   "date": "2026-12-03",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis non-streaming transcription: tied among the leaders at 1.95% word error rate on December 4."
+  },
+  {
+   "model": "Molmo 3 family",
+   "lab": "Ai2",
+   "date": "2026-12-03",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "MedGemma 2 family",
+   "lab": "Google",
+   "date": "2026-12-03",
+   "level": 3,
+   "field": "science",
+   "reason": "Legal, medical or life-science specialization"
+  },
+  {
+   "model": "SOV-Omni-1-Mini",
+   "lab": "Salesforce",
+   "date": "2026-12-03",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Gemini 4 Live",
+   "lab": "Google",
+   "date": "2026-12-02",
+   "level": 2,
+   "field": "audio",
+   "reason": "Roster lab, lead voice model"
+  },
+  {
+   "model": "Gemini 4 Live Translate",
+   "lab": "Google",
+   "date": "2026-12-02",
+   "level": 2,
+   "field": "audio",
+   "reason": "Roster lab, lead voice model"
+  },
+  {
+   "model": "GLM-5.4 (public API)",
+   "lab": "Z.ai (Zhipu)",
+   "date": "2026-12-02",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: public API",
+   "of": {
+    "model": "GLM-5.4 (Coding Plan release)",
+    "date": "2026-11-23"
+   },
+   "kind": "stage",
+   "label": "public API"
+  },
+  {
+   "model": "Fish Audio S3 Pro",
+   "lab": "Fish Audio",
+   "date": "2026-12-02",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis provider-voice Speech Arena rank 3 on December 4."
+  },
+  {
+   "model": "Fish Audio Transcribe Stream 2",
+   "lab": "Fish Audio",
+   "date": "2026-12-02",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Fish Audio Transcribe 2 Pro",
+   "lab": "Fish Audio",
+   "date": "2026-12-02",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "MolmoWeb 2 family",
+   "lab": "Ai2",
+   "date": "2026-12-02",
+   "level": 3,
+   "field": "coding",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Flint 1.1",
+   "lab": "Recursive",
+   "date": "2026-12-02",
+   "level": 3,
+   "field": "general",
+   "reason": "Snapshot: 1.1 post-training update",
+   "of": {
+    "model": "Flint",
+    "date": "2026-10-21"
+   },
+   "kind": "snapshot",
+   "label": "1.1 post-training update"
+  },
+  {
+   "model": "Alpamayo 2 Edge for Robotics",
+   "lab": "NVIDIA",
+   "date": "2026-12-01",
+   "level": 3,
+   "field": "world",
+   "reason": "Variant: robot navigation variant",
+   "of": {
+    "model": "Alpamayo 2 Edge (announcement)",
+    "date": "2026-10-21"
+   },
+   "kind": "variant",
+   "label": "robot navigation variant"
+  },
   {
    "model": "CellGemma",
    "lab": "Google",

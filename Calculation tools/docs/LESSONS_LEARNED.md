@@ -31,3 +31,4 @@
 - **Keep classification metadata outside DATA.** Update manifests compare raw release rows deeply; join levels only after loading the raw rows so classification changes do not alter manifest fidelity.
 - **Treat generated replacement text as literal.** A model name can contain replacement tokens such as `$&`; use a callback when replacing generated HTML and test repeat writes with such a name.
 - **Derive calendar coverage from the dataset dates.** The December refresh extended the month bins from 35 to 36. Check the first and last month, inclusive span, and contiguous bins against the raw dates so a valid new month does not break the test.
+- **Use all relevant update manifests for monthly report checks.** A new cycle can add rows to the same month and correct earlier rows. Verify both cycles and apply corrections before checking each row's source link.
