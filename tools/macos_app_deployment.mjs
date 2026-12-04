@@ -8,10 +8,10 @@ import {appTreeHash,makeRelease,replaceAppFromBackup} from './deploy_brew_versio
 import {runTransaction} from './transaction.mjs';
 
 export function createMacosAppDeployment(config) {
-  const {project, appName, executable, contract, helpers, requiredInputs, label, envPrefix, receiptName, backupName, removePrefix, receiptPrefix, buildPrefix, scriptName, repoRoot} = config;
-  const buildInput=name=>helpers.includes(name) || ['Package.swift','Makefile'].some(n=>name===project+'/'+n) || new RegExp('^'+project+'/(Sources|Resources|Tests|tools)/').test(name);
+  const {project, appName, executable, contract, buildHelpers, requiredInputs, label, envPrefix, receiptName, backupName, removePrefix, receiptPrefix, buildPrefix, scriptName, repoRoot} = config;
+  const buildInput=name=>buildHelpers.includes(name) || ['Package.swift','Makefile'].some(n=>name===project+'/'+n) || new RegExp('^'+project+'/(Sources|Resources|Tests|tools)/').test(name);
 function sourceInventory(repo,snapshot) {
-  const listing=snapshot?parseIndexSnapshot(snapshot):parseStagedListing(execFileSync('git',['-C',repo,'ls-files','--stage','--sparse','-z','--',project,...helpers],{encoding:'utf8'}));
+  const listing=snapshot?parseIndexSnapshot(snapshot):parseStagedListing(execFileSync('git',['-C',repo,'ls-files','--stage','--sparse','-z','--',project,...buildHelpers],{encoding:'utf8'}));
   const entries=normalizeEntries(listing.filter(e=>buildInput(e.name)));
   for(const name of requiredInputs) {
     if(!entries.some(e=>e.name===name)) throw Error('Required app build input missing: '+name);

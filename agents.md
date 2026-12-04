@@ -137,6 +137,7 @@ Project-specific validation commands, applied with the Testing Scope above. A co
   - `node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_calculator_pages.test.mjs tools/tests/deploy_copies.test.mjs tools/tests/transaction.test.mjs` (installer lifecycles and shared filesystem helpers).
   - `node --test tools/tests/check_static_deployments.test.mjs`
   - `zsh tools/tests/test_check_local_deployments.zsh`
+  - A native app's receipt covers its own project files and, for Telltale and Tripwire, `tools/check_no_temp_leaks.sh`. A change to those leaves that app reported as drifted until its deployer installs it again. A completion report for such a change names every native app it leaves drifted, with its deployer command.
   - Changes to the static audit or its child runner also require Market Atlas's complete suites above. The app synthetic command does not implicitly run root suites.
 - Docker update propagation (`docker/propagate-updates.zsh`):
   - `zsh docker/tests/test_propagate_updates.zsh` (stubbed refresh/deploy suite; no Docker, network or real deployment access).

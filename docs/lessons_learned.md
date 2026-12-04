@@ -1,5 +1,14 @@
 # Lessons learned
 
+## 2026-12-04: Receipts hash what the build uses, not the deployer
+
+The fleet audit reported Anker Charge Monitor and Telltale as drifted though neither
+app's code had changed: their source hash included the deployer scripts, so one
+edit to a shared script moved every app's hash. A receipt records the source an
+installed app was built from, so it hashes only the files the build copies or
+runs (the project folder, plus `tools/check_no_temp_leaks.sh` for Telltale and
+Tripwire); Brew Version, Colophon and Storage Monitor already followed this rule.
+
 ## 2026-12-04: Capture pages only while the screen is available
 
 Tripwire reported every product photo on two pages removed, then added back,
