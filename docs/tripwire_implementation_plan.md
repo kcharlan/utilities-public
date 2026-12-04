@@ -35,7 +35,7 @@ The exploratory spike was discarded. Use synthetic fixtures for verification.
   before opening the database.
 - **Console**. Group pages as specified in [Console window](#task-3-console-window).
   Leave manual reordering, import, export and an acceptance app out of this release.
-- **Release identity**. Version 0.1.2, build 3 (`TripwireRelease.version` and `.build`), identifier `local.utilities.tripwire`. The bundle icon is `Resources/AppIcon.icns`, drawn by `tools/make_icon.swift`.
+- **Release identity**. Version 0.1.3, build 4 (`TripwireRelease.version` and `.build`), identifier `local.utilities.tripwire`. The bundle icon is `Resources/AppIcon.icns`, drawn by `tools/make_icon.swift`.
 
 ## 3. Layout
 
@@ -227,8 +227,14 @@ public enum Comparison {
 }
 ```
 
-- `noise(between:and:)` returns every text line and every image address whose number of
-  occurrences differs between the two captures.
+- `noise(between:and:)` returns every text line whose number of occurrences differs between
+  the two captures, and image addresses whose counts differ only when each capture has images
+  the other lacks (a swap). Images only one load has are an omission, not variation, and are
+  not learned.
+- `restoringOmittedImages(from:into:)` returns the second capture with the first capture's
+  extra images appended (capped at `Capture.maxLines`) when the second only omitted images,
+  that is, it has none the first lacks and the first has some it lacks. Otherwise it returns
+  the second capture unchanged.
 - `difference` skips values in `noise`. For each other value, a higher count in `current`
   puts it in the added list once per extra occurrence, and a lower count puts it in the
   removed list once per missing occurrence. Added values keep the order of first appearance
@@ -315,12 +321,16 @@ bookkeeping appropriate to the outcome.
   text watch prepares `.rebased(b, .firstReadableText)`. A readable page returning
   from a readable redirected baseline to its entered address prepares
   `.rebased(b, .returnedToAddress)`.
+- **Omitted images.** After the stability checks (same location key and status), let `b` be
+  `Comparison.restoringOmittedImages(from: a, into: second)`. Every comparison, baseline
+  and redirect check below uses `b`; learning uses the raw pair, and the observed landing key
+  comes from the raw second load.
 - **Noise guard.** Use `page.noise` when `b.locationKey == page.automaticNoiseLocationKey`
   and `page.userNoise` otherwise. Take the baseline's text set as the reference
   only when the baseline is from this landing and is readable with a readable `b`, or is a
   refusal with text and the same status as a refusing `b`. Otherwise use the union of both new
   captures' text sets. Subtract the selected noise from the reference. Compute the
-  candidate from `Comparison.noise(between: a, and: b)` minus the same selected noise.
+  candidate from `Comparison.noise(between: a, and: <raw second load>)` minus the same selected noise.
   If the reference meets
   `noiseGuardMinimumLines` and `reference.intersection(candidate.text).count * 2 > reference.count`,
   return `.failed(.unstable, "")`, except when both loads are refusals: then treat
@@ -665,17 +675,42 @@ with no window: it opens the store, checks due pages and writes results.
   before the next due-page query. Stop
   cancels any wait or load, and a restart waits for the old loop to finish before running
   another. Recompute due work after a wake, with one check per overdue page.
+  Suspension: `setAvailable(_:)` takes the screen's availability. Unavailable suspends at
+  once: it cancels an in-progress check by restarting the loop, or wakes the waiter when idle.
+  A suspended loop publishes no next wake and parks until woken, running no checks. Available
+  again starts a resume task that sleeps `resumeDelay` (`CheckScheduler.defaultResumeDelay`,
+  10 s, injectable) and then clears the suspension, kicks and publishes, so windows are
+  visible again first. Any availability change cancels a pending resume. `stateChanged`
+  reports `(checking, nextWake, paused)`.
 - `AppDelegate.swift`: inject paths, the loader factory, event sources, activity
   begin/end, and `quit`/`reportFailure` closures. Follow the lifecycle seams in
   [Telltale's AppDelegate](../telltale/Sources/Telltale/AppDelegate.swift). On launch:
   acquire the instance gate (quit if
   another instance holds it); open the store read-write; build the effects group, runner and
-  scheduler; start `SystemEvents` so a wake calls `scheduler.kick()`; start the scheduler;
+  scheduler (passing `checkResumeDelay`, default `CheckScheduler.defaultResumeDelay`); start
+  `SystemEvents` so a wake calls `scheduler.kick()` and availability changes call
+  `scheduler.setAvailable(_:)`; set `scheduler.stateChanged` to update `PagesModel.nextWake`
+  and `checksPaused`; start the scheduler;
   begin a `ProcessInfo` activity with `.userInitiatedAllowingIdleSystemSleep`, held until
   termination, so App Nap doesn't delay checks. On a gate or store error, report the
   failure and quit without starting the scheduler.
-  `applicationShouldTerminateAfterLastWindowClosed` returns false. On terminate: stop the
-  scheduler and events, end the activity, release the gate.
+  `applicationShouldTerminateAfterLastWindowClosed` returns false.
+  `applicationDidBecomeActive` refreshes the login state and calls `events.userActive()`.
+  On terminate: stop the scheduler and events, end the activity, release the gate.
+- `SystemEvents.swift`: `SystemEvent` covers wake, screens slept/woke, screen locked/unlocked,
+  screen saver started/stopped and session resigned/activated. `ScreenState` holds
+  `displaysAsleep`, `locked`, `screenSaver` and `sessionAway`; `available` is true when none
+  is set. `SystemEvents(sources:initial:wake:availability:)` seeds its state from `initial` on
+  `start()` (native: `CGSessionCopyCurrentDictionary` for locked and off-console; displays
+  assumed awake, screen saver off) and reports availability, then calls `availability` only
+  when `available` changes. `userActive()` resets the state to available, clearing a missed
+  notification. `NativeSystemEvents` observes the workspace wake, screens sleep/wake and
+  session resign/become-active notifications, plus the distributed `com.apple.screenIsLocked`,
+  `screenIsUnlocked`, `screensaver.didstart` and `screensaver.didstop` notifications with
+  `.deliverImmediately`, because a Dock app that is rarely active would otherwise receive
+  them only on activation. `PagesModel.checksPaused` makes `ActivityCopy.statusLine` return
+  `ActivityCopy.pausedLine` ("Paused while the screen is off or locked") when no check is
+  running.
 
 Tests (`Tests/TripwireAppTests/`):
 
@@ -1058,9 +1093,11 @@ and `seen` ("Mark as seen"), and `tripwire.failure` with `acknowledge` ("Acknowl
   [comparison rules](#53-comparison-comparecomparisonswift). Explain that replacing
   image bytes at a stable address is invisible to this comparison.
 - Describe the [refusal behavior and its explanation](#71-status-and-failure-sentences-copyswift).
-- Explain that automatic noise learning can mask a change that arrives between
-  loads or when one load misses part of the page. Point to "Ignored lines"
-  for reviewing and reversing it. An exact manual ignore has to be repeated for
+- Explain that automatic noise learning ignores values that vary between paired loads,
+  but not an image only one load has when the other has no image of its own of that kind;
+  that counts as on the page. Learning can still mask a real change that arrives between
+  loads, or text that one load misses. Point to "Ignored lines" for reviewing and
+  reversing it. An exact manual ignore has to be repeated for
   slowly changing values with new text. Refer to the evaluator for the noise guard.
 
 ### 7.4 Lessons for the ports
