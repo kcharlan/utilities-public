@@ -202,3 +202,64 @@ import Testing
     Issue.record("expected phrase flip")
   }
 }
+
+private func omissionCapture(_ images: [String]) -> Capture {
+  Capture.make(
+    status: 200, finalURL: "https://example.invalid/", rawText: "same",
+    rawImages: images.map { "https://example.invalid/\($0).jpg" })
+}
+private let omissionAll = ["a", "b", "c"]
+private let omissionSome = ["a"]
+
+@Test func evaluatorTreatsImageOmittedByOneLoadAsPresent() {
+  let full = omissionCapture(omissionAll)
+  let short = omissionCapture(omissionSome)
+  let page = PageSnapshot(addressKey: full.locationKey, mode: .any, baseline: full)
+  for (first, second) in [(short, full), (full, short)] {
+    let decision = CheckEvaluator.evaluate(
+      page, first: .loaded(first), second: .loaded(second), beganAt: .now, failuresBeforeAlert: 3)
+    #expect(decision.outcome == .unchanged(rebaseline: nil))
+    #expect(decision.newNoise.images.isEmpty)
+  }
+}
+@Test func evaluatorDoesNotLearnImagesMissingFromBaselineAndOneLoad() {
+  let full = omissionCapture(omissionAll)
+  let short = omissionCapture(omissionSome)
+  let now = Date(timeIntervalSince1970: 1000)
+  for (first, second) in [(short, full), (full, short)] {
+    var page = PageSnapshot(addressKey: short.locationKey, mode: .any, baseline: short)
+    let initial = CheckEvaluator.evaluate(
+      page, first: .loaded(first), second: .loaded(second), beganAt: now, failuresBeforeAlert: 3)
+    #expect(initial.outcome == .pending)
+    #expect(initial.newNoise.images.isEmpty)
+    page.pendingSince = now.addingTimeInterval(-CheckEvaluator.confirmationDelay - 1)
+    page.pendingLocationKey = short.locationKey
+    let confirmed = CheckEvaluator.evaluate(
+      page, first: .loaded(first), second: .loaded(second), beganAt: now, failuresBeforeAlert: 3)
+    guard case .changed(_, let difference) = confirmed.outcome else {
+      Issue.record("expected confirmed change")
+      continue
+    }
+    #expect(
+      Set(difference.addedImages)
+        == [
+          "https://example.invalid/b.jpg", "https://example.invalid/c.jpg",
+        ])
+    #expect(confirmed.newNoise.images.isEmpty)
+  }
+}
+@Test func evaluatorBaselinesUnionOfImagesFromBothLoads() {
+  let full = omissionCapture(omissionAll)
+  let short = omissionCapture(omissionSome)
+  let page = PageSnapshot(addressKey: full.locationKey, mode: .any)
+  for (first, second) in [(short, full), (full, short)] {
+    let decision = CheckEvaluator.evaluate(
+      page, first: .loaded(first), second: .loaded(second), beganAt: .now, failuresBeforeAlert: 3)
+    guard case .baselineCaptured(let captured) = decision.outcome else {
+      Issue.record("expected baseline")
+      continue
+    }
+    #expect(Set(captured.imageURLs) == Set(full.imageURLs))
+    #expect(decision.newNoise.images.isEmpty)
+  }
+}

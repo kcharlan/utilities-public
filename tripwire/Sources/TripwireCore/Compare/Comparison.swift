@@ -76,7 +76,17 @@ public enum Comparison {
   public static func noise(between a: Capture, and b: Capture) -> Noise {
     let (la, lr) = differences(a.textLines, b.textLines, excluding: [])
     let (ia, ir) = differences(a.imageURLs, b.imageURLs, excluding: [])
-    return Noise(text: Set(la + lr), images: Set(ia + ir))
+    // An image only one load has is an omission, not variation; only a swap is noise.
+    let images = !ia.isEmpty && !ir.isEmpty ? Set(ia + ir) : []
+    return Noise(text: Set(la + lr), images: images)
+  }
+  /// Adds the images only the first load had when the second load merely omitted them.
+  public static func restoringOmittedImages(from a: Capture, into b: Capture) -> Capture {
+    let (extraInB, extraInA) = differences(a.imageURLs, b.imageURLs, excluding: [])
+    guard extraInB.isEmpty, !extraInA.isEmpty else { return b }
+    return Capture(
+      status: b.status, finalURL: b.finalURL, textLines: b.textLines,
+      imageURLs: Array((b.imageURLs + extraInA).prefix(Capture.maxLines)))
   }
   public static func difference(from baseline: Capture, to current: Capture, noise: Noise)
     -> Difference
