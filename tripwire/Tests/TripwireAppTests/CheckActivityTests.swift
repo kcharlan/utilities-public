@@ -176,15 +176,15 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
   func line(_ stage: CheckStage, _ queued: Int) -> String {
     ActivityCopy.statusLine(
       current: CheckActivity.Current(pageID: 1, name: "Synthetic", stage: stage, queued: queued, nextPageID: nil),
-      nextWake: nil, hasScheduledPages: true, now: start)
+      nextWake: nil, hasScheduledPages: true, now: start, paused: false)
   }
   #expect(line(.firstLoad, 0) == "Checking Synthetic, first load of 2")
   #expect(line(.secondLoad, 1) == "Checking Synthetic, second load of 2, then 1 more page")
   #expect(line(.comparing, 3) == "Checking Synthetic, comparing, then 3 more pages")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: start, hasScheduledPages: false, now: start) == "Nothing scheduled")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: nil, hasScheduledPages: true, now: start) == "Nothing scheduled")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: start.addingTimeInterval(-1), hasScheduledPages: true, now: start) == "Check due")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: start.addingTimeInterval(7200), hasScheduledPages: true, now: start) == "Next check in 2 hours")
+  #expect(ActivityCopy.statusLine(current: nil, nextWake: start, hasScheduledPages: false, now: start, paused: false) == "Nothing scheduled")
+  #expect(ActivityCopy.statusLine(current: nil, nextWake: nil, hasScheduledPages: true, now: start, paused: false) == "Nothing scheduled")
+  #expect(ActivityCopy.statusLine(current: nil, nextWake: start.addingTimeInterval(-1), hasScheduledPages: true, now: start, paused: false) == "Check due")
+  #expect(ActivityCopy.statusLine(current: nil, nextWake: start.addingTimeInterval(7200), hasScheduledPages: true, now: start, paused: false) == "Next check in 2 hours")
 }
 
 @Test func checkingSentencesNameEachStage() {
@@ -241,7 +241,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 }
 
 @Test func versionTextReadsTripwiresBundleAndFallsBackToTheRelease() throws {
-  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.2 (3)")
+  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.3 (4)")
   #expect(AppVersion.text(bundle: .main) == "Tripwire \(TripwireRelease.version) (\(TripwireRelease.build))")
   try withScratchDirectory { directory in
     func bundle(_ name: String, identifier: String) throws -> Bundle {
@@ -258,7 +258,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let tripwire = try bundle("Synthetic", identifier: TripwireRelease.bundleIdentifier)
     let other = try bundle("Other", identifier: "com.example.other")
     #expect(AppVersion.text(bundle: tripwire) == "Tripwire 9.8.7 (65)")
-    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.2 (3)")
+    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.3 (4)")
   }
 }
 
@@ -323,4 +323,11 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     }
     #expect(MainSplitController.clamp(.nan) == 210)
   }
+}
+
+@Test func statusLineReportsPausedChecksUnlessOneIsRunning() {
+  #expect(ActivityCopy.statusLine(current: nil, nextWake: start, hasScheduledPages: true, now: start, paused: true) == ActivityCopy.pausedLine)
+  #expect(ActivityCopy.pausedLine == "Paused while the screen is off or locked")
+  let current = CheckActivity.Current(pageID: 1, name: "Synthetic", stage: .firstLoad, queued: 0, nextPageID: nil)
+  #expect(ActivityCopy.statusLine(current: current, nextWake: nil, hasScheduledPages: true, now: start, paused: true) == "Checking Synthetic, first load of 2")
 }

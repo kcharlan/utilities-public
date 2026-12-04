@@ -51,6 +51,8 @@ import WebKit
   #expect(line() == "Next check \(ActivityCopy.relative(now.addingTimeInterval(600), now: now))")
   model.pause(page)
   #expect(line() == "Nothing scheduled")
+  model.checksPaused = true
+  #expect(line() == ActivityCopy.pausedLine)
 }
 
 @MainActor @Test func browserUsesInjectedStoreAndCloseRequestsOnlyOnce() throws {

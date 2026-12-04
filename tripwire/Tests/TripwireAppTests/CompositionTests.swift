@@ -58,3 +58,33 @@ import UserNotifications
   delegate.console?.windowDidBecomeKey(event)
   #expect(!item.enabled)
 }
+
+@MainActor private final class CompositionEvents: SystemEventSource {
+  var handler: (@MainActor @Sendable (SystemEvent) async -> Void)?
+  func start(_ handler: @escaping @MainActor @Sendable (SystemEvent) async -> Void) { self.handler = handler }
+  func stop() { handler = nil }
+}
+@MainActor @Test func displaySleepPausesChecksUntilTheAppIsActive() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-paused-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let source = CompositionEvents()
+  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { CompositionLoader() }, eventSources: [source], checkResumeDelay: .zero, beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+  let event = Notification(name: .init("synthetic"))
+  delegate.applicationDidFinishLaunching(event)
+  defer { delegate.applicationWillTerminate(event) }
+  let model = try #require(delegate.model)
+  let store = try #require(delegate.store)
+  #expect(!model.checksPaused)
+  await source.handler?(.screensSlept)
+  #expect(model.checksPaused)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  delegate.scheduler?.kick()
+  for _ in 0..<50 { await Task.yield() }
+  #expect(try store.page(page.id)?.lastCheckAt == nil)
+  delegate.applicationDidBecomeActive(event)
+  for _ in 0..<1000 where model.checksPaused { await Task.yield() }
+  #expect(!model.checksPaused)
+  for _ in 0..<1000 where try store.page(page.id)?.lastCheckAt == nil { await Task.yield() }
+  #expect(try store.page(page.id)?.lastCheckAt != nil)
+}

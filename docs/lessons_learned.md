@@ -1,5 +1,17 @@
 # Lessons learned
 
+## 2026-12-04: Capture pages only while the screen is available
+
+Tripwire reported every product photo on two pages removed, then added back,
+while nothing had changed. Each false capture ran while every display slept;
+the inferred mechanism, not reproduced, is that WebKit stops rendering a hidden
+window, so fade-in images never become visible. Schedule captures only while the
+screen is available (displays awake, unlocked, no screen saver, session on the
+console), and never learn noise from content that one load merely omitted: a
+missed load is not evidence the content varies. A Dock app that is rarely
+active must register distributed-notification observers with
+`.deliverImmediately`, or it receives them only when activated.
+
 ## 2026-11-30: Keep saved selections independent of display labels
 
 FrontierCode renamed its harness labels and Model Ladder treated every saved

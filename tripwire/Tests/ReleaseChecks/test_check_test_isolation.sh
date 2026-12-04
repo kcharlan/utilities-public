@@ -32,6 +32,12 @@ let web = WKWebsiteDataStore.default()
 let notifications = UNUserNotificationCenter.current()
 NSWorkspace.shared.open(url)
 let session = URLSession.shared
+let distributed = DistributedNotificationCenter.default()
+let workspace = NSWorkspace.shared.notificationCenter
+let native = NativeSystemEvents()
+let spaced = NativeSystemEvents( )
+let events = SystemEvents(wake: {}, availability: { _ in })
+let spacedEvents = SystemEvents( wake: {}, availability: { _ in })
 CASES
 
 # Permitted injected-path code and /bin/launchctl literals pass.
@@ -46,6 +52,8 @@ let login = LoginItem(service: LoginServiceStub())
 let status: LoginStatus = .notRegistered
 let record = PreferencesLaunchRecord(preferences: MemoryPreferences())
 let suite = MyLoginItem()
+let native = NativeSystemEvents(workspace: NotificationCenter(), distributed: FakeDistributed())
+let events = SystemEvents(sources: [source], wake: {}, availability: { _ in })
 SWIFT
 "$checker" "$scratch/permitted" || fail 'permitted injected-path code was rejected'
 
