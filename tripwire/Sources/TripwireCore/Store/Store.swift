@@ -1,5 +1,7 @@
 import Foundation
 import SQLite3
+import Darwin
+import CryptoKit
 
 public enum StoreError: Error, Equatable, Sendable, LocalizedError {
     /// A read-only open found no database, or one that was never migrated.
@@ -36,11 +38,17 @@ public final class Store {
     public let mode: Mode
     public var schemaVersion: Int { (try? userVersion()) ?? 0 }
     let db: OpaquePointer
+    private let url: URL
+    private let backupStem: String
+    private let sync: @Sendable (Int32, Bool) -> Int32
     private var inTransaction = false
 
-    private init(db: OpaquePointer, mode: Mode) {
+    private init(db: OpaquePointer, mode: Mode, url: URL, backupStem: String, sync: @escaping @Sendable (Int32, Bool) -> Int32 = { fd, _ in Darwin.fsync(fd) }) {
         self.db = db
         self.mode = mode
+        self.url = url
+        self.backupStem = backupStem
+        self.sync = sync
     }
 
     deinit { sqlite3_close_v2(db) }
@@ -50,6 +58,16 @@ public final class Store {
     /// opens are safe. `.readOnly` never migrates and throws `notInitialized` when
     /// `user_version` is 0.
     public static func open(_ url: URL, mode: Mode, busyTimeout: Duration = .seconds(5)) throws -> Store {
+        try open(url, mode: mode, busyTimeout: busyTimeout, sync: { fd, _ in Darwin.fsync(fd) })
+    }
+
+    // Inject only the two durability operations for deterministic failure tests.
+    static func open(_ url: URL, mode: Mode, busyTimeout: Duration = .seconds(5), sync: @escaping @Sendable (Int32, Bool) -> Int32) throws -> Store {
+        let name = url.lastPathComponent.lowercased()
+        if mode != .readOnly && (name == "tripwire-schema1-backup.sqlite" ||
+            (name.hasPrefix("tripwire-schema1-backup-db-") && name.hasSuffix(".sqlite"))) {
+            throw StoreError.invalidData("Schema backup files cannot be opened for writing")
+        }
         let timeoutMilliseconds = Int32(clamping: max(0, busyTimeout.components.seconds) * 1_000
             + busyTimeout.components.attoseconds / 1_000_000_000_000_000)
         for suffix in ["", "-wal", "-shm", "-journal"] { try TripwirePaths.validate(URL(fileURLWithPath: url.path + suffix)) }
@@ -73,7 +91,15 @@ public final class Store {
             sqlite3_close_v2(handle)
             throw StoreError.sqlite(code: code, message: message, context: "opening \(url.lastPathComponent)")
         }
-        let store = Store(db: handle, mode: mode)
+        let stem: String
+        do {
+            let basename = mode == .readOnly ? url.lastPathComponent : try actualBasename(url)
+            stem = backupStem(for: basename)
+        } catch {
+            sqlite3_close_v2(handle)
+            throw error
+        }
+        let store = Store(db: handle, mode: mode, url: url, backupStem: stem, sync: sync)
         sqlite3_busy_timeout(handle, timeoutMilliseconds)
 
         switch mode {
@@ -86,6 +112,7 @@ public final class Store {
             if version == 0 { throw StoreError.notInitialized }
             if version != Schema.currentVersion { throw StoreError.unsupportedSchemaVersion(version) }
             try store.exec("PRAGMA foreign_keys = ON")
+            if try store.hasBackupStaging() { try store.transaction { try store.clearBackupStaging() } }
         case .readWrite:
             let version = try store.userVersion()
             if version > Schema.currentVersion { throw StoreError.unsupportedSchemaVersion(version) }
@@ -146,22 +173,106 @@ public final class Store {
 
     // MARK: Migration
 
-    private func userVersion() throws -> Int {
+    func userVersion() throws -> Int {
         try query("PRAGMA user_version") { $0.int(0) }.first ?? 0
     }
 
     private func migrateIfNeeded() throws {
         // Fast path: an already-migrated database needs no write lock.
         let observed = try userVersion()
-        if observed == Schema.currentVersion { return }
+        if observed == Schema.currentVersion {
+            if try !hasBackupStaging() { return }
+        }
         if observed > Schema.currentVersion { throw StoreError.unsupportedSchemaVersion(observed) }
         try transaction {
             // Re-check under the write lock: another first open may have migrated meanwhile.
             let version = try userVersion()
             if version > Schema.currentVersion { throw StoreError.unsupportedSchemaVersion(version) }
+            try clearBackupStaging()
+            if version == Schema.currentVersion { return }
+            if version == 1 { try backupVersion1() }
             if version < 1 { for statement in Schema.version1 { try exec(statement) } }
+            if version < 2 { for statement in Schema.version2 { try exec(statement) } }
             try exec("PRAGMA user_version = \(Schema.currentVersion)")
         }
+    }
+
+    private static func backupStem(for basename: String) -> String {
+        if basename == "tripwire.sqlite" { return "tripwire-schema1-backup" }
+        let digest = SHA256.hash(data: Data(basename.utf8))
+        return "tripwire-schema1-backup-db-" + digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static func actualBasename(_ url: URL) throws -> String {
+        // Avoid opening and closing another database descriptor: closing one can release
+        // process-wide SQLite locks held by a different Store on this inode.
+        try TripwirePaths.validate(url, required: true)
+        guard let name = try url.resourceValues(forKeys: [.nameKey]).name, !name.isEmpty else {
+            throw StoreError.invalidData("Couldn't resolve the database filename")
+        }
+        return name
+    }
+    private var stagingPrefix: String { backupStem + ".partial-" }
+
+    private func backupStaging() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { $0.lastPathComponent.hasPrefix(stagingPrefix) && UUID(uuidString: String($0.lastPathComponent.dropFirst(stagingPrefix.count))) != nil && (try? TripwirePaths.validate($0, directory: true, required: true)) != nil }
+    }
+
+    private func hasBackupStaging() throws -> Bool { try !backupStaging().isEmpty }
+
+    private func clearBackupStaging() throws {
+        for path in try backupStaging() {
+            // Only remove owner-only real directories; leave all other paths untouched.
+            guard (try? TripwirePaths.validate(path, directory: true, required: true)) != nil else { continue }
+            try FileManager.default.removeItem(at: path)
+        }
+    }
+
+    private func backupVersion1() throws {
+        let directory = url.deletingLastPathComponent()
+        let staging = directory.appending(path: stagingPrefix + UUID().uuidString)
+        guard mkdir(staging.path, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let copy = staging.appending(path: "copy.sqlite")
+        let final = directory.appending(path: backupStem + ".sqlite")
+        let count = try query("SELECT COUNT(*) FROM pages") { $0.int(0) }.first
+        do {
+            let source = try Self.helperStore(url)
+            try source.run("VACUUM INTO ?", [.text(copy.path)])
+        }
+        guard chmod(copy.path, 0o600) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try TripwirePaths.validate(copy, required: true)
+        do {
+            let snapshot = try Self.helperStore(copy)
+            guard try snapshot.userVersion() == 1,
+                  try snapshot.query("PRAGMA quick_check", [], { $0.text(0) }) == ["ok"],
+                  try snapshot.query("SELECT COUNT(*) FROM pages", [], { $0.int(0) }).first == count
+            else { throw StoreError.invalidData("Schema backup verification failed") }
+        }
+        let fd = Darwin.open(copy.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        do {
+            try TripwirePaths.validateDescriptor(fd, path: copy)
+            guard sync(fd, false) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch { close(fd); throw error }
+        close(fd)
+        guard rename(copy.path, final.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        let dirFD = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard dirFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(dirFD) }
+        guard sync(dirFD, true) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
+    private static func helperStore(_ url: URL) throws -> Store {
+        var handle: OpaquePointer?
+        let code = sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nil)
+        guard code == SQLITE_OK, let handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "out of memory"
+            sqlite3_close_v2(handle)
+            throw StoreError.sqlite(code: code, message: message, context: "opening backup helper")
+        }
+        return Store(db: handle, mode: .readOnly, url: url, backupStem: backupStem(for: url.lastPathComponent))
     }
 
     private func retryingWhileBusy(until deadline: ContinuousClock.Instant, _ body: () throws -> Void) throws {

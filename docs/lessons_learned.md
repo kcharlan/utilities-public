@@ -1,5 +1,13 @@
 # Lessons learned
 
+## 2026-12-05: Anchor shared check intervals
+
+Tripwire rescheduled checks from their finish times, so confirmation rechecks
+moved slots and pages drifted apart; due-time ordering then dictated the run
+order. Anchor each effective interval to a shared cadence, choose the first
+boundary after completion, and order eligible due pages by sidebar position
+while placing already-checked pages behind waiting work.
+
 ## 2026-12-04: Receipts hash what the build uses, not the deployer
 
 The fleet audit reported Anker Charge Monitor and Telltale as drifted though neither
@@ -2890,3 +2898,14 @@ a one-point `Theme.line` fill in SwiftUI and an `NSSplitView` subclass whose
 before its view loads. When a window uses its own palette, give separators the
 palette's line color rather than the system separator, and inspect dark snapshots
 for stray light lines after any layout change.
+
+## 2026-12-05: Keep local drag payloads process-local
+
+An `NSItemProvider` created from a string advertises transferable text. If a
+cancelled drag leaves local state behind, another drag can otherwise reuse an
+exported token, and unrelated text can activate a drop target. Register a
+process-local custom representation, gate drop feedback on that type, and match
+the payload to the current drag token before changing state. An asynchronous
+completion must only clear the token that owns it; a later drag can already be
+in progress. SwiftUI's provider callback does not expose a reliable drag-end
+notification, so do not treat lingering local state alone as proof of a drag.

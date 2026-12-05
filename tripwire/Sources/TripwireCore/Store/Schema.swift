@@ -1,5 +1,10 @@
 enum Schema {
-    static let currentVersion = 1
+    static let currentVersion = 2
+    static let version2 = [
+        "ALTER TABLE pages ADD COLUMN position INTEGER NOT NULL DEFAULT 0",
+        "UPDATE pages SET position=id",
+        "CREATE TABLE cadences (interval_seconds INTEGER PRIMARY KEY, anchor_at REAL NOT NULL)"
+    ]
     static let version1 = [
         """
         CREATE TABLE pages (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, url TEXT NOT NULL, mode TEXT NOT NULL, phrase TEXT, interval_seconds INTEGER, paused INTEGER NOT NULL DEFAULT 0, revision INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, last_check_at REAL, next_check_at REAL, pending_since REAL, pending_location_key TEXT, automatic_noise_location_key TEXT, consecutive_failures INTEGER NOT NULL DEFAULT 0, failure_kind TEXT, failure_detail TEXT, failure_episode_id TEXT, failure_acknowledged INTEGER NOT NULL DEFAULT 0, failure_notified INTEGER NOT NULL DEFAULT 0, CHECK ((pending_since IS NULL) = (pending_location_key IS NULL)))

@@ -133,3 +133,82 @@ import WebKit
   #expect(try store.value(.defaultIntervalSeconds) == 120)
   delegate.console?.window?.close()
 }
+
+@MainActor private final class GatedDelegateLoader: PageLoading {
+  var entered = false
+  var continuation: CheckedContinuation<Void, Never>?
+  func load(_ url: URL) async -> LoadResult {
+    entered = true
+    await withCheckedContinuation { continuation = $0 }
+    return .failed(.timeout)
+  }
+}
+
+@MainActor @Test func delegateActivityExcludesFailedRunnerBackoff() async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-backoff-delegate-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let paths = TripwirePaths(home: home)
+  let store = try Store.open(paths.database, mode: .readWrite)
+  let now = Date().addingTimeInterval(-30)
+  let url = try #require(URL(string: "https://example.invalid"))
+  let blocked = try store.addPage(name: "Blocked", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let current = try store.addPage(name: "Current", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let next = try store.addPage(name: "Next", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  var db: OpaquePointer?
+  #expect(sqlite3_open(paths.database.path, &db) == SQLITE_OK)
+  #expect(sqlite3_exec(db, "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(\(blocked.id),'text','synthetic','invalid',0)", nil, nil, nil) == SQLITE_OK)
+  sqlite3_close(db)
+  let loader = GatedDelegateLoader()
+  var failures = 0
+  let delegate = AppDelegate(paths: paths, makeLoader: { loader }, presentConsoleWindow: { _ in }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in failures += 1 })
+  delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
+  for _ in 0..<2000 where !loader.entered { await Task.yield() }
+  #expect(loader.entered)
+  #expect(failures == 1)
+  let activity = try #require(delegate.model?.activity.current)
+  #expect(activity.pageID == current.id)
+  #expect(activity.queued == 1)
+  #expect(activity.nextPageID == next.id)
+  delegate.scheduler?.stop()
+  loader.continuation?.resume()
+  await delegate.scheduler?.stopAndDrain()
+  delegate.applicationWillTerminate(Notification(name: .init("test")))
+}
+
+@MainActor @Test func moveMenuValidationTracksSelectionAndSheets() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-menu-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { NoLoad() }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+  let event = Notification(name: .init("test"))
+  delegate.applicationDidFinishLaunching(event)
+  defer { delegate.applicationWillTerminate(event) }
+  let model = try #require(delegate.model)
+  let first = try model.store.addPage(name: "Synthetic A", url: #require(URL(string: "https://example.invalid/a")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  let second = try model.store.addPage(name: "Synthetic B", url: #require(URL(string: "https://example.invalid/b")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  try model.reload()
+  let menu = try #require(ApplicationMenu.make().item(withTitle: "Page")?.submenu)
+  let up = try #require(menu.item(withTitle: "Move Up"))
+  let down = try #require(menu.item(withTitle: "Move Down"))
+  #expect(!delegate.validateMenuItem(up))
+  #expect(!delegate.validateMenuItem(down))
+  model.selection = first.id
+  #expect(!delegate.validateMenuItem(up))
+  #expect(delegate.validateMenuItem(down))
+  model.adding = true
+  #expect(!delegate.validateMenuItem(down))
+  model.adding = false
+  model.editing = first
+  #expect(!delegate.validateMenuItem(down))
+  model.editing = nil
+  model.showSettings = true
+  #expect(!delegate.validateMenuItem(down))
+  model.showSettings = false
+  model.selection = second.id
+  #expect(delegate.validateMenuItem(up))
+  #expect(!delegate.validateMenuItem(down))
+  delegate.moveUp(nil)
+  #expect(model.pages.map(\.id) == [second.id, first.id])
+}

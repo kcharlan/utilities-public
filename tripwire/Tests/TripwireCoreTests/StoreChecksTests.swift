@@ -493,12 +493,13 @@ import TripwireTestSupport
         outcome: .baselineCaptured(c), observedLandingKey: c.locationKey,
         newNoise: Noise(text: ["rotating"]), postFailureAlert: false, postRecoveryNotice: false),
       to: page.id, expectedRevision: 0, at: now)
+    // The old expectations counted from the last check and encoded drifting slots.
     try store.setDefaultInterval(7200, at: now.addingTimeInterval(10))
-    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(7200))
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(7210))
     try store.updatePage(
       pageID: page.id, name: page.name, url: page.url, mode: .any, phrase: nil,
       intervalSeconds: 120, at: now.addingTimeInterval(20))
-    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(120))
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(140))
     try store.stopIgnoring(
       value: "rotating", kind: .text, pageID: page.id, at: now.addingTimeInterval(30))
     #expect(try store.noise(pageID: page.id).isEmpty)

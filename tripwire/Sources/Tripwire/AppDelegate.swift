@@ -3,7 +3,7 @@ import Foundation
 import TripwireCore
 import WebKit
 
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
   private let paths: TripwirePaths
   private let makeLoader: () -> any PageLoading
   private let sources: [any SystemEventSource]?
@@ -78,7 +78,7 @@ import WebKit
         reportFailure: reportFailure)
       let scheduler = CheckScheduler(
         store: store, runner: runner, reportFailure: reportFailure, resumeDelay: checkResumeDelay)
-      let model = try PagesModel(store: store, kick: { [weak scheduler] in scheduler?.kick() }, login: login, setBadge: setBadge)
+      let model = try PagesModel(store: store, kick: { [weak scheduler] in scheduler?.kick() }, login: login, setBadge: setBadge, excluded: { [weak scheduler] date in scheduler?.effectiveBackoff(at: date) ?? [] })
       let console = MainWindowController(model: model, present: presentConsoleWindow)
       effects.add(model)
       if let notificationService {
@@ -155,6 +155,20 @@ import WebKit
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool { console?.show(); return true }
   @objc func showTripwire(_ sender: Any?) { console?.show() }
   @objc func showSettings(_ sender: Any?) { console?.showSettings() }
+  @objc func moveUp(_ sender: Any?) { if let model, let id = model.selection { model.move(id, by: -1) } }
+  @objc func moveDown(_ sender: Any?) { if let model, let id = model.selection { model.move(id, by: 1) } }
+  @objc func moveToTop(_ sender: Any?) { if let model, let id = model.selection { model.moveToTop(id) } }
+  @objc func moveToBottom(_ sender: Any?) { if let model, let id = model.selection { model.moveToBottom(id) } }
+  func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+    let action = menuItem.action
+    guard action == #selector(moveUp(_:)) || action == #selector(moveDown(_:)) || action == #selector(moveToTop(_:)) || action == #selector(moveToBottom(_:)) else { return true }
+    guard let model, let id = model.selection, model.editing == nil, !model.adding, !model.showSettings else { return false }
+    switch action {
+    case #selector(moveUp(_:)), #selector(moveToTop(_:)): return model.canMove(id, by: -1)
+    case #selector(moveDown(_:)), #selector(moveToBottom(_:)): return model.canMove(id, by: 1)
+    default: return true
+    }
+  }
   func applicationWillTerminate(_ notification: Notification) {
     scheduler?.stop()
     events?.stop()

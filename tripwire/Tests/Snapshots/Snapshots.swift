@@ -3,7 +3,7 @@ import SwiftUI
 import TripwireCore
 
 @main struct Snapshots {
-  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail"]
+  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail"]
   @MainActor static func main() throws {
     _ = NSApplication.shared
     guard CommandLine.arguments.count == 2 else { fatalError("Expected private output directory") }
@@ -16,8 +16,8 @@ import TripwireCore
       for dark in [false, true] {
         let fixture = home.appendingPathComponent("fixture-\(scene)-\(dark)", isDirectory: true)
         let model = try SyntheticPages.make(home: fixture)
-        guard let changedPage = model.pages.first(where: { $0.name == "Changed" }), changedPage.openChange != nil, changedPage.consecutiveFailures > 0,
-          let pausedPage = model.pages.first(where: { $0.name == "Paused" }), pausedPage.paused, pausedPage.consecutiveFailures > 0,
+        guard let changedPage = model.pages.first(where: { $0.name == "Synthetic change" }), changedPage.openChange != nil, changedPage.consecutiveFailures > 0,
+          let pausedPage = model.pages.first(where: { $0.name == "Synthetic pause" }), pausedPage.paused, pausedPage.consecutiveFailures > 0,
           model.pages.contains(where: { $0.name == "Failing" && $0.status == .couldntCheck }),
           model.pages.contains(where: { $0.name == "Refused" && $0.status == .refused }),
           model.pages.contains(where: { $0.name == "Text" && $0.mode == .textAppears }) else { fatalError("Synthetic scene fixtures are incomplete") }
@@ -28,7 +28,7 @@ import TripwireCore
         }
         if scene.hasPrefix("checking") {
           // Fewer cards so the checked and confirming rows fit above the fold.
-          if scene == "checking" { for page in model.pages where ["Changed", "Paused"].contains(page.name) { try model.store.deletePage(pageID: page.id) }; try model.reload() }
+          if scene == "checking" { for page in model.pages where ["Synthetic change", "Synthetic pause"].contains(page.name) { try model.store.deletePage(pageID: page.id) }; try model.reload() }
           let name = scene == "checking" ? "Text" : "Refused"
           try SyntheticPages.startCheck(on: name, stage: scene == "checking" ? .secondLoad : .comparing, in: model)
           if scene == "checking-detail" { model.selection = model.pages.first(where: { $0.name == name })?.id }
@@ -36,7 +36,20 @@ import TripwireCore
             model.pages.contains(where: { ActivityCopy.confirming($0, now: Date()) != nil }), model.activity.lastFinished != nil else { fatalError("Check activity fixture is incomplete") }
         }
         if ["changed", "failing", "refused", "text"].contains(scene) {
-          guard let page = model.pages.first(where: { $0.name.lowercased() == scene }) else { fatalError("Missing fixture for \(scene)") }
+          let name = scene == "changed" ? "Synthetic change" : scene.capitalized
+          guard let page = model.pages.first(where: { $0.name == name }) else { fatalError("Missing fixture for \(scene)") }
+          model.selection = page.id
+        }
+        if scene == "paused-detail" || scene == "scheduled-detail" {
+          if scene == "scheduled-detail" {
+            _ = try model.store.addPage(name: "Scheduled", url: URL(string: "https://example.invalid/scheduled")!, mode: .any, phrase: nil, intervalSeconds: nil, at: Date().addingTimeInterval(1800))
+            try model.reload()
+          }
+          let name = scene == "paused-detail" ? "Synthetic pause" : "Scheduled"
+          guard let page = model.pages.first(where: { $0.name == name }) else { fatalError("Missing fixture for \(scene)") }
+          if scene == "scheduled-detail" {
+            guard let due = page.nextCheckAt, due > Date() else { fatalError("Scheduled detail must have a future check") }
+          }
           model.selection = page.id
         }
         let root: AnyView

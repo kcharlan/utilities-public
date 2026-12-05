@@ -43,14 +43,15 @@ extension Store {
     }.first
   }
   public func pages() throws -> [PageRecord] {
-    try query("SELECT id FROM pages ORDER BY id") { Int64($0.int(0)) }.compactMap { try page($0) }
+    let order = schemaVersion < 2 ? "id" : "position,id"
+    return try query("SELECT id FROM pages ORDER BY \(order)") { Int64($0.int(0)) }.compactMap { try page($0) }
   }
   public func addPage(
     name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?, at now: Date
   ) throws -> PageRecord {
     try transaction {
       try run(
-        "INSERT INTO pages(name,url,mode,phrase,interval_seconds,created_at,next_check_at) VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO pages(name,url,mode,phrase,interval_seconds,created_at,next_check_at,position) VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM pages))",
         [
           .text(name), .text(url.absoluteString), .text(mode.rawValue), .string(phrase),
           .integer(intervalSeconds), .date(now), .date(now),
@@ -59,6 +60,16 @@ extension Store {
         throw StoreError.invalidData("Page insertion failed")
       }
       return result
+    }
+  }
+  public func movePage(pageID: Int64, toIndex: Int) throws {
+    try transaction {
+      var ids = try query("SELECT id FROM pages ORDER BY position,id") { Int64($0.int(0)) }
+      guard let oldIndex = ids.firstIndex(of: pageID) else { return }
+      ids.remove(at: oldIndex)
+      ids.insert(pageID, at: max(0, min(toIndex, ids.count)))
+      let update = try prepare("UPDATE pages SET position=? WHERE id=?")
+      for (index, id) in ids.enumerated() { try update.run([.integer(index + 1), .int(id)]) }
     }
   }
   public func deletePage(pageID: Int64) throws {
@@ -147,7 +158,16 @@ extension Store {
     guard !p.paused, p.pendingSince == nil, let due = p.nextCheckAt, now < due else { return }
     try run(
       "UPDATE pages SET next_check_at=? WHERE id=?",
-      [.date((p.lastCheckAt ?? now).addingTimeInterval(TimeInterval(seconds))), .int(p.id)])
+      [.date(try nextBoundary(intervalSeconds: seconds, after: now)), .int(p.id)])
+  }
+  func nextBoundary(intervalSeconds: Int, after now: Date) throws -> Date {
+    guard intervalSeconds > 0 else { throw StoreError.invalidData("Interval must be positive") }
+    let interval = TimeInterval(intervalSeconds)
+    guard let anchor = try query("SELECT anchor_at FROM cadences WHERE interval_seconds=?", [.integer(intervalSeconds)], { $0.date(0) }).first else {
+      try run("INSERT INTO cadences(interval_seconds,anchor_at) VALUES(?,?)", [.integer(intervalSeconds), .date(now)])
+      return now.addingTimeInterval(interval)
+    }
+    return anchor.addingTimeInterval((floor(now.timeIntervalSince(anchor) / interval) + 1) * interval)
   }
   public func setDefaultInterval(_ seconds: Int, at now: Date) throws {
     try transaction {
@@ -183,27 +203,35 @@ extension Store {
     let parameters = excluded.map { SQLValue.int($0) } + (dueAt.map { [SQLValue.date($0)] } ?? [])
     return (" WHERE paused=0 AND next_check_at IS NOT NULL" + exclusion + due, parameters)
   }
-  private func scheduleQuery(excluding: Set<Int64>, dueAt: Date?) throws -> (Int64, Date)? {
-    let (filter, parameters) = scheduleFilter(excluding: excluding, dueAt: dueAt)
-    return try query(
-      "SELECT id,next_check_at FROM pages" + filter + " ORDER BY next_check_at,id LIMIT 1", parameters
-    ) { (Int64($0.int(0)), $0.date(1)) }.first
+  public func dueOrder(at now: Date, excluding: Set<Int64> = []) throws -> [Int64] {
+    let (filter, parameters) = scheduleFilter(excluding: excluding, dueAt: now)
+    if try userVersion() < 2 {
+      return try query("SELECT id FROM pages" + filter + " ORDER BY next_check_at,id", parameters) { Int64($0.int(0)) }
+    }
+    return try query("SELECT id FROM pages" + filter + " ORDER BY CASE WHEN last_check_at IS NOT NULL AND last_check_at >= (SELECT MIN(next_check_at) FROM pages" + filter + ") THEN 1 ELSE 0 END, position,id", parameters + parameters) { Int64($0.int(0)) }
   }
   public func nextDuePage(at now: Date, excluding: Set<Int64> = []) throws -> PageRecord? {
-    guard let (id, _) = try scheduleQuery(excluding: excluding, dueAt: now) else { return nil }
+    guard let id = try dueOrder(at: now, excluding: excluding).first else { return nil }
     return try page(id)
   }
   public func nextCheckDate(excluding: Set<Int64> = []) throws -> Date? {
-    try scheduleQuery(excluding: excluding, dueAt: nil)?.1
+    let (filter, parameters) = scheduleFilter(excluding: excluding, dueAt: nil)
+    return try query("SELECT MIN(next_check_at) FROM pages" + filter, parameters) { $0.optionalDate(0) }.first ?? nil
   }
   /// The unpaused page scheduled soonest, other than `excluding`, whether or not it is due.
-  public func nextScheduledPageID(excluding: Set<Int64> = []) throws -> Int64? {
-    try scheduleQuery(excluding: excluding, dueAt: nil)?.0
+  public func nextScheduledPageID(at now: Date, excluding: Set<Int64> = []) throws -> Int64? {
+    if let due = try dueOrder(at: now, excluding: excluding).first { return due }
+    return try nextFuturePageID(at: now, excluding: excluding)
+  }
+  /// The soonest eligible scheduled page, used after a due-order query is empty.
+  package func nextFuturePageID(at now: Date, excluding: Set<Int64> = []) throws -> Int64? {
+    let (filter, parameters) = scheduleFilter(excluding: excluding, dueAt: nil)
+    let order = try userVersion() < 2 ? "next_check_at,id" : "next_check_at,position,id"
+    return try query("SELECT id FROM pages" + filter + " AND next_check_at > ? ORDER BY " + order + " LIMIT 1", parameters + [.date(now)]) { Int64($0.int(0)) }.first
   }
   /// Unpaused pages due at `now`, other than `excluding`.
   public func dueCount(at now: Date, excluding: Set<Int64> = []) throws -> Int {
-    let (filter, parameters) = scheduleFilter(excluding: excluding, dueAt: now)
-    return try query("SELECT COUNT(*) FROM pages" + filter, parameters) { $0.int(0) }.first ?? 0
+    try dueOrder(at: now, excluding: excluding).count
   }
   public func markSeen(pageID: Int64, at now: Date) throws {
     try transaction {

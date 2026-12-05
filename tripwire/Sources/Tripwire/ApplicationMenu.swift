@@ -35,6 +35,16 @@ import TripwireCore
       withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
     edit.submenu = editMenu
     root.addItem(edit)
+    let page = NSMenuItem(title: "Page", action: nil, keyEquivalent: "")
+    let pageMenu = NSMenu(title: "Page")
+    let up = pageMenu.addItem(withTitle: "Move Up", action: #selector(AppDelegate.moveUp(_:)), keyEquivalent: String(UnicodeScalar(NSUpArrowFunctionKey)!))
+    up.keyEquivalentModifierMask = [.command, .option]
+    let down = pageMenu.addItem(withTitle: "Move Down", action: #selector(AppDelegate.moveDown(_:)), keyEquivalent: String(UnicodeScalar(NSDownArrowFunctionKey)!))
+    down.keyEquivalentModifierMask = [.command, .option]
+    pageMenu.addItem(withTitle: "Move to Top", action: #selector(AppDelegate.moveToTop(_:)), keyEquivalent: "")
+    pageMenu.addItem(withTitle: "Move to Bottom", action: #selector(AppDelegate.moveToBottom(_:)), keyEquivalent: "")
+    page.submenu = pageMenu
+    root.addItem(page)
     let window = NSMenuItem(title: "Window", action: nil, keyEquivalent: "")
     let windowMenu = NSMenu(title: "Window")
     windowMenu.addItem(

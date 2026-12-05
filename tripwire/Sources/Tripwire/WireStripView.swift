@@ -6,7 +6,7 @@ struct WireStripView: View {
   func accessibilityLabel(for page: PageRecord) -> String {
     ActivityCopy.accessibilityLabel(for: page, activity: model.activity, now: Date())
   }
-  var ordered: [PageRecord] { model.pages.sorted { let a = PagePresentation($0).group, b = PagePresentation($1).group; return a == b ? $0.id < $1.id : a < b } }
+  var ordered: [PageRecord] { model.pages }
   var body: some View {
     GeometryReader { geometry in
       let width = geometry.size.width
