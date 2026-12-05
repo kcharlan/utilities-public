@@ -172,6 +172,43 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 
 // MARK: Presentation
 
+@Test func nextCheckHonorsStatePrecedenceAndDueBoundary() {
+  var calendar = Calendar(identifier: .gregorian)
+  calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+  var page = PageRecordFixture.page
+  page.nextCheckAt = start
+  page.paused = true
+  #expect(ActivityCopy.nextCheck(page: page, now: start, checking: true, screenPaused: true, calendar: calendar) == "Paused")
+  page.paused = false
+  #expect(ActivityCopy.nextCheck(page: page, now: start, checking: true, screenPaused: true, calendar: calendar) == "Checking now")
+  #expect(ActivityCopy.nextCheck(page: page, now: start, checking: false, screenPaused: true, calendar: calendar) == "After the screen is back on")
+  page.nextCheckAt = nil
+  #expect(ActivityCopy.nextCheck(page: page, now: start, checking: false, screenPaused: false, calendar: calendar) == "Not scheduled")
+  page.nextCheckAt = start
+  #expect(ActivityCopy.nextCheck(page: page, now: start, checking: false, screenPaused: false, calendar: calendar) == "Due now")
+  page.nextCheckAt = start.addingTimeInterval(-1)
+  #expect(ActivityCopy.nextCheck(page: page, now: start, checking: false, screenPaused: false, calendar: calendar) == "Due now")
+}
+
+@Test func nextCheckUsesSuppliedCalendarAcrossMidnight() {
+  let now = Date(timeIntervalSince1970: 1704151800) // Jan 1, 23:30 UTC
+  var page = PageRecordFixture.page
+  page.nextCheckAt = now.addingTimeInterval(3600)
+  var utc = Calendar(identifier: .gregorian)
+  utc.timeZone = TimeZone(secondsFromGMT: 0)!
+  var pacific = utc
+  pacific.timeZone = TimeZone(secondsFromGMT: -8 * 3600)!
+  var nextDay = Date.FormatStyle.dateTime.month(.abbreviated).day().hour().minute()
+  nextDay.calendar = utc
+  nextDay.timeZone = utc.timeZone
+  var sameDay = Date.FormatStyle(date: .omitted, time: .shortened)
+  sameDay.calendar = pacific
+  sameDay.timeZone = pacific.timeZone
+  let due = page.nextCheckAt!
+  #expect(ActivityCopy.nextCheck(page: page, now: now, checking: false, screenPaused: false, calendar: utc) == "\(due.formatted(nextDay)) (in 1 hour)")
+  #expect(ActivityCopy.nextCheck(page: page, now: now, checking: false, screenPaused: false, calendar: pacific) == "\(due.formatted(sameDay)) (in 1 hour)")
+}
+
 @Test func statusLineNamesTheStageAndQueue() {
   func line(_ stage: CheckStage, _ queued: Int) -> String {
     ActivityCopy.statusLine(
@@ -241,7 +278,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 }
 
 @Test func versionTextReadsTripwiresBundleAndFallsBackToTheRelease() throws {
-  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.3 (4)")
+  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.4 (5)")
   #expect(AppVersion.text(bundle: .main) == "Tripwire \(TripwireRelease.version) (\(TripwireRelease.build))")
   try withScratchDirectory { directory in
     func bundle(_ name: String, identifier: String) throws -> Bundle {
@@ -258,7 +295,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let tripwire = try bundle("Synthetic", identifier: TripwireRelease.bundleIdentifier)
     let other = try bundle("Other", identifier: "com.example.other")
     #expect(AppVersion.text(bundle: tripwire) == "Tripwire 9.8.7 (65)")
-    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.3 (4)")
+    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.4 (5)")
   }
 }
 

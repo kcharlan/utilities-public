@@ -37,6 +37,7 @@ struct PageDetailView: View {
         if let baseline = page.baseline, PageAddress.locationKey(page.url) != baseline.locationKey { GridRow { Text("Lands on").foregroundStyle(Theme.dim); Text(baseline.finalURL) } }
         GridRow { Text("Alert me when").foregroundStyle(Theme.dim); Text(modeDescription) }
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
+        GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id), screenPaused: model.checksPaused)) }
       }
       Button("Open in Tripwire's browser") { model.openBrowser?(page) }.disabled(model.clearing)
       Button("Start fresh from the page as it is now") { model.perform(pageIDs: [page.id]) { try model.store.resetBaseline(pageID: page.id, at: Date()) } }

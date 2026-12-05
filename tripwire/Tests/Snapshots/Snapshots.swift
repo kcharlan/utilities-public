@@ -3,7 +3,7 @@ import SwiftUI
 import TripwireCore
 
 @main struct Snapshots {
-  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail"]
+  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail"]
   @MainActor static func main() throws {
     _ = NSApplication.shared
     guard CommandLine.arguments.count == 2 else { fatalError("Expected private output directory") }
@@ -38,6 +38,18 @@ import TripwireCore
         if ["changed", "failing", "refused", "text"].contains(scene) {
           let name = scene == "changed" ? "Synthetic change" : scene.capitalized
           guard let page = model.pages.first(where: { $0.name == name }) else { fatalError("Missing fixture for \(scene)") }
+          model.selection = page.id
+        }
+        if scene == "paused-detail" || scene == "scheduled-detail" {
+          if scene == "scheduled-detail" {
+            _ = try model.store.addPage(name: "Scheduled", url: URL(string: "https://example.invalid/scheduled")!, mode: .any, phrase: nil, intervalSeconds: nil, at: Date().addingTimeInterval(1800))
+            try model.reload()
+          }
+          let name = scene == "paused-detail" ? "Synthetic pause" : "Scheduled"
+          guard let page = model.pages.first(where: { $0.name == name }) else { fatalError("Missing fixture for \(scene)") }
+          if scene == "scheduled-detail" {
+            guard let due = page.nextCheckAt, due > Date() else { fatalError("Scheduled detail must have a future check") }
+          }
           model.selection = page.id
         }
         let root: AnyView

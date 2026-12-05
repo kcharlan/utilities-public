@@ -85,6 +85,19 @@ enum ActivityCopy {
     }
   }
   static let pausedLine = "Paused while the screen is off or locked"
+  static func nextCheck(page: PageRecord, now: Date, checking: Bool, screenPaused: Bool, calendar: Calendar = .current) -> String {
+    if page.paused { return "Paused" }
+    if checking { return "Checking now" }
+    if screenPaused { return "After the screen is back on" }
+    guard let date = page.nextCheckAt else { return "Not scheduled" }
+    if date <= now { return "Due now" }
+    var style: Date.FormatStyle = calendar.isDate(date, inSameDayAs: now)
+      ? Date.FormatStyle(date: .omitted, time: .shortened)
+      : .dateTime.month(.abbreviated).day().hour().minute()
+    style.calendar = calendar
+    style.timeZone = calendar.timeZone
+    return "\(date.formatted(style)) (\(relative(date, now: now)))"
+  }
   /// The always-visible status line.
   static func statusLine(
     current: CheckActivity.Current?, nextWake: Date?, hasScheduledPages: Bool, now: Date, paused: Bool
