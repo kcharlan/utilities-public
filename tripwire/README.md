@@ -50,6 +50,8 @@ Automatic noise learning ignores values that vary between paired loads. An image
 
 The database and lock live in `~/Library/Application Support/Tripwire/`; the directory is mode 0700 and regular database files are mode 0600. WebKit manages cookies and website data under the user's Library. Runtime state belongs outside this public checkout.
 
+When upgrading a schema-1 database, Tripwire writes a verified pre-upgrade copy named `tripwire-schema1-backup.sqlite` beside the database before changing its schema. To restore it, first verify that the copy has schema version 1 and passes SQLite `PRAGMA quick_check`. Quit Tripwire, then move the schema-2 database and any existing `-wal`, `-shm`, and `-journal` sidecars together into a private recovery directory. Copy the verified backup to the original `tripwire.sqlite` path and set its mode to 0600. Keep both recovery copies: the restored database reflects the state before the upgrade.
+
 ## Installation
 
 The signed app installs at `/Applications/Tripwire.app` through `node tools/deploy_tripwire.mjs` or `make -C tripwire install`. See the [deployment guide](../docs/local_deployment_sync.md#tripwire-app-deployment) for dry-run, audit and rollback. The [Validation Matrix](../agents.md#validation-matrix) lists the installer lifecycle suite.

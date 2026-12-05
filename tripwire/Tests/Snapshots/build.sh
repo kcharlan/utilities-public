@@ -17,7 +17,7 @@ for source in "$project_dir"/Sources/Tripwire/*.swift; do
   case "${source:t}" in TripwireMain.swift|AppDelegate.swift|ApplicationMenu.swift) continue ;; esac
   cp "$source" "$package_dir/Sources/Snapshots/"
 done
-if rg -n '^import ' "$package_dir/Sources" | rg -v 'import (Foundation|AppKit|SwiftUI|Observation|Darwin|SQLite3|WebKit|ServiceManagement|UserNotifications|TripwireCore)$'; then
+if rg -n '^import ' "$package_dir/Sources" | rg -v 'import (Foundation|AppKit|SwiftUI|Observation|Darwin|SQLite3|CryptoKit|WebKit|ServiceManagement|UserNotifications|TripwireCore)$'; then
   print -u2 'Unsupported import in maintained snapshot sources'; exit 1
 fi
 cp "$project_dir/Tests/Snapshots/Snapshots.swift" "$project_dir/Tests/Snapshots/SyntheticPages.swift" "$package_dir/Sources/Snapshots/"

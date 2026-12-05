@@ -43,14 +43,15 @@ extension Store {
     }.first
   }
   public func pages() throws -> [PageRecord] {
-    try query("SELECT id FROM pages ORDER BY id") { Int64($0.int(0)) }.compactMap { try page($0) }
+    let order = schemaVersion < 2 ? "id" : "position,id"
+    return try query("SELECT id FROM pages ORDER BY \(order)") { Int64($0.int(0)) }.compactMap { try page($0) }
   }
   public func addPage(
     name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?, at now: Date
   ) throws -> PageRecord {
     try transaction {
       try run(
-        "INSERT INTO pages(name,url,mode,phrase,interval_seconds,created_at,next_check_at) VALUES(?,?,?,?,?,?,?)",
+        "INSERT INTO pages(name,url,mode,phrase,interval_seconds,created_at,next_check_at,position) VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM pages))",
         [
           .text(name), .text(url.absoluteString), .text(mode.rawValue), .string(phrase),
           .integer(intervalSeconds), .date(now), .date(now),
@@ -59,6 +60,16 @@ extension Store {
         throw StoreError.invalidData("Page insertion failed")
       }
       return result
+    }
+  }
+  public func movePage(pageID: Int64, toIndex: Int) throws {
+    try transaction {
+      var ids = try query("SELECT id FROM pages ORDER BY position,id") { Int64($0.int(0)) }
+      guard let oldIndex = ids.firstIndex(of: pageID) else { return }
+      ids.remove(at: oldIndex)
+      ids.insert(pageID, at: max(0, min(toIndex, ids.count)))
+      let update = try prepare("UPDATE pages SET position=? WHERE id=?")
+      for (index, id) in ids.enumerated() { try update.run([.integer(index + 1), .int(id)]) }
     }
   }
   public func deletePage(pageID: Int64) throws {

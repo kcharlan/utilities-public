@@ -1,4 +1,6 @@
 import Foundation
+import SQLite3
+import Darwin
 import Testing
 import TripwireTestSupport
 
@@ -99,7 +101,7 @@ import TripwireTestSupport
 @Test func schemaAndAllSettingsDefaults() throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
-    #expect(store.schemaVersion == 1)
+    #expect(store.schemaVersion == 2)
     #expect(try store.value(.defaultIntervalSeconds) == 3600)
     #expect(try store.value(.failuresBeforeAlert) == 3)
     #expect(try store.value(.appearance) == .system)
@@ -122,6 +124,286 @@ import TripwireTestSupport
       try store.query(
         "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_changes_open'"
       ) { $0.text(0) }.first == "idx_changes_open")
+  }
+}
+
+private func makeVersion1(_ url: URL) throws {
+  try TripwirePaths.prepareDirectory(url.deletingLastPathComponent())
+  var db: OpaquePointer?
+  guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else { throw StoreError.invalidData("fixture open") }
+  defer { sqlite3_close(db) }
+  for sql in Schema.version1 + ["PRAGMA user_version=1", "INSERT INTO pages(id,name,url,mode,created_at) VALUES(3,'Synthetic A','https://example.invalid/a','any',1),(7,'Synthetic B','https://example.invalid/b','any',1)"] {
+    guard sqlite3_exec(db, sql, nil, nil, nil) == SQLITE_OK else { throw StoreError.invalidData(String(cString: sqlite3_errmsg(db))) }
+  }
+  try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+}
+
+@Test func migrationWritesVerifiedVersion1Backup() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    let store = try Store.open(paths.database, mode: .readWrite)
+    #expect(store.schemaVersion == 2)
+    #expect(try store.query("SELECT position FROM pages ORDER BY id") { $0.int(0) } == [3, 7])
+    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    let old = try Store.open(backup, mode: .readOnly)
+    #expect(old.schemaVersion == 1)
+    #expect(try old.query("SELECT name FROM pages ORDER BY id") { $0.text(0) } == ["Synthetic A", "Synthetic B"])
+    #expect(try old.pages().map(\.name) == ["Synthetic A", "Synthetic B"])
+    #expect((try FileManager.default.attributesOfItem(atPath: backup.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+  }
+}
+
+@Test func movingPagesPersistsOrderAndAppendsNewPages() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    func add(_ name: String) throws -> Int64 {
+      try store.addPage(name: name, url: URL(string: "https://example.invalid")!, mode: .any, phrase: nil, intervalSeconds: nil, at: Date()).id
+    }
+    let a = try add("A"), b = try add("B"), c = try add("C")
+    try store.movePage(pageID: c, toIndex: 0)
+    #expect(try store.pages().map(\.id) == [c, a, b])
+    try store.movePage(pageID: c, toIndex: 1)
+    #expect(try store.pages().map(\.id) == [a, c, b])
+    try store.movePage(pageID: b, toIndex: 1)
+    #expect(try store.pages().map(\.id) == [a, b, c])
+    try store.movePage(pageID: a, toIndex: 999)
+    #expect(try store.pages().map(\.id) == [b, c, a])
+    try store.movePage(pageID: a, toIndex: -999)
+    try store.movePage(pageID: -1, toIndex: 1)
+    #expect(try store.pages().map(\.id) == [a, b, c])
+    let d = try add("D")
+    #expect(try store.pages().map(\.id) == [a, b, c, d])
+  }
+}
+
+@Test func interruptedBackupIsReplacedAndStagingRemoved() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    try Data().write(to: backup)
+    let partial = paths.appSupport.appending(path: "tripwire-schema1-backup.partial-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    try Data("synthetic".utf8).write(to: partial.appending(path: "leftover"))
+    _ = try Store.open(paths.database, mode: .readWrite)
+    #expect(!FileManager.default.fileExists(atPath: partial.path))
+    let old = try Store.open(backup, mode: .readOnly)
+    #expect(old.schemaVersion == 1)
+    #expect(try old.query("SELECT name FROM pages ORDER BY id") { $0.text(0) } == ["Synthetic A", "Synthetic B"])
+    #expect((try FileManager.default.attributesOfItem(atPath: backup.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path).filter { $0.hasPrefix("tripwire-schema1-backup.partial-") }.isEmpty)
+  }
+}
+
+@Test func failedBackupPublicationLeavesVersion1() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    try FileManager.default.createDirectory(at: backup, withIntermediateDirectories: false)
+    #expect(throws: POSIXError(.EISDIR)) { try Store.open(paths.database, mode: .readWrite) }
+    let old = try Store.open(paths.database, mode: .readOnly)
+    #expect(old.schemaVersion == 1)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path).filter { $0.hasPrefix("tripwire-schema1-backup.partial-") }.isEmpty)
+  }
+}
+
+@Test func newDatabaseHasNoSchema1Backup() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    _ = try Store.open(paths.database, mode: .readWrite)
+    #expect(!FileManager.default.fileExists(atPath: paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite").path))
+  }
+}
+
+@Test func laterWritableOpenCleansOnlyValidatedStagingDirectories() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    _ = try Store.open(paths.database, mode: .readWrite)
+    let partial = paths.appSupport.appending(path: "tripwire-schema1-backup.partial-" + UUID().uuidString)
+    try FileManager.default.createDirectory(at: partial, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    let target = home.appending(path: "synthetic-target")
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+    let marker = target.appending(path: "marker")
+    try Data("synthetic".utf8).write(to: marker)
+    let link = paths.appSupport.appending(path: "tripwire-schema1-backup.partial-" + UUID().uuidString)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+    _ = try Store.open(paths.database, mode: .readWriteExisting)
+    #expect(!FileManager.default.fileExists(atPath: partial.path))
+    #expect(try Data(contentsOf: marker) == Data("synthetic".utf8))
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == target.path)
+  }
+}
+
+@Test func backupFilesRejectWritableOpensAndSiblingBackupsStayDistinct() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    let a = paths.appSupport.appending(path: "synthetic-a.sqlite")
+    let b = paths.appSupport.appending(path: "synthetic-b.sqlite")
+    try makeVersion1(a)
+    try makeVersion1(b)
+    var db: OpaquePointer?
+    guard sqlite3_open(b.path, &db) == SQLITE_OK, let db else { throw StoreError.invalidData("fixture open") }
+    guard sqlite3_exec(db, "UPDATE pages SET name='Synthetic B only' WHERE id=3", nil, nil, nil) == SQLITE_OK else { throw StoreError.invalidData("fixture update") }
+    sqlite3_close(db)
+    _ = try Store.open(a, mode: .readWrite)
+    let before = Set(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path))
+    _ = try Store.open(b, mode: .readWrite)
+    let after = Set(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path))
+    let backups = after.filter { $0.hasPrefix("tripwire-schema1-backup") && $0.hasSuffix(".sqlite") }
+    #expect(backups.count == 2)
+    #expect(after.subtracting(before).contains { backups.contains($0) })
+    var names: Set<String> = []
+    for name in backups {
+      let url = paths.appSupport.appending(path: name)
+      let bytes = try Data(contentsOf: url)
+      #expect(throws: (any Error).self) { try Store.open(url, mode: .readWrite) }
+      #expect(throws: (any Error).self) { try Store.open(url, mode: .readWriteExisting) }
+      let alternateCase = paths.appSupport.appending(path: name.uppercased())
+      if FileManager.default.fileExists(atPath: alternateCase.path) {
+        #expect(throws: (any Error).self) { try Store.open(alternateCase, mode: .readWrite) }
+      }
+      #expect(try Data(contentsOf: url) == bytes)
+      let snapshot = try Store.open(url, mode: .readOnly)
+      names.insert(try snapshot.pages()[0].name)
+    }
+    #expect(names == ["Synthetic A", "Synthetic B only"])
+    try makeVersion1(paths.database)
+    _ = try Store.open(paths.database, mode: .readWrite)
+    let canonical = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    let bytes = try Data(contentsOf: canonical)
+    #expect(throws: (any Error).self) { try Store.open(canonical, mode: .readWrite) }
+    let alternateCase = paths.appSupport.appending(path: "TRIPWIRE-SCHEMA1-BACKUP.SQLITE")
+    if FileManager.default.fileExists(atPath: alternateCase.path) {
+      #expect(throws: (any Error).self) { try Store.open(alternateCase, mode: .readWrite) }
+    }
+    #expect(try Data(contentsOf: canonical) == bytes)
+  }
+}
+
+@Test func canonicalDatabaseCaseAliasKeepsCanonicalBackupName() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    let alias = paths.appSupport.appending(path: "TRIPWIRE.SQLITE")
+    guard FileManager.default.fileExists(atPath: alias.path) else { return }
+    let store = try Store.open(alias, mode: .readWrite)
+    #expect(store.schemaVersion == 2)
+    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    let snapshot = try Store.open(backup, mode: .readOnly)
+    #expect(snapshot.schemaVersion == 1)
+    #expect(try snapshot.pages().map(\.name) == ["Synthetic A", "Synthetic B"])
+  }
+}
+
+@Test func unrelatedStagingSymlinkDoesNotBlockWritableOpen() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    let writer = try Store.open(paths.database, mode: .readWrite)
+    let target = home.appending(path: "synthetic-target")
+    try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+    let link = paths.appSupport.appending(path: "tripwire-schema1-backup.partial-" + UUID().uuidString)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+    try writer.exec("BEGIN IMMEDIATE")
+    defer { try? writer.exec("ROLLBACK") }
+    _ = try Store.open(paths.database, mode: .readWriteExisting, busyTimeout: .milliseconds(0))
+    #expect(try FileManager.default.destinationOfSymbolicLink(atPath: link.path) == target.path)
+  }
+}
+
+@Test func backupFileSyncFailurePreservesPriorBackupAndAllowsRetry() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    try makeVersion1(backup)
+    let prior = try Data(contentsOf: backup)
+    #expect(throws: (any Error).self) {
+      try Store.open(paths.database, mode: .readWrite, sync: { fd, directory in
+        if !directory { errno = EIO; return -1 }
+        return Darwin.fsync(fd)
+      })
+    }
+    #expect(try Data(contentsOf: backup) == prior)
+    #expect(try Store.open(paths.database, mode: .readOnly).schemaVersion == 1)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path).filter { $0.contains(".partial-") }.isEmpty)
+    #expect(try Store.open(paths.database, mode: .readWrite).schemaVersion == 2)
+  }
+}
+
+@Test func backupDirectorySyncFailureKeepsVerifiedReplacementAndAllowsRetry() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    try Data("synthetic prior".utf8).write(to: backup)
+    #expect(throws: (any Error).self) {
+      try Store.open(paths.database, mode: .readWrite, sync: { fd, directory in
+        if directory { errno = EIO; return -1 }
+        return Darwin.fsync(fd)
+      })
+    }
+    #expect(try Store.open(paths.database, mode: .readOnly).schemaVersion == 1)
+    do {
+      let snapshot = try Store.open(backup, mode: .readOnly)
+      #expect(snapshot.schemaVersion == 1)
+      #expect(try snapshot.pages().map(\.name) == ["Synthetic A", "Synthetic B"])
+      #expect(try snapshot.query("PRAGMA quick_check") { $0.text(0) } == ["ok"])
+    }
+    #expect((try FileManager.default.attributesOfItem(atPath: backup.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path).filter { $0.contains(".partial-") }.isEmpty)
+    #expect(try Store.open(paths.database, mode: .readWrite).schemaVersion == 2)
+    #expect(try Store.open(backup, mode: .readOnly).schemaVersion == 1)
+  }
+}
+
+private final class OpenErrors: @unchecked Sendable {
+  let lock = NSLock()
+  var errors: [String] = []
+  func add(_ error: Error) { lock.lock(); defer { lock.unlock() }; errors.append(String(describing: error)) }
+}
+
+@Test func concurrentMigrationBacksUpCommittedWALAndCanRestore() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    var writer: OpaquePointer?
+    guard sqlite3_open(paths.database.path, &writer) == SQLITE_OK, let writer else { throw StoreError.invalidData("fixture writer") }
+    for sql in ["PRAGMA journal_mode=WAL", "PRAGMA wal_autocheckpoint=0", "INSERT INTO settings VALUES('synthetic-setting','42')", "INSERT INTO events(page_id,at,text) VALUES(3,1,'synthetic event')", "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(3,'text','synthetic noise','user',1)"] {
+      guard sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else { throw StoreError.invalidData(String(cString: sqlite3_errmsg(writer))) }
+    }
+    let errors = OpenErrors()
+    DispatchQueue.concurrentPerform(iterations: 4) { _ in
+      do { _ = try Store.open(paths.database, mode: .readWrite) } catch { errors.add(error) }
+    }
+    #expect(errors.errors.isEmpty)
+    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    do {
+      let snapshot = try Store.open(backup, mode: .readOnly)
+      #expect(snapshot.schemaVersion == 1)
+      #expect(try snapshot.query("SELECT value FROM settings WHERE key='synthetic-setting'") { $0.text(0) } == ["42"])
+      #expect(try snapshot.query("SELECT text FROM events") { $0.text(0) } == ["synthetic event"])
+      #expect(try snapshot.query("SELECT value FROM noise") { $0.text(0) } == ["synthetic noise"])
+      #expect(try snapshot.query("SELECT name FROM pages ORDER BY id") { $0.text(0) } == ["Synthetic A", "Synthetic B"])
+    }
+    sqlite3_close(writer)
+    let recovery = home.appending(path: "recovery")
+    try FileManager.default.createDirectory(at: recovery, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    for suffix in ["", "-wal", "-shm", "-journal"] {
+      let source = URL(fileURLWithPath: paths.database.path + suffix)
+      if FileManager.default.fileExists(atPath: source.path) {
+        try FileManager.default.moveItem(at: source, to: recovery.appending(path: "tripwire.sqlite" + suffix))
+      }
+    }
+    try FileManager.default.copyItem(at: backup, to: paths.database)
+    let current = try Store.open(recovery.appending(path: "tripwire.sqlite"), mode: .readOnly)
+    #expect(current.schemaVersion == 2)
+    let restored = try Store.open(paths.database, mode: .readOnly)
+    #expect(restored.schemaVersion == 1)
+    #expect(try restored.query("SELECT text FROM events") { $0.text(0) } == ["synthetic event"])
+    #expect(FileManager.default.fileExists(atPath: recovery.appending(path: "tripwire.sqlite").path))
+    #expect(FileManager.default.fileExists(atPath: backup.path))
   }
 }
 @Test func rejectedHardLinkedSidecarPreservesBothNames() throws {
