@@ -54,9 +54,8 @@ import TripwireCore
   var starting = page; starting.id = 3; starting.openChange = nil; starting.consecutiveFailures = 0; starting.baseline = nil
   var paused = page; paused.id = 4; paused.paused = true
   model.pages = [paused, starting, refused, page]
-  #expect(WireStripView(model: model).ordered.map(\.id) == [page.id, 2, 3, 4])
-  #expect((0..<4).map { SidebarView(model: model).pages(in: $0).map(\.id) } == [[page.id], [2], [3], [4]])
-  #expect([page, refused, starting, paused].map { PagePresentation($0).group } == [0, 1, 2, 3])
+  #expect(WireStripView(model: model).ordered.map(\.id) == [4, 3, 2, page.id])
+  #expect(SidebarView(model: model).rows.map(\.id) == [4, 3, 2, page.id])
   try expectIndependentMarks(model: model, page: page)
   PageDetailView(model: model, page: page, now: Date()).acknowledge()
   #expect(try store.page(page.id)?.failureAcknowledged == true)
@@ -75,6 +74,35 @@ import TripwireCore
   #expect(OverviewView(model: model, now: Date()).quietPages.map(\.id) == [page.id])
   try expectIndependentMarks(model: model, page: page)
   try expectQuietRowFailureMark(model: model, page: page)
+}
+
+@MainActor @Test func sidebarKeepsStoredOrderAcrossDifferentStatuses() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-sidebar-status-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  func add(_ name: String) throws -> PageRecord {
+    try store.addPage(name: name, url: #require(URL(string: "https://example.invalid/\(name)")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  }
+  var changed = try add("alpha")
+  let paused = try add("beta")
+  var watching = try add("gamma")
+  let old = Capture.make(status: 200, finalURL: changed.url.absoluteString, rawText: "old", rawImages: [])
+  let new = Capture.make(status: 200, finalURL: changed.url.absoluteString, rawText: "new", rawImages: [])
+  func apply(_ page: PageRecord, _ capture: Capture, _ at: Date) throws -> PageRecord {
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(capture), second: .loaded(capture), beganAt: at, failuresBeforeAlert: 3)
+    return try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: at))
+  }
+  let now = Date()
+  changed = try apply(changed, old, now)
+  changed = try apply(changed, new, now.addingTimeInterval(1))
+  changed = try apply(changed, new, now.addingTimeInterval(62))
+  watching = try apply(watching, old, now)
+  try store.setPaused(true, pageID: paused.id, at: now)
+  try store.movePage(pageID: watching.id, toIndex: 0)
+  let model = try PagesModel(store: store, kick: {})
+  #expect(model.pages.map(\.status) == [.watching, .changed, .paused])
+  #expect(SidebarView(model: model).rows.map(\.id) == [watching.id, changed.id, paused.id])
 }
 
 @MainActor private func expectQuietRowFailureMark(model: PagesModel, page: PageRecord) throws {

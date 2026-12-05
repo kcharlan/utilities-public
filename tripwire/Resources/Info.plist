@@ -11,6 +11,11 @@
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>LSUIElement</key><false/>
 <key>LSMinimumSystemVersion</key><string>27.0</string>
+<key>UTExportedTypeDeclarations</key><array><dict>
+<key>UTTypeIdentifier</key><string>local.utilities.tripwire.sidebar-page</string>
+<key>UTTypeDescription</key><string>Tripwire sidebar page</string>
+<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+</dict></array>
 <key>NSAppTransportSecurity</key><dict>
 <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
 </dict>

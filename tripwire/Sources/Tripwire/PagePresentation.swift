@@ -15,12 +15,4 @@ struct PagePresentation {
     let primary = Copy.statusSentence(for: page, relativeTime: "recently")
     return [page.name, primary, hasSecondaryFailure ? Copy.failureDetail(for: page) : nil].compactMap { $0 }.joined(separator: ", ")
   }
-  var group: Int {
-    switch page.status {
-    case .changed: 0
-    case .couldntCheck, .refused: 1
-    case .watching, .starting: 2
-    case .paused: 3
-    }
-  }
 }

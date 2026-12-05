@@ -15,14 +15,14 @@ import TripwireCore
     func capture(_ page: PageRecord, _ text: String, status: Int = 200) -> Capture {
       Capture.make(status: status, finalURL: page.url.absoluteString, rawText: text, rawImages: [])
     }
-    var change = try add("Changed")
+    var change = try add("Synthetic change")
     let old = capture(change, "Original synthetic line\nAnother line")
     let new = capture(change, "New synthetic line\nAnother line")
     change = try apply(change, .loaded(old), .loaded(old), at: now)
     change = try apply(change, .loaded(new), .loaded(new), at: now.addingTimeInterval(3600))
     change = try apply(change, .loaded(new), .loaded(new), at: now.addingTimeInterval(3661))
     _ = try apply(change, .failed(.timeout), nil, at: now.addingTimeInterval(3700))
-    var paused = try add("Paused")
+    var paused = try add("Synthetic pause")
     paused = try apply(paused, .failed(.timeout), nil, at: now)
     try store.setPaused(true, pageID: paused.id, at: now)
     let failing = try add("Failing")
@@ -34,6 +34,7 @@ import TripwireCore
     let textCapture = capture(text, "Waiting for something")
     text = try apply(text, .loaded(textCapture), .loaded(textCapture), at: now)
     _ = (refused, text)
+    try store.movePage(pageID: text.id, toIndex: 0)
     let model = try PagesModel(store: store, kick: {}, openURL: { _ in }, login: LoginItem(service: SnapshotLoginService()))
     model.notifier = UserNotifier(service: SnapshotNotificationService())
     return model

@@ -176,3 +176,39 @@ import WebKit
   await delegate.scheduler?.stopAndDrain()
   delegate.applicationWillTerminate(Notification(name: .init("test")))
 }
+
+@MainActor @Test func moveMenuValidationTracksSelectionAndSheets() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-menu-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { NoLoad() }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+  let event = Notification(name: .init("test"))
+  delegate.applicationDidFinishLaunching(event)
+  defer { delegate.applicationWillTerminate(event) }
+  let model = try #require(delegate.model)
+  let first = try model.store.addPage(name: "Synthetic A", url: #require(URL(string: "https://example.invalid/a")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  let second = try model.store.addPage(name: "Synthetic B", url: #require(URL(string: "https://example.invalid/b")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  try model.reload()
+  let menu = try #require(ApplicationMenu.make().item(withTitle: "Page")?.submenu)
+  let up = try #require(menu.item(withTitle: "Move Up"))
+  let down = try #require(menu.item(withTitle: "Move Down"))
+  #expect(!delegate.validateMenuItem(up))
+  #expect(!delegate.validateMenuItem(down))
+  model.selection = first.id
+  #expect(!delegate.validateMenuItem(up))
+  #expect(delegate.validateMenuItem(down))
+  model.adding = true
+  #expect(!delegate.validateMenuItem(down))
+  model.adding = false
+  model.editing = first
+  #expect(!delegate.validateMenuItem(down))
+  model.editing = nil
+  model.showSettings = true
+  #expect(!delegate.validateMenuItem(down))
+  model.showSettings = false
+  model.selection = second.id
+  #expect(delegate.validateMenuItem(up))
+  #expect(!delegate.validateMenuItem(down))
+  delegate.moveUp(nil)
+  #expect(model.pages.map(\.id) == [second.id, first.id])
+}

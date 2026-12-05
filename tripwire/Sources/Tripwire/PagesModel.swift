@@ -63,6 +63,23 @@ import TripwireCore
     do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
     return true
   }
+  func move(_ id: Int64, to index: Int) {
+    guard let before = pages.firstIndex(where: { $0.id == id }), pages.indices.contains(index), before != index else { return }
+    perform({ try store.movePage(pageID: id, toIndex: index) }, schedule: false)
+    if let position = pages.firstIndex(where: { $0.id == id }), position != before {
+      AccessibilityNotification.Announcement("Moved to \(position + 1) of \(pages.count)").post()
+    }
+  }
+  func canMove(_ id: Int64, by offset: Int) -> Bool {
+    guard let index = pages.firstIndex(where: { $0.id == id }) else { return false }
+    return pages.indices.contains(index + offset)
+  }
+  func move(_ id: Int64, by offset: Int) {
+    guard let index = pages.firstIndex(where: { $0.id == id }), canMove(id, by: offset) else { return }
+    move(id, to: index + offset)
+  }
+  func moveToTop(_ id: Int64) { move(id, to: 0) }
+  func moveToBottom(_ id: Int64) { move(id, to: pages.count - 1) }
   func delete(_ id: Int64) {
     perform(pageIDs: [id]) { try store.deletePage(pageID: id); if selection == id { selection = nil } }
   }
