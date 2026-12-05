@@ -284,15 +284,16 @@ import TripwireCore
     reportFailure: { _ in Issue.record("Scheduler failure") })
   scheduler.start()
   for _ in 0..<1000 where effects.ids.count < 2 { await Task.yield() }
-  #expect(effects.ids == [earlier.id, later.id])
-  #expect(loader.paths == ["/earlier", "/earlier", "/later", "/later"])
+  // Due pages follow sidebar position even when the lower page became due first.
+  #expect(effects.ids == [later.id, earlier.id])
+  #expect(loader.paths == ["/later", "/later", "/earlier", "/earlier"])
   #expect(try store.page(paused.id)?.lastCheckAt == nil)
   #expect(try store.page(earlier.id)?.baseline != nil)
   #expect(try store.page(later.id)?.baseline != nil)
   let newlyDue = try add("new", time)
   scheduler.kick()
   for _ in 0..<1000 where effects.ids.count < 3 { await Task.yield() }
-  #expect(effects.ids == [earlier.id, later.id, newlyDue.id])
+  #expect(effects.ids == [later.id, earlier.id, newlyDue.id])
   #expect(try store.page(newlyDue.id)?.baseline != nil)
   scheduler.stop()
 }
@@ -562,4 +563,27 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   await settle()
   #expect(calls == 0)
   #expect(fixture.waits == [nil, nil])
+}
+
+@MainActor @Test func schedulerHonorsMoveBeforeStarting() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-scheduler-move-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let t = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid"))
+  let first = try store.addPage(name: "First", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: t)
+  let second = try store.addPage(name: "Second", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: t)
+  try store.movePage(pageID: second.id, toIndex: 0)
+  let runner = CheckRunner(store: store, loader: SchedulerLoader(), effects: SchedulerEffects(), now: { t }, reportFailure: { _ in Issue.record("Runner failure") })
+  var seen: [Int64] = []
+  let scheduler = CheckScheduler(store: store, runner: runner, now: { t }, reportFailure: { _ in Issue.record("Scheduler failure") }, check: { page in
+    seen.append(page.id)
+    try? store.setPaused(true, pageID: page.id, at: t)
+    return true
+  })
+  scheduler.start()
+  for _ in 0..<1000 where seen.count < 2 { await Task.yield() }
+  await scheduler.stopAndDrain()
+  #expect(seen == [second.id, first.id])
 }

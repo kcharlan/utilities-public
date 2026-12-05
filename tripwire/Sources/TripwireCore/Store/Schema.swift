@@ -2,7 +2,8 @@ enum Schema {
     static let currentVersion = 2
     static let version2 = [
         "ALTER TABLE pages ADD COLUMN position INTEGER NOT NULL DEFAULT 0",
-        "UPDATE pages SET position=id"
+        "UPDATE pages SET position=id",
+        "CREATE TABLE cadences (interval_seconds INTEGER PRIMARY KEY, anchor_at REAL NOT NULL)"
     ]
     static let version1 = [
         """

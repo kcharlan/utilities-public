@@ -7,7 +7,7 @@ extension Store {
     try transaction {
       guard let p = try page(pageID), !p.paused, p.revision == expectedRevision else { return nil }
       let interval = try p.intervalSeconds ?? value(.defaultIntervalSeconds)
-      var next = now.addingTimeInterval(TimeInterval(interval))
+      var next = try nextBoundary(intervalSeconds: interval, after: now)
       if let landing = decision.observedLandingKey {
         if landing != p.automaticNoiseLocationKey {
           try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])

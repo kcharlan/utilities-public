@@ -331,3 +331,36 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
   let current = CheckActivity.Current(pageID: 1, name: "Synthetic", stage: .firstLoad, queued: 0, nextPageID: nil)
   #expect(ActivityCopy.statusLine(current: current, nextWake: nil, hasScheduledPages: true, now: start, paused: true) == "Checking Synthetic, first load of 2")
 }
+
+@MainActor @Test func activityExcludesSchedulerBackoffAndTracksReorderDuringCheck() async throws {
+  try await withStore { _, store in
+    let blocked = try add(store, "Blocked")
+    let current = try add(store, "Current")
+    let first = try add(store, "First")
+    let second = try add(store, "Second")
+    let runner = CheckRunner(store: store, loader: Loader([]), effects: Recorder(), now: { start }, reportFailure: { _ in })
+    var entered = false
+    var finish: CheckedContinuation<Void, Never>?
+    let scheduler = CheckScheduler(store: store, runner: runner, now: { start }, reportFailure: { _ in }, check: { page in
+      if page.id == blocked.id { return false }
+      entered = true
+      await withCheckedContinuation { finish = $0 }
+      return true
+    })
+    let activity = CheckActivity(store: store, now: { start }, excluded: { scheduler.effectiveBackoff(at: $0) })
+    scheduler.start()
+    for _ in 0..<1000 where !entered { await Task.yield() }
+    #expect(entered)
+    activity.checkStage(.firstLoad, page: current)
+    #expect(activity.current?.queued == 2)
+    #expect(activity.current?.nextPageID == first.id)
+    try store.movePage(pageID: second.id, toIndex: 0)
+    activity.refreshQueue()
+    #expect(activity.current?.queued == 2)
+    #expect(activity.current?.nextPageID == second.id)
+    #expect(scheduler.effectiveBackoff(at: start.addingTimeInterval(300)).isEmpty)
+    scheduler.stop()
+    finish?.resume()
+    await scheduler.stopAndDrain()
+  }
+}

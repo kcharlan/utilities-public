@@ -1,5 +1,13 @@
 # Lessons learned
 
+## 2026-12-05: Anchor shared check intervals
+
+Tripwire rescheduled checks from their finish times, so confirmation rechecks
+moved slots and pages drifted apart; due-time ordering then dictated the run
+order. Anchor each effective interval to a shared cadence, choose the first
+boundary after completion, and order eligible due pages by sidebar position
+while placing already-checked pages behind waiting work.
+
 ## 2026-12-04: Receipts hash what the build uses, not the deployer
 
 The fleet audit reported Anker Charge Monitor and Telltale as drifted though neither

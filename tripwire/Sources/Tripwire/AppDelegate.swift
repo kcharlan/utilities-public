@@ -78,7 +78,7 @@ import WebKit
         reportFailure: reportFailure)
       let scheduler = CheckScheduler(
         store: store, runner: runner, reportFailure: reportFailure, resumeDelay: checkResumeDelay)
-      let model = try PagesModel(store: store, kick: { [weak scheduler] in scheduler?.kick() }, login: login, setBadge: setBadge)
+      let model = try PagesModel(store: store, kick: { [weak scheduler] in scheduler?.kick() }, login: login, setBadge: setBadge, excluded: { [weak scheduler] date in scheduler?.effectiveBackoff(at: date) ?? [] })
       let console = MainWindowController(model: model, present: presentConsoleWindow)
       effects.add(model)
       if let notificationService {

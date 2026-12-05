@@ -173,7 +173,7 @@ public final class Store {
 
     // MARK: Migration
 
-    private func userVersion() throws -> Int {
+    func userVersion() throws -> Int {
         try query("PRAGMA user_version") { $0.int(0) }.first ?? 0
     }
 

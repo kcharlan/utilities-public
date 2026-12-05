@@ -30,9 +30,9 @@ import TripwireCore
   var appearanceChanged: ((Appearance) -> Void)?
   var openBrowser: ((PageRecord) -> Void)?
   var clearSignIn: (() async throws -> Void)?
-  init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }) throws {
+  init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) throws {
     self.store = store; self.kick = kick; self.openURL = openURL; self.now = now; self.login = login; self.setBadge = setBadge
-    activity = CheckActivity(store: store, now: now)
+    activity = CheckActivity(store: store, now: now, excluded: excluded)
     do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
     do { nextWake = try store.nextCheckDate() } catch { self.error = error.localizedDescription }
   }

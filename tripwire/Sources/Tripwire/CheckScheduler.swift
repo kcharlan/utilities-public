@@ -20,6 +20,9 @@ import TripwireCore
   private var timer: Task<Void, Never>?
   private var signal = false
   private var backedOff: [Int64: Date] = [:]
+  func effectiveBackoff(at date: Date) -> Set<Int64> {
+    Set(backedOff.compactMap { $0.value > date ? $0.key : nil })
+  }
   private let backoff: TimeInterval = 300
   private var suspended = false
   private var running = false

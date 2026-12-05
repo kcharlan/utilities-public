@@ -422,3 +422,23 @@ private final class OpenErrors: @unchecked Sendable {
     #expect((attrs[.referenceCount] as? NSNumber)?.intValue == 2)
   }
 }
+
+@Test func schemaOneScheduleQueriesRetainTimeThenIDOrder() throws {
+  try withScratchDirectory { home in
+    let paths = TripwirePaths(home: home)
+    try makeVersion1(paths.database)
+    var db: OpaquePointer?
+    guard sqlite3_open(paths.database.path, &db) == SQLITE_OK, let db else { throw StoreError.invalidData("fixture open") }
+    let result = sqlite3_exec(db, "UPDATE pages SET next_check_at=CASE id WHEN 3 THEN 100 ELSE 90 END", nil, nil, nil)
+    sqlite3_close(db)
+    #expect(result == SQLITE_OK)
+    let old = try Store.open(paths.database, mode: .readOnly)
+    let now = Date(timeIntervalSince1970: 100)
+    #expect(try old.dueOrder(at: now) == [7, 3])
+    #expect(try old.nextDuePage(at: now)?.id == 7)
+    #expect(try old.dueCount(at: now) == 2)
+    #expect(try old.nextScheduledPageID(at: now) == 7)
+    #expect(try old.nextCheckDate(excluding: [7]) == now)
+    #expect(try old.nextScheduledPageID(at: Date(timeIntervalSince1970: 0)) == 7)
+  }
+}

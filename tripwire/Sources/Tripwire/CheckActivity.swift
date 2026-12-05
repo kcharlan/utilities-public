@@ -36,10 +36,12 @@ enum CheckStage: Equatable, Sendable { case firstLoad, secondLoad, comparing }
     self.queue = queue
     self.now = now
   }
-  convenience init(store: Store, now: @escaping () -> Date = Date.init) {
+  convenience init(store: Store, now: @escaping () -> Date = Date.init, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) {
     self.init(
       queue: { id, date in
-        (try store.dueCount(at: date, excluding: [id]), try store.nextScheduledPageID(excluding: [id]))
+        let exclusions = excluded(date).union([id])
+        let due = try store.dueOrder(at: date, excluding: exclusions)
+        return (due.count, try due.first ?? store.nextFuturePageID(at: date, excluding: exclusions))
       }, now: now)
   }
   func checkStage(_ stage: CheckStage, page: PageRecord) {
