@@ -1,0 +1,307 @@
+{
+  "checked": "2026-12-06",
+  "latestRelease": "2026-12-05",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_04.json",
+  "preservedHistoricalRows": 746,
+  "additions": [
+    {
+      "model": "Vernier family",
+      "lab": "Ai2",
+      "date": "2026-12-05",
+      "tier": "open-weights",
+      "note": "Six research checkpoints downscale 3 km HRRR forecasts to 100 m grids for temperature, dew point and wind. The release includes deterministic and probabilistic models under the OlmoEarth Artifact License.",
+      "source": "https://huggingface.co/allenai/vernier"
+    },
+    {
+      "model": "Ash family",
+      "lab": "Multiverse Computing",
+      "date": "2026-12-04",
+      "tier": "specialty",
+      "note": "Gated weights for two compact robot-control checkpoints derived from Physical Intelligence’s π0.5. Ash-Droid is the generalist and Ash-Libero targets simulated tabletop tasks. Both were designed to run on edge hardware.",
+      "source": "https://huggingface.co/blog/MultiverseComputingCAI/ash-a-compact-robot-model"
+    },
+    {
+      "model": "FAR-1 (announcement)",
+      "lab": "Amazon",
+      "date": "2026-12-04",
+      "tier": "specialty",
+      "note": "Amazon introduced a robotics foundation model for perception, multimodal reasoning and robot actions. Amazon reported internal production use and did not announce public weights or an API.",
+      "source": "https://far.amazon/blog/far-1-base/"
+    },
+    {
+      "model": "Horus family",
+      "lab": "University of Florence / University of Trento",
+      "date": "2026-12-04",
+      "tier": "open-weights",
+      "note": "Three MRI research encoders from 121M to 464M parameters read scans at a selectable spatial scale without resampling. The public paper links code and noncommercial weights.",
+      "source": "https://arxiv.org/abs/2612.04594"
+    },
+    {
+      "model": "Juice-1",
+      "lab": "MagicPath",
+      "date": "2026-12-04",
+      "tier": "specialty",
+      "note": "Hosted model trained for interface and visual design, with editable output. MagicPath opened a research preview app and offered model access through an API and MCP.",
+      "source": "https://x.com/skirano/status/2128907172826288167"
+    },
+    {
+      "model": "Nemotron 3.5 Bolt E2B 2GB",
+      "lab": "NVIDIA",
+      "date": "2026-12-04",
+      "tier": "open-weights",
+      "note": "Compact language model post-trained from Gemma 4 E2B using Bolt E4B as its teacher. NVIDIA published the distinct checkpoint under OpenMDW 1.1.",
+      "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB"
+    },
+    {
+      "model": "Sico-GUI family",
+      "lab": "Microsoft",
+      "date": "2026-12-04",
+      "tier": "open-weights",
+      "note": "Four MIT-licensed Android GUI research checkpoints at 0.8B, 2B, 4B and 9B. They use screenshots to select interface actions such as tapping, typing and scrolling.",
+      "source": "https://huggingface.co/microsoft/Sico-GUI-0.8B"
+    },
+    {
+      "model": "Haru-122B-A10B-Preview",
+      "lab": "higurashi",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "Apache-2.0 mixture-of-experts model for full-duplex speech-to-speech dialogue, with 122B total and 10B active parameters. The preview shipped with downloadable weights and a web demo.",
+      "source": "https://github.com/higurashi-ai/Haru#release"
+    },
+    {
+      "model": "Mistral Crash Dynamics (Crashtral preview)",
+      "lab": "Mistral",
+      "date": "2026-12-03",
+      "tier": "specialty",
+      "note": "Vehicle crash-simulation model in early access with industrial partners. It predicts structural deformation over the course of a frontal impact. Mistral announced weights for a later release.",
+      "source": "https://mistral.ai/news/mistral-crash-dynamics/"
+    },
+    {
+      "model": "PaddleOCR-VL-1.8",
+      "lab": "Baidu",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "Apache-2.0 document parsing checkpoint that pairs a 0.9B recognizer with a new page-layout model. It ships in PaddleOCR 3.8.0 and improves recognition of rare characters and difficult page layouts.",
+      "source": "https://github.com/PaddlePaddle/PaddleOCR/releases/tag/v3.8.0"
+    },
+    {
+      "model": "Kandinsky World Model 1.5",
+      "lab": "Kandinsky Lab",
+      "date": "2026-12-02",
+      "tier": "open-weights",
+      "note": "Open driving world model based on Kandinsky 6.0 Video Lite. It generates front-camera scenes conditioned on control inputs and ships with four checkpoints and inference code.",
+      "source": "https://www.sberbank.ru/ru/sberpress/all/article?blockID=1303&lang=ru&newsID=02c9da6a-c7d8-4f95-ad7b-cda99ccc46dd&regionID=33&type=NEWS"
+    },
+    {
+      "model": "T-Decision-1 family",
+      "lab": "T-Tech",
+      "date": "2026-12-01",
+      "tier": "open-weights",
+      "note": "Five Apache-2.0 Russian and English decision checkpoints, from 0.8B to 27B. They score supplied labels for classification, yes/no decisions and rubric questions.",
+      "source": "https://huggingface.co/blog/t-tech/t-decision-1"
+    },
+    {
+      "model": "MobileLLM-R2 family",
+      "lab": "Meta",
+      "date": "2026-11-30",
+      "tier": "open-weights",
+      "note": "Meta released base and instruction-tuned 2.5B checkpoints for on-device reasoning and tool use. The family also ships in quantized formats.",
+      "source": "https://huggingface.co/facebook/MobileLLM-R2-2.5B"
+    },
+    {
+      "model": "GigaChat 4 family",
+      "lab": "Sber",
+      "date": "2026-11-26",
+      "tier": "open-weights",
+      "note": "Sber introduced 37B and 708B reasoning and tool-use models with context up to one million tokens and published both checkpoints with different weight licenses.",
+      "source": "https://giga.chat/blog/en/posts/gigachat-4"
+    },
+    {
+      "model": "Kandinsky 6.5 Image Pro",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "tier": "specialty",
+      "note": "Sber introduced an image-generation model with improved reference-face preservation, text rendering and infographic support.",
+      "source": "https://www.sberbank.com/ru/news-and-media/press-releases/article?blockID=7&lang=ru&newsID=04e81e59-e42a-4bce-b4bd-7400fc372b26&regionID=50&type=NEWS"
+    },
+    {
+      "model": "Kandinsky 6.5 Video Pro",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "tier": "specialty",
+      "note": "Sber introduced a video-generation model with synced audio, support for up to three references and first- and last-frame controls.",
+      "source": "https://www.sberbank.com/ru/news-and-media/press-releases/article?blockID=7&lang=ru&newsID=04e81e59-e42a-4bce-b4bd-7400fc372b26&regionID=50&type=NEWS"
+    },
+    {
+      "model": "Kandinsky ImageSR 2.0",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "tier": "open-weights",
+      "note": "MIT-licensed image enhancement and super-resolution checkpoint for 2× and 4× upscaling.",
+      "source": "https://www.sberbank.com/ru/news-and-media/press-releases/article?blockID=7&lang=ru&newsID=04e81e59-e42a-4bce-b4bd-7400fc372b26&regionID=50&type=NEWS"
+    },
+    {
+      "model": "Kandinsky 6.0 Video SR 2.0",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "tier": "open-weights",
+      "note": "MIT-licensed two-step distilled video super-resolution checkpoint with tiled 2×, 2.25× and 4× upscaling.",
+      "source": "https://github.com/kandinskylab/kandinsky-video-sr#-news"
+    },
+    {
+      "model": "Tripo H3.5 Preview",
+      "lab": "Tripo",
+      "date": "2026-11-25",
+      "tier": "specialty",
+      "note": "Hosted preview that generates high-resolution 3D meshes from text or images. Tripo opened free previews in its studio.",
+      "source": "https://www.tripo3d.ai/blog/tripo-h3-5"
+    }
+  ],
+  "corrections": [],
+  "dateEvidence": [
+    {
+      "models": [
+        "Vernier family"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/allenai/vernier",
+        "https://huggingface.co/allenai/vernier/commits/main",
+        "https://github.com/allenai/Vernier"
+      ],
+      "result": "Weights were staged December 2–3. Use December 5 UTC for the public checkpoint rollout documented by the release-card update and public catalogue appearance."
+    },
+    {
+      "models": [
+        "FAR-1 (announcement)",
+        "Ash family"
+      ],
+      "sourceURLs": [
+        "https://far.amazon/blog/far-1-base/",
+        "https://huggingface.co/blog/MultiverseComputingCAI/ash-a-compact-robot-model"
+      ],
+      "result": "Both makers date their announcements December 4. Amazon describes internal use, while Multiverse links gated checkpoints."
+    },
+    {
+      "models": [
+        "Horus family"
+      ],
+      "sourceURLs": [
+        "https://arxiv.org/abs/2612.04594",
+        "https://huggingface.co/MICC-UniFi/Horus-1024-16/commits/main"
+      ],
+      "result": "The authors date the public paper December 4 and link the weights. The preprint submission and weight staging were December 2."
+    },
+    {
+      "models": [
+        "Juice-1"
+      ],
+      "sourceURLs": [
+        "https://x.com/skirano/status/2128907172826288167",
+        "https://tryjuice.ai/platform"
+      ],
+      "result": "The founder announced the model and immediate access on December 4 at 17:39 UTC. The same timestamp falls on December 5 in eastern Asia."
+    },
+    {
+      "models": [
+        "Mistral Crash Dynamics (Crashtral preview)"
+      ],
+      "sourceURLs": [
+        "https://mistral.ai/news/rss",
+        "https://mistral.ai/news/mistral-crash-dynamics/"
+      ],
+      "result": "The maker’s RSS entry dates the announcement December 3 at 12:00:09 UTC, resolving the undated launch page excluded in the December 4 sweep. The preview is available to partners."
+    },
+    {
+      "models": [
+        "Kandinsky ImageSR 2.0",
+        "Kandinsky 6.0 Video SR 2.0"
+      ],
+      "sourceURLs": [
+        "https://www.sberbank.com/ru/news-and-media/press-releases/article?blockID=7&lang=ru&newsID=04e81e59-e42a-4bce-b4bd-7400fc372b26&regionID=50&type=NEWS",
+        "https://github.com/kandinskylab/kandinsky-video-sr",
+        "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0/commits/main",
+        "https://fal.ai/changelog"
+      ],
+      "result": "Sber’s public release dates both upscalers November 26. The Hugging Face commits precede that announcement. fal listed both on December 4 UTC."
+    },
+    {
+      "models": [
+        "Tripo H3.5 Preview"
+      ],
+      "sourceURLs": [
+        "https://www.tripo3d.ai/blog/tripo-h3-5",
+        "https://developers.tripo3d.ai/en/models/v3-5",
+        "https://fal.ai/changelog"
+      ],
+      "result": "Tripo opened its preview November 25. The December 4 fal listing is a reseller event for the existing model."
+    }
+  ],
+  "exclusions": [
+    {
+      "candidate": "Tinsel Alpha",
+      "reason": "OpenRouter dates its stealth listing December 4 and states that it did not develop, own or provide the model. No dated announcement from the unnamed maker was available.",
+      "sources": [
+        "https://openrouter.ai/stealth/tinsel-alpha"
+      ]
+    },
+    {
+      "candidate": "Kandinsky SR 2.0 and Tripo H3.5 on fal",
+      "reason": "Third-party hosting of existing checkpoints. The first-party releases are included at their original dates.",
+      "sources": [
+        "https://fal.ai/changelog",
+        "https://github.com/kandinskylab/kandinsky-video-sr",
+        "https://www.tripo3d.ai/blog/tripo-h3-5"
+      ]
+    },
+    {
+      "candidate": "LTX 2.5 Shot Edit and Compositing",
+      "reason": "The maker lists these as new API functions for video editing. A distinct released checkpoint was not documented.",
+      "sources": [
+        "https://ltx.io/release-notes"
+      ]
+    },
+    {
+      "candidate": "Qwen4-35B-A3B-FP8 and Kandinsky Video SR 2.0 GGUF",
+      "reason": "Quantized distributions of models already represented.",
+      "sources": [
+        "https://huggingface.co/Qwen/Qwen4-35B-A3B-FP8",
+        "https://github.com/kandinskylab/kandinsky-video-sr"
+      ]
+    },
+    {
+      "candidate": "Kimi K3.1 Pro and DeepSeek V4.1 Flash abliterated gateway listings",
+      "reason": "The December 5 listings point to community modifications, with no new release from the original makers.",
+      "sources": [
+        "https://llmgateway.io/timeline/2026"
+      ]
+    },
+    {
+      "candidate": "Haru-122B V1 and HappyWan on fal",
+      "reason": "The makers described future availability. The released Haru preview is included at its own date.",
+      "sources": [
+        "https://www.higurashi.ai/haru122b/",
+        "https://www.aiformortals.co/ai-companies/fal"
+      ]
+    },
+    {
+      "candidate": "JoyAI-VL-Preview",
+      "reason": "The intelligence index includes the preview. A dated announcement for that exact checkpoint remains unverified.",
+      "sources": [
+        "https://artificialanalysis.ai/leaderboards/models"
+      ]
+    }
+  ],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month",
+      "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+      "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+      "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+      "https://artificialanalysis.ai/music/leaderboard/instrumental",
+      "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html"
+    ],
+    "result": "The named authors at or above 1% of text requests in OpenRouter’s latest complete week and the labs in the top 25 current intelligence-index rows are already on the roster. The specialist boards did not establish an additional promotion."
+  },
+  "levelChanges": []
+}
