@@ -272,6 +272,35 @@ for (const width of [1440, 375]) {
   });
 }
 
+test('tooltip says who the lab is and why the release is listed', async ({page}) => {
+  const {joinedRows} = require('./helpers/timeline-page');
+  const rows = joinedRows();
+  const notable = rows.find(r => !r.of && r.level === 2 && r.evidence && r.reason === 'Independent evidence' && levels.labs[r.lab] && !levels.roster.includes(r.lab));
+  const record = rows.find(r => !r.of && r.level === 3 && levels.labs[r.lab] && levels.reasonText[r.reason]);
+  for (const row of [notable, record]) {
+    expect(row).toBeDefined();
+    await page.goto(`/ai-model-timeline.html#range=m:${row.date.slice(0, 7)}&show=all`);
+    await page.getByLabel('Filter labs or models').fill(row.model);
+    const dot = await dotFor(page,row);
+    await dot.click();
+    const tip = page.locator('#tooltip');
+    await expect(tip.locator('.tt-about')).toHaveText(levels.labs[row.lab].about);
+    await expect(tip.locator('.tt-why-head b')).toHaveText(row === notable ? 'Notable' : 'Record');
+    await expect(tip.locator('.tt-why-field')).toHaveText(levels.fieldLabels[row.field]);
+    if (row === notable) {
+      await expect(tip.locator('.tt-why-evidence')).toHaveText(row.evidence);
+      await expect(tip).not.toContainText('Independent evidence');
+    } else {
+      await expect(tip.locator('.tt-why-reason')).toHaveText(levels.reasonText[row.reason]);
+      await expect(tip).not.toContainText(row.reason);
+    }
+  }
+  const lab = notable.lab;
+  await page.goto(`/ai-model-timeline.html#range=m:${notable.date.slice(0, 7)}`);
+  const title = await page.locator('g.lane').evaluateAll((lanes, name) => lanes.find(l => l.__data__ === name)?.querySelector('rect.lane-hit title')?.textContent, lab);
+  expect(title).toBe(`${lab}: ${levels.labs[lab].about}`);
+});
+
 test('metadata in tooltip is displayed as text', async ({page}) => {
   const {html, levels, rawRows} = require('./helpers/timeline-page');
   const {embedLevels} = require('../scripts/timeline-levels.cjs');
@@ -279,6 +308,8 @@ test('metadata in tooltip is displayed as text', async ({page}) => {
   const row = rawRows()[0];
   const entry = doc.entries.find(e => e.model === row.model && e.lab === row.lab && e.date === row.date);
   entry.reason = '<img src=x onerror=alert(1)> literal';
+  entry.evidence = '<img src=e> evidence literal';
+  doc.labs = {...doc.labs, [row.lab]:{about:'<img src=a> about literal.', source:'https://example.com/'}};
   await page.route('**/ai-model-timeline.html', route => route.fulfill({contentType:'text/html',body:embedLevels(html,doc)}));
   await page.goto('/ai-model-timeline.html');
   await page.getByRole('button',{name:'Everything',exact:true}).click();
@@ -287,6 +318,8 @@ test('metadata in tooltip is displayed as text', async ({page}) => {
   const target = dot.filter({}).first();
   await target.click();
   await expect(page.locator('#tooltip')).toContainText('<img src=x onerror=alert(1)> literal');
+  await expect(page.locator('#tooltip')).toContainText('<img src=e> evidence literal');
+  await expect(page.locator('#tooltip')).toContainText('<img src=a> about literal.');
   await expect(page.locator('#tooltip img')).toHaveCount(0);
 });
 
@@ -458,7 +491,7 @@ for (const target of ['http','file']) {
     const dot = await dotFor(page,stage);
     await dot.scrollIntoViewIfNeeded(); await dot.click();
     await expect(page.locator('#tooltip')).toContainText(stage.parent.model);
-    await expect(page.locator('#tooltip')).toContainText(stage.label);
+    await expect(page.locator('#tooltip')).toContainText(stage.label, {ignoreCase:true});
     const stageLink = page.locator('line.fold-link');
     expect(await stageLink.evaluateAll((nodes,model) => nodes.find(n => n.__data__.model === model).getAttribute('display'),stage.model)).toBe('none');
     await page.locator(`input.tierbox[value="${stage.parent.tier}"]`).first().check();

@@ -116,6 +116,21 @@ test('Kimi hosted launches and the open-weight release appear in separate monthl
   assert.match(novemberReport, /Nov 4, 2026 · Moonshot · Kimi K3\.1 Pro \(open weights\) · Record · open-weights/);
 });
 
+test('whyListed explains each level in plain words', () => {
+  const core = loadCore();
+  const levels = {fieldLabels:{audio:'Voice and audio', general:'General'},
+    reasonText:{'Independent evidence':'', 'Lab outside the roster; no evidence test passed':'Not featured: no ranking, usage, adoption or coverage bar met.'}};
+  assert.deepEqual(core.whyListed({level:2, field:'audio', reason:'Independent evidence', evidence:'Arena rank 3.'}, levels),
+    {heading:'Notable', field:'Voice and audio', reason:'', evidence:'Arena rank 3.'});
+  assert.deepEqual(core.whyListed({level:3, field:'general', reason:'Lab outside the roster; no evidence test passed'}, levels),
+    {heading:'Record', field:'General', reason:'Not featured: no ranking, usage, adoption or coverage bar met.', evidence:''});
+  assert.equal(core.whyListed({level:3, field:'general', reason:'built on Gemma 4 E4B'}, levels).reason, 'Built on Gemma 4 E4B',
+    'an unmapped reason is shown as written, starting with a capital');
+  assert.deepEqual(core.whyListed({level:3, field:'general', kind:'stage', label:'open weights', of:{model:'Main', date:'2026-01-01'}, reason:'Later stage: open weights'}, levels),
+    {heading:'Stage of Main', field:'General', reason:'Open weights', evidence:''});
+  assert.equal(core.whyListed({level:1, field:'other', reason:'x'}, {}).field, 'other', 'missing field labels fall back to the key');
+});
+
 test('Meta Wonder models appear in the October 2026 report', () => {
   const core = loadCore();
   const bounds = {earliest:'2024-01-10', latest:data.reduce((max, row) => row.date > max ? row.date : max, '')};
@@ -533,7 +548,7 @@ test('writer preserves replacement tokens in recent model names on repeat writes
     fs.mkdirSync(path.join(dir, 'scripts'));
     for (const name of ['timeline-analysis.cjs', 'timeline-levels.cjs']) fs.copyFileSync(path.join(__dirname, '..', 'scripts', name), path.join(dir, 'scripts', name));
     const synthetic = {model:'Synthetic $&',lab:'Synthetic lab',date:'2026-01-01',tier:'mid'};
-    const doc = {checked:'2026-01-05',fields:['general'],fieldLabels:{general:'General'},roster:[],entries:[{...synthetic,level:2,field:'general',reason:'Synthetic',evidence:'Synthetic evidence'}]};
+    const doc = {checked:'2026-01-05',fields:['general'],fieldLabels:{general:'General'},roster:[],entries:[{...synthetic,level:2,field:'general',reason:'Synthetic',evidence:'Synthetic evidence'}],labs:{'Synthetic lab':{about:'Synthetic lab for tests.',source:'https://example.com/'}}};
     const fixture = `<section class="findings">old</section>\n<script id="timeline-levels" type="application/json">${JSON.stringify(doc)}</script>\nconst DATA = ${JSON.stringify([synthetic])};\n\nconst TIER_COLOR`;
     const file = path.join(dir, 'ai-model-timeline.html');
     fs.writeFileSync(file, fixture);
@@ -678,6 +693,29 @@ test('level changes follow identity corrections and reject broken chains', () =>
   assert.doesNotThrow(() => checkLevelChanges(manifests,[{...b,level:1}]));
   manifests[1].levelChanges[0].from = 3;
   assert.throws(() => checkLevelChanges(manifests,[{...b,level:1}]), /broken level change chain/);
+});
+
+// Labs first added by an update run after this date need a description in the levels file.
+const LAB_DESCRIPTIONS_REQUIRED_AFTER = '2026-12-06';
+function labsMissingDescriptions(baselineRows, manifests, labDocs) {
+  const seen = new Set(baselineRows.map(row => row.lab)), missing = [];
+  for (const manifest of manifests) {
+    const rows = [...(manifest.additions || []), ...(manifest.corrections || []).map(change => change.after)];
+    for (const {lab} of rows) {
+      if (!seen.has(lab) && manifest.checked > LAB_DESCRIPTIONS_REQUIRED_AFTER && !labDocs[lab]?.about) missing.push(lab);
+      seen.add(lab);
+    }
+  }
+  return [...new Set(missing)];
+}
+test('labs first added after December 6, 2026 have descriptions', () => {
+  const docs = path.join(__dirname, '..', 'docs');
+  const names = fs.readdirSync(docs).filter(name => /^ai_model_timeline_update_sources_\d{4}_\d{2}_\d{2}\.json$/.test(name)).sort();
+  const manifests = names.map(name => JSON.parse(fs.readFileSync(path.join(docs, name), 'utf8')));
+  const baseline = require('./fixtures/ai-model-timeline-2026-10-08.json');
+  assert.deepEqual(labsMissingDescriptions(baseline, manifests, require('./helpers/timeline-page.js').levels.labs || {}), []);
+  const synthetic = [{checked:'2026-12-06', additions:[{lab:'Old lab'}]}, {checked:'2026-12-08', additions:[{lab:'Old lab'}, {lab:'New lab'}, {lab:'Described lab'}]}];
+  assert.deepEqual(labsMissingDescriptions([], synthetic, {'Described lab':{about:'Synthetic.'}}), ['New lab']);
 });
 
 test('every update manifest is reflected in the embedded data', () => {

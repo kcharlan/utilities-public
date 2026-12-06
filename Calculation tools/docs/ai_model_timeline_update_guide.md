@@ -116,7 +116,18 @@ A folded row takes its main entry's field. The page reads each label from `field
 
 ## Entry reasons
 
-`reason` is a short phrase the page shows in the tooltip. Reuse the phrase in the levels file for the same case.
+`reason` is a short phrase that records which rule set the level. Reuse the phrase in the levels file for the same case.
+
+The tooltip shows readers the plain-language version from `reasonText` in the levels file, which maps a stored reason to a sentence. Call roster labs "major labs" there. When you add a reason phrase that more than one entry will use, add its sentence to `reasonText`; a one-off reason is shown as written, so write it as a plain phrase. Map a reason to an empty string when the entry's `evidence` explains it on its own, as `Independent evidence` does. The validator rejects a `reasonText` key that no entry uses.
+
+## Lab descriptions
+
+`labs` in the levels file holds one sentence per lab that tells a reader who the lab is. The tooltip shows it under the lab name, and the lab's lane label shows it on hover. Each entry is `{about, source}`:
+
+- `about` is one sentence of at most 120 characters ending in a period: what kind of organisation it is and what it is known for, with its base and founding year when a source confirms them. Leave out marketing words and disputed facts.
+- `source` is an https page that supports the sentence, preferably the lab's own about page or a reputable profile.
+
+Every lab outside the roster with a Headline or Notable main entry needs a description; `node scripts/timeline-levels.cjs` rejects one without it. So does every lab that an update run after December 6, 2026 adds to the timeline for the first time, at any level; the Node suite checks the manifests for this. Roster labs may have one. When a lab is renamed, acquired or merged, update its sentence.
 
 ## Rows dated before September 2026
 
@@ -133,7 +144,7 @@ In a new update manifest, record each previously classified row whose stored lev
 1. Read the boards listed below and the labs' announcements. A model that is new to a board is a candidate even when no announcement was seen.
 2. Apply [What gets a row](#what-gets-a-row). Add verified rows and corrections to `DATA` and the new manifest. Record the exclusions.
 3. If a correction changes a row's identity, update its levels entry and affected fold references. Re-evaluate the relationships under [Folding](#folding), including date order and whether rows still belong to the same lab and model. If the main entry changes within the same model, follow [When the main entry changes](#when-the-main-entry-changes). Classify a row whose correction leaves it with no qualifying parent under [Rules](#rules), and record any stored-level change under [Level changes](#level-changes). For a corrected spelling of a roster lab, update its roster label too.
-4. Check the roster measures against the updated rows, then classify new rows under [Rules](#rules) and [Folding](#folding).
+4. Check the roster measures against the updated rows, then classify new rows under [Rules](#rules) and [Folding](#folding). Add a [lab description](#lab-descriptions) for each lab new to the timeline and for each lab that gains its first Headline or Notable entry, and a `reasonText` sentence for each new shared reason.
 5. Apply [Promotion](#promotion).
 6. Set `checked` in the levels file to the run date.
 7. Run `node scripts/timeline-levels.cjs --write`, then `node scripts/timeline-analysis.cjs --write`.
