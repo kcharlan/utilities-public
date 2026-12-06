@@ -303,5 +303,14 @@
     ],
     "result": "The named authors at or above 1% of text requests in OpenRouter’s latest complete week and the labs in the top 25 current intelligence-index rows are already on the roster. The specialist boards did not establish an additional promotion."
   },
-  "levelChanges": []
+  "levelChanges": [
+    {
+      "model": "Juice-1",
+      "lab": "MagicPath",
+      "date": "2026-12-04",
+      "from": 2,
+      "to": 3,
+      "evidence": "The first-of-a-new-kind claim came from the maker. Vercel's v0-1.0-md was an API model built for web interface generation in May 2025 (https://techcrunch.com/2025/05/22/vercel-debuts-an-ai-model-optimized-for-web-development). No evidence test passed: coverage found was in small outlets, the weights are not public and no listed board ranks it."
+    }
+  ]
 }
