@@ -49,6 +49,25 @@ test('validator rejects malformed fields, dates, entries, and fold relationships
   assert.deepEqual(levels.validateLevels(earlierRows,variant), []);
 });
 
+test('Notable main entries from labs outside the roster must record evidence', () => {
+  const rows = [{model:'A',lab:'Lab',date:'2024-01-01'}, {model:'B',lab:'Other',date:'2024-01-02'}];
+  const base = {checked:'2024-02-29', fields:['general'], fieldLabels:{general:'General'}, roster:['Lab'], entries:[
+    {...rows[0],level:2,field:'general',reason:'Roster lab, mid model in the main line'},
+    {...rows[1],level:2,field:'general',reason:'Independent evidence',evidence:'Ranked on a board.'}
+  ]};
+  assert.deepEqual(levels.validateLevels(rows,base), []);
+  const missing = structuredClone(base);
+  delete missing.entries[1].evidence;
+  missing.entries[1].reason = 'First public model of a new kind';
+  assert.match(levels.validateLevels(rows,missing).join('\n'), /Other \/ B .*Notable entry outside the roster needs evidence/);
+  const curated = structuredClone(missing);
+  curated.entries[1].reason = 'Curated history';
+  assert.deepEqual(levels.validateLevels(rows,curated), []);
+  const record = structuredClone(missing);
+  record.entries[1].level = 3;
+  assert.deepEqual(levels.validateLevels(rows,record), []);
+});
+
 test('embedded levels reader diagnoses missing, duplicate and malformed blocks', () => {
   assert.throws(() => levels.readEmbeddedLevels(''), /found 0/);
   const block = '<script id="timeline-levels" type="application/json">{}</script>';

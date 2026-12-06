@@ -533,7 +533,7 @@ test('writer preserves replacement tokens in recent model names on repeat writes
     fs.mkdirSync(path.join(dir, 'scripts'));
     for (const name of ['timeline-analysis.cjs', 'timeline-levels.cjs']) fs.copyFileSync(path.join(__dirname, '..', 'scripts', name), path.join(dir, 'scripts', name));
     const synthetic = {model:'Synthetic $&',lab:'Synthetic lab',date:'2026-01-01',tier:'mid'};
-    const doc = {checked:'2026-01-05',fields:['general'],fieldLabels:{general:'General'},roster:[],entries:[{...synthetic,level:2,field:'general',reason:'Synthetic'}]};
+    const doc = {checked:'2026-01-05',fields:['general'],fieldLabels:{general:'General'},roster:[],entries:[{...synthetic,level:2,field:'general',reason:'Synthetic',evidence:'Synthetic evidence'}]};
     const fixture = `<section class="findings">old</section>\n<script id="timeline-levels" type="application/json">${JSON.stringify(doc)}</script>\nconst DATA = ${JSON.stringify([synthetic])};\n\nconst TIER_COLOR`;
     const file = path.join(dir, 'ai-model-timeline.html');
     fs.writeFileSync(file, fixture);

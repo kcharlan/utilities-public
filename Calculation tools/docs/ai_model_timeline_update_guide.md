@@ -55,11 +55,11 @@ Apply [Folding](#folding) before classifying a row. For a main entry without a t
    - Releases outside the lab's main line, such as research checkpoints and families from side teams.
    - Legal, medical and life-science configurations of an existing model.
    - A row whose only event is a documentation or catalogue listing.
-5. **For other labs, use level 2 when the model passes an evidence test or is the first public model of a new kind.** Otherwise use level 3.
+5. **For other labs, use level 2 when the model passes an evidence test or is shown to be the first public model of a new kind.** Otherwise use level 3. To show a new kind, write three things in `evidence`: what the kind is, the search for earlier public models of that kind and what it found, and support beyond the maker's word, such as independent coverage or later models that follow it. Search outside the timeline too, since it does not hold every earlier model. The maker's claim to be first does not count, and neither does narrowing the kind until nothing earlier fits.
 
 ## Evidence tests
 
-Apply these tests where the [Rules](#rules) call for evidence. Passing one qualifies the model for level 2. Write the independent evidence in the entry's `evidence`.
+Apply these tests where the [Rules](#rules) call for evidence. Passing one qualifies the model for level 2. Write the independent evidence in the entry's `evidence`. A level 2 main entry from a lab outside the roster always needs `evidence` unless it is [curated history](#rows-dated-before-september-2026); `node scripts/timeline-levels.cjs` rejects one without it.
 
 | Test | Bar |
 | --- | --- |

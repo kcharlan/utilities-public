@@ -77,6 +77,7 @@ function validateLevels(data, doc) {
     if (!text(entry.reason)) fail(`${name}: missing reason`);
     if (Object.hasOwn(entry, 'evidence') && !text(entry.evidence)) fail(`${name}: invalid evidence`);
     if (entry.level === 1 && !doc.roster.includes(entry.lab)) fail(`${name}: level 1 lab not in roster`);
+    if (entry.level === 2 && !Object.hasOwn(entry, 'of') && !doc.roster.includes(entry.lab) && !String(entry.reason).startsWith('Curated history') && !text(entry.evidence)) fail(`${name}: Notable entry outside the roster needs evidence`);
     if (Object.hasOwn(entry, 'of')) {
       if (entry.level !== 3 || !object(entry.of) || !text(entry.of.model) || !text(entry.of.date) || !['stage', 'snapshot', 'variant'].includes(entry.kind) || !text(entry.label)) fail(`${name}: invalid fold`);
     } else if (Object.hasOwn(entry, 'kind') || Object.hasOwn(entry, 'label')) fail(`${name}: main entry has fold properties`);
