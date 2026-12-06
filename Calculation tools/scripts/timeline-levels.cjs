@@ -83,6 +83,29 @@ function validateLevels(data, doc) {
     } else if (Object.hasOwn(entry, 'kind') || Object.hasOwn(entry, 'label')) fail(`${name}: main entry has fold properties`);
   }
   for (const row of data) if (!entries.has(key(row))) fail(`${row.lab} / ${row.model} / ${row.date}: missing entry`);
+  const labDocs = doc.labs ?? {};
+  if (!object(labDocs)) fail('labs must be an object');
+  else {
+    for (const [lab, info] of Object.entries(labDocs)) {
+      if (!labs.has(lab)) fail(`labs: ${lab} has no DATA row`);
+      if (!object(info) || Object.keys(info).some(name => !['about', 'source'].includes(name))) { fail(`labs: ${lab} must have only about and source`); continue; }
+      if (!text(info.about) || info.about.length > 120 || !info.about.trim().endsWith('.')) fail(`labs: ${lab} about must be one sentence of at most 120 characters`);
+      let url = null;
+      try { url = new URL(info.source); } catch (_) { /* reported below */ }
+      if (!url || url.protocol !== 'https:' || !url.hostname) fail(`labs: ${lab} source must be an https URL`);
+    }
+    const featured = new Set(doc.entries.filter(e => object(e) && e.level <= 2 && !Object.hasOwn(e, 'of')).map(e => e.lab));
+    for (const lab of featured) if (!doc.roster.includes(lab) && !text(labDocs[lab]?.about)) fail(`labs: ${lab} has Headline or Notable entries and needs a description`);
+  }
+  const reasonText = doc.reasonText ?? {};
+  if (!object(reasonText)) fail('reasonText must be an object');
+  else {
+    const reasons = new Set(doc.entries.filter(object).map(e => e.reason));
+    for (const [reason, plain] of Object.entries(reasonText)) {
+      if (!reasons.has(reason)) fail(`reasonText: "${reason}" is not used by any entry`);
+      if (typeof plain !== 'string') fail(`reasonText: "${reason}" must map to a string`);
+    }
+  }
   for (const entry of doc.entries) {
     if (!object(entry) || !object(entry.of) || !['model','lab','date'].every(name => typeof entry[name] === 'string' && entry[name].trim()) || !text(entry.of.model) || !text(entry.of.date)) continue;
     const parent = entries.get(key({model:entry.of.model, lab:entry.lab, date:entry.of.date}));

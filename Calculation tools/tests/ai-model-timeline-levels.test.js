@@ -54,7 +54,7 @@ test('Notable main entries from labs outside the roster must record evidence', (
   const base = {checked:'2024-02-29', fields:['general'], fieldLabels:{general:'General'}, roster:['Lab'], entries:[
     {...rows[0],level:2,field:'general',reason:'Roster lab, mid model in the main line'},
     {...rows[1],level:2,field:'general',reason:'Independent evidence',evidence:'Ranked on a board.'}
-  ]};
+  ], labs:{Other:{about:'Synthetic lab founded in 2024.',source:'https://example.com/about'}}};
   assert.deepEqual(levels.validateLevels(rows,base), []);
   const missing = structuredClone(base);
   delete missing.entries[1].evidence;
@@ -66,6 +66,33 @@ test('Notable main entries from labs outside the roster must record evidence', (
   const record = structuredClone(missing);
   record.entries[1].level = 3;
   assert.deepEqual(levels.validateLevels(rows,record), []);
+});
+
+test('lab descriptions and plain reasons validate against the data', () => {
+  const rows = [{model:'A',lab:'Lab',date:'2024-01-01'}, {model:'B',lab:'Other',date:'2024-01-02'}];
+  const base = {checked:'2024-02-29', fields:['general'], fieldLabels:{general:'General'}, roster:['Lab'], entries:[
+    {...rows[0],level:1,field:'general',reason:'Roster lab, top general model'},
+    {...rows[1],level:2,field:'general',reason:'Independent evidence',evidence:'Ranked on a board.'}
+  ], labs:{Other:{about:'Synthetic lab founded in 2024.',source:'https://example.com/about'}},
+  reasonText:{'Roster lab, top general model':"A major lab's new top general model.", 'Independent evidence':''}};
+  assert.deepEqual(levels.validateLevels(rows,base), []);
+  const invalid = [
+    d=>d.labs=[], d=>d.labs.Missing={about:'Unknown lab.',source:'https://example.com'},
+    d=>d.labs.Other.about=' ', d=>d.labs.Other.about='No closing period',
+    d=>d.labs.Other.about='A'.repeat(130)+'.', d=>d.labs.Other.source='http://example.com',
+    d=>d.labs.Other.source='https://', d=>d.labs.Other.extra='x', d=>delete d.labs.Other,
+    d=>d.reasonText=[], d=>d.reasonText['Unused reason']='Text.', d=>d.reasonText['Independent evidence']=null
+  ];
+  for (const mutate of invalid) {
+    const doc = structuredClone(base); mutate(doc);
+    assert.ok(levels.validateLevels(rows,doc).length, `accepted ${mutate}`);
+  }
+  const roster = structuredClone(base);
+  roster.roster.push('Other'); delete roster.labs.Other;
+  assert.deepEqual(levels.validateLevels(rows,roster), [], 'roster labs need no description');
+  const record = structuredClone(base);
+  record.entries[1].level = 3; delete record.labs.Other;
+  assert.deepEqual(levels.validateLevels(rows,record), [], 'record-only labs need no description from the validator');
 });
 
 test('embedded levels reader diagnoses missing, duplicate and malformed blocks', () => {

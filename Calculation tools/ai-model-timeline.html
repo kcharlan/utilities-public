@@ -95,6 +95,13 @@ THIS SOFTWARE.
   #tooltip .tt-model{font-weight:600; font-size:13.5px;}
   #tooltip .tt-meta{color:var(--muted); margin:3px 0 5px;}
   #tooltip a{color:#58a6ff; text-decoration:none; font-size:12px;}
+  #tooltip .tt-about{color:var(--muted); margin:-2px 0 6px;}
+  #tooltip .tt-source{margin-top:5px;}
+  .lane-hit{fill:transparent; pointer-events:all;}
+  #tooltip .tt-why{border-left:2px solid var(--mid); padding:1px 0 1px 8px; margin:7px 0 6px;}
+  #tooltip .tt-why[data-level="3"], #tooltip .tt-why[data-level="folded"]{border-left-color:var(--border);}
+  #tooltip .tt-why-head b{font-weight:600;}
+  #tooltip .tt-why-field{color:var(--muted); margin-left:6px;}
   .tier-pill{display:inline-block; padding:1px 7px; border-radius:10px; font-size:10.5px; color:#0d1117; font-weight:600; margin-left:6px;}
   #report{max-width:1100px; margin:0 auto; padding:16px 24px 40px;}
   table.report{width:100%; border-collapse:collapse; table-layout:fixed; font-size:12.5px;}
@@ -220,7 +227,7 @@ THIS SOFTWARE.
       <span class="popover-anchor">
         <button type="button" class="btn" id="help-toggle" aria-label="Controls and shortcuts" aria-expanded="false" aria-controls="help-popover">?</button>
         <div class="popover" id="help-popover" hidden>
-          <p>Scroll over lab names to move the page · wheel or trackpad pinch over the plot to zoom time · mouse drag to pan · touch the overview strip to choose dates · filtering collapses lanes together. Headline, Notable and Everything select detail; larger dots indicate higher levels. Hollow marks are folded releases; their tooltip names the main entry. A line connects visible pairs. A folded release can remain visible when filters hide its main entry. Labs without a Headline or Notable main entry share lanes by tier.</p>
+          <p>Scroll over lab names to move the page · wheel or trackpad pinch over the plot to zoom time · mouse drag to pan · touch the overview strip to choose dates · filtering collapses lanes together. Headline, Notable and Everything select detail; larger dots indicate higher levels. Hollow marks are folded releases; their tooltip names the main entry. A line connects visible pairs. A folded release can remain visible when filters hide its main entry. Labs without a Headline or Notable main entry share lanes by tier. Hover a lab name to see who the lab is; a dot's tooltip says why the release is listed. Major labs are those with a top-25 model on the Artificial Analysis intelligence index or at least 1% of OpenRouter requests.</p>
           <p style="margin-top:8px">T / R switch views · [ / ] change period · Esc closes this panel or a pinned tooltip. Reset clears filters and zoom.</p>
         </div>
       </span>
@@ -7077,7 +7084,196 @@ THIS SOFTWARE.
       "field": "general",
       "reason": "Curated history: roster lab, top general model"
     }
-  ]
+  ],
+  "labs": {
+    "01.AI": {
+      "about": "Beijing-based AI startup founded in 2023 by Kai-Fu Lee; known for the open Yi models.",
+      "source": "https://en.wikipedia.org/wiki/01.AI"
+    },
+    "AI21": {
+      "about": "Tel Aviv-based AI company founded in 2017; makes the Jurassic and Jamba language models.",
+      "source": "https://en.wikipedia.org/wiki/AI21_Labs"
+    },
+    "Ai2": {
+      "about": "Seattle-based nonprofit AI research institute founded in 2014 by Paul Allen; makes the open OLMo models.",
+      "source": "https://en.wikipedia.org/wiki/Allen_Institute_for_AI"
+    },
+    "Black Forest Labs": {
+      "about": "Freiburg-based AI startup founded in 2024 by former Stability AI researchers; makes the FLUX image models.",
+      "source": "https://en.wikipedia.org/wiki/Black_Forest_Labs"
+    },
+    "Canva": {
+      "about": "Sydney-based online design platform founded in 2013; its Canva Research team makes image models.",
+      "source": "https://en.wikipedia.org/wiki/Canva"
+    },
+    "Cartesia": {
+      "about": "San Francisco voice AI company founded in 2023 by Stanford researchers; makes the Sonic speech models.",
+      "source": "https://research.contrary.com/company/cartesia"
+    },
+    "Cohere": {
+      "about": "Toronto-based enterprise AI company founded in 2019; makes the Command language models.",
+      "source": "https://en.wikipedia.org/wiki/Cohere"
+    },
+    "Convai Innovations": {
+      "about": "AI developer that publishes open models on Hugging Face, including the Laya decision model.",
+      "source": "https://huggingface.co/convaiinnovations"
+    },
+    "Creatify": {
+      "about": "AI video advertising platform whose Creatify Labs unit makes the Boreal video models.",
+      "source": "https://creatify.ai/about"
+    },
+    "Databricks": {
+      "about": "San Francisco data and AI company founded in 2013 by the creators of Apache Spark; made DBRX.",
+      "source": "https://en.wikipedia.org/wiki/Databricks"
+    },
+    "ElevenLabs": {
+      "about": "Voice AI company founded in 2022 by Mati Staniszewski and Piotr Dąbkowski.",
+      "source": "https://en.wikipedia.org/wiki/ElevenLabs"
+    },
+    "Fish Audio": {
+      "about": "Palo Alto voice AI company behind the open Fish Speech and OpenAudio text-to-speech models.",
+      "source": "https://techcrunch.com/2026/07/28/fish-audio-raises-50m-seed-to-build-ai-voice-models-for-creators-and-enterprises/"
+    },
+    "HeyGen": {
+      "about": "Los Angeles-based AI avatar video company founded in 2020 by Joshua Xu and Wayne Liang.",
+      "source": "https://en.wikipedia.org/wiki/HeyGen"
+    },
+    "IBM": {
+      "about": "US technology company whose IBM Research arm builds the open Granite AI models.",
+      "source": "https://www.ibm.com/granite"
+    },
+    "Inception": {
+      "about": "Palo Alto startup led by Stanford professor Stefano Ermon; makes the Mercury diffusion language models.",
+      "source": "https://techcrunch.com/2025/11/06/inception-raises-50-million-to-build-diffusion-models-for-code-and-text"
+    },
+    "Jina AI": {
+      "about": "Search AI company founded in 2020 and acquired by Elastic in 2025; makes embedding and reranker models.",
+      "source": "https://www.elastic.co/blog/elastic-jina-ai"
+    },
+    "Kuaishou": {
+      "about": "Beijing-based Chinese short-video company founded in 2011; developer of the Kling video models.",
+      "source": "https://en.wikipedia.org/wiki/Kuaishou"
+    },
+    "LG AI": {
+      "about": "LG Group's AI research institute; makes the EXAONE models.",
+      "source": "https://www.lgresearch.ai/"
+    },
+    "Liquid AI": {
+      "about": "Cambridge, Massachusetts startup founded in 2023 as an MIT CSAIL spinout; makes Liquid Foundation Models.",
+      "source": "https://en.wikipedia.org/wiki/Liquid_AI"
+    },
+    "MagicPath": {
+      "about": "Design-canvas startup founded in 2025 by Pietro Schirano and Jack Beoris.",
+      "source": "https://www.runtimewire.com/article/startup-spotlight-magicpath-pietro-schirano-s-shared-ai-native-canvas-for-human-"
+    },
+    "Meituan": {
+      "about": "Beijing-based Chinese delivery and local-services company whose LongCat team builds AI models.",
+      "source": "https://en.wikipedia.org/wiki/Meituan"
+    },
+    "Nous": {
+      "about": "Nous Research, an AI research group known for the open-weight Hermes models.",
+      "source": "https://nousresearch.com/"
+    },
+    "OpenBMB": {
+      "about": "Open-source AI lab started by Tsinghua University's NLP lab and ModelBest; makes the MiniCPM models.",
+      "source": "https://www.artificialanalysis.ai/articles/minicpm5-1b-the-leading-1b-open-weights-model"
+    },
+    "OpenMOSS": {
+      "about": "Research group led by Xipeng Qiu at the Shanghai Innovation Institute, working with Fudan University.",
+      "source": "https://huggingface.co/OpenMOSS-Team"
+    },
+    "Perplexity": {
+      "about": "AI answer-engine company founded in 2022 that also publishes the pplx-embed embedding models.",
+      "source": "https://en.wikipedia.org/wiki/Perplexity_AI"
+    },
+    "Recursive": {
+      "about": "AI startup founded in 2025 and led by Richard Socher, building self-improving AI; Flint is its first model.",
+      "source": "https://techcrunch.com/2026/10/21/recursive-launches-flint-a-laptop-coding-model-it-says-was-largely-built-by-ai/"
+    },
+    "Reflection AI": {
+      "about": "New York-based AI lab founded in 2024 by ex-DeepMind researchers Misha Laskin and Ioannis Antonoglou.",
+      "source": "https://techcrunch.com/2025/10/09/reflection-raises-2b-to-be-americas-open-frontier-ai-lab-challenging-deepseek"
+    },
+    "Reka": {
+      "about": "AI company founded in 2022 by former DeepMind and Meta researchers; makes the Reka multimodal models.",
+      "source": "https://techcrunch.com/2023/06/27/reka-emerges-from-stealth-to-build-custom-ai-models-for-the-enterprise"
+    },
+    "Ricursive Intelligence": {
+      "about": "AI company that publishes the open-weight Ripple coding models, starting with Ripple-65B Preview.",
+      "source": "https://huggingface.co/ricursiveAI/Ripple-65B-Preview"
+    },
+    "Runway": {
+      "about": "New York City generative-AI company founded in 2018, known for its video-generation models.",
+      "source": "https://en.wikipedia.org/wiki/Runway_(company)"
+    },
+    "Sand.ai": {
+      "about": "Beijing-based AI video startup founded by Cao Yue; makes the MAGI video models.",
+      "source": "https://dealroom.co/companies/sand-ai/"
+    },
+    "Sber": {
+      "about": "Moscow-based, majority state-owned Russian bank whose Sber AI teams make the GigaChat models.",
+      "source": "https://en.wikipedia.org/wiki/Sberbank"
+    },
+    "Snowflake": {
+      "about": "Cloud data platform company founded in 2012; released the open Arctic language model in 2024.",
+      "source": "https://en.wikipedia.org/wiki/Snowflake_Inc."
+    },
+    "Suno": {
+      "about": "Music-generation company founded in 2022 and based in Cambridge, Massachusetts.",
+      "source": "https://suno.com/about"
+    },
+    "TII": {
+      "about": "Abu Dhabi research institute under the ATRC, established in 2020, that makes the Falcon models.",
+      "source": "https://en.wikipedia.org/wiki/Technology_Innovation_Institute"
+    },
+    "TypeSafe AI": {
+      "about": "Startup whose Jev model returns typed decisions; it launched in 2026 after two years in stealth.",
+      "source": "https://www.educative.io/newsletter/artificial-intelligence/jev-explained"
+    },
+    "Utopai Studios": {
+      "about": "Mountain View AI film and TV studio founded in 2022 as Cybever; makes the Utopai X video model.",
+      "source": "https://www.utopaistudios.com/about"
+    },
+    "World Labs": {
+      "about": "World-model company founded in 2024 by Fei-Fei Li and others; acquired by AMD in 2026.",
+      "source": "https://en.wikipedia.org/wiki/World_Labs"
+    }
+  },
+  "reasonText": {
+    "Curated history": "Picked for the timeline's original curated history.",
+    "Curated history: roster lab, top general model": "A major lab's top general model at the time.",
+    "Roster lab, top general model": "A major lab's new top general model.",
+    "Roster lab, new top general model": "A major lab's new top general model.",
+    "Roster lab, mid model in the main line": "Mid-size model in a major lab's main line.",
+    "Roster lab, small model in the main line": "Small model in a major lab's main line.",
+    "Roster lab, open-weight model in the main line": "Open-weight model in a major lab's main line.",
+    "Roster lab, lead image model": "A major lab's lead image model.",
+    "Roster lab, lead video model": "A major lab's lead video model.",
+    "Roster lab, lead voice model": "A major lab's lead voice model.",
+    "Roster lab, lead music model": "A major lab's lead music model.",
+    "Roster lab, lead world model": "A major lab's lead world or robotics model.",
+    "Roster lab, lead science model": "A major lab's lead science model.",
+    "Roster lab, lead cyber model": "A major lab's lead security model.",
+    "Roster lab, lead coding model": "A major lab's lead coding model.",
+    "Roster lab, first physics foundation model": "A major lab's first physics model.",
+    "first decision model from a roster lab": "A major lab's first decision model.",
+    "Independent evidence": "",
+    "Independent coverage": "",
+    "Lab outside the roster; no evidence test passed": "Not featured: it met no ranking, usage, adoption or coverage bar.",
+    "Lab outside the roster; no current evidence test passed": "Not featured: it meets no current ranking, usage, adoption or coverage bar.",
+    "Support-class model": "Supporting model, such as transcription, embeddings or reranking, that met no ranking, usage or coverage bar.",
+    "Built on another lab's model": "Built on another lab's model.",
+    "Decision model after the first": "A later decision model that met no ranking, usage or coverage bar.",
+    "Announced; no public access verified": "Announced, with no public access confirmed yet.",
+    "announced; nothing usable yet": "Announced, with nothing usable yet.",
+    "Legal, medical or life-science specialization": "Legal, medical or life-science version of an existing model.",
+    "No named maker": "No maker has been named.",
+    "Document parsing model; no independent evidence test passed": "Document-parsing model that met no ranking, usage or coverage bar.",
+    "Specialist model outside the main line; no evidence test passed": "Specialist model outside the lab's main line that met no ranking, usage or coverage bar.",
+    "Specialized model outside the lab’s main line": "Specialist model outside the lab's main line.",
+    "Post-trained Gemma checkpoint outside the main line": "Post-trained Gemma model outside the lab's main line.",
+    "Mobile research line outside the main general-model line": "Mobile research model outside the lab's main general-model line."
+  }
 }
 </script>
 <script id="timeline-core">
@@ -7346,8 +7542,20 @@ THIS SOFTWARE.
     return main.tier === 'open-weights' ? 'Others: open weights' : main.tier === 'specialty' ? 'Others: specialty' : 'Others: general';
   }
   const levelLabel = row => row.kind || ({1:'Headline', 2:'Notable', 3:'Record'}[row.level] || 'Record');
+  const capitalize = text => text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
+  // Why a row is on the timeline, in reader terms: folded rows name their main entry,
+  // main entries give the plain-language reason (empty when the evidence says it all).
+  function whyListed(row, levels = {}) {
+    const field = (levels.fieldLabels || {})[row.field] || row.field || '';
+    if (row.of) {
+      const kind = {stage:'Stage', snapshot:'Snapshot', variant:'Variant'}[row.kind] || 'Part';
+      return {heading:`${kind} of ${row.of.model}`, field, reason:capitalize(row.label || ''), evidence:row.evidence || ''};
+    }
+    const plain = Object.hasOwn(levels.reasonText || {}, row.reason) ? levels.reasonText[row.reason] : row.reason;
+    return {heading:{1:'Headline', 2:'Notable', 3:'Record'}[row.level] || 'Record', field, reason:capitalize(plain || ''), evidence:row.evidence || ''};
+  }
   const wheelInsidePlot = (x, left, right) => x >= left && x <= right;
-  window.TimelineCore = {rowKey, attachLevels, rowShown, laneKey, levelLabel, wheelInsidePlot, toISODateLocal, snapToLocalDay, daysBetweenISO, addDays, daysInclusive,
+  window.TimelineCore = {rowKey, attachLevels, rowShown, laneKey, levelLabel, whyListed, wheelInsidePlot, toISODateLocal, snapToLocalDay, daysBetweenISO, addDays, daysInclusive,
     lastDayOfMonth, monthKey, fmtShortDate, fmtLongDate, fmtMonthLabel, presetSpec,
     periodOverlaps, stepSpec, normalizeCustom, resolveRange, domainPaddingDays,
     compareReleases, groupByMonth, monthlyTierCounts, formatFilters, reportLevel, formatReportText, encodeState, decodeState, placeLabelBoxes};
@@ -8910,8 +9118,13 @@ function renderLanes(){
   ent.append('rect').attr('class','lane-bg');
   ent.append('text').attr('class','lane-label').attr('text-anchor','end');
   ent.append('text').attr('class','lane-count').attr('text-anchor','end');
+  // Hovering a lab name shows its full name and, when recorded, who the lab is.
+  ent.append('rect').attr('class','lane-hit').append('title')
+    .text(l => { const about = (LEVELS.labs || {})[l]?.about; return about ? `${l}: ${about}` : l; });
   lanes.exit().remove();
   const all = gLanes.selectAll('g.lane');
+  all.select('rect.lane-hit').attr('x', 0).attr('width', MARGIN.left - 4)
+    .attr('y', l => laneGeometry.get(l).y).attr('height', l => laneGeometry.get(l).height);
   all.select('rect.lane-bg')
     .attr('x', 0).attr('width', W)
     .attr('y', l => laneGeometry.get(l).y).attr('height', l => laneGeometry.get(l).height)
@@ -8939,11 +9152,19 @@ function showTip(event, d){
   tooltip.style('display','block').html(
     `<div class="tt-model">${d.model}${pill}</div>
      <div class="tt-meta">${d.lab} · ${TimelineCore.fmtShortDate(d.date)}${d.approx ? ' (approx.)' : ''}</div>
-     <div>${d.note}</div>
-     <div style="margin-top:5px"><a href="${d.source}" target="_blank" rel="noopener">source ↗</a></div>`);
-  const details = document.createElement('div');
-  details.textContent = [TimelineCore.reportLevel(d), LEVELS.fieldLabels[d.field] || d.field, d.reason, d.evidence].filter(Boolean).join(' · ');
-  tooltip.node().querySelector('.tt-meta').after(details);
+     <div class="tt-note">${d.note}</div>
+     <div class="tt-source"><a href="${d.source}" target="_blank" rel="noopener">source ↗</a></div>`);
+  // Lab descriptions and the why block come from the levels file and are set as text.
+  const node = tooltip.node(), make = (tag, cls, text) => Object.assign(document.createElement(tag), {className:cls, textContent:text});
+  const about = (LEVELS.labs || {})[d.lab]?.about;
+  if (about) node.querySelector('.tt-meta').after(make('div', 'tt-about', about));
+  const why = TimelineCore.whyListed(d, LEVELS), block = make('div', 'tt-why', '');
+  block.dataset.level = d.of ? 'folded' : String(d.level || 3);
+  const head = make('div', 'tt-why-head', '');
+  head.append(make('b', '', why.heading), make('span', 'tt-why-field', why.field));
+  block.append(head);
+  for (const [cls, text] of [['tt-why-reason', why.reason], ['tt-why-evidence', why.evidence]]) if (text) block.append(make('div', cls, text));
+  node.querySelector('.tt-note').after(block);
   const margin = 8, gap = 14;
   const tipRect = tooltip.node().getBoundingClientRect();
   const maxLeft = Math.max(margin, window.innerWidth - tipRect.width - margin);
