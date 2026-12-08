@@ -1,0 +1,224 @@
+import Darwin
+import Foundation
+import BrewVersionCore
+import BrewVersionPTY
+
+func fail(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+func nonblocking(_ fd: Int32) throws {
+    let flags = fcntl(fd, F_GETFL)
+    guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw POSIXError(.EIO) }
+}
+
+func enqueueTerminalNotice(_ text: String, into queue: inout Data) {
+    // The one notice has its own bounded allowance; retain all PTY bytes in order.
+    queue.append(contentsOf: ("\n" + text + "\n").utf8.prefix(4096))
+}
+
+func commitTerminalStep(index: Int, code: Int32, launchFailure: String?, outputStart: Int, outputEnd: Int, logs: UpgradeLogStore, log: URL, store: TerminalHandoffStore, interrupted: Bool = false, sync: ((URL) throws -> Void)? = nil) throws {
+    _ = try logs.append(Data((launchFailure == nil ? "\n[exit \(code)]\n" : "\n[launch failed]\n").utf8), to: log)
+    if let sync { try sync(log) } else { try logs.sync(log) }
+    if let launchFailure { try store.appendStatus(.launchFailed(index: index, reason: launchFailure, from: outputStart, to: outputEnd)) }
+    else if interrupted { try store.appendStatus(.interrupted(index: index, code: code, from: outputStart, to: outputEnd)) }
+    else { try store.appendStatus(.exited(index: index, code: code, from: outputStart, to: outputEnd)) }
+}
+
+func runTerminalQueue(manifest: TerminalManifest, store: TerminalHandoffStore, cancelled: () -> Bool, step: (Int, [String]) throws -> Bool) throws {
+    do {
+        for (index, args) in manifest.arguments.enumerated() {
+            if cancelled() { try store.appendStatus(.stopped); return }
+            if try step(index, args) { try store.appendStatus(.stopped); return }
+        }
+        try store.appendStatus(.completed)
+    } catch {
+        try? store.appendStatus(.problem(error.localizedDescription))
+        throw error
+    }
+}
+
+func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: TerminalHandoffStore, logs: UpgradeLogStore, log: URL, inheritedEnvironment: [String: String]? = nil, readyWait: ((Int32) throws -> Data?)? = nil, cancellationRequested: () -> Bool = { bv_terminal_cancelled() != 0 }, afterPublication: () -> Void = {}, inspectMembers: (OwnedBrewRunner.OwnedProcessIdentity) throws -> [OwnedBrewRunner.OwnedProcessIdentity] = { try OwnedBrewRunner.ownedMembers(leader: $0) }, displayFD: Int32 = STDOUT_FILENO) throws -> Bool {
+    let policy = BrewCommandPolicy(prefix: URL(fileURLWithPath: manifest.prefix), systemConfig: URL(fileURLWithPath: manifest.systemConfig))
+    let environment = try policy.environment(inheriting: BrewCommandSupport.environment(inheriting: inheritedEnvironment ?? ProcessInfo.processInfo.environment), afterUpdate: true, silent: false)
+    let argv = ([manifest.executable] + args).map { strdup($0) } + [nil]
+    let env = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    defer { argv.compactMap { $0 }.forEach { free($0) }; env.compactMap { $0 }.forEach { free($0) } }
+    guard argv.dropLast().allSatisfy({ $0 != nil }), env.dropLast().allSatisfy({ $0 != nil }) else { throw POSIXError(.ENOMEM) }
+    var master: Int32 = -1, ready: Int32 = -1, release: Int32 = -1, execError: Int32 = -1, pid: pid_t = 0
+    let result = argv.withUnsafeBufferPointer { a in env.withUnsafeBufferPointer { e in
+        bv_pty_spawn(manifest.executable, UnsafeMutablePointer(mutating: a.baseAddress!), UnsafeMutablePointer(mutating: e.baseAddress!), &master, &ready, &release, &execError, &pid)
+    } }
+    guard result == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    defer { close(master); close(ready); close(release); close(execError) }
+    var byte: UInt8 = 0, queued = Data(), readyResult = 0
+    if let readyWait {
+        do {
+            guard let waiting = try readyWait(ready) else { close(release); release = -1; _ = waitpid(pid, nil, 0); return true }
+            queued = waiting; readyResult = 1
+        } catch { close(release); release = -1; _ = waitpid(pid, nil, 0); throw error }
+    }
+    while readyResult == 0 && !cancellationRequested() {
+        var fds = [pollfd(fd: ready, events: Int16(POLLIN | POLLHUP), revents: 0), pollfd(fd: STDIN_FILENO, events: Int16(POLLIN | POLLHUP), revents: 0)]
+        let count = poll(&fds, nfds_t(fds.count), 25)
+        if count < 0 && errno != EINTR { readyResult = -1; break }
+        if fds[0].revents != 0 { readyResult = read(ready, &byte, 1) == 1 ? 1 : -1 }
+        if fds[1].revents & Int16(POLLIN) != 0 {
+            var input = [UInt8](repeating: 0, count: 1024)
+            let n = read(STDIN_FILENO, &input, input.count)
+            if n > 0 {
+                if input.prefix(n).contains(3) { close(release); release = -1; _ = waitpid(pid, nil, 0); return true }
+                if queued.count + n > 65_536 { close(release); release = -1; _ = waitpid(pid, nil, 0); throw OwnedBrewError("Too much input arrived before the Terminal child was ready.") }
+                queued.append(contentsOf: input.prefix(n))
+            } else if n == 0 { close(release); release = -1; _ = waitpid(pid, nil, 0); return true }
+        } else if fds[1].revents & Int16(POLLHUP) != 0 { close(release); release = -1; _ = waitpid(pid, nil, 0); return true }
+    }
+    if cancellationRequested() { close(release); release = -1; _ = waitpid(pid, nil, 0); return true }
+    guard readyResult == 1 else { close(release); release = -1; _ = waitpid(pid, nil, 0); throw OwnedBrewError("Terminal child did not become ready.") }
+    let identity: OwnedBrewRunner.OwnedProcessIdentity
+    do {
+        identity = try OwnedBrewRunner.captureOwnedLeader(pid)
+        guard getsid(pid) == pid, getpgid(pid) == pid else { throw OwnedBrewError("Terminal child did not lead its session.") }
+    } catch { close(release); release = -1; _ = waitpid(pid, nil, 0); throw error }
+    var outputStart = 0, outputEnd = 0
+    do {
+        try nonblocking(master); try nonblocking(execError)
+        let header = try logs.append(Data("\n[step \(index + 1): \(args.joined(separator: " "))]\n".utf8), to: log)
+        outputStart = header.upperBound; outputEnd = outputStart
+        try store.appendStatus(.started(index: index, pid: pid, seconds: identity.seconds, micros: identity.micros))
+        afterPublication()
+        if index == 0 {
+            let own = try TerminalProcessProbe.current()
+            guard try store.validateActivation(.helper(pid: own.pid, seconds: own.seconds, micros: own.micros), boot: TerminalProcessProbe.bootSession()) else { throw OwnedBrewError("Terminal handoff is no longer active.") }
+        }
+        bv_terminal_reset_size(); _ = bv_terminal_resize(master)
+        if cancellationRequested() {
+            close(release); release = -1; _ = waitpid(pid, nil, 0)
+            try store.appendStatus(.notReleased(index: index))
+            return true
+        }
+        guard write(release, &byte, 1) == 1 else { throw POSIXError(.EIO) }
+        close(release); release = -1
+    } catch { close(release); release = -1; _ = waitpid(pid, nil, 0); throw error }
+    var eof = false, stopped = false, problem: (any Error)?, startedCancel: TimeInterval?
+    var cancellation = OwnedCancellationSchedule()
+    var inputQueue = queued, displayQueue = Data(), displayUnavailable = false, recordingFailure = false, noticePublished = false
+    var checkedExec = false, launchFailure: String?
+    var lastSizeCheck: TimeInterval = 0
+    while true {
+        let now = ProcessInfo.processInfo.systemUptime
+        if now - lastSizeCheck > 0.2 { _ = bv_terminal_resize(master); lastSizeCheck = now }
+        if cancellationRequested() { stopped = true }
+        if (stopped || problem != nil) && startedCancel == nil { startedCancel = now }
+        let canRead = !eof && (displayUnavailable || displayQueue.count < 65_536)
+        let masterEvents: Int16 = (canRead ? Int16(POLLIN | POLLHUP) : 0) | (inputQueue.isEmpty || eof ? 0 : Int16(POLLOUT))
+        let inputEvents: Int16 = inputQueue.count < 65_536 ? Int16(POLLIN | POLLHUP) : 0
+        var pollfds = [pollfd(fd: masterEvents == 0 ? -1 : master, events: masterEvents, revents: 0), pollfd(fd: STDIN_FILENO, events: inputEvents, revents: 0), pollfd(fd: displayQueue.isEmpty ? -1 : displayFD, events: Int16(POLLOUT), revents: 0)]
+        let pollResult = poll(&pollfds, nfds_t(pollfds.count), 25)
+        if pollResult < 0 && errno != EINTR && problem == nil { problem = POSIXError(.EIO) }
+        if canRead && pollfds[0].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
+            var bytes = [UInt8](repeating: 0, count: 8192)
+            var passes = 0
+            while passes < 8 {
+                passes += 1
+                let capacity = displayUnavailable ? bytes.count : min(bytes.count, 65_536 - displayQueue.count)
+                if capacity == 0 { break }
+                let count = read(master, &bytes, capacity)
+                if count > 0 {
+                    let data = Data(bytes.prefix(count))
+                    do {
+                        if !recordingFailure {
+                            let range = try logs.append(data, to: log)
+                            guard range.lowerBound == outputEnd else { throw OwnedBrewError("Terminal transcript changed during recording.") }
+                            outputEnd = range.upperBound
+                        }
+                    } catch { recordingFailure = true; if problem == nil { problem = error } }
+                    if !displayUnavailable { displayQueue.append(data) }
+                } else if count == 0 || (count < 0 && errno == EIO) { eof = true; break }
+                else if errno == EINTR { continue }
+                else if errno == EAGAIN || errno == EWOULDBLOCK { break }
+                else { if problem == nil { problem = POSIXError(.EIO) }; eof = true; break }
+            }
+        }
+        if !displayQueue.isEmpty && pollfds[2].revents != 0 {
+            let count = displayQueue.withUnsafeBytes { Darwin.write(displayFD, $0.baseAddress, $0.count) }
+            if count > 0 { displayQueue.removeFirst(count) }
+            else if count == 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+                if count == 0 || errno == EIO || errno == EPIPE { stopped = true }
+                else if problem == nil { problem = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                displayUnavailable = true; displayQueue.removeAll()
+            }
+        }
+        if !checkedExec {
+            var failure: Int32 = 0
+            let count = read(execError, &failure, MemoryLayout<Int32>.size)
+            if count == MemoryLayout<Int32>.size { let message = "Couldn't start Homebrew: \(String(cString: strerror(failure)))."; launchFailure = message; fail(message); checkedExec = true }
+            else if count == 0 { checkedExec = true }
+            else if count > 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) { problem = POSIXError(.EIO); checkedExec = true }
+        }
+        if !eof && !inputQueue.isEmpty && pollfds[0].revents & Int16(POLLOUT) != 0 {
+            let count = inputQueue.withUnsafeBytes { Darwin.write(master, $0.baseAddress, $0.count) }
+            if count > 0 { inputQueue.removeFirst(count) }
+            else if count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR, problem == nil { problem = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+        if !canRead && pollfds[0].revents & Int16(POLLHUP) != 0 { inputQueue.removeAll() }
+        if pollfds[1].revents & Int16(POLLIN) != 0 {
+            var input = [UInt8](repeating: 0, count: min(4096, 65_536 - inputQueue.count))
+            let count = read(STDIN_FILENO, &input, input.count)
+            if count > 0 {
+                let data = input.prefix(count)
+                if data.contains(3) { stopped = true }
+                else { inputQueue.append(contentsOf: data) }
+            } else if count == 0 { stopped = true }
+        } else if pollfds[1].revents & Int16(POLLHUP) != 0 { stopped = true }
+        do {
+            let members = try inspectMembers(identity)
+            if let cancel = startedCancel {
+                try cancellation.apply(elapsed: now - cancel, members: members, leader: identity, signal: { members, leader, signal in
+                    try OwnedBrewRunner.signalMembers(members, leader: leader, signal: signal)
+                })
+            }
+            if try OwnedBrewRunner.ownedGroupSettled(leader: identity), eof, displayQueue.isEmpty { break }
+        } catch {
+            if problem == nil { problem = error }
+            cancellation.disable()
+            if !noticePublished {
+                noticePublished = true; try? store.appendStatus(.notice(error.localizedDescription))
+                if !displayUnavailable {
+                    enqueueTerminalNotice(error.localizedDescription, into: &displayQueue)
+                }
+            }
+        }
+    }
+    var status: Int32 = 0, collected: pid_t
+    repeat { collected = waitpid(pid, &status, 0) } while collected < 0 && errno == EINTR
+    guard collected == pid else { throw OwnedBrewError("Couldn't collect the Terminal child.") }
+    if let problem { throw problem }
+    let code = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+    try commitTerminalStep(index: index, code: code, launchFailure: launchFailure, outputStart: outputStart, outputEnd: outputEnd, logs: logs, log: log, store: store, interrupted: stopped)
+    return stopped
+}
+
+func execute() throws {
+    guard CommandLine.arguments.count == 2 else { throw OwnedBrewError("Expected one private handoff directory.") }
+    let run = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
+    let upgrades = run.deletingLastPathComponent(), app = upgrades.deletingLastPathComponent(), logsDir = app.deletingLastPathComponent(), library = logsDir.deletingLastPathComponent(), home = library.deletingLastPathComponent()
+    guard upgrades.lastPathComponent == "upgrades", app.lastPathComponent == "Brew Version", logsDir.lastPathComponent == "Logs", library.lastPathComponent == "Library" else { throw OwnedBrewError("Invalid handoff directory.") }
+    let logs = UpgradeLogStore(home: home), store = TerminalHandoffStore(logStore: logs, name: run.lastPathComponent)
+    let boot = try TerminalProcessProbe.bootSession(), identity = try TerminalProcessProbe.current()
+    guard try store.resolve(.helper(pid: identity.pid, seconds: identity.seconds, micros: identity.micros), at: Date(), boot: boot) else { throw OwnedBrewError("Terminal handoff expired or was already claimed.") }
+    do {
+        guard try store.validateActivation(.helper(pid: identity.pid, seconds: identity.seconds, micros: identity.micros), boot: boot) else { throw OwnedBrewError("Terminal handoff is no longer active.") }
+        let manifest = try store.readManifest(), log = URL(fileURLWithPath: manifest.log).standardizedFileURL
+        guard log.deletingLastPathComponent().standardizedFileURL == logs.directory.standardizedFileURL else { throw OwnedBrewError("Invalid transcript path.") }
+        guard bv_terminal_begin() == 0 else { throw OwnedBrewError("Couldn't configure Terminal.") }
+        defer { bv_terminal_end() }
+        let outputFlags = fcntl(STDOUT_FILENO, F_GETFL)
+        guard outputFlags >= 0, fcntl(STDOUT_FILENO, F_SETFL, outputFlags | O_NONBLOCK) == 0 else { throw OwnedBrewError("Couldn't configure Terminal output.") }
+        defer { _ = fcntl(STDOUT_FILENO, F_SETFL, outputFlags) }
+        try runTerminalQueue(manifest: manifest, store: store, cancelled: { bv_terminal_cancelled() != 0 }, step: { index, args in
+            try runStep(index, args: args, manifest: manifest, store: store, logs: logs, log: log)
+        })
+    } catch {
+        try? store.appendStatus(.problem(error.localizedDescription))
+        throw error
+    }
+}
+do { try execute() } catch { fail(error.localizedDescription); exit(1) }

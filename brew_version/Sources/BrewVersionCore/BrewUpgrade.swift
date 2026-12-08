@@ -123,6 +123,23 @@ public protocol OwnedCommandRunning: AnyObject, Sendable {
     func run(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval?, validateEnvironment: @escaping @Sendable ([String: String]) throws -> [String: String], onProblem: @escaping @Sendable (String) -> Void, sink: @escaping @Sendable (ProcessBrewRunner.Stream, Data) throws -> Void) async throws -> OwnedBrewRunner.Result
 }
 
+/// Escalation stays latched after failure, and repeats KILL for late members.
+public struct OwnedCancellationSchedule: Sendable {
+    private let termDelay: TimeInterval
+    private let killDelay: TimeInterval
+    private var stage = 0
+    private var disabled = false
+    public init(termDelay: TimeInterval = 10, killDelay: TimeInterval = 15) { self.termDelay = termDelay; self.killDelay = killDelay }
+    public mutating func disable() { disabled = true }
+    public mutating func apply(elapsed: TimeInterval, members: [OwnedBrewRunner.OwnedProcessIdentity], leader: OwnedBrewRunner.OwnedProcessIdentity, signal: ([OwnedBrewRunner.OwnedProcessIdentity], OwnedBrewRunner.OwnedProcessIdentity, Int32) throws -> Void) throws {
+        guard !disabled else { return }
+        let wanted = elapsed >= killDelay ? 3 : elapsed >= termDelay ? 2 : 1
+        guard wanted > stage || wanted == 3 else { return }
+        do { try signal(members, leader, wanted == 1 ? SIGINT : wanted == 2 ? SIGTERM : SIGKILL); stage = wanted }
+        catch { disabled = true; throw error }
+    }
+}
+
 /// Owns one spawned session; the leader remains unreaped until its group is empty.
 public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
     public struct Result: Sendable {
@@ -216,7 +233,7 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
             throw OwnedBrewLaunchError(code: status)
         }
         var capture = BrewProcessCapture()
-        var cancelAt: TimeInterval?, stage = 0, inspectionFailure: (any Error)?
+        var cancelAt: TimeInterval?, cancellation = OwnedCancellationSchedule(termDelay: termDelay, killDelay: killDelay), inspectionFailure: (any Error)?
         var timedOut = false
         var reportedSinkFailure = false
         var leaderIdentity: OwnedProcessIdentity?
@@ -260,13 +277,9 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
             if let timeout, now - start >= timeout { timedOut = true }
             if (lock.withLock({ cancelled }) || timedOut) && cancelAt == nil { cancelAt = now }
             if let cancelAt {
-                let elapsed = now - cancelAt
-                let wanted = elapsed >= killDelay ? 3 : elapsed >= termDelay ? 2 : 1
-                if inspectionFailure == nil && (wanted > stage || wanted == 3) {
-                    let signalNumber: Int32 = wanted == 1 ? SIGINT : wanted == 2 ? SIGTERM : SIGKILL
-                    do { try signal(members, leaderIdentity!, signalNumber) }
+                if inspectionFailure == nil {
+                    do { try cancellation.apply(elapsed: now - cancelAt, members: members, leader: leaderIdentity!, signal: signal) }
                     catch { reportInspection(error) }
-                    stage = wanted
                 }
             }
             Thread.sleep(forTimeInterval: 0.01)
@@ -353,6 +366,13 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
         guard foundLeader else { throw OwnedBrewError("Owned leader is unavailable.") }
         return members
     }
+    /// The direct child stays unreaped until a stable all-zombie group is proved.
+    public static func ownedGroupSettled(leader: OwnedProcessIdentity) throws -> Bool {
+        let event = try childEvent(leader.pid)
+        guard try captureOwnedLeader(leader.pid) == leader else { throw OwnedBrewError("Owned leader identity changed.") }
+        guard event.si_pid == leader.pid, try ownedMembers(leader: leader).isEmpty else { return false }
+        return try settlementProof(group: leader.pid)
+    }
     private static func groupPIDs(_ pid: pid_t) throws -> [pid_t] {
         var size = max(64, Int(proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(pid), nil, 0)) / MemoryLayout<pid_t>.size + 32)
         var pids: [pid_t]
@@ -398,6 +418,10 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
         }
         return (try? settlementProof(group: leader.pid)) == true ? .settled : .unresolved
     }
+    static func sessionProbeVanished(session: pid_t, sessionError: Int32, group: pid_t, groupError: Int32) throws -> Bool {
+        if (session < 0 && sessionError != ESRCH) || (group < 0 && groupError != ESRCH) { throw OwnedBrewError("Couldn't verify the owned process session.") }
+        return session < 0 || group < 0
+    }
     public static func signalMembers(_ members: [OwnedProcessIdentity], leader: OwnedProcessIdentity, signal: Int32) throws {
         let group = leader.pid
         for member in members {
@@ -410,12 +434,12 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
             }
             guard info.pbi_pgid == UInt32(group), info.pbi_start_tvsec == member.seconds, info.pbi_start_tvusec == member.micros else { throw OwnedBrewError("Owned process identity changed before signaling.") }
             if info.pbi_status == UInt32(SZOMB) { continue }
-            let session = getsid(member.pid), pgid = getpgid(member.pid)
-            if session < 0 || pgid < 0 {
-                var again = proc_bsdinfo()
-                let length = proc_pidinfo(member.pid, PROC_PIDTBSDINFO, 1, &again, Int32(MemoryLayout<proc_bsdinfo>.size))
-                if (length == 0 && errno == ESRCH) || (length == MemoryLayout<proc_bsdinfo>.size && again.pbi_status == UInt32(SZOMB)) { continue }
-                throw OwnedBrewError("Couldn't verify the owned process session.")
+            let session = getsid(member.pid), sessionError = errno
+            let pgid = getpgid(member.pid), groupError = errno
+            if try sessionProbeVanished(session: session, sessionError: sessionError, group: pgid, groupError: groupError) {
+                // Darwin can report ESRCH while proc_pidinfo still exposes an
+                // exiting, not-yet-zombie process. Re-enumerate on the next pass.
+                continue
             }
             guard session == group, pgid == group else { throw OwnedBrewError("Owned process session changed before signaling.") }
             var rechecked = proc_bsdinfo()
@@ -682,6 +706,7 @@ public struct UpgradeStepEvidence: Sendable {
     public var currentIndex: Int?
     public var problem: String?
     public var logURL: URL?
+    public var terminalState: TerminalHandoffState?
     public init(scope: UpgradeScope, targets: [UpgradeTarget], startedAt: Date = Date()) {
         id = UUID(); self.scope = scope; self.targets = targets; self.startedAt = startedAt
         outcomes = Dictionary(targets.map { ($0.id, UpgradeOutcome.notAttempted) }, uniquingKeysWith: { first, _ in first })
@@ -698,6 +723,14 @@ public struct UpgradeStepEvidence: Sendable {
     func startInTerminal(_ run: UpgradeRun) async throws
     func terminalProgress(_ run: UpgradeRun) async throws
     func finishTerminal(_ run: UpgradeRun) async throws
+    func recoverTerminalHandoffs() async throws -> [TerminalRecovery]
+    func terminalRecoveryProgress(_ recovery: TerminalRecovery) async throws -> TerminalRecovery
+    func finishTerminalRecovery(_ recovery: TerminalRecovery) async throws
+}
+public extension BrewUpgrading {
+    func recoverTerminalHandoffs() async throws -> [TerminalRecovery] { [] }
+    func terminalRecoveryProgress(_ recovery: TerminalRecovery) async throws -> TerminalRecovery { recovery }
+    func finishTerminalRecovery(_ recovery: TerminalRecovery) async throws {}
 }
 
 @MainActor public final class LiveBrewUpgrader: BrewUpgrading {
@@ -715,16 +748,20 @@ public struct UpgradeStepEvidence: Sendable {
     private var approvedCasks: [UUID: [PackageID: Data]] = [:]
     private var approvedCaskOptions: [UUID: String] = [:]
     private var inFlight: Set<UUID> = []
+    private var terminals: [UUID: TerminalHandoffStore] = [:]
+    private let terminalOpener: (@MainActor @Sendable (URL) async throws -> Void)?
+    private let terminalHelper: URL
 
-    public init(executable: URL, prefix: HomebrewPrefix, logStore: UpgradeLogStore, environment: [String: String]? = nil, environmentProvider: (@Sendable () -> [String: String])? = nil, systemConfig: URL = URL(fileURLWithPath: "/etc/homebrew/brew.env"), runnerFactory: @escaping @Sendable () -> any OwnedCommandRunning = { OwnedBrewRunner() }, observe: @escaping @Sendable (PackageID) -> UpgradeInstallationEvidence) {
+    public init(executable: URL, prefix: HomebrewPrefix, logStore: UpgradeLogStore, environment: [String: String]? = nil, environmentProvider: (@Sendable () -> [String: String])? = nil, systemConfig: URL = URL(fileURLWithPath: "/etc/homebrew/brew.env"), runnerFactory: @escaping @Sendable () -> any OwnedCommandRunning = { OwnedBrewRunner() }, terminalOpener: (@MainActor @Sendable (URL) async throws -> Void)? = nil, terminalHelper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/BrewVersionTerminal"), observe: @escaping @Sendable (PackageID) -> UpgradeInstallationEvidence) {
         self.executable = executable; self.prefix = prefix; self.logStore = logStore
+        self.terminalOpener = terminalOpener; self.terminalHelper = terminalHelper
         self.environmentProvider = environmentProvider ?? { environment ?? ProcessInfo.processInfo.environment }
         self.policy = BrewCommandPolicy(prefix: prefix.root, systemConfig: systemConfig); self.readObservation = observe; self.runnerFactory = runnerFactory
     }
-    public static func live(prefixes: [HomebrewPrefix], home: URL, reader: InstalledReader) -> LiveBrewUpgrader? {
+    public static func live(prefixes: [HomebrewPrefix], home: URL, reader: InstalledReader, terminalOpener: (@MainActor @Sendable (URL) async throws -> Void)? = nil) -> LiveBrewUpgrader? {
         guard let executable = BrewCommandSupport.executable(in: prefixes),
               let prefix = prefixes.first(where: { $0.root.appendingPathComponent("bin/brew") == executable }) else { return nil }
-        return LiveBrewUpgrader(executable: executable, prefix: prefix, logStore: UpgradeLogStore(home: home), observe: { id in
+        return LiveBrewUpgrader(executable: executable, prefix: prefix, logStore: UpgradeLogStore(home: home), terminalOpener: terminalOpener, observe: { id in
             reader.upgradeObservation(id.name, kind: id.kind, prefix: prefix)
         })
     }
@@ -739,6 +776,7 @@ public struct UpgradeStepEvidence: Sendable {
     }
     public func beginRun(_ run: UpgradeRun) async throws {
         guard runners[run.id] == nil else { throw OwnedBrewError("This upgrade run has already begun.") }
+        guard try logStore.terminalHandoffs().isEmpty else { throw OwnedBrewError("A Terminal handoff must be reconciled before starting another upgrade.") }
         let protected = Set(activeRuns.values.filter { $0.phase != .finished }.compactMap(\.logURL))
         let url = try logStore.reserve(at: run.startedAt, protecting: protected)
         let ids = run.targets.map { "\($0.id.kind.rawValue):\($0.id.name.rawValue)" }.joined(separator: ", ")
@@ -814,13 +852,114 @@ public struct UpgradeStepEvidence: Sendable {
     public func interrupt(_ run: UpgradeRun) { prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id); runners[run.id]?.interrupt() }
     public func finishRun(_ run: UpgradeRun) throws {
         guard !inFlight.contains(run.id) else { throw OwnedBrewError("The upgrade command is still running.") }
+        guard terminals[run.id] == nil else { throw OwnedBrewError("The Terminal handoff is still active.") }
         prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id)
         runners.removeValue(forKey: run.id); activeRuns.removeValue(forKey: run.id)
         run.phase = .finished
     }
-    public func startInTerminal(_ run: UpgradeRun) async throws { throw OwnedBrewError("Terminal handoff is not available yet.") }
-    public func terminalProgress(_ run: UpgradeRun) async throws { throw OwnedBrewError("Terminal handoff is not available yet.") }
-    public func finishTerminal(_ run: UpgradeRun) async throws { throw OwnedBrewError("Terminal handoff is not available yet.") }
+    public func startInTerminal(_ run: UpgradeRun) async throws {
+        guard runners[run.id] != nil, prepared.contains(run.id), terminals[run.id] == nil, let log = run.logURL else { throw OwnedBrewError("This run isn't ready for Terminal.") }
+        let targets = run.targets.filter(\.isAdmitted)
+        guard !targets.isEmpty else { throw OwnedBrewError("No target installation could be verified.") }
+        guard let terminalOpener else { throw OwnedBrewError("Terminal isn't available.") }
+        let store = try logStore.createTerminalHandoff()
+        var retired = false
+        do {
+            let manifest = TerminalManifest(executable: executable.path, prefix: prefix.root.path, systemConfig: policy.systemConfig.path, log: log.path, arguments: targets.map { BrewCommandPolicy.upgradeArguments(kind: $0.id.kind, name: $0.id.name) })
+            try store.writeManifest(manifest)
+            let command = try store.writeCommand(helper: terminalHelper)
+            let boot = try TerminalProcessProbe.bootSession()
+            try store.publish(TerminalHandoffPending(createdAt: Date(), boot: boot))
+            terminals[run.id] = store; run.phase = .inTerminal; run.terminalState = .pending
+            do { try await terminalOpener(command) }
+            catch {
+                if try store.resolve(.cancelled, at: Date(), boot: boot) {
+                    run.terminalState = .cancelled; terminals.removeValue(forKey: run.id); retired = true; try? store.remove()
+                    throw error
+                }
+                run.terminalState = try store.observe(boot: boot)
+            }
+        } catch {
+            if terminals[run.id] == nil && !retired { try? store.remove() }
+            throw error
+        }
+    }
+    public func terminalProgress(_ run: UpgradeRun) async throws {
+        guard let store = terminals[run.id], let log = run.logURL else { throw OwnedBrewError("No Terminal handoff is active.") }
+        let snapshot = try store.snapshot(boot: TerminalProcessProbe.bootSession())
+        let records = snapshot.records, targets = run.targets.filter(\.isAdmitted)
+        for record in records {
+            switch record {
+            case .started(let index, _, _, _):
+                guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
+                let id = targets[index].id
+                run.currentIndex = run.targets.firstIndex { $0.id == id }
+                run.steps[id] = UpgradeStepEvidence(started: true, exitCode: nil, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: nil)
+            case .exited(let index, let code, let from, let to):
+                guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
+                let id = targets[index].id
+                let diagnostic = BrewCommandSupport.diagnosticLine(try logStore.diagnostic(at: log, range: from..<to))
+                run.steps[id] = UpgradeStepEvidence(started: true, exitCode: code, seconds: nil, outputRange: from..<to, interrupted: false, timedOut: false, diagnostic: diagnostic)
+            case .launchFailed(let index, let reason, let from, let to):
+                guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
+                run.steps[targets[index].id] = UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: from..<to, interrupted: false, timedOut: false, diagnostic: reason)
+            case .notReleased(let index):
+                guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
+                run.steps.removeValue(forKey: targets[index].id)
+            case .interrupted(let index, let code, let from, let to):
+                guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid interrupted Terminal step.") }
+                let diagnostic = BrewCommandSupport.diagnosticLine(try logStore.diagnostic(at: log, range: from..<to))
+                run.steps[targets[index].id] = UpgradeStepEvidence(started: true, exitCode: code, seconds: nil, outputRange: from..<to, interrupted: true, timedOut: false, diagnostic: diagnostic)
+            case .stopped: break
+            case .problem(let message), .notice(let message): run.problem = message
+            case .completed: break
+            }
+        }
+        run.terminalState = snapshot.state
+    }
+    public func finishTerminal(_ run: UpgradeRun) async throws {
+        try await terminalProgress(run)
+        guard let state = run.terminalState, state != .pending, state != .busy, state != .unresolved, let store = terminals.removeValue(forKey: run.id) else { throw OwnedBrewError("The Terminal handoff is still active.") }
+        if state == .incomplete && run.problem == nil { run.problem = "The Terminal run ended early." }
+        try finishRun(run)
+        try? store.remove()
+    }
+    public func recoverTerminalHandoffs() async throws -> [TerminalRecovery] {
+        var found: [TerminalRecovery] = []
+        for store in try logStore.terminalHandoffs() {
+            do {
+                if try !store.hasPending(), try store.resolution() == nil { try store.remove(); continue }
+            } catch {
+                found.append(TerminalRecovery(name: store.directory.lastPathComponent, logURL: nil, state: .unresolved, problem: error.localizedDescription))
+                continue
+            }
+            found.append(await recovery(store))
+        }
+        return found
+    }
+    private func recovery(_ store: TerminalHandoffStore) async -> TerminalRecovery {
+        let name = store.directory.lastPathComponent
+        do {
+            let boot = try TerminalProcessProbe.bootSession()
+            if try store.pendingBoot() != boot {
+                let log = try? store.readManifest().log
+                let url = log.map { URL(fileURLWithPath: $0).standardizedFileURL }.flatMap { $0.deletingLastPathComponent().standardizedFileURL == logStore.directory.standardizedFileURL ? $0 : nil }
+                return TerminalRecovery(name: name, logURL: url, state: .incomplete)
+            }
+            let manifest = try store.readManifest()
+            let log = URL(fileURLWithPath: manifest.log).standardizedFileURL
+            guard log.deletingLastPathComponent().standardizedFileURL == logStore.directory.standardizedFileURL else { throw OwnedBrewError("Invalid recovered transcript path.") }
+            return TerminalRecovery(name: name, logURL: log, state: try store.observe(boot: boot))
+        } catch { return TerminalRecovery(name: name, logURL: nil, state: .unresolved, problem: error.localizedDescription) }
+    }
+    public func terminalRecoveryProgress(_ recovered: TerminalRecovery) async throws -> TerminalRecovery {
+        await recovery(TerminalHandoffStore(logStore: logStore, name: recovered.name))
+    }
+    public func finishTerminalRecovery(_ recovered: TerminalRecovery) async throws {
+        let current = try await terminalRecoveryProgress(recovered)
+        guard ![TerminalHandoffState.pending, .busy, .unresolved].contains(current.state) else { throw OwnedBrewError("The Terminal handoff is still active.") }
+        try TerminalHandoffStore(logStore: logStore, name: current.name).remove()
+    }
 
     private final class OutputBoundary: @unchecked Sendable {
         private let lock = NSLock()

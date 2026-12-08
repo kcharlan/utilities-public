@@ -31,17 +31,21 @@ release:
 	@mkdir -p "$(PROJECT_TMPDIR)"
 	swift build -c release --product brew-version
 	swift build -c release --product BrewVersion
+	swift build -c release --product BrewVersionTerminal
 	if [ -e "build/release/Brew Version.app" ]; then rm -r -- "build/release/Brew Version.app"; fi
-	mkdir -p "build/release/Brew Version.app/Contents/MacOS" "build/release/Brew Version.app/Contents/Resources"
+	mkdir -p "build/release/Brew Version.app/Contents/MacOS" "build/release/Brew Version.app/Contents/Resources" "build/release/Brew Version.app/Contents/Helpers"
 	command_tmp=$$(mktemp build/release/.brew-version.XXXXXX); \
 		cp -p "$$(swift build -c release --show-bin-path)/brew-version" "$$command_tmp" && mv "$$command_tmp" build/release/brew-version
 	app_tmp=$$(mktemp "build/release/Brew Version.app/Contents/MacOS/.BrewVersion.XXXXXX"); \
 		cp -p "$$(swift build -c release --show-bin-path)/BrewVersion" "$$app_tmp" && mv "$$app_tmp" "build/release/Brew Version.app/Contents/MacOS/BrewVersion"
+	cp -p "$$(swift build -c release --show-bin-path)/BrewVersionTerminal" "build/release/Brew Version.app/Contents/Helpers/BrewVersionTerminal"
 	cp Resources/Info.plist "build/release/Brew Version.app/Contents/Info.plist"
 	cp Resources/Homebrew-LICENSE.txt "build/release/Brew Version.app/Contents/Resources/Homebrew-LICENSE.txt"
 	codesign --force --sign - --timestamp=none build/release/brew-version
+	codesign --force --sign - --timestamp=none "build/release/Brew Version.app/Contents/Helpers/BrewVersionTerminal"
 	codesign --force --sign - --timestamp=none "build/release/Brew Version.app"
 	codesign --verify --strict build/release/brew-version
+	codesign --verify --strict "build/release/Brew Version.app/Contents/Helpers/BrewVersionTerminal"
 	codesign --verify --strict "build/release/Brew Version.app"
 
 acceptance:

@@ -23,7 +23,7 @@ public struct UpgradeLogStore: Sendable {
         anchor = directory.deletingLastPathComponent().resolvingSymlinksInPath(); components = [directory.lastPathComponent]
     }
 
-    private func openDirectory(create: Bool) throws -> Int32? {
+    func openDirectory(create: Bool) throws -> Int32? {
         var fd = open(anchor.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         for component in components {

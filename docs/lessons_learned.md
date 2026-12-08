@@ -2959,3 +2959,47 @@ A cask's language and other options can change the definition returned by
 cask options used for that query and require them to remain unchanged through
 classification and the eventual launch; otherwise the inspected artifacts may
 not be the ones Homebrew runs.
+
+## 2026-12-08: Darwin process exit can precede zombie status
+
+During Brew Version's synthetic PTY cancellation, `getsid` and `getpgid` both
+returned `ESRCH` for a process that `proc_pidinfo` still reported as non-zombie.
+Capture each syscall's errno immediately. Skip signaling an `ESRCH` target for
+that pass and repeat the owned-group inspection; keep other errors fail-closed
+and do not declare the group settled without the existing stable roster proof.
+
+## 2026-12-08: Prevent concurrent PTY owners inheriting each other's masters
+
+Brew Version's independent PTY tests passed alone but one waited for another
+helper to exit when both ran together. `forkpty` returned a master without
+close-on-exec, so a concurrent child inherited it and kept the first PTY open.
+Serialize the bridge's pipe setup, fork and master close-on-exec publication;
+the child must not acquire the inherited mutex. Run PTY tests together as well
+as individually so cross-process descriptor leaks are visible.
+
+## 2026-12-08: Keep PTY control input responsive under output backpressure
+
+A synchronous Terminal-output write blocked Brew Version from reading Control-C
+when the outer PTY stopped draining. Buffer output and input with bounded
+queues and poll both directions, retaining the group and draining output before
+committing completion. Use a synthetic signal handler for the regression: a
+shell trap may wait until its interrupted output operation returns.
+
+## 2026-12-08: Publish and retire PTY handoffs in ownership order
+
+A helper can publish a child record immediately before it dies, so recovery
+must inspect the helper first and then use one final status snapshot for both
+liveness and evidence. Retire a cancelled handoff from the active namespace
+before deleting its claim, and require a contender to reopen that namespace
+and verify its own claim before releasing its child. Preserve indexed step
+interruption, continue draining the transcript after display loss, and surface
+ownership errors while the run remains busy. Outer PTY signal processing keeps
+Control-C independent of a full helper input queue; a byte the OS refuses to
+enqueue cannot be observed by the helper.
+
+A retired directory can still be modified through a contender's already-open
+file descriptor. Check that the descriptor still identifies the active
+canonical directory after linking its claim. A gated child is only preparation:
+record its cancellation separately from a released step, and publish a released
+step's interruption and exit together in one synced status record. Treat outer
+PTY disconnection as a stop while continuing to drain the transcript.

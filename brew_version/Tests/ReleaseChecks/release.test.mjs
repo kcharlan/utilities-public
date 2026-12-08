@@ -48,10 +48,13 @@ test('release preserves previous executable inodes and bytes for existing reader
     assert.deepEqual(bytes,old.bytes);assert.notDeepEqual(fs.readFileSync(old.executable),old.bytes);
   }
 });
-test('release plist and both Mach-O products require the supported runtime',()=>{
+test('release plist and all Mach-O products require the supported runtime',()=>{
   const info=JSON.parse(run('plutil',['-convert','json','-o','-',path.join(app,'Contents/Info.plist')]));
   assert.equal(info.LSMinimumSystemVersion,'27.0');
-  for(const executable of [command,path.join(app,'Contents/MacOS/BrewVersion')]) assertMinimumRuntime(executable);
+  const helper=path.join(app,'Contents/Helpers/BrewVersionTerminal');
+  for(const executable of [command,path.join(app,'Contents/MacOS/BrewVersion'),helper]) assertMinimumRuntime(executable);
+  run('codesign',['--verify','--strict',helper]);
+  run('codesign',['--verify','--strict',app]);
 });
 test('acceptance builder keeps only its signed bundle in a fresh private home',()=>{
   // The builder honors TMPDIR, so its own home lands inside this scratch.
