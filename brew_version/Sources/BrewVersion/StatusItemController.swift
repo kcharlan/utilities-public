@@ -10,16 +10,18 @@ struct StatusContent: View {
     let settings: SettingsWindowController
     let focus: PopoverFocus
     let accessory: AnyView?
+    var showUpgradeOutput: (URL?) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var sizeChanged: (NSSize) -> Void = { _ in }
     var body: some View {
         VStack(spacing: 0) {
-            PopoverView(controller: controller, notifier: notifier, openSettings: showSettings, focusGeneration: focus.generation, openCustomInterval: showCustomInterval)
+            PopoverView(controller: controller, notifier: notifier, openSettings: showSettings, focusGeneration: focus.generation, openCustomInterval: showCustomInterval, showUpgradeOutput: openUpgradeOutput)
             if let accessory { accessory }
         }.fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: NSSize.self, of: { $0.size }, action: sizeChanged)
     }
     func showSettings() { dismiss(); settings.show() }
+    func openUpgradeOutput(_ url: URL?) { dismiss(); showUpgradeOutput(url) }
     func showCustomInterval() { dismiss(); settings.showCustomInterval() }
     func makeHostingController() -> StatusHostingController {
         let hosting = StatusHostingController(rootView: self)
@@ -53,6 +55,7 @@ extension PopoverPresenting { func showUpgradePopover() { showPopover() } }
     private let panel: StatusPanel
     private let focus = PopoverFocus()
     private let settings: SettingsWindowController
+    private let upgradeOutput: UpgradeOutputWindowController
     private let notifications: NotificationCenter
     private let workspaceNotifications: NotificationCenter
     private let screens: () -> [StatusScreen]
@@ -71,6 +74,7 @@ extension PopoverPresenting { func showUpgradePopover() { showPopover() } }
     private var iconPressStartedWhileOpen = false
     private var preservesAlertsForPresentation = false
     init(controller: WatchController, notifier: UserNotifier, accessory: AnyView? = nil,
+         upgradeLogStore: UpgradeLogStore = UpgradeLogStore(home: FileManager.default.homeDirectoryForCurrentUser),
          item suppliedItem: NSStatusItem? = nil, panel suppliedPanel: StatusPanel? = nil,
          settings suppliedSettings: SettingsWindowController? = nil, notifications: NotificationCenter = .default,
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
@@ -92,6 +96,7 @@ extension PopoverPresenting { func showUpgradePopover() { showPopover() } }
         self.item = item
         panel = suppliedPanel ?? StatusPanel()
         settings = suppliedSettings ?? SettingsWindowController(controller: controller, notifier: notifier)
+        upgradeOutput = UpgradeOutputWindowController(controller: controller, store: upgradeLogStore)
         self.notifications = notifications
         self.workspaceNotifications = workspaceNotifications
         self.screens = screens
@@ -104,7 +109,8 @@ extension PopoverPresenting { func showUpgradePopover() { showPopover() } }
             return window.convertToScreen(button.convert(button.bounds, to: nil))
         }
         super.init()
-        let hosting = StatusContent(controller: controller, notifier: notifier, settings: settings, focus: focus, accessory: accessory, dismiss: { [weak self] in self?.dismiss() }).makeHostingController()
+        settings.showUpgradeOutput = { [weak self] in self?.upgradeOutput.show() }
+        let hosting = StatusContent(controller: controller, notifier: notifier, settings: settings, focus: focus, accessory: accessory, showUpgradeOutput: { [weak self] url in self?.upgradeOutput.show(url) }, dismiss: { [weak self] in self?.dismiss() }).makeHostingController()
         let content = StatusPanelContentController(hosting: hosting)
         content.sizeChanged = { [weak self] in self?.positionPanel() }
         panel.contentViewController = content

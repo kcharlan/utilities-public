@@ -1451,3 +1451,71 @@ private final class LateProgressRunner: OwnedCommandRunning, @unchecked Sendable
     #expect(run.steps[targets[0].id]?.exitCode == first.exitCode)
     runner.release(); _ = try await second.value
 }
+
+@Test @MainActor func recoveryRetiresUnclaimedPartialPendingButKeepsAmbiguousClaim() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-partial-recovery-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs"))
+    let partial = try logs.createTerminalHandoff(), ambiguous = try logs.createTerminalHandoff()
+    for store in [partial, ambiguous] {
+        let pending = store.directory.appendingPathComponent("pending.json")
+        try Data("{".utf8).write(to: pending)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pending.path)
+    }
+    let resolution = ambiguous.directory.appendingPathComponent("resolution.json")
+    try Data("{".utf8).write(to: resolution)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: resolution.path)
+    let recovered = try await LiveTerminalRecovery(logStore: logs).recoverTerminalHandoffs()
+    #expect(!FileManager.default.fileExists(atPath: partial.directory.path))
+    #expect(recovered.count == 1 && recovered.first?.state == .unresolved)
+    #expect(FileManager.default.fileExists(atPath: ambiguous.directory.path))
+}
+
+@Test @MainActor func startupRetentionProtectsKnownPendingLogAndDefersUnknown() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-retention-recovery-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs"), retained: 2)
+    let old = try logs.reserve(at: Date(timeIntervalSince1970: 0))
+    let pending = try logs.createTerminalHandoff()
+    try pending.writeManifest(TerminalManifest(executable: "/synthetic/brew", prefix: "/synthetic", systemConfig: "/synthetic/env", log: old.path, arguments: [["upgrade", "--yes", "--formula", "synthetic-package"]]))
+    try pending.publish(TerminalHandoffPending(createdAt: Date(), boot: try TerminalProcessProbe.bootSession()))
+    for i in 1...3 { _ = try logs.reserve(at: Date(timeIntervalSince1970: Double(i)), protecting: [old]) }
+    let stale = logs.directory.appendingPathComponent("upgrade-19680101T000000Z.log")
+    try Data().write(to: stale)
+    let recovery = LiveTerminalRecovery(logStore: logs)
+    _ = try await recovery.recoverTerminalHandoffs()
+    #expect(!FileManager.default.fileExists(atPath: stale.path))
+    #expect(try logs.inventory().count == 3)
+    #expect(FileManager.default.fileExists(atPath: old.path))
+    let unknown = try logs.createTerminalHandoff()
+    try unknown.publish(TerminalHandoffPending(createdAt: Date(), boot: try TerminalProcessProbe.bootSession()))
+    let extra = logs.directory.appendingPathComponent("upgrade-19690101T000000Z.log")
+    try Data().write(to: extra)
+    _ = try await recovery.recoverTerminalHandoffs()
+    #expect(FileManager.default.fileExists(atPath: extra.path))
+}
+
+@Test @MainActor func unclaimedTerminalExpiryExplainsRetryableFailure() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-terminal-expiry-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let brew = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: brew)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: brew.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs"))
+    let upgrader = LiveBrewUpgrader(executable: brew, prefix: HomebrewPrefix(root: root), logStore: logs, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), terminalOpener: { command in
+        let pending = command.deletingLastPathComponent().appendingPathComponent("pending.json")
+        try JSONEncoder().encode(TerminalHandoffPending(createdAt: Date(timeIntervalSinceNow: -61), boot: try TerminalProcessProbe.bootSession())).write(to: pending)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: pending.path)
+    }, observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
+    try await upgrader.startInTerminal(run)
+    try await upgrader.terminalProgress(run)
+    try await upgrader.finishTerminal(run)
+    #expect(run.phase == .finished && run.steps.isEmpty)
+    #expect(run.problem?.localizedCaseInsensitiveContains("terminal") == true)
+    #expect(run.problem?.localizedCaseInsensitiveContains("timed out") == true)
+}

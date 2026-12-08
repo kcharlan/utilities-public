@@ -11,11 +11,16 @@ import BrewVersionCore
     }
 }
 @MainActor final class PrototypeDelegate: NSObject, NSApplicationDelegate {
-    let notifier = UserNotifier()
+    let notifier = UserNotifier(service: SyntheticNotificationService())
     private var settings: SettingsWindowController?
+    private var output: UpgradeOutputWindowController?
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let controller = SyntheticEnvironment.makeController(service: SyntheticTransport(), notifier: notifier)
+        var fixture: SyntheticAcceptanceUpgrader?
+        let controller = SyntheticEnvironment.makeController(service: SyntheticTransport(), notifier: notifier) { fixture = $0 }
         let settings = SettingsWindowController(controller: controller, notifier: notifier)
+        let output = UpgradeOutputWindowController(controller: controller, store: fixture!.store)
+        settings.showUpgradeOutput = { [weak output] in output?.show() }
+        self.output = output
         self.settings = settings
         settings.show()
     }

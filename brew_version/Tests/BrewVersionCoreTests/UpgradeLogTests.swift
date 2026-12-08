@@ -46,6 +46,11 @@ import Testing
     for suffix in ["", "-2", "-10"] {
         try Data().write(to: root.appendingPathComponent("upgrade-19700101T000000Z\(suffix).log"))
     }
+    try Data().write(to: root.appendingPathComponent("upgrade-99999999T999999Z.log"))
+    #expect(mkfifo(root.appendingPathComponent("upgrade-20990102T000000Z.log").path, 0o600) == 0)
+    let mode = try FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions] as? Int
+    #expect(try UpgradeLogStore(directory: root).inventory().map(\.lastPathComponent) == ["upgrade-19700101T000000Z-10.log", "upgrade-19700101T000000Z-2.log", "upgrade-19700101T000000Z.log"])
+    #expect(try FileManager.default.attributesOfItem(atPath: root.path)[.posixPermissions] as? Int == mode)
     try UpgradeLogStore(directory: root, retained: 2).prune()
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("upgrade-19700101T000000Z.log").path))
     #expect(FileManager.default.fileExists(atPath: root.appendingPathComponent("upgrade-19700101T000000Z-2.log").path))
@@ -467,4 +472,47 @@ private func cancelledHandoffRetiresFixture() throws {
     #expect(try store.status() == [started])
     try store.appendStatus(interrupted)
     #expect(try store.status() == [started, interrupted])
+}
+
+@Test func retiredCleanupFailureDoesNotKeepActiveHandoff() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-retired-cleanup-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer {
+        let logs = root.appendingPathComponent("logs")
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: logs.path)) ?? [] where name.hasPrefix(".retired-") {
+            _ = chmod(logs.appendingPathComponent(name).path, 0o700)
+        }
+        try? FileManager.default.removeItem(at: root)
+    }
+    let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs")), store = try logs.createTerminalHandoff()
+    try store.publish(TerminalHandoffPending(createdAt: Date(), boot: "synthetic"))
+    try store.remove(beforeRetire: { _ = chmod(store.directory.path, 0o500) })
+    #expect(try logs.terminalHandoffs().isEmpty)
+    let names = try FileManager.default.contentsOfDirectory(atPath: logs.directory.path)
+    let retired = try #require(names.first { $0.hasPrefix(".retired-") })
+    #expect(chmod(logs.directory.appendingPathComponent(retired).path, 0o700) == 0)
+    _ = try logs.terminalHandoffs()
+    #expect(!(try FileManager.default.contentsOfDirectory(atPath: logs.directory.path)).contains(retired))
+}
+
+@Test func failedPendingSyncNeverPublishesPartialRecord() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-pending-sync-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = TerminalHandoffStore(directory: root)
+    #expect(throws: (any Error).self) {
+        try store.publish(TerminalHandoffPending(createdAt: Date(), boot: "synthetic"), syncPending: { _ in throw POSIXError(.EIO) })
+    }
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("pending.json").path))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    var calls = 0
+    #expect(throws: (any Error).self) {
+        try store.publish(TerminalHandoffPending(createdAt: Date(), boot: "synthetic"), syncPending: nil, writePending: { fd, bytes, count in
+            calls += 1
+            if calls == 1 { return Darwin.write(fd, bytes, min(count, 1)) }
+            errno = EIO; return -1
+        })
+    }
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("pending.json").path))
+    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
 }

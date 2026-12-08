@@ -23,6 +23,7 @@ public struct InstalledSnapshot: Sendable {
     var captureID: UUID?
     public init() {}
     public func installed(_ name: PackageName, kind: PackageKind) -> InstalledVersion? { versions[kind]?[name] }
+    public mutating func setInstalled(_ value: InstalledVersion, for name: PackageName, kind: PackageKind) { versions[kind, default: [:]][name] = value }
 }
 
 public protocol InstalledReading: Sendable {

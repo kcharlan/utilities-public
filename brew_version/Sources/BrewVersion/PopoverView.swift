@@ -22,10 +22,12 @@ struct PopoverView: View {
     let openSettings: () -> Void
     let focusGeneration: UUID
     var openCustomInterval: (() -> Void)? = nil
+    var showUpgradeOutput: (URL?) -> Void = { _ in }
     @State var search = SearchInput()
     @State var selection = WatchRowSelection()
     @State private var undo = WatchUndoAction()
     @State private var warningHeight: CGFloat = 0
+    @State private var upgradeHeight: CGFloat = 0
     private var watches: [WatchEntry] { sortedWatches(controller.state.watched) }
     private var title: String { watchTitle(watches) }
     var body: some View {
@@ -38,11 +40,21 @@ struct PopoverView: View {
                     if let problem = controller.brewCheckProblem { Text("Couldn't confirm with brew: \(problem)").font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 Spacer()
+                if controller.upgradeAvailable && !controller.upgradeTargets.isEmpty {
+                    Button("Upgrade all") { Task { await controller.upgrade(.all) } }
+                        .disabled(!controller.canStartUpgrade)
+                        .help("Upgrade \(controller.upgradeTargets.count) packages with brew")
+                }
                 Button { Task { await controller.refreshNow() } } label: {
                     if controller.isChecking || controller.isRefreshingCatalog { ProgressView().controlSize(.small).frame(width: 16, height: 16) }
                     else { Image(systemName: "arrow.clockwise") }
                 }.buttonStyle(.borderless).help("Check now, including other updates")
-                    .accessibilityLabel("Check now").disabled(!controller.canSave || controller.isChecking)
+                    .accessibilityLabel("Check now").disabled(!controller.canSave || controller.isChecking || controller.brewBusy)
+            }
+            if controller.upgradeRun != nil || !controller.terminalRecoveries.isEmpty {
+                UpgradeStatusView(controller: controller, showOutput: showUpgradeOutput)
+                    .background(GeometryReader { geometry in Color.clear.preference(key: UpgradeHeight.self, value: geometry.size.height) })
+                    .onPreferenceChange(UpgradeHeight.self) { upgradeHeight = $0 }
             }
             if hasWarnings {
                 VStack(alignment: .leading, spacing: 10) {
@@ -52,6 +64,7 @@ struct PopoverView: View {
                         else if let hint = PersistencePresentation(issue: controller.persistenceIssue).saveHint { Text(hint).font(.system(size: 11)).fixedSize(horizontal: false, vertical: true) }
                     }
                     if let error = controller.catalogWriteError { InlineWarning(message: error) }
+                    if let error = controller.terminalRecoveryProblem { InlineWarning(message: error) }
                     NotificationIssueView(notifier: notifier)
                 }.background(GeometryReader { geometry in Color.clear.preference(key: WarningHeight.self, value: geometry.size.height) })
                     .onPreferenceChange(WarningHeight.self) { warningHeight = $0 }
@@ -119,12 +132,13 @@ struct PopoverView: View {
             }.buttonStyle(.borderless)
         }.font(.system(size: 13)).padding(12).frame(width: 340)
     }
-    private var hasWarnings: Bool { controller.persistenceError != nil || controller.catalogWriteError != nil || notifier.lastError != nil }
+    var hasWarnings: Bool { controller.persistenceError != nil || controller.catalogWriteError != nil || controller.terminalRecoveryProblem != nil || notifier.lastError != nil }
     private var listMaximum: CGFloat {
         // Measure wrapped warning copy rather than assuming a single-line label.
         // Reserve a positive initial budget before the first geometry update.
         let warnings = hasWarnings ? (warningHeight > 0 ? warningHeight : 120) + 10 : 0
-        return max(100, 390 - warnings - (undo.removed == nil ? 0 : 40))
+        let upgrade = controller.upgradeRun != nil || !controller.terminalRecoveries.isEmpty ? (upgradeHeight > 0 ? upgradeHeight : 80) + 10 : 0
+        return max(100, 390 - warnings - upgrade - (undo.removed == nil ? 0 : 40))
     }
     private var nextCheckText: String {
         switch controller.nextAutomaticCheck {
@@ -138,6 +152,10 @@ struct PopoverView: View {
     private func remove(_ name: PackageName) {
         if undo.remove(name, controller: controller) { selection.clear() }
     }
+}
+private struct UpgradeHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 private struct WarningHeight: PreferenceKey {
     static let defaultValue: CGFloat = 0

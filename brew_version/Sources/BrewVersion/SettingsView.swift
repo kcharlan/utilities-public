@@ -5,12 +5,17 @@ import BrewVersionCore
     var intervalRequest = 0
     func requestInterval() { intervalRequest += 1 }
 }
+struct SettingsOutputAction {
+    let perform: () -> Void
+}
 
 struct SettingsView: View {
     let controller: WatchController
     let notifier: UserNotifier
     let login: LoginItem
     var focus = SettingsFocus()
+    var showUpgradeOutput: () -> Void = {}
+    var upgradeOutputAction: SettingsOutputAction { SettingsOutputAction(perform: showUpgradeOutput) }
     @State private var input = CustomIntervalInput()
     @FocusState private var intervalFocused: Bool
     var body: some View {
@@ -69,6 +74,7 @@ struct SettingsView: View {
                     if login.requiresApproval { Button("Open Login Items Settings") { login.openSettings() } }
                     if let error = login.error { InlineWarning(message: error) }
                     Button("Show log in Finder") { LogRevealAction().reveal() }
+                    Button("Show upgrade output", action: upgradeOutputAction.perform)
                     Button("Send test notification") { Task { await notifier.sendTestNotification() } }
                         .disabled(notifier.isSendingTestNotification)
                         .help("Send a Brew Version test notification. Click it to open the popover.")

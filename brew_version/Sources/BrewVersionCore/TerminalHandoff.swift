@@ -38,7 +38,7 @@ public struct TerminalHandoffStore: Sendable {
         guard fstat(fd, &info) == 0, info.st_uid == getuid(), (info.st_mode & 0o777) == 0o700 else { close(fd); throw POSIXError(.EACCES) }
         return fd
     }
-    private func write(_ data: Data, name: String, dir: Int32, sync: ((Int32) throws -> Void)? = nil) throws {
+    private func write(_ data: Data, name: String, dir: Int32, sync: ((Int32) throws -> Void)? = nil, writeBytes: ((Int32, UnsafeRawPointer, Int) -> Int)? = nil) throws {
         let fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
@@ -46,7 +46,8 @@ public struct TerminalHandoffStore: Sendable {
         try data.withUnsafeBytes { bytes in
             var offset = 0
             while offset < bytes.count {
-                let n = Darwin.write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                let pointer = bytes.baseAddress!.advanced(by: offset)
+                let n = writeBytes?(fd, pointer, bytes.count - offset) ?? Darwin.write(fd, pointer, bytes.count - offset)
                 if n < 0 && errno == EINTR { continue }
                 guard n > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
                 offset += n
@@ -74,10 +75,54 @@ public struct TerminalHandoffStore: Sendable {
         return try JSONDecoder().decode(type, from: data)
     }
     public func publish(_ pending: TerminalHandoffPending) throws {
+        try publish(pending, syncPending: nil)
+    }
+    func publish(_ pending: TerminalHandoffPending, syncPending: ((Int32) throws -> Void)?, writePending: ((Int32, UnsafeRawPointer, Int) -> Int)? = nil) throws {
         guard !pending.boot.isEmpty, pending.createdAt.timeIntervalSince1970.isFinite else { throw POSIXError(.EINVAL) }
         let fd = try openDirectory(); defer { close(fd) }
-        try write(JSONEncoder().encode(pending), name: "pending.json", dir: fd)
+        let temporary = ".pending-\(UUID().uuidString)"
+        defer { unlinkat(fd, temporary, 0) }
+        try write(JSONEncoder().encode(pending), name: temporary, dir: fd, sync: syncPending, writeBytes: writePending)
         guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard linkat(fd, temporary, fd, "pending.json", 0) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+    /// Only a validated regular pending file with invalid contents and no claim
+    /// can be retired. A helper revalidates the canonical directory before use.
+    func hasUnclaimedMalformedPending() throws -> Bool {
+        let fd = try openDirectory(); defer { close(fd) }
+        let pendingFD = openat(fd, "pending.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if pendingFD < 0 && errno == ENOENT { return false }
+        guard pendingFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(pendingFD) }
+        var info = stat()
+        guard fstat(pendingFD, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == getuid(), (info.st_mode & 0o777) == 0o600,
+              info.st_size >= 0, info.st_size <= 1_048_576 else { throw POSIXError(.EINVAL) }
+        let malformed: Bool
+        if info.st_size == 0 { malformed = true }
+        else {
+            do {
+                guard let pending = try read(TerminalHandoffPending.self, name: "pending.json", dir: fd) else { return false }
+                malformed = pending.boot.isEmpty || !pending.createdAt.timeIntervalSince1970.isFinite
+            } catch is DecodingError { malformed = true }
+        }
+        guard malformed else { return false }
+        var claim = stat()
+        if fstatat(fd, "resolution.json", &claim, AT_SYMLINK_NOFOLLOW) == 0 {
+            return try resolution() == .cancelled
+        }
+        guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return true
+    }
+    func cancelMalformedPending() throws -> Bool {
+        let fd = try openDirectory(); defer { close(fd) }
+        let temporary = ".resolution-\(UUID().uuidString)"
+        defer { unlinkat(fd, temporary, 0) }
+        let record = TerminalResolutionRecord(candidate: .cancelled, date: Date(), boot: "")
+        try write(JSONEncoder().encode(record), name: temporary, dir: fd)
+        if linkat(fd, temporary, fd, "resolution.json", 0) == 0 { return true }
+        if errno == EEXIST { return try resolution() == .cancelled }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
     }
     public func isCurrent(at date: Date = Date(), boot: String) throws -> Bool {
         let fd = try openDirectory(); defer { close(fd) }
@@ -334,7 +379,7 @@ extension TerminalHandoffStore {
         guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
         let known = Set(["pending.json", "resolution.json", "status.jsonl", "manifest.json", "run.command"])
         func knownScratch(_ name: String) -> Bool {
-            for prefix in [".resolution-", ".status-"] where name.hasPrefix(prefix) {
+            for prefix in [".pending-", ".resolution-", ".status-"] where name.hasPrefix(prefix) {
                 return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
             }
             return false
@@ -348,11 +393,16 @@ extension TerminalHandoffStore {
         if !isRetired {
             guard renameatx_np(parent, name, parent, retired, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         }
-        for file in names {
-            if unlinkat(fd, file, 0) != 0 && errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        do {
+            for file in names {
+                if unlinkat(fd, file, 0) != 0 && errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            }
+            guard unlinkat(parent, retired, AT_REMOVEDIR) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard fsync(parent) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            // Once renamed, this is cleanup of retired scratch, not active work.
+            if isRetired { throw error }
         }
-        guard unlinkat(parent, retired, AT_REMOVEDIR) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard fsync(parent) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 }
 

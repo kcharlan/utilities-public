@@ -23,7 +23,7 @@ public struct UpgradeLogStore: Sendable {
         anchor = directory.deletingLastPathComponent().resolvingSymlinksInPath(); components = [directory.lastPathComponent]
     }
 
-    func openDirectory(create: Bool) throws -> Int32? {
+    func openDirectory(create: Bool, repairPermissions: Bool = true) throws -> Int32? {
         var fd = open(anchor.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         for component in components {
@@ -45,7 +45,7 @@ public struct UpgradeLogStore: Sendable {
             fd = next
         }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(), fchmod(fd, 0o700) == 0 else {
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR, info.st_uid == getuid(), !repairPermissions || fchmod(fd, 0o700) == 0 else {
             close(fd); throw POSIXError(.EACCES)
         }
         return fd
@@ -90,6 +90,21 @@ public struct UpgradeLogStore: Sendable {
     public func prune(protecting: Set<URL> = []) throws {
         guard let dirfd = try openDirectory(create: false) else { return }
         defer { close(dirfd) }
+        let logs = try logEntries(dirfd: dirfd)
+        let protectedNames = Set(protecting.filter { $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == directory.resolvingSymlinksInPath().standardizedFileURL }.map(\.lastPathComponent))
+        for name in logs.dropFirst(limit) where !protectedNames.contains(name) {
+            if unlinkat(dirfd, name, 0) != 0 && errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+    }
+
+    /// Returns newest first without following log symlinks or changing the store.
+    public func inventory() throws -> [URL] {
+        guard let dirfd = try openDirectory(create: false, repairPermissions: false) else { return [] }
+        defer { close(dirfd) }
+        return try logEntries(dirfd: dirfd).map { directory.appendingPathComponent($0) }
+    }
+
+    private func logEntries(dirfd: Int32) throws -> [String] {
         let regex = try NSRegularExpression(pattern: "^upgrade-([0-9]{8}T[0-9]{6}Z)(?:-([1-9][0-9]*))?\\.log$")
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -114,16 +129,13 @@ public struct UpgradeLogStore: Sendable {
             guard let match = regex.firstMatch(in: name as String, range: NSRange(location: 0, length: name.length)),
                   match.range == NSRange(location: 0, length: name.length) else { return nil }
             var info = stat()
-            guard fstatat(dirfd, entry, &info, AT_SYMLINK_NOFOLLOW) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+            guard fstatat(dirfd, entry, &info, AT_SYMLINK_NOFOLLOW) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid() else { return nil }
             let number = match.range(at: 2).location == NSNotFound ? 0 : Int(name.substring(with: match.range(at: 2)))
             let timestamp = name.substring(with: match.range(at: 1))
             guard let number, let date = formatter.date(from: timestamp), formatter.string(from: date) == timestamp else { return nil }
             return (entry, timestamp, number)
         }.sorted { $0.1 == $1.1 ? $0.2 > $1.2 : $0.1 > $1.1 }
-        let protectedNames = Set(protecting.filter { $0.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL == directory.resolvingSymlinksInPath().standardizedFileURL }.map(\.lastPathComponent))
-        for (name, _, _) in logs.dropFirst(limit) where !protectedNames.contains(name) {
-            if unlinkat(dirfd, name, 0) != 0 && errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        }
+        return logs.map(\.0)
     }
 
     public func displayText(at url: URL, limit: Int = 200 * 1024) throws -> String {

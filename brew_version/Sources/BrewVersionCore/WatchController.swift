@@ -120,6 +120,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     public private(set) var recoveredLogURL: URL?
     public private(set) var terminalRecoveryProblem: String?
     public var upgradeAvailable: Bool { upgrader != nil }
+    public var brewBusy: Bool { upgradeBusy || upgradeRecoveryPending }
     public var retryTargets: [Listing] {
         guard let run = upgradeRun, run.phase == .finished else { return [] }
         let candidates: [UpgradeTarget]

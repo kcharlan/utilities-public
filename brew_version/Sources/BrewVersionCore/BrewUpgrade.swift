@@ -773,11 +773,16 @@ public extension TerminalRecovering {
         for store in try logStore.terminalHandoffs() {
             do {
                 if try !store.hasPending(), try store.resolution() == nil { try store.remove(); continue }
+                if try store.hasUnclaimedMalformedPending(), try store.cancelMalformedPending() { try store.remove(); continue }
             } catch {
                 found.append(TerminalRecovery(name: store.directory.lastPathComponent, logURL: nil, state: .unresolved, problem: error.localizedDescription))
                 continue
             }
             found.append(await recovery(store))
+        }
+        if !found.contains(where: { $0.logURL == nil && [.pending, .busy, .unresolved].contains($0.state) }) {
+            do { try logStore.prune(protecting: Set(found.compactMap(\.logURL))) }
+            catch { NSLog("Brew Version upgrade log retention failed: %@", error.localizedDescription) }
         }
         return found
     }
@@ -1011,6 +1016,7 @@ public extension TerminalRecovering {
     public func finishTerminal(_ run: UpgradeRun) async throws {
         try await terminalProgress(run)
         guard let state = run.terminalState, state != .pending, state != .busy, state != .unresolved, let store = terminals.removeValue(forKey: run.id) else { throw OwnedBrewError("The Terminal handoff is still active.") }
+        if state == .cancelled && run.problem == nil { run.problem = "Terminal launch timed out before the upgrade started." }
         if state == .incomplete && run.problem == nil { run.problem = "The Terminal run ended early." }
         try finishRun(run)
         try? store.remove()

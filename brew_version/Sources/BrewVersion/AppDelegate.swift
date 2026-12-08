@@ -37,7 +37,7 @@ import BrewVersionCore
         super.init()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        log.record("app.launch", ["version": .string(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"), "build": .string(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"), "os": .string(ProcessInfo.processInfo.operatingSystemVersionString), "brew": .string(brewPath), "confirmWithBrew": .bool(controller.state.confirmWithBrew), "watched": .int(controller.state.watched.count)])
+        log.record("app.launch", ["version": .string(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"), "build": .string(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"), "os": .string(ProcessInfo.processInfo.operatingSystemVersionString), "brew": .string(brewPath), "upgrader": .bool(controller.upgradeAvailable), "confirmWithBrew": .bool(controller.state.confirmWithBrew), "watched": .int(controller.state.watched.count)])
         let status = StatusItemController(controller: controller, notifier: notifier)
         self.status = status
         notifier.showPopover = { [weak status] in status?.showPopover() }

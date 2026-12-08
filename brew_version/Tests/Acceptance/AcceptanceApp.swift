@@ -19,16 +19,24 @@ import UserNotifications
     let notificationService = SyntheticNotificationService()
     let notifier: UserNotifier
     let controller: WatchController
+    let upgrader: SyntheticAcceptanceUpgrader
     private var status: StatusItemController?
     override init() {
         notifier = UserNotifier(service: notificationService)
-        controller = SyntheticEnvironment.makeController(service: service, notifier: notifier, gate: gate)
+        var fixture: SyntheticAcceptanceUpgrader?
+        controller = SyntheticEnvironment.makeController(service: service, notifier: notifier, gate: gate) { fixture = $0 }
+        upgrader = fixture!
         super.init()
-        notificationService.native.center.delegate = notifier
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let controls = AnyView(VStack {
             Text("Synthetic acceptance only").font(.caption)
+            HStack {
+                Button("Upgrades succeed") { self.upgrader.next = .success }
+                Button("Next upgrade fails") { self.upgrader.next = .failure }
+                Button("Next upgrade needs password") { self.upgrader.next = .password }
+                Button("Next run needs Terminal") { self.upgrader.next = .terminal }
+            }
             HStack {
                 Button("Advance release and check") { Task { await self.service.advance(); await self.controller.checkNow() } }
                 Button("Light") { self.status?.setAppearance(NSAppearance(named: .aqua)) }
@@ -66,32 +74,14 @@ import UserNotifications
                 Button("Restore tap") { Task { SyntheticEnvironment.setTapPresent(true); SyntheticEnvironment.advanceRefreshClock(); await self.controller.refreshNow() } }
             }
         }.padding(10))
-        let status = StatusItemController(controller: controller, notifier: notifier, accessory: controls)
+        let status = StatusItemController(controller: controller, notifier: notifier, accessory: controls, upgradeLogStore: upgrader.store)
         self.status = status
         notifier.showPopover = { [weak status] in status?.showPopover() }
         notifier.acknowledgeAlert = { [weak controller] in controller?.acknowledgeAlerts() }
         status.showPopover()
-        Task { await controller.hydrateCatalog(); await controller.scheduledTick() }
+        Task { await controller.recoverTerminalHandoffs(); await controller.hydrateCatalog(); await controller.scheduledTick() }
     }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         status?.showPopover(); return true
     }
-}
-
-// A harness-only fault at the maintained notifier's system-service boundary.
-@MainActor final class SyntheticNotificationService: NotificationService {
-    let native = NativeNotificationService()
-    var failNext = false
-    func authorizationStatus() async -> UNAuthorizationStatus { await native.authorizationStatus() }
-    func requestAuthorization() async throws -> Bool { try await native.requestAuthorization() }
-    func deliveredIdentifiers() async -> Set<String> { await native.deliveredIdentifiers() }
-    func listsInNotificationCenter() async -> Bool { await native.listsInNotificationCenter() }
-    func removeDelivered(_ identifiers: [String]) { native.removeDelivered(identifiers) }
-    func post(_ request: UNNotificationRequest) async throws {
-        if failNext { failNext = false; throw SyntheticPostingError() }
-        try await native.post(request)
-    }
-}
-private struct SyntheticPostingError: LocalizedError {
-    var errorDescription: String? { "Synthetic posting failure for acceptance" }
 }

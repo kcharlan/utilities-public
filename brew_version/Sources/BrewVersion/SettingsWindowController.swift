@@ -11,6 +11,7 @@ import BrewVersionCore
     private var ownedWindow: NSWindow?
     private var appearance: NSAppearance?
     private let focus = SettingsFocus()
+    var showUpgradeOutput: () -> Void = {}
     init(controller: WatchController, notifier: UserNotifier, login: LoginItem = LoginItem(),
          activate: @escaping () -> Void = { NSApp.activate(ignoringOtherApps: true) },
          present: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil) }) {
@@ -19,7 +20,7 @@ import BrewVersionCore
     }
     func show() {
         if ownedWindow == nil {
-            let hosting = NSHostingController(rootView: SettingsView(controller: controller, notifier: notifier, login: login, focus: focus))
+            let hosting = NSHostingController(rootView: makeView())
             // A grouped Form is flexible vertically and reports only its footer
             // as intrinsic height. The actual AppKit window owns its viewport.
             hosting.sizingOptions = []
@@ -42,6 +43,7 @@ import BrewVersionCore
         activate()
         if let ownedWindow { present(ownedWindow) }
     }
+    func makeView() -> SettingsView { SettingsView(controller: controller, notifier: notifier, login: login, focus: focus, showUpgradeOutput: { [weak self] in self?.showUpgradeOutput() }) }
     func showCustomInterval() { focus.requestInterval(); show() }
     func setAppearance(_ appearance: NSAppearance?) {
         self.appearance = appearance

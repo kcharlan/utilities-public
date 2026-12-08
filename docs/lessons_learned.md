@@ -1,5 +1,22 @@
 # Lessons learned
 
+## 2026-12-08: Preserve explicit log selections
+
+A missing selected run must remain unavailable rather than silently selecting a
+different run. Revalidate the selected file against the store immediately
+before a Finder action, because an entry can disappear or change after listing.
+An explicit request for the default view clears the old selection even when the
+store is empty, while remaining ready to select a later first log.
+Track the selected active run across polls so its final output is followed even
+when it finishes between refreshes.
+
+## 2026-12-08: Compare temporary paths through canonical parents
+
+macOS may return the same temporary directory as `/var/...` and `/private/var/...`.
+Normalize the containing directory before comparing a selected log with an
+enumerated log, while retaining the final component so the log store's
+no-symlink file checks still apply. Cover both spellings in a selection test.
+
 ## 2026-12-05: Anchor shared check intervals
 
 Tripwire rescheduled checks from their finish times, so confirmation rechecks
@@ -3046,3 +3063,7 @@ before using its outcome even when opening Terminal reports an error.
 A verified different canonical package in an earlier prefix is not an ambiguous
 receipt: continue searching other prefixes, while keeping an unreadable or
 inconsistent receipt unknown. Test same-short-name packages in both prefixes.
+
+### 2026-12-08: Terminal handoff publication and retirement
+
+A handoff is visible to recovery as soon as its canonical pending name exists. Write and sync a private scratch record before linking that name, and make the exclusive link the publication point. Retire malformed legacy pending records only after an exclusive cancellation wins against a helper claim; a helper must still revalidate the canonical directory before releasing work. After the active directory has been renamed to retired scratch, cleanup failures must not resurrect it as an active blocker. Startup log retention must first discover every possible live transcript and defer pruning when its path is unknown.
