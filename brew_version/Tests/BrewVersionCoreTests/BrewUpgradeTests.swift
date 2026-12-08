@@ -1,0 +1,1046 @@
+import Foundation
+import Testing
+@testable import BrewVersionCore
+
+@Test func commandPolicyRejectsBootstrapOverridesInPrecedenceOrder() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-policy-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let system = root.appendingPathComponent("system/brew.env")
+    let prefix = root.appendingPathComponent("prefix")
+    let user = root.appendingPathComponent("user/homebrew/brew.env")
+    for dir in [system.deletingLastPathComponent(), prefix.appendingPathComponent("etc/homebrew"), user.deletingLastPathComponent()] {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+    try Data("HOMEBREW_NO_SUDO=1\n".utf8).write(to: system)
+    try Data("HOMEBREW_NO_SUDO=\n".utf8).write(to: user)
+    let policy = BrewCommandPolicy(prefix: prefix, systemConfig: system)
+    let env = ["HOME": root.path, "XDG_CONFIG_HOME": root.appendingPathComponent("user").path]
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: env, afterUpdate: true, silent: true) }
+    try Data("HOMEBREW_SYSTEM_ENV_TAKES_PRIORITY=1\nHOMEBREW_NO_SUDO=1\n".utf8).write(to: system)
+    let result = try policy.environment(inheriting: env, afterUpdate: true, silent: true)
+    #expect(result["HOMEBREW_NO_SUDO"] == "1")
+    #expect(result["HOMEBREW_NO_AUTO_UPDATE"] == "1")
+}
+
+@Test func commandPolicyRejectsNonregularConfigurationWithoutBlocking() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-policy-fifo-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let fifo = root.appendingPathComponent("brew.env")
+    #expect(mkfifo(fifo.path, 0o600) == 0)
+    let policy = BrewCommandPolicy(prefix: root, systemConfig: fifo)
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+}
+
+@Test func outcomePrioritizesInterruptionFailureAndVerifiedEvidence() {
+    let old = UpgradeObservation.verified(version: "1")
+    #expect(UpgradeOutcome.classify(started: true, interrupted: true, terminal: false, exitCode: 0, diagnostic: nil, before: old, after: .verified(version: "2")) == .failed("Upgrade stopped"))
+    #expect(UpgradeOutcome.classify(started: false, interrupted: false, terminal: false, exitCode: nil, diagnostic: nil, before: old, after: old) == .notAttempted)
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 1, diagnostic: "sudo is unavailable or disabled by HOMEBREW_NO_SUDO.", before: old, after: .verified(version: "2")) == .needsPassword)
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 1, diagnostic: "Error: synthetic failure", before: old, after: .verified(version: "2")) == .failed("Error: synthetic failure"))
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 0, diagnostic: nil, before: old, after: .absent) == .failed("The installation is absent."))
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 0, diagnostic: nil, before: old, after: .differentIdentity) == .failed("The installation has a different identity."))
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 0, diagnostic: nil, before: old, after: .identityUnverified) == .completedUnverified)
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 0, diagnostic: nil, before: old, after: .verified(version: "2")) == .upgraded(to: "2"))
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 0, diagnostic: "Warning: synthetic warning", before: old, after: old) == .nothingToUpgrade("Warning: synthetic warning"))
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: true, exitCode: nil, diagnostic: nil, before: old, after: old) == .failed("The Terminal run ended early"))
+}
+
+@Test func commandPolicyRejectsDanglingConfigSymlink() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-policy-link-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let config = root.appendingPathComponent("brew.env")
+    try FileManager.default.createSymbolicLink(atPath: config.path, withDestinationPath: "missing")
+    let policy = BrewCommandPolicy(prefix: root, systemConfig: config)
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+}
+
+@Test func upgradeCommandPreservesKindAndCanonicalTarget() {
+    let tap = PackageName("synthetic-owner/synthetic-tap/synthetic-tool")!
+    #expect(BrewCommandPolicy.upgradeArguments(kind: .formula, name: tap) == ["upgrade", "--yes", "--formula", "synthetic-owner/synthetic-tap/synthetic-tool"])
+    #expect(BrewCommandPolicy.upgradeArguments(kind: .cask, name: PackageName("synthetic-app")!) == ["upgrade", "--yes", "--cask", "synthetic-app"])
+}
+
+@Test func ownedRunnerCreatesSessionDrainsBothStreamsAndWaitsForExit() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf 'synthetic out'\nprintf 'synthetic err' >&2\nexit 7\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let runner = OwnedBrewRunner()
+    let result = try await runner.run(executable: script, arguments: [], environment: [:], sink: { _, _ in })
+    #expect(result.exitCode == 7 && !result.interrupted)
+    #expect(String(decoding: result.stdout, as: UTF8.self) == "synthetic out")
+    #expect(String(decoding: result.stderr, as: UTF8.self) == "synthetic err")
+}
+
+@Test func ownedRunnerEscalatesAfterLeaderExitsAndDrainsDescendant() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-stop-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\ntrap 'exit 130' INT\n/bin/sh -c 'trap \"\" INT TERM; printf child-ready; while :; do sleep 1; done' &\nwait\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let runner = OwnedBrewRunner(termDelay: 0.2, killDelay: 0.4)
+    let start = Date()
+    let result = try await runner.run(executable: script, arguments: [], environment: [:], sink: { _, data in
+        if String(decoding: data, as: UTF8.self).contains("child-ready") { runner.interrupt() }
+    })
+    #expect(result.interrupted)
+    #expect(String(decoding: result.stdout, as: UTF8.self).contains("child-ready"))
+    #expect(Date().timeIntervalSince(start) >= 0.4 && Date().timeIntervalSince(start) < 5)
+}
+
+@Test func ownedRunnerCancelledBeforeLaunchNeverExecutes() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-cancel-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let marker = root.appendingPathComponent("started")
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf started > \"$1\"\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let runner = OwnedBrewRunner()
+    runner.interrupt()
+    do {
+        _ = try await runner.run(executable: script, arguments: [marker.path], environment: [:], sink: { _, _ in })
+        Issue.record("Expected cancellation")
+    } catch { #expect(!FileManager.default.fileExists(atPath: marker.path)) }
+}
+
+private final class SessionProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: (pid_t, pid_t, pid_t)?
+    func observe(_ data: Data) {
+        guard let pid = Int32(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
+        lock.withLock { values = (pid, getsid(pid), getpgid(pid)) }
+    }
+    func isSessionLeader() -> Bool { lock.withLock { values.map { $0.0 > 0 && $0.0 == $0.1 && $0.0 == $0.2 } ?? false } }
+}
+@Test func ownedRunnerStartsNewSession() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-session-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf '%s\\n' \"$$\"\nexec sleep 1\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let probe = SessionProbe()
+    _ = try await OwnedBrewRunner().run(executable: script, arguments: [], environment: [:], sink: { _, data in probe.observe(data) })
+    #expect(probe.isSessionLeader())
+}
+
+@Test func passwordRefusalRecognizesBothHomebrewFormsOnlyForSilentFailure() {
+    let old = UpgradeObservation.verified(version: "1")
+    let cask = "Error: The app artifact requires sudo, but sudo is unavailable or HOMEBREW_NO_SUDO is set."
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 1, diagnostic: cask, before: old, after: old) == .needsPassword)
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: true, exitCode: 1, diagnostic: cask, before: old, after: old) == .failed(cask))
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 1, diagnostic: "Error: synthetic HOMEBREW_NO_SUDO mention", before: old, after: old) == .failed("Error: synthetic HOMEBREW_NO_SUDO mention"))
+}
+
+@Test func ownedRunnerTimeoutReturnsBothStreams() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-timeout-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf 'synthetic out'\nprintf 'synthetic err' >&2\nexec sleep 5\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let start = Date()
+    let result = try await OwnedBrewRunner().run(executable: script, arguments: [], environment: [:], timeout: 1, sink: { _, _ in })
+    #expect(result.timedOut && !result.interrupted)
+    #expect(String(decoding: result.stdout, as: UTF8.self) == "synthetic out")
+    #expect(String(decoding: result.stderr, as: UTF8.self) == "synthetic err")
+    #expect(Date().timeIntervalSince(start) >= 1 && Date().timeIntervalSince(start) < 4)
+}
+
+private final class OwnedStreamCounts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var out = 0, err = 0
+    func add(_ stream: ProcessBrewRunner.Stream, _ data: Data) { lock.withLock { if stream == .stdout { out += data.count } else { err += data.count } } }
+    var counts: (Int, Int) { lock.withLock { (out, err) } }
+}
+@Test func ownedRunnerStreamsBeyondBoundedCaptureOnBothChannels() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-large-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nhead -c 400000 /dev/zero\nhead -c 400000 /dev/zero >&2\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let counts = OwnedStreamCounts()
+    let result = try await OwnedBrewRunner().run(executable: script, arguments: [], environment: ["PATH": "/usr/bin:/bin"], sink: { stream, data in counts.add(stream, data) })
+    #expect(result.exitCode == 0 && !result.stdoutComplete && !result.stderrComplete)
+    #expect(result.stdout.count == 256 * 1024 && result.stderr.count == 256 * 1024)
+    #expect(counts.counts.0 == 400_000 && counts.counts.1 == 400_000)
+}
+
+private struct SyntheticLogFailure: Error {}
+@Test func ownedRunnerStopsAndReportsLogWriteFailure() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-write-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf 'synthetic output'\nexec sleep 5\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let start = Date()
+    do {
+        _ = try await OwnedBrewRunner(termDelay: 0.2, killDelay: 0.4).run(executable: script, arguments: [], environment: [:], sink: { _, _ in throw SyntheticLogFailure() })
+        Issue.record("Expected log failure")
+    } catch is SyntheticLogFailure { } catch { Issue.record("Unexpected error: \(error)") }
+    #expect(Date().timeIntervalSince(start) < 4)
+}
+
+@Test func ownedRunnerRejectsMissingExecutable() async {
+    let missing = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-missing-\(UUID())")
+    do {
+        _ = try await OwnedBrewRunner().run(executable: missing, arguments: [], environment: [:], sink: { _, _ in })
+        Issue.record("Expected launch failure")
+    } catch { #expect(!FileManager.default.fileExists(atPath: missing.path)) }
+}
+
+@Test func caskClassifierRejectsUnknownArtifactsAndRollbackHooks() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let saved = Data("{\"artifacts\":[]}".utf8)
+    let receipt = Data("{\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8)
+    let safe = Data("{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{}}".utf8)
+    let unknown = Data("{\"old_tokens\":[],\"artifacts\":[{\"pkg\":[\"synthetic.pkg\"]}],\"depends_on\":{}}".utf8)
+    let rollback = Data("{\"old_tokens\":[],\"artifacts\":[{\"uninstall\":[{\"script\":\"synthetic\"}]}],\"depends_on\":{}}".utf8)
+    let classifier = SudoClassifier()
+    #expect(classifier.reason(newDefinition: safe, savedDefinition: saved, receipt: receipt, stagedDirectory: root, destinations: [:]) == nil)
+    #expect(classifier.reason(newDefinition: unknown, savedDefinition: saved, receipt: receipt, stagedDirectory: root, destinations: [:]) != nil)
+    #expect(classifier.reason(newDefinition: rollback, savedDefinition: saved, receipt: receipt, stagedDirectory: root, destinations: [:]) != nil)
+}
+
+@Test func caskClassifierAdmitsOwnedLinkWithinSelectedStageAndRejectsOtherStage() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-link-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stage = root.appendingPathComponent("stage"), destination = root.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+    let payload = stage.appendingPathComponent("synthetic-tool")
+    try Data().write(to: payload)
+    let link = destination.appendingPathComponent("synthetic-tool")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: payload)
+    let artifact: [[String: Any]] = [["binary": ["synthetic-tool"]]]
+    let safe = try JSONSerialization.data(withJSONObject: ["old_tokens": [], "artifacts": artifact, "depends_on": [:]])
+    let saved = try JSONSerialization.data(withJSONObject: ["artifacts": artifact])
+    let receipt = try JSONSerialization.data(withJSONObject: ["uninstall_flight_blocks": false, "uninstall_artifacts": artifact])
+    let classifier = SudoClassifier()
+    #expect(classifier.reason(newDefinition: safe, savedDefinition: saved, receipt: receipt, stagedDirectory: stage, destinations: ["binary": destination]) == nil)
+    try FileManager.default.removeItem(at: link)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("elsewhere"))
+    #expect(classifier.reason(newDefinition: safe, savedDefinition: saved, receipt: receipt, stagedDirectory: stage, destinations: ["binary": destination]) != nil)
+}
+
+@Test func caskClassifierRejectsMalformedDirectiveAndFlightFlag() {
+    let root = FileManager.default.temporaryDirectory
+    let saved = Data("{\"artifacts\":[]}".utf8)
+    let receipt = Data("{\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8)
+    let malformed = Data("{\"old_tokens\":[],\"artifacts\":[{\"uninstall\":[{\"quit\":42}]}],\"depends_on\":{}}".utf8)
+    let badFlight = Data("{\"uninstall_flight_blocks\":0,\"uninstall_artifacts\":[]}".utf8)
+    let safe = Data("{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{}}".utf8)
+    #expect(SudoClassifier().reason(newDefinition: malformed, savedDefinition: saved, receipt: receipt, stagedDirectory: root, destinations: [:]) != nil)
+    #expect(SudoClassifier().reason(newDefinition: safe, savedDefinition: saved, receipt: badFlight, stagedDirectory: root, destinations: [:]) != nil)
+}
+
+@Test func caskInfoMatchesExactCanonicalIdentityAndRejectsDuplicates() throws {
+    let official = PackageName("synthetic-app")!, tapped = PackageName("synthetic-owner/synthetic-tap/synthetic-app")!
+    let bytes = Data("{\"casks\":[{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-app\",\"tap\":\"homebrew/cask\"},{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-owner/synthetic-tap/synthetic-app\",\"tap\":\"synthetic-owner/synthetic-tap\"}]}".utf8)
+    let result = CaskInfoMatcher.match(bytes, requested: [official, tapped], complete: true)
+    #expect(result[official] != nil && result[tapped] != nil)
+    let duplicates = Data("{\"casks\":[{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-app\",\"tap\":\"homebrew/cask\"},{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-app\",\"tap\":\"homebrew/cask\"}]}".utf8)
+    #expect(CaskInfoMatcher.match(duplicates, requested: [official], complete: true)[official] == nil)
+    #expect(CaskInfoMatcher.match(bytes, requested: [official, tapped], complete: false).isEmpty)
+}
+
+@Test func upgradeSummaryUsesRunProblemAndCountsOutcomes() {
+    let a = PackageName("synthetic-a")!, b = PackageName("synthetic-b")!
+    #expect(UpgradeSummary.format([(a, .upgraded(to: "2"))], problem: nil) == "Upgraded synthetic-a to 2.")
+    #expect(UpgradeSummary.format([(a, .upgraded(to: "2")), (b, .needsPassword)], problem: nil) == "Upgraded 1 of 2. 1 needs your password.")
+    #expect(UpgradeSummary.format([(a, .failed("synthetic"))], problem: "Synthetic run problem.") == "Synthetic run problem.")
+}
+
+@Test @MainActor func upgradeRunPreservesKindQualifiedTargetsAndAdmissionFailures() {
+    let name = PackageName("synthetic-tool")!
+    let formula = Listing(name: name, kind: .formula, version: "2")
+    let cask = Listing(name: name, kind: .cask, version: "3")
+    let selected = [UpgradeTarget(listing: formula, baseline: .verified(version: "1")), UpgradeTarget(listing: cask, baseline: .identityUnverified)]
+    let run = UpgradeRun(scope: .all, targets: selected)
+    #expect(run.targets.map(\.id) == [PackageID(kind: .formula, name: name), PackageID(kind: .cask, name: name)])
+    #expect(run.targets[1].baseline == .identityUnverified)
+    #expect(run.phase == .preparing && run.outcomes.count == 2)
+    #expect(run.outcomes[PackageID(kind: .cask, name: name)] == .notAttempted)
+}
+
+@Test @MainActor func liveFormulaRunUpdatesThenUpgradesAndLogsUncappedOutput() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-formula-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf 'command:%s\\n' \"$*\"\n/usr/bin/head -c 300000 /dev/zero\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let name = PackageName("synthetic-formula")!
+    let target = UpgradeTarget(listing: Listing(name: name, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: script, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    let preparation = try await upgrader.update(run)
+    #expect(preparation.exitCode == 0 && preparation.started)
+    #expect(try await upgrader.route(run) == .silent)
+    let step = try await upgrader.upgrade(target, in: run)
+    #expect(step.exitCode == 0 && step.started)
+    let log = try Data(contentsOf: #require(run.logURL))
+    #expect(log.count > 600_000)
+    #expect(log.range(of: Data("command:update".utf8)) != nil)
+    #expect(log.range(of: Data("command:upgrade --yes --formula synthetic-formula".utf8)) != nil)
+}
+
+@Test func commandPolicyRejectsNULInConfiguration() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-policy-nul-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let config = root.appendingPathComponent("brew.env")
+    try Data("HOMEBREW_NO_SU\u{0}DO=\n".utf8).write(to: config)
+    let policy = BrewCommandPolicy(prefix: root, systemConfig: config)
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+}
+
+@Test func ownedRunnerRejectsEnvironmentImmediatelyBeforeSpawn() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-env-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let marker = root.appendingPathComponent("started"), script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf started > \"$1\"\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    do {
+        _ = try await OwnedBrewRunner().run(executable: script, arguments: [marker.path], environment: [:], validateEnvironment: { _ in throw BrewCommandPolicyError("Synthetic rejected configuration.") }, sink: { _, _ in })
+        Issue.record("Expected environment rejection")
+    } catch is BrewCommandPolicyError { #expect(!FileManager.default.fileExists(atPath: marker.path)) }
+}
+
+@Test func commandPolicyResolvesRelativeHomeFromCommandRoot() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-policy-relative-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let configDir = root.appendingPathComponent(".homebrew")
+    try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
+    try Data("HOMEBREW_NO_SUDO=\n".utf8).write(to: configDir.appendingPathComponent("brew.env"))
+    let policy = BrewCommandPolicy(prefix: root, systemConfig: root.appendingPathComponent("missing"))
+    let relative = String(root.path.dropFirst())
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": relative], afterUpdate: true, silent: true) }
+}
+
+@Test @MainActor func liveUpgradePreservesLaunchFailureAndFrozenAdmission() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-launch-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let listing = Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2")
+    let selected = UpgradeTarget(listing: listing, baseline: .identityUnverified)
+    let forged = UpgradeTarget(listing: listing, baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .identityUnverified) })
+    let admitted = UpgradeTarget(listing: Listing(name: PackageName("synthetic-other")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let run = try await upgrader.beginRun(scope: .all, targets: [selected, admitted])
+    _ = try await upgrader.update(run)
+    _ = try await upgrader.route(run)
+    do { _ = try await upgrader.upgrade(forged, in: run); Issue.record("Expected unverified target rejection") } catch {}
+    let valid = UpgradeTarget(listing: listing, baseline: .verified(version: "1"))
+    let second = try await upgrader.beginRun(scope: .all, targets: [valid])
+    _ = try await upgrader.update(second)
+    _ = try await upgrader.route(second)
+    try FileManager.default.removeItem(at: executable)
+    let result = try await upgrader.upgrade(valid, in: second)
+    #expect(!result.started && result.exitCode == nil && result.diagnostic != nil)
+}
+
+@Test @MainActor func liveRouteRejectsFailedPreparation() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-prep-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nexit 1\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let listing = Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2")
+    let target = UpgradeTarget(listing: listing, baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    #expect(try await upgrader.update(run).exitCode == 1)
+    do { _ = try await upgrader.route(run); Issue.record("Expected failed preparation to stop routing") } catch {}
+}
+
+@Test @MainActor func liveRouteQueriesAdmittedCaskAndUsesTerminalForUnsafeArtifact() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-cask-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    let script = """
+    #!/bin/sh
+    if [ "$1" = info ]; then
+      printf '%s' '{"casks":[{"token":"synthetic-app","full_token":"synthetic-app","tap":"homebrew/cask","old_tokens":[],"artifacts":[{"pkg":["synthetic.pkg"]}],"depends_on":{}}]}'
+    fi
+    """
+    try Data(script.utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let caskfile = root.appendingPathComponent("synthetic-app.json")
+    try Data("{\"artifacts\":[]}".utf8).write(to: caskfile)
+    let listing = Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2")
+    let target = UpgradeTarget(listing: listing, baseline: .verified(version: "1"), caskfile: caskfile)
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    _ = try await upgrader.update(run)
+    let route = try await upgrader.route(run)
+    if case .terminal(let id, _) = route { #expect(id == target.id) } else { Issue.record("Expected Terminal route") }
+    let log = try String(contentsOf: #require(run.logURL), encoding: .utf8)
+    #expect(log.contains("brew info --json=v2 --cask synthetic-app"))
+}
+
+@Test @MainActor func liveCaskInfoFailureRoutesTerminal() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-info-fail-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nif [ \"$1\" = info ]; then printf 'synthetic failure' >&2; exit 1; fi\nexit 0\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let caskfile = root.appendingPathComponent("synthetic-app.json")
+    try Data("{}".utf8).write(to: caskfile)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2"), baseline: .verified(version: "1"), caskfile: caskfile)
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
+    if case .terminal(let id, _) = try await upgrader.route(run) { #expect(id == target.id) } else { Issue.record("Expected Terminal route") }
+}
+
+@Test @MainActor func runLevelEnvironmentFailureStopsRemainingQueue() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-policy-stop-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew"), config = root.appendingPathComponent("brew.env")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let first = UpgradeTarget(listing: Listing(name: PackageName("synthetic-a")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let second = UpgradeTarget(listing: Listing(name: PackageName("synthetic-b")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: script, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: config, observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [first, second]); _ = try await upgrader.update(run); _ = try await upgrader.route(run)
+    try Data("HOMEBREW_NO_SUDO=\n".utf8).write(to: config)
+    do { _ = try await upgrader.upgrade(first, in: run); Issue.record("Expected policy failure") } catch {}
+    let log = try String(contentsOf: #require(run.logURL), encoding: .utf8)
+    #expect(log.contains("[command failed:"))
+    try FileManager.default.removeItem(at: config)
+    do { _ = try await upgrader.upgrade(second, in: run); Issue.record("Expected the queue to remain stopped") } catch {}
+}
+
+@Test func upgradeOutcomeTreatsLaunchFailureAsFailedNotUnattempted() {
+    let before = UpgradeObservation.verified(version: "1")
+    #expect(UpgradeOutcome.classify(started: false, interrupted: false, terminal: false, exitCode: nil, diagnostic: "Synthetic launch failure", before: before, after: before) == .failed("Synthetic launch failure"))
+    #expect(UpgradeOutcome.classify(started: false, interrupted: false, terminal: false, exitCode: nil, diagnostic: nil, before: before, after: before) == .notAttempted)
+}
+
+@Test func caskConfigurationAcceptsOrdinaryDefaultsAndRejectsOverrides() throws {
+    let defaults = ["appdir": "/Applications", "fontdir": "/synthetic-home/Library/Fonts"]
+    let ordinary = Data("{\"default\":{\"appdir\":\"/Applications\",\"fontdir\":\"/synthetic-home/Library/Fonts\",\"languages\":[]},\"env\":{},\"explicit\":{}}".utf8)
+    #expect(CaskConfiguration.reason(saved: ordinary, options: "--appdir='/Applications'", defaults: defaults) == nil)
+    let changed = Data("{\"default\":{\"appdir\":\"/Applications\"},\"env\":{},\"explicit\":{\"appdir\":\"/synthetic-custom\"}}".utf8)
+    #expect(CaskConfiguration.reason(saved: changed, options: "", defaults: defaults) != nil)
+    #expect(CaskConfiguration.reason(saved: ordinary, options: "--appdir=/synthetic-custom", defaults: defaults) != nil)
+    #expect(CaskConfiguration.reason(saved: ordinary, options: "--appdir='unterminated", defaults: defaults) != nil)
+}
+
+@Test func caskOptionsDoNotDiscardLiteralBackslashesInsideDoubleQuotes() {
+    let options = "--appdir=\"/Applica\\tions\""
+    #expect(CaskConfiguration.reason(saved: nil, options: options, defaults: ["appdir": "/Applications"]) != nil)
+}
+
+@Test @MainActor func liveRouteAdmitsVerifiedCaskWithEmptyArtifactsAndDefaultConfig() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-safe-cask-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    let script = """
+    #!/bin/sh
+    if [ "$1" = info ]; then
+      printf '%s' '{"casks":[{"token":"synthetic-app","full_token":"synthetic-app","tap":"homebrew/cask","old_tokens":[],"artifacts":[],"depends_on":{}}]}'
+    fi
+    """
+    try Data(script.utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let rack = root.appendingPathComponent("Caskroom/synthetic-app"), metadata = rack.appendingPathComponent(".metadata")
+    let stage = rack.appendingPathComponent("1"), casks = metadata.appendingPathComponent("1/20261208000000.000/Casks")
+    try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: casks, withIntermediateDirectories: true)
+    let caskfile = casks.appendingPathComponent("synthetic-app.json")
+    try Data("{\"artifacts\":[]}".utf8).write(to: caskfile)
+    try Data("{\"source\":{\"tap\":\"homebrew/cask\"},\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+    try Data("{\"default\":{\"appdir\":\"/Applications\"},\"env\":{},\"explicit\":{}}".utf8).write(to: metadata.appendingPathComponent("config.json"))
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2"), baseline: .verified(version: "1"), caskfile: caskfile)
+    let reader = InstalledReader(prefixes: [HomebrewPrefix(root: root)], applicationDirectories: [])
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { id in reader.upgradeObservation(id.name, kind: id.kind, prefix: HomebrewPrefix(root: root)) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
+    #expect(try await upgrader.route(run) == .silent)
+}
+
+@Test func caskPreflightRejectsStageSymlinkOutsideAdmittedRack() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-stage-link-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let rack = root.appendingPathComponent("Caskroom/synthetic-app"), metadata = rack.appendingPathComponent(".metadata"), casks = metadata.appendingPathComponent("1/20261208000000.000/Casks")
+    try FileManager.default.createDirectory(at: casks, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: rack.appendingPathComponent("9"), withIntermediateDirectories: true)
+    let outside = root.appendingPathComponent("other-stage")
+    try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: rack.appendingPathComponent("1"), withDestinationURL: outside)
+    let file = casks.appendingPathComponent("synthetic-app.json")
+    try Data("{\"artifacts\":[]}".utf8).write(to: file)
+    try Data("{\"source\":{\"tap\":\"homebrew/cask\"},\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2"), baseline: .verified(version: "1"), caskfile: file)
+    let definition = Data("{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{}}".utf8)
+    let observation = UpgradeInstallationEvidence(observation: .verified(version: "1"), caskfile: file)
+    #expect(CaskPreflight.reason(target: target, definition: definition, prefix: HomebrewPrefix(root: root), effectiveEnvironment: ["HOME": root.path], observation: observation) != nil)
+}
+
+@Test func caskOptionsDoNotSplitUnicodeSpaceAsShellWhitespace() {
+    let options = "--appdir=/Applications\u{00a0}--fontdir=/synthetic-home/Library/Fonts"
+    #expect(CaskConfiguration.reason(saved: nil, options: options, defaults: ["appdir": "/Applications", "fontdir": "/synthetic-home/Library/Fonts"]) != nil)
+}
+
+private final class RecordedGroupProbe: @unchecked Sendable {
+    private let lock = NSLock()
+    private var observed: OwnedBrewRunner.RecordedGroupStatus?
+    func capture(_ data: Data, runner: OwnedBrewRunner) {
+        guard let pid = Int32(String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)),
+              let identity = try? OwnedBrewRunner.captureOwnedLeader(pid) else { return }
+        let state = OwnedBrewRunner.observeRecordedGroup(leader: identity)
+        lock.withLock { observed = state }
+        runner.interrupt()
+    }
+    var status: OwnedBrewRunner.RecordedGroupStatus? { lock.withLock { observed } }
+}
+@Test func recordedGroupObservationSeesLiveSessionWithoutSignaling() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-recorded-group-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf '%s\\n' \"$$\"\nexec sleep 5\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let runner = OwnedBrewRunner(termDelay: 0.2, killDelay: 0.4), probe = RecordedGroupProbe()
+    let result = try await runner.run(executable: script, arguments: [], environment: [:], sink: { _, data in probe.capture(data, runner: runner) })
+    #expect(probe.status == .live && result.interrupted)
+}
+
+@Test @MainActor func liveCaskRouteAdmitsOwnedLinkAndRechecksBootstrapBeforeSpawn() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-link-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew"), info = root.appendingPathComponent("synthetic-info.json"), config = root.appendingPathComponent("brew.env"), marker = root.appendingPathComponent("upgrade-started")
+    let script = "#!/bin/sh\nif [ \"$1\" = info ]; then /bin/cat \"$SYNTHETIC_INFO\"; fi\nif [ \"$1\" = upgrade ]; then printf started > \"$SYNTHETIC_MARKER\"; fi\n"
+    try Data(script.utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let rack = root.appendingPathComponent("Caskroom/synthetic-app"), metadata = rack.appendingPathComponent(".metadata"), stage = rack.appendingPathComponent("1"), casks = metadata.appendingPathComponent("1/20261208000000.000/Casks"), bin = root.appendingPathComponent("bin")
+    for directory in [stage, casks, bin] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    let fonts = root.appendingPathComponent("Library/Fonts")
+    try FileManager.default.createDirectory(at: fonts, withIntermediateDirectories: true)
+    let stagedBinary = stage.appendingPathComponent("synthetic-tool"), link = bin.appendingPathComponent("synthetic-tool")
+    try Data().write(to: stagedBinary); try FileManager.default.createSymbolicLink(at: link, withDestinationURL: stagedBinary)
+    let artifact: [[String: Any]] = [["binary": ["synthetic-tool"]], ["font": ["synthetic-font.otf"]]]
+    let caskfile = casks.appendingPathComponent("synthetic-app.json")
+    try JSONSerialization.data(withJSONObject: ["artifacts": artifact]).write(to: caskfile)
+    try JSONSerialization.data(withJSONObject: ["source": ["tap": "homebrew/cask"], "uninstall_flight_blocks": false, "uninstall_artifacts": artifact]).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+    try Data("{\"default\":{\"appdir\":\"/Applications\"},\"env\":{},\"explicit\":{}}".utf8).write(to: metadata.appendingPathComponent("config.json"))
+    let record: [String: Any] = ["token": "synthetic-app", "full_token": "synthetic-app", "tap": "homebrew/cask", "old_tokens": [], "artifacts": [["binary": ["synthetic-tool"], "target": link.path], ["font": ["synthetic-font.otf"], "target": fonts.appendingPathComponent("synthetic-font.otf").path]], "depends_on": [:]]
+    try JSONSerialization.data(withJSONObject: ["casks": [record]]).write(to: info)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2"), baseline: .verified(version: "1"), caskfile: caskfile)
+    let reader = InstalledReader(prefixes: [HomebrewPrefix(root: root)], applicationDirectories: [])
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_INFO": info.path, "SYNTHETIC_MARKER": marker.path], systemConfig: config, observe: { id in reader.upgradeObservation(id.name, kind: id.kind, prefix: HomebrewPrefix(root: root)) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
+    #expect(try await upgrader.route(run) == .silent)
+    try Data("HOMEBREW_CASK_OPTS=--fontdir=/synthetic-custom\n".utf8).write(to: config)
+    do { _ = try await upgrader.upgrade(target, in: run); Issue.record("Expected launch guard") } catch {}
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+    try FileManager.default.removeItem(at: config)
+    let second = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(second)
+    #expect(try await upgrader.route(second) == .silent)
+    try Data("HOMEBREW_CASK_OPTS=--language=synthetic\n".utf8).write(to: config)
+    do { _ = try await upgrader.upgrade(target, in: second); Issue.record("Expected changed cask options to require new preflight") } catch {}
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+    try FileManager.default.removeItem(at: config)
+    let changing = SequencedCaskEnvironment(["HOME": root.path, "SYNTHETIC_INFO": info.path, "SYNTHETIC_MARKER": marker.path])
+    let other = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("other-logs")), environmentProvider: { changing.current }, systemConfig: config, observe: { id in reader.upgradeObservation(id.name, kind: id.kind, prefix: HomebrewPrefix(root: root)) })
+    let third = try await other.beginRun(scope: .all, targets: [target]); _ = try await other.update(third)
+    if case .terminal = try await other.route(third) {} else { Issue.record("Expected changed info environment to require Terminal") }
+}
+
+private final class SequencedCaskEnvironment: @unchecked Sendable {
+    private let lock = NSLock()
+    private let initial: [String: String]
+    private var calls = 0
+    init(_ initial: [String: String]) { self.initial = initial }
+    var current: [String: String] {
+        lock.withLock {
+            calls += 1
+            var result = initial
+            if calls >= 3 { result["HOMEBREW_CASK_OPTS"] = "--language=synthetic" }
+            return result
+        }
+    }
+}
+
+@Test func caskClassifierUsesArtifactSpecificCompletionAndManpageDestinations() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-destinations-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let bash = root.appendingPathComponent("bash"), fish = root.appendingPathComponent("fish"), zsh = root.appendingPathComponent("zsh"), man = root.appendingPathComponent("man")
+    for directory in [bash, fish, zsh, man.appendingPathComponent("man1")] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    let artifacts: [[String: Any]] = [
+        ["bash_completion": ["synthetic.bash"], "target": bash.appendingPathComponent("synthetic").path],
+        ["fish_completion": ["synthetic"], "target": fish.appendingPathComponent("synthetic.fish").path],
+        ["zsh_completion": ["synthetic.zsh"], "target": zsh.appendingPathComponent("_synthetic").path],
+        ["manpage": ["synthetic.1"], "target": man.appendingPathComponent("man1/synthetic.1").path]
+    ]
+    let definition = try JSONSerialization.data(withJSONObject: ["old_tokens": [], "artifacts": artifacts, "depends_on": [:]])
+    let saved = Data("{\"artifacts\":[]}".utf8), receipt = Data("{\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8)
+    #expect(SudoClassifier().reason(newDefinition: definition, savedDefinition: saved, receipt: receipt, stagedDirectory: root, destinations: ["bash_completion": bash, "fish_completion": fish, "zsh_completion": zsh, "manpage": man]) == nil)
+}
+
+@Test func caskClassifierRejectsMalformedSavedStubFields() {
+    let safe = Data("{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{}}".utf8)
+    let receipt = Data("{\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8)
+    let invalidVersion = Data("{\"version\":42,\"artifacts\":[]}".utf8)
+    let invalidURL = Data("{\"url_specs\":\"not a map\",\"artifacts\":[]}".utf8)
+    #expect(SudoClassifier().reason(newDefinition: safe, savedDefinition: invalidVersion, receipt: receipt, stagedDirectory: FileManager.default.temporaryDirectory, destinations: [:]) != nil)
+    #expect(SudoClassifier().reason(newDefinition: safe, savedDefinition: invalidURL, receipt: receipt, stagedDirectory: FileManager.default.temporaryDirectory, destinations: [:]) != nil)
+}
+
+@Test func noSudoDetectionScansWholeStepEvenAfterEarlierError() {
+    let text = "Error: synthetic installer failed\nsudo is unavailable or disabled by HOMEBREW_NO_SUDO.\n"
+    #expect(BrewCommandSupport.isNoSudoRefusal(text))
+    let old = UpgradeObservation.verified(version: "1")
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: false, exitCode: 1, diagnostic: "Error: synthetic installer failed", before: old, after: old, noSudoRefusal: true) == .needsPassword)
+    #expect(UpgradeOutcome.classify(started: true, interrupted: false, terminal: true, exitCode: 1, diagnostic: "Error: synthetic installer failed", before: old, after: old, noSudoRefusal: true) == .failed("Error: synthetic installer failed"))
+}
+
+@Test @MainActor func runCanBePublishedBeforeLogCreationFailure() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-log-create-fail-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let blocked = root.appendingPathComponent("not-a-directory")
+    try Data("synthetic".utf8).write(to: blocked)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let run = UpgradeRun(scope: .all, targets: [target])
+    let upgrader = LiveBrewUpgrader(executable: root.appendingPathComponent("synthetic-brew"), prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: blocked), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    do { try await upgrader.beginRun(run); Issue.record("Expected log creation failure") } catch {}
+    #expect(run.targets.count == 1 && run.logURL == nil && run.phase == .preparing)
+}
+
+@Test func upgradeOutcomeFormatsEachRowConsistently() {
+    #expect(UpgradeOutcome.upgraded(to: "2").rowText == "Upgraded to 2")
+    #expect(UpgradeOutcome.completedUnverified.rowText == "Command finished. Version change couldn't be verified.")
+    #expect(UpgradeOutcome.needsPassword.rowText == "Needs your password")
+    #expect(UpgradeOutcome.failed("synthetic failure").rowText == "Upgrade failed: synthetic failure")
+    #expect(UpgradeOutcome.failed("Upgrade stopped").rowText == "Upgrade stopped")
+    #expect(UpgradeOutcome.failed("The Terminal run ended early").rowText == "The Terminal run ended early")
+    #expect(UpgradeOutcome.nothingToUpgrade(nil).rowText == "Nothing to upgrade")
+    #expect(UpgradeOutcome.notAttempted.rowText == "Not attempted")
+}
+
+@Test func noSudoDetectionRejectsUnrelatedSimilarWording() {
+    let message = "Warning: A synthetic artifact requires sudo, but sudo is unavailable or HOMEBREW_NO_SUDO is set."
+    #expect(!BrewCommandSupport.isNoSudoRefusal(message))
+}
+
+private final class SyntheticInspectionDenial: @unchecked Sendable {
+    private let lock = NSLock()
+    private var first = true
+    func inspect(_ leader: OwnedBrewRunner.OwnedProcessIdentity) throws -> [OwnedBrewRunner.OwnedProcessIdentity] {
+        let deny = lock.withLock { let current = first; first = false; return current }
+        if deny { throw OwnedBrewError("Synthetic inspection denied.") }
+        return try OwnedBrewRunner.ownedMembers(leader: leader)
+    }
+}
+private final class ProblemTime: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time: TimeInterval?
+    func record() { lock.withLock { time = ProcessInfo.processInfo.systemUptime } }
+    var value: TimeInterval? { lock.withLock { time } }
+}
+@Test func ownedRunnerKeepsBusyAndDisablesSignalsAfterInspectionDenial() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-denied-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf 'ready'\nexec sleep 1\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let denial = SyntheticInspectionDenial()
+    let runner = OwnedBrewRunner(termDelay: 0.1, killDelay: 0.2, inspect: { try denial.inspect($0) })
+    let start = Date()
+    let uptime = ProcessInfo.processInfo.systemUptime, problem = ProblemTime()
+    do { _ = try await runner.run(executable: executable, arguments: [], environment: [:], onProblem: { _ in problem.record() }, sink: { _, _ in runner.interrupt() }); Issue.record("Expected inspection failure") }
+    catch { #expect(error.localizedDescription.contains("Synthetic inspection denied")) }
+    #expect(Date().timeIntervalSince(start) >= 1)
+    #expect(problem.value.map { $0 - uptime < 0.8 } == true)
+}
+
+@Test @MainActor func formulaWithoutManagedBaselineCannotStartSilentCommand() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-formula-no-version-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started")
+    try Data("#!/bin/sh\nif [ \"$1\" = upgrade ]; then printf started > \"$SYNTHETIC_MARKER\"; fi\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .verified(version: nil))
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_MARKER": marker.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: nil)) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    do { _ = try await upgrader.update(run); Issue.record("Expected missing version rejection before preparation") } catch {}
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
+
+@Test func caskConfigurationIgnoresDestinationOverridesForInactiveArtifacts() {
+    let saved = Data("{\"default\":{\"appdir\":\"/synthetic-custom\"},\"env\":{},\"explicit\":{}}".utf8)
+    #expect(CaskConfiguration.reason(saved: saved, options: "--appdir=/synthetic-custom", defaults: [:]) == nil)
+}
+
+@Test func caskClassifierChecksBothDefinitionsDependenciesAndFlightBlocks() {
+    let savedEmpty = "{\"artifacts\":[]}", receiptEmpty = "{\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}", safe = "{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{}}"
+    let cases: [(String, String, String, Bool)] = [
+        ("{\"old_tokens\":[],\"artifacts\":[{\"stage_only\":[true]}],\"depends_on\":{}}", savedEmpty, receiptEmpty, true),
+        ("{\"old_tokens\":[],\"artifacts\":[{\"uninstall\":[{\"quit\":\"synthetic.bundle\",\"signal\":[[\"TERM\",\"synthetic.bundle\"]],\"login_item\":\"synthetic\",\"trash\":\"synthetic\",\"on_upgrade\":[\"signal\"]}]}],\"depends_on\":{}}", savedEmpty, receiptEmpty, true),
+        ("{\"old_tokens\":[\"synthetic-old\"],\"artifacts\":[],\"depends_on\":{}}", savedEmpty, receiptEmpty, false),
+        ("{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{\"cask\":[\"synthetic-dependency\"]}}", savedEmpty, receiptEmpty, false),
+        ("{\"old_tokens\":[],\"artifacts\":[{\"preflight\":null}],\"depends_on\":{}}", savedEmpty, receiptEmpty, false),
+        ("{\"old_tokens\":[],\"artifacts\":[{\"stage_only\":[false]}],\"depends_on\":{}}", savedEmpty, receiptEmpty, false),
+        (safe, savedEmpty, "{\"uninstall_flight_blocks\":true,\"uninstall_artifacts\":[]}", false),
+        (safe, savedEmpty, "{\"uninstall_artifacts\":[]}", false),
+        (safe, "{}", receiptEmpty, false),
+        (safe, "{}", "{\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[{\"uninstall\":[{\"script\":\"synthetic\"}]}]}", false),
+        ("{\"old_tokens\":[],\"artifacts\":[{\"uninstall\":[{\"on_upgrade\":[\"script\"]}]}],\"depends_on\":{}}", savedEmpty, receiptEmpty, false)
+    ]
+    for (definition, saved, receipt, allowed) in cases {
+        let reason = SudoClassifier().reason(newDefinition: Data(definition.utf8), savedDefinition: Data(saved.utf8), receipt: Data(receipt.utf8), stagedDirectory: FileManager.default.temporaryDirectory, destinations: [:])
+        #expect((reason == nil) == allowed, "Unexpected result for synthetic fixture: \(definition)")
+    }
+}
+
+private final class LaunchGate: @unchecked Sendable {
+    let entered = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let interrupted = DispatchSemaphore(value: 0)
+    func waitEntered() -> Bool { entered.wait(timeout: .now() + 5) == .success }
+    func waitInterrupted() -> Bool { interrupted.wait(timeout: .now() + 1) == .success }
+}
+@Test func ownedRunnerLatchesStopDuringLaunchValidationBeforeSpawning() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-launch-race-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started")
+    try Data("#!/bin/sh\nprintf started > \"$1\"\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let runner = OwnedBrewRunner(), gate = LaunchGate()
+    let command = Task.detached { try await runner.run(executable: script, arguments: [marker.path], environment: [:], validateEnvironment: { env in
+        gate.entered.signal(); gate.release.wait(); return env
+    }, sink: { _, _ in }) }
+    let entered = gate.waitEntered()
+    let stopper = Task.detached { runner.interrupt(); gate.interrupted.signal() }
+    let latched = gate.waitInterrupted()
+    gate.release.signal()
+    _ = await stopper.value
+    do { _ = try await command.value } catch {}
+    #expect(entered && latched)
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
+
+@Test func ownedRunnerDisablesFurtherSignalsAfterSignalingDenial() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owned-signal-denied-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf ready\nexec sleep 1\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let runner = OwnedBrewRunner(termDelay: 0.1, killDelay: 0.2, signal: { _, _, _ in throw OwnedBrewError("Synthetic signal denied.") })
+    let start = Date(), problem = ProblemTime()
+    do { _ = try await runner.run(executable: executable, arguments: [], environment: [:], onProblem: { _ in problem.record() }, sink: { _, _ in runner.interrupt() }); Issue.record("Expected signaling failure") }
+    catch { #expect(error.localizedDescription.contains("Synthetic signal denied")) }
+    #expect(Date().timeIntervalSince(start) >= 1 && problem.value != nil)
+}
+
+@Test @MainActor func missingRunLogStopsBeforeHomebrewLaunch() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-log-error-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started")
+    try Data("#!/bin/sh\nprintf started > \"$SYNTHETIC_MARKER\"\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_MARKER": marker.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    try FileManager.default.removeItem(at: #require(run.logURL))
+    do { _ = try await upgrader.update(run); Issue.record("Expected log append failure") } catch {}
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
+
+@Test func caskInfoRejectsMismatchedFieldsAndMalformedRecords() {
+    let name = PackageName("synthetic-owner/synthetic-tap/synthetic-app")!
+    let inconsistent = Data("{\"casks\":[{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-app\",\"tap\":\"synthetic-owner/synthetic-tap\"}]}".utf8)
+    let missing = Data("{\"casks\":[{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-owner/synthetic-tap/synthetic-app\"}]}".utf8)
+    #expect(CaskInfoMatcher.match(inconsistent, requested: [name], complete: true).isEmpty)
+    #expect(CaskInfoMatcher.match(missing, requested: [name], complete: true).isEmpty)
+    #expect(CaskInfoMatcher.match(Data("not JSON".utf8), requested: [name], complete: true).isEmpty)
+}
+
+@Test @MainActor func noAdmittedTargetsDoNotStartPreparation() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-no-admitted-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started")
+    try Data("#!/bin/sh\nprintf started > \"$SYNTHETIC_MARKER\"\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .identityUnverified)
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_MARKER": marker.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .identityUnverified) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    do { _ = try await upgrader.update(run); Issue.record("Expected no admissible targets") } catch {}
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
+
+private final class SyntheticEnvironment: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: String]
+    init(_ values: [String: String]) { self.values = values }
+    func set(_ key: String, _ value: String) { lock.withLock { values[key] = value } }
+    var current: [String: String] { lock.withLock { values } }
+}
+@Test @MainActor func liveRunnerReadsLaunchingEnvironmentForEachCommand() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-env-refresh-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started"), xdg = root.appendingPathComponent("xdg/homebrew")
+    try FileManager.default.createDirectory(at: xdg, withIntermediateDirectories: true)
+    try Data("HOMEBREW_NO_SUDO=\n".utf8).write(to: xdg.appendingPathComponent("brew.env"))
+    try Data("#!/bin/sh\nif [ \"$1\" = upgrade ]; then printf started > \"$SYNTHETIC_MARKER\"; fi\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let source = SyntheticEnvironment(["HOME": root.path, "SYNTHETIC_MARKER": marker.path])
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environmentProvider: { source.current }, systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run); _ = try await upgrader.route(run)
+    source.set("XDG_CONFIG_HOME", root.appendingPathComponent("xdg").path)
+    do { _ = try await upgrader.upgrade(target, in: run); Issue.record("Expected changed launch environment to be rejected") } catch {}
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+}
+
+@Test func caskPreflightRejectsSavedVersionThatConflictsWithSelectedMetadata() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-version-conflict-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let rack = root.appendingPathComponent("Caskroom/synthetic-app"), metadata = rack.appendingPathComponent(".metadata"), casks = metadata.appendingPathComponent("1/20261208000000.000/Casks")
+    try FileManager.default.createDirectory(at: rack.appendingPathComponent("1"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: casks, withIntermediateDirectories: true)
+    let file = casks.appendingPathComponent("synthetic-app.json")
+    try Data("{\"version\":\"9\",\"artifacts\":[]}".utf8).write(to: file)
+    try Data("{\"source\":{\"tap\":\"homebrew/cask\"},\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2"), baseline: .verified(version: "1"), caskfile: file)
+    let definition = Data("{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{}}".utf8)
+    #expect(CaskPreflight.reason(target: target, definition: definition, prefix: HomebrewPrefix(root: root), effectiveEnvironment: ["HOME": root.path], observation: UpgradeInstallationEvidence(observation: .verified(version: "1"), caskfile: file)) != nil)
+}
+
+@Test @MainActor func finishRunRefusesActiveChildThenReleasesSettledState() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-finish-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started")
+    try Data("#!/bin/sh\nprintf started > \"$SYNTHETIC_MARKER\"\nexec sleep 1\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_MARKER": marker.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    let command = Task { try await upgrader.update(run) }
+    for _ in 0..<500 where !FileManager.default.fileExists(atPath: marker.path) { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(FileManager.default.fileExists(atPath: marker.path))
+    do { try upgrader.finishRun(run); Issue.record("Expected active run to remain owned") } catch {}
+    _ = try await command.value
+    try upgrader.finishRun(run)
+    #expect(run.phase == .finished)
+    do { _ = try await upgrader.update(run); Issue.record("Expected released run to reject work") } catch {}
+}
+
+@Test func caskClassifierRejectsMovedArtifactSymlinkAndExplicitTarget() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-moved-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stage = root.appendingPathComponent("stage"), apps = root.appendingPathComponent("apps")
+    try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: apps, withIntermediateDirectories: true)
+    let source = stage.appendingPathComponent("Synthetic.app")
+    try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+    let target = apps.appendingPathComponent("Synthetic.app")
+    try FileManager.default.createSymbolicLink(at: target, withDestinationURL: source)
+    let saved = Data("{\"artifacts\":[]}".utf8), receipt = Data("{\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8)
+    let moved = try JSONSerialization.data(withJSONObject: ["old_tokens": [], "artifacts": [["app": ["Synthetic.app"], "target": target.path]], "depends_on": [:]])
+    #expect(SudoClassifier().reason(newDefinition: moved, savedDefinition: saved, receipt: receipt, stagedDirectory: stage, destinations: ["app": apps]) != nil)
+    try FileManager.default.removeItem(at: target)
+    let explicit = try JSONSerialization.data(withJSONObject: ["old_tokens": [], "artifacts": [["app": ["Synthetic.app", ["target": "Synthetic.app"]]]], "depends_on": [:]])
+    #expect(SudoClassifier().reason(newDefinition: explicit, savedDefinition: saved, receipt: receipt, stagedDirectory: stage, destinations: ["app": apps]) != nil)
+}
+
+private final class ScriptedOwnedRunner: OwnedCommandRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var next = 0
+    func interrupt() {}
+    func run(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval?, validateEnvironment: @escaping @Sendable ([String: String]) throws -> [String: String], onProblem: @escaping @Sendable (String) -> Void, sink: @escaping @Sendable (ProcessBrewRunner.Stream, Data) throws -> Void) async throws -> OwnedBrewRunner.Result {
+        let expected = lock.withLock { let i = next; next += 1; return i == 0 ? ["update"] : ["upgrade", "--yes", "--formula", "synthetic-tool"] }
+        guard arguments == expected else { throw OwnedBrewError("Unexpected synthetic command.") }
+        _ = try validateEnvironment(environment)
+        try sink(.stdout, Data("synthetic streamed output\n".utf8))
+        return OwnedBrewRunner.Result(exitCode: 0, stdout: Data("synthetic streamed output\n".utf8), stderr: Data(), stdoutComplete: true, stderrComplete: true, interrupted: false, timedOut: false)
+    }
+}
+@Test @MainActor func liveUpgraderSupportsInjectedCommandRunner() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-injected-runner-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let runner = ScriptedOwnedRunner()
+    let upgrader = LiveBrewUpgrader(executable: root.appendingPathComponent("synthetic-brew"), prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), runnerFactory: { runner }, observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run); _ = try await upgrader.route(run)
+    #expect(try await upgrader.upgrade(target, in: run).exitCode == 0)
+    let log = try String(contentsOf: #require(run.logURL), encoding: .utf8)
+    #expect(log.components(separatedBy: "synthetic streamed output").count == 3)
+}
+
+@Test @MainActor func liveUpgraderUsesSameFirstExecutableAndSelectedPrefixAsGate() async throws {
+    let fixture = try InstallationFixture()
+    try fixture.install("first/Cellar/synthetic-tool/1", kind: .formula)
+    try fixture.directory("second/Cellar")
+    let bin = try fixture.directory("second/bin"), executable = bin.appendingPathComponent("brew")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let prefixes = [HomebrewPrefix(root: fixture.root.appendingPathComponent("first")), HomebrewPrefix(root: fixture.root.appendingPathComponent("second"))]
+    let gate = try #require(BrewGate.live(prefixes: prefixes, home: fixture.root, log: NoEventLog()))
+    let upgrader = try #require(LiveBrewUpgrader.live(prefixes: prefixes, home: fixture.root, reader: fixture.reader(["first", "second"])))
+    #expect(gate.executablePath == executable.path)
+    let evidence = await upgrader.observe(PackageID(kind: .formula, name: PackageName("synthetic-tool")!))
+    #expect(evidence.observation == .absent)
+}
+
+@Test func noSudoAndAutoUpdateRejectRubyBlankCRLF() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-policy-crlf-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let config = root.appendingPathComponent("brew.env")
+    let policy = BrewCommandPolicy(prefix: root, systemConfig: config)
+    try Data("HOMEBREW_NO_SUDO=\r\n".utf8).write(to: config)
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+    try Data("HOMEBREW_NO_AUTO_UPDATE=\r\n".utf8).write(to: config)
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+}
+
+@Test func noSudoRecognizesCaskUpgradePackageContext() {
+    let first = "Error: synthetic-app: sudo is unavailable or disabled by HOMEBREW_NO_SUDO."
+    let second = "Error: synthetic-owner/synthetic-tap/synthetic-app: The pkg artifact requires sudo, but sudo is unavailable or HOMEBREW_NO_SUDO is set."
+    #expect(BrewCommandSupport.isNoSudoRefusal(first))
+    #expect(BrewCommandSupport.isNoSudoRefusal(second))
+    #expect(!BrewCommandSupport.isNoSudoRefusal("Error: synthetic-app: a generic HOMEBREW_NO_SUDO mention"))
+}
+
+@Test func caskInfoPreservesIndependentValidRecordWhenOtherRecordMalformed() {
+    let a = PackageName("synthetic-a")!, b = PackageName("synthetic-b")!
+    let data = Data("{\"casks\":[{\"token\":\"synthetic-a\",\"full_token\":\"synthetic-a\",\"tap\":\"homebrew/cask\"},{\"token\":\"synthetic-b\",\"tap\":\"homebrew/cask\"}]}".utf8)
+    let result = CaskInfoMatcher.match(data, requested: [a, b], complete: true)
+    #expect(result[a] != nil && result[b] == nil)
+}
+
+@Test func settlementProofRejectsRosterChurnAndChangedZombieIdentity() throws {
+    typealias Identity = OwnedBrewRunner.OwnedProcessIdentity
+    let one = Identity(pid: 101, seconds: 1, micros: 1)
+    for _ in 0..<2 { // The same proof is used by the owned and read-only paths.
+        var pass = 0
+        #expect(try !OwnedBrewRunner.settlementProof(roster: { pass += 1; return pass == 1 ? [101, 102] : [101, 103] }, zombie: { $0 == 101 ? one : nil }))
+        pass = 0
+        #expect(try OwnedBrewRunner.settlementProof(roster: { pass += 1; return [101] }, zombie: { _ in one }))
+        pass = 0
+        #expect(try !OwnedBrewRunner.settlementProof(roster: { pass += 1; return [101] }, zombie: { _ in pass == 1 ? one : Identity(pid: 101, seconds: 2, micros: 1) }))
+    }
+}
+
+@Test func removalAuditRejectsUnwritableNestedDirectoryWithoutFollowingLinks() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-removal-audit-\(UUID())")
+    let nested = root.appendingPathComponent("Synthetic.app/Contents")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    defer { chmod(nested.path, 0o700); try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("Synthetic.app/link"), withDestinationURL: URL(fileURLWithPath: "/nonexistent-synthetic"))
+    #expect(SudoClassifier.removableTree(root))
+    chmod(nested.path, 0o500)
+    #expect(!SudoClassifier.removableTree(root))
+}
+
+@Test func caskPreflightRejectsUnwritableNestedStage() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-stage-mode-\(UUID())")
+    let rack = root.appendingPathComponent("Caskroom/synthetic-app"), metadata = rack.appendingPathComponent(".metadata"), casks = metadata.appendingPathComponent("1/20261208000000.000/Casks"), nested = rack.appendingPathComponent("1/Synthetic.app/Contents")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: casks, withIntermediateDirectories: true)
+    defer { chmod(nested.path, 0o700); try? FileManager.default.removeItem(at: root) }
+    let file = casks.appendingPathComponent("synthetic-app.json")
+    try Data("{\"version\":\"1\",\"artifacts\":[]}".utf8).write(to: file)
+    try Data("{\"source\":{\"tap\":\"homebrew/cask\"},\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2"), baseline: .verified(version: "1"), caskfile: file)
+    let definition = Data("{\"old_tokens\":[],\"artifacts\":[],\"depends_on\":{}}".utf8)
+    let evidence = UpgradeInstallationEvidence(observation: .verified(version: "1"), caskfile: file)
+    #expect(CaskPreflight.reason(target: target, definition: definition, prefix: HomebrewPrefix(root: root), effectiveEnvironment: ["HOME": root.path], observation: evidence) == nil)
+    chmod(nested.path, 0o500)
+    #expect(CaskPreflight.reason(target: target, definition: definition, prefix: HomebrewPrefix(root: root), effectiveEnvironment: ["HOME": root.path], observation: evidence) != nil)
+}
+
+@Test func caskInfoAttributesMalformedSameTokenToItsTap() {
+    let a = PackageName("synthetic-a/synthetic-tap/synthetic-app")!, b = PackageName("synthetic-b/synthetic-tap/synthetic-app")!
+    let data = Data("{\"casks\":[{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-a/synthetic-tap/synthetic-app\",\"tap\":\"synthetic-a/synthetic-tap\"},{\"token\":\"synthetic-app\",\"full_token\":\"wrong\",\"tap\":\"synthetic-b/synthetic-tap\"}]}".utf8)
+    let result = CaskInfoMatcher.match(data, requested: [a, b], complete: true)
+    #expect(result[a] != nil && result[b] == nil)
+    let unattributable = Data("{\"casks\":[{\"token\":\"synthetic-app\",\"full_token\":\"synthetic-a/synthetic-tap/synthetic-app\",\"tap\":\"synthetic-a/synthetic-tap\"},{}]}".utf8)
+    #expect(CaskInfoMatcher.match(unattributable, requested: [a, b], complete: true).isEmpty)
+}
+
+@Test func forceApiAutoUpdateHonorsEffectiveBooleanOnlyAfterPreparation() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-force-api-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let config = root.appendingPathComponent("brew.env"), policy = BrewCommandPolicy(prefix: root, systemConfig: config)
+    for value in ["1", "true", "yes", "something"] {
+        try Data("HOMEBREW_FORCE_API_AUTO_UPDATE=\(value)\n".utf8).write(to: config)
+        #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+        #expect(throws: Never.self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: false, silent: true) }
+    }
+    for value in ["", "0", "FALSE", "no", "off", "nil", "\r"] {
+        try Data("HOMEBREW_FORCE_API_AUTO_UPDATE=\(value)\n".utf8).write(to: config)
+        #expect(throws: Never.self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+    }
+}
+
+@Test func removalAuditRejectsUnreadableRegularFile() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-unreadable-artifact-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let file = root.appendingPathComponent("synthetic-file")
+    try Data("synthetic".utf8).write(to: file)
+    defer { chmod(file.path, 0o600); try? FileManager.default.removeItem(at: root) }
+    #expect(SudoClassifier.removableTree(root))
+    chmod(file.path, 0o000)
+    #expect(!SudoClassifier.removableTree(root))
+}
+
+@Test func conflictingCaskRecordInvalidatesBothImplicatedTargets() {
+    let a = PackageName("synthetic-a")!, b = PackageName("synthetic-b")!, c = PackageName("synthetic-c")!
+    let data = Data("{\"casks\":[{\"token\":\"synthetic-a\",\"full_token\":\"synthetic-a\",\"tap\":\"homebrew/cask\"},{\"token\":\"synthetic-c\",\"full_token\":\"synthetic-c\",\"tap\":\"homebrew/cask\"},{\"token\":\"synthetic-b\",\"full_token\":\"synthetic-a\",\"tap\":\"homebrew/cask\"}]}".utf8)
+    let result = CaskInfoMatcher.match(data, requested: [a, b, c], complete: true)
+    #expect(result[a] == nil && result[b] == nil && result[c] != nil)
+}
+
+@Test func homebrewGuardsMatchRubyUnicodeBlankSemantics() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-unicode-policy-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let config = root.appendingPathComponent("brew.env"), policy = BrewCommandPolicy(prefix: root, systemConfig: config)
+    for key in ["HOMEBREW_NO_SUDO", "HOMEBREW_NO_AUTO_UPDATE"] {
+        try Data("\(key)=\u{200B}\n".utf8).write(to: config)
+        #expect(throws: Never.self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+        for whitespace in ["\u{00A0}", "\u{2003}"] {
+            try Data("\(key)=\(whitespace)\n".utf8).write(to: config)
+            #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+        }
+    }
+    try Data("HOMEBREW_FORCE_API_AUTO_UPDATE=\u{200B}\n".utf8).write(to: config)
+    #expect(throws: (any Error).self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+    for whitespace in ["\u{00A0}", "\u{2003}"] {
+        try Data("HOMEBREW_FORCE_API_AUTO_UPDATE=\(whitespace)\n".utf8).write(to: config)
+        #expect(throws: Never.self) { try policy.environment(inheriting: ["HOME": root.path], afterUpdate: true, silent: true) }
+    }
+}

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct HomebrewPrefix: Sendable {
@@ -28,6 +29,15 @@ public protocol InstalledReading: Sendable {
     func installed(_ name: PackageName, kind: PackageKind, listing: Listing?) -> InstalledVersion?
 }
 
+public struct UpgradeInstallationEvidence: Sendable {
+    public let observation: UpgradeObservation
+    public let caskfile: URL?
+    public let versionScheme: Int?
+    public init(observation: UpgradeObservation, caskfile: URL? = nil, versionScheme: Int? = nil) {
+        self.observation = observation; self.caskfile = caskfile; self.versionScheme = versionScheme
+    }
+}
+
 public struct InstalledReader: InstalledReading {
     private let prefixes: [HomebrewPrefix]
     private let applicationDirectories: [URL]
@@ -51,6 +61,47 @@ public struct InstalledReader: InstalledReading {
             return resolvedVersion(installation.version, versionScheme: installation.versionScheme, kind: kind, listing: listing)
         }
         return nil
+    }
+
+    public func upgradeObservation(_ name: PackageName, kind: PackageKind, prefix: HomebrewPrefix) -> UpgradeInstallationEvidence {
+        func evidence(_ observation: UpgradeObservation, _ file: URL? = nil, _ scheme: Int? = nil) -> UpgradeInstallationEvidence {
+            UpgradeInstallationEvidence(observation: observation, caskfile: file, versionScheme: scheme)
+        }
+        let container = prefix.root.appendingPathComponent(kind == .formula ? "Cellar" : "Caskroom")
+        let rack = container.appendingPathComponent(name.shortName)
+        let rootPath = prefix.root.resolvingSymlinksInPath().standardizedFileURL.path
+        let containerPath = container.resolvingSymlinksInPath().standardizedFileURL.path
+        guard containerPath.hasPrefix(rootPath == "/" ? "/" : rootPath + "/") else { return evidence(.identityUnverified) }
+        var rackInfo = stat()
+        if lstat(rack.path, &rackInfo) != 0 {
+            return evidence(errno == ENOENT ? .absent : .identityUnverified)
+        }
+        guard (rackInfo.st_mode & S_IFMT) == S_IFDIR else { return evidence(.identityUnverified) }
+        guard rack.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent().path == containerPath else { return evidence(.identityUnverified) }
+        // Ordinary watch display admits legacy casks without receipts; upgrades do not.
+        guard !isSymbolicLink(rack), let admitted = admittedVersion(name, kind: kind, prefix: prefix, taps: tappedTaps(), requireReceipt: true) else { return evidence(.identityUnverified) }
+        guard admitted.name == name else { return evidence(.differentIdentity) }
+        if kind == .formula { return evidence(.verified(version: admitted.version), nil, admitted.versionScheme) }
+        let metadata = rack.appendingPathComponent(".metadata")
+        var metadataInfo = stat()
+        guard lstat(metadata.path, &metadataInfo) == 0, (metadataInfo.st_mode & S_IFMT) == S_IFDIR,
+              metadata.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent().path == rack.resolvingSymlinksInPath().standardizedFileURL.path else { return evidence(.identityUnverified) }
+        var candidates: [URL] = []
+        for version in directories(metadata) {
+            guard let entries = try? FileManager.default.contentsOfDirectory(at: version, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return evidence(.verified(version: nil)) }
+            candidates.append(contentsOf: entries)
+        }
+        guard let lastName = candidates.map(\.lastPathComponent).max() else { return evidence(.verified(version: nil)) }
+        let winners = candidates.filter { $0.lastPathComponent == lastName }
+        guard winners.count == 1, let timestamped = winners.first, isDirectory(timestamped) else { return evidence(.verified(version: nil)) }
+        let casks = timestamped.appendingPathComponent("Casks")
+        let file = ["json", "internal.json", "rb"].map { casks.appendingPathComponent("\(name.shortName).\($0)") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        guard let file else { return evidence(.verified(version: nil)) }
+        var fileInfo = stat()
+        guard lstat(file.path, &fileInfo) == 0, (fileInfo.st_mode & S_IFMT) == S_IFREG,
+              file.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(metadata.resolvingSymlinksInPath().standardizedFileURL.path + "/") else { return evidence(.verified(version: nil)) }
+        return evidence(.verified(version: timestamped.deletingLastPathComponent().lastPathComponent), file)
     }
 
     private func resolvedVersion(_ version: String, versionScheme: Int?, kind: PackageKind, listing: Listing?) -> InstalledVersion {
@@ -106,7 +157,7 @@ public struct InstalledReader: InstalledReading {
     // typed/directory prefix aliases cannot establish receipt provenance.
     // Formulas always require a receipt. Both read paths use the receipt's
     // admitted identity, so a tap rack can never satisfy an official watch.
-    private func admittedVersion(_ name: PackageName, kind: PackageKind, prefix: HomebrewPrefix, taps: Set<TapName>) -> (name: PackageName, version: String, versionScheme: Int?)? {
+    private func admittedVersion(_ name: PackageName, kind: PackageKind, prefix: HomebrewPrefix, taps: Set<TapName>, requireReceipt: Bool = false) -> (name: PackageName, version: String, versionScheme: Int?)? {
         let shortName = name.shortName
         let rack = prefix.root.appendingPathComponent(kind == .formula ? "Cellar" : "Caskroom").appendingPathComponent(shortName)
         guard isDirectory(rack) else { return nil }
@@ -124,9 +175,19 @@ public struct InstalledReader: InstalledReading {
         let receiptDirectory = kind == .formula ? selected : rack.appendingPathComponent(".metadata")
         let receipt = receiptDirectory.appendingPathComponent("INSTALL_RECEIPT.json")
         let data: Data
-        do { data = try readData(receipt) }
+        do {
+            if requireReceipt {
+                if kind == .cask {
+                    var info = stat()
+                    guard lstat(receiptDirectory.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
+                          receiptDirectory.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent() == rack.resolvingSymlinksInPath().standardizedFileURL else { return nil }
+                }
+                guard let checked = try BoundedRegularFile.read(receipt, followSymlinks: false) else { return nil }
+                data = checked
+            } else { data = try readData(receipt) }
+        }
         catch {
-            if kind == .cask, (error as? CocoaError)?.code == .fileReadNoSuchFile,
+            if !requireReceipt, kind == .cask, (error as? CocoaError)?.code == .fileReadNoSuchFile,
                !isSymbolicLink(receipt), let officialName = PackageName(shortName) {
                 return (officialName, selected.lastPathComponent, nil)
             }

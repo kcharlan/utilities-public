@@ -2909,3 +2909,53 @@ the payload to the current drag token before changing state. An asynchronous
 completion must only clear the token that owns it; a later drag can already be
 in progress. SwiftUI's provider callback does not expose a reliable drag-end
 notification, so do not treat lingering local state alone as proof of a drag.
+
+## 2026-12-08: Allow a synthetic timeout child to start under load
+
+A 100 ms process deadline could expire before a synthetic shell emitted either
+stream during a busy full suite. Use a longer real deadline and a child that
+runs well beyond it, while still checking both output streams and an upper
+bound on elapsed time. Replace the shell with `exec` after its writes so the
+fixture leaves no sleeping descendant behind.
+
+## 2026-12-08: Reset signal dispositions in a spawned session
+
+A spawned process inherits ignored signals and the caller's signal mask even
+when it starts a new session. Synthetic timeout and Stop commands can then
+ignore SIGINT until they finish naturally. Set explicit default dispositions
+and an empty mask in the spawn attributes, and test the deadline against a
+child that would otherwise outlive it.
+
+## 2026-12-08: Do not validate capped command output as complete JSON
+
+A capture limit can stop after a syntactically valid JSON prefix while the
+command is still writing more bytes. Track truncation independently of the
+captured data, and reject incomplete captures before parsing them as evidence.
+
+## 2026-12-08: Keep verified identity separate from a managed version
+
+A package can have verified provenance while its managed version is unavailable.
+Do not treat identity alone as permission to start a formula upgrade: require the
+managed version at the execution boundary as well as at initial selection.
+
+## 2026-12-08: Let Stop latch while launch validation is running
+
+Holding a cancellation lock while reading launch configuration prevented Stop
+from being recorded until after spawn. Validate outside the lock, then acquire
+it to recheck cancellation and spawn as one short critical section. A held
+synthetic validator verifies that Stop returns and no child starts.
+
+## 2026-12-08: Select a cask metadata winner before validating its type
+
+Homebrew selects the greatest timestamp basename from every `.metadata/*/*`
+match before it checks for the caskfile. Filtering out non-directories before
+that selection can incorrectly recover an older caskfile and version. Select
+the winner first, then fail closed if it cannot contain the expected file.
+
+## 2026-12-08: Bind cask classification to the options used for info
+
+A cask's language and other options can change the definition returned by
+`brew info` without changing its destination settings. Record the effective
+cask options used for that query and require them to remain unchanged through
+classification and the eventual launch; otherwise the inspected artifacts may
+not be the ones Homebrew runs.
