@@ -110,6 +110,52 @@ private struct ReopenCatalogTransport: HTTPTransport {
 }
 
 @MainActor struct NativeActionsTests {
+    @Test func upgradeNotificationRetryDoesNotRepeatTestNotification() async {
+        let service = NotificationServiceStub(); service.status = .authorized
+        let notifier = UserNotifier(service: service)
+        service.failingTitles = ["Brew Version upgrade"]
+        await notifier.sendTestNotification()
+        await notifier.postUpgradeResult("Synthetic result", sound: true)
+        service.failingTitles = []
+        await notifier.retry()
+        #expect(service.requests.filter { $0.content.title == "Brew Version test notification" }.count == 1)
+        #expect(service.requests.filter { $0.content.title == "Brew Version upgrade" }.count == 2)
+        #expect(service.successfulRequests.last?.content.sound != nil)
+    }
+    @Test func upgradeNotificationClickHasDistinctOrigin() {
+        let notifier = UserNotifier(service: NotificationServiceStub())
+        var upgradeOpens = 0, ordinaryOpens = 0, acknowledged = 0
+        notifier.showUpgradePopover = { upgradeOpens += 1 }
+        notifier.showPopover = { ordinaryOpens += 1 }
+        notifier.acknowledgeAlert = { acknowledged += 1 }
+        notifier.handleResponse(actionIdentifier: UNNotificationDefaultActionIdentifier, requestIdentifier: UserNotifier.upgradeIdentifier)
+        #expect(upgradeOpens == 1 && ordinaryOpens == 0 && acknowledged == 0)
+    }
+    @Test func invalidatedUpgradePostIsRemovedBeforeNextResult() async throws {
+        let service = NotificationServiceStub(); service.status = .authorized
+        let notifier = UserNotifier(service: service), gate = NotificationGate()
+        service.postingGate = { await gate.wait() }
+        let old = Task { await notifier.postUpgradeResult("Synthetic old result", sound: false) }
+        try await waitUntil { gate.entered }
+        notifier.invalidateUpgradeResult()
+        service.postingGate = nil
+        let next = Task { await notifier.postUpgradeResult("Synthetic new result", sound: false) }
+        gate.release(); await old.value; await next.value
+        #expect(service.removed.contains(UserNotifier.upgradeIdentifier))
+        #expect(service.successfulRequests.last?.content.body == "Synthetic new result")
+        #expect(service.deliveredIDs.contains(UserNotifier.upgradeIdentifier))
+    }
+    @Test func upgradeNotificationUsesIndependentRequestAndSound() async {
+        let service = NotificationServiceStub(); service.status = .authorized
+        let notifier = UserNotifier(service: service)
+        await notifier.postUpgradeResult("Synthetic upgrade result", sound: true)
+        let request = service.requests.last
+        #expect(request?.identifier == "brew-version.upgrade")
+        #expect(request?.content.title == "Brew Version upgrade")
+        #expect(request?.content.body == "Synthetic upgrade result")
+        #expect(request?.content.sound != nil)
+        #expect(request?.content.categoryIdentifier == "")
+    }
     @Test func committedShrinkAndAcknowledgementDuringAuthorization() async throws {
         for acknowledge in [false, true] {
             let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-" + UUID().uuidString)

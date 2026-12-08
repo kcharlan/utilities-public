@@ -269,6 +269,31 @@ struct InstalledReaderTests {
     #expect(reader.upgradeObservation(name, kind: .formula, prefix: selected).observation == .identityUnverified)
 }
 
+@Test func verifiedDisplayPreservesOtherPrefixAndAutoUpdatingCaskValues() throws {
+    let f = try InstallationFixture()
+    _ = try f.directory("selected/Cellar")
+    let formula = PackageName("synthetic-formula")!, cask = PackageName("synthetic-cask")!
+    let keg = try f.install("other/Cellar/synthetic-formula/1", kind: .formula)
+    try f.install("other/Caskroom/synthetic-cask/1", kind: .cask)
+    try f.app("2")
+    let reader = f.reader(["selected", "other"])
+    let listing = Listing(name: cask, kind: .cask, version: "3", autoUpdates: true, appNames: ["Synthetic.app"])
+    #expect(reader.verifiedInstalled(formula, kind: .formula, listing: nil)?.version == "1")
+    #expect(reader.verifiedInstalled(cask, kind: .cask, listing: listing) == InstalledVersion(version: "2", source: .appBundle))
+    try f.fm.removeItem(at: keg.appendingPathComponent("INSTALL_RECEIPT.json"))
+    #expect(reader.verifiedInstalled(formula, kind: .formula, listing: nil) == nil)
+}
+
+@Test func verifiedDisplayRejectsRackRedirectedOutsideSelectedPrefix() throws {
+    let f = try InstallationFixture()
+    try f.install("other/Cellar/synthetic-formula/1", kind: .formula)
+    let selected = try f.directory("selected")
+    try f.fm.createSymbolicLink(at: selected.appendingPathComponent("Cellar"), withDestinationURL: f.root.appendingPathComponent("other/Cellar"))
+    let reader = f.reader(["selected"]), name = PackageName("synthetic-formula")!
+    #expect(reader.installed(name, kind: .formula, listing: nil)?.version == "1")
+    #expect(reader.verifiedInstalled(name, kind: .formula, listing: nil) == nil)
+}
+
 @Test func upgradeObservationDoesNotTreatNonDirectoryRackAsConfirmedAbsence() throws {
     let f = try InstallationFixture()
     let caskroom = try f.directory("prefix/Caskroom")
@@ -313,4 +338,35 @@ struct InstalledReaderTests {
     let evidence = f.reader().upgradeObservation(PackageName("synthetic-cask")!, kind: .cask, prefix: HomebrewPrefix(root: f.root.appendingPathComponent("prefix")))
     #expect(evidence.caskfile == nil)
     #expect(evidence.observation == .verified(version: nil))
+}
+
+@Test func verifiedCaskDisplayUsesCurrentManagedVersionInsteadOfLeftoverStage() throws {
+    let f = try InstallationFixture()
+    try f.install("prefix/Caskroom/synthetic-cask/1", kind: .cask)
+    _ = try f.directory("prefix/Caskroom/synthetic-cask/9")
+    let current = try f.directory("prefix/Caskroom/synthetic-cask/.metadata/1/20261208000000.000/Casks")
+    try Data("{}".utf8).write(to: current.appendingPathComponent("synthetic-cask.json"))
+    let name = PackageName("synthetic-cask")!
+    #expect(f.reader().verifiedInstalled(name, kind: .cask, listing: nil)?.version == "1")
+}
+
+@Test func verifiedDisplaySkipsProvenDifferentCanonicalIdentityAcrossPrefixes() throws {
+    for kind in [PackageKind.formula, .cask] {
+        let f = try InstallationFixture()
+        let container = kind == .formula ? "Cellar" : "Caskroom"
+        try f.install("first/\(container)/synthetic-tool/1", kind: kind, tap: "synthetic-owner/other-tap")
+        let second = try f.install("second/\(container)/synthetic-tool/2", kind: kind, tap: "synthetic-owner/wanted-tap")
+        if kind == .cask {
+            let casks = try f.directory("second/Caskroom/synthetic-tool/.metadata/2/20261208000000.000/Casks")
+            try Data("{}".utf8).write(to: casks.appendingPathComponent("synthetic-tool.json"))
+        }
+        let prefixes = ["first", "second"].map { HomebrewPrefix(root: f.root.appendingPathComponent($0)) }
+        let reader = InstalledReader(prefixes: prefixes, applicationDirectories: [], tappedTaps: { [TapName("synthetic-owner/other-tap")!, TapName("synthetic-owner/wanted-tap")!] })
+        let name = PackageName("synthetic-owner/wanted-tap/synthetic-tool")!
+        #expect(reader.verifiedInstalled(name, kind: kind, listing: nil)?.version == "2")
+        try f.fm.removeItem(at: kind == .formula ? second.appendingPathComponent("INSTALL_RECEIPT.json") : second.deletingLastPathComponent().appendingPathComponent(".metadata/INSTALL_RECEIPT.json"))
+        if case .unknown = reader.verifiedDisplay(name, kind: kind, listing: nil) {} else { Issue.record("Expected unverified later receipt to remain unknown") }
+        try f.fm.removeItem(at: second.deletingLastPathComponent())
+        if case .absent = reader.verifiedDisplay(name, kind: kind, listing: nil) {} else { Issue.record("Expected only a different identity to be absent") }
+    }
 }

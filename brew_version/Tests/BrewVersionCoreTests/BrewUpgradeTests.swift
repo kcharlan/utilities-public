@@ -109,6 +109,31 @@ import Testing
     } catch { #expect(!FileManager.default.fileExists(atPath: marker.path)) }
 }
 
+@Test func concurrentOwnedValidationDoesNotExhaustCooperativeWorkers() async {
+    let total = 32, started = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+    let tasks = (0..<total).map { _ in
+        Task {
+            let runner = OwnedBrewRunner()
+            _ = try? await runner.run(executable: URL(fileURLWithPath: "/synthetic-never-run"), arguments: [], environment: [:], validateEnvironment: { _ in
+                started.signal()
+                _ = release.wait(timeout: .now() + 10)
+                throw BrewCommandPolicyError("Synthetic validation stop")
+            }, sink: { _, _ in })
+        }
+    }
+    let allStarted = await withCheckedContinuation { continuation in
+        DispatchQueue.global().async {
+            let deadline = DispatchTime.now() + 5
+            var complete = true
+            for _ in 0..<total where started.wait(timeout: deadline) != .success { complete = false; break }
+            for _ in 0..<total { release.signal() }
+            continuation.resume(returning: complete)
+        }
+    }
+    for task in tasks { await task.value }
+    #expect(allStarted)
+}
+
 private final class SessionProbe: @unchecked Sendable {
     private let lock = NSLock()
     private var values: (pid_t, pid_t, pid_t)?
@@ -476,6 +501,12 @@ private struct SyntheticLogFailure: Error {}
     let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), observe: { id in reader.upgradeObservation(id.name, kind: id.kind, prefix: HomebrewPrefix(root: root)) })
     let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
     #expect(try await upgrader.route(run) == .silent)
+    try upgrader.finishRun(run)
+    try Data("synthetic unreadable definition".utf8).write(to: caskfile)
+    let second = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(second)
+    if case .terminal(let id, _) = try await upgrader.route(second) { #expect(id == target.id) }
+    else { Issue.record("Expected unreadable admitted cask definition to use Terminal") }
+    try upgrader.finishRun(second)
 }
 
 @Test func caskPreflightRejectsStageSymlinkOutsideAdmittedRack() throws {
@@ -821,6 +852,50 @@ private final class SyntheticEnvironment: @unchecked Sendable {
     #expect(!FileManager.default.fileExists(atPath: marker.path))
 }
 
+@Test(arguments: [false, true]) @MainActor func logFailureAfterCommandExitRetainsObservedStepEvidence(_ duringDrain: Bool) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-log-failure-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let brew = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started")
+    let script = "#!/bin/sh\nif [ \"$1\" = upgrade ]; then printf started > \"$SYNTHETIC_MARKER\"; /bin/rm \"$SYNTHETIC_LOG\"; \(duringDrain ? "printf synthetic-output" : ":"); fi\nexit 0\n"
+    try Data(script.utf8).write(to: brew)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: brew.path)
+    let env = SyntheticEnvironment(["HOME": root.path, "SYNTHETIC_MARKER": marker.path])
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: brew, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environmentProvider: { env.current }, systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run); _ = try await upgrader.route(run)
+    env.set("SYNTHETIC_LOG", try #require(run.logURL).path)
+    do { _ = try await upgrader.upgrade(target, in: run); Issue.record("Expected log failure") } catch {}
+    #expect(FileManager.default.fileExists(atPath: marker.path))
+    #expect(run.steps[target.id]?.started == true)
+    #expect(run.steps[target.id]?.exitCode == 0)
+    #expect(run.steps[target.id]?.seconds != nil)
+}
+
+@Test @MainActor func runningPackagePublishesStartedEvidenceBeforeExit() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-start-evidence-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let brew = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started"), release = root.appendingPathComponent("release")
+    let script = "#!/bin/sh\nif [ \"$1\" = upgrade ]; then printf started > \"$SYNTHETIC_MARKER\"; n=0; while [ ! -e \"$SYNTHETIC_RELEASE\" ] && [ \"$n\" -lt 600 ]; do /bin/sleep 0.05; n=$((n + 1)); done; [ -e \"$SYNTHETIC_RELEASE\" ] || exit 1; fi\n"
+    try Data(script.utf8).write(to: brew)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: brew.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: brew, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_MARKER": marker.path, "SYNTHETIC_RELEASE": release.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run); _ = try await upgrader.route(run)
+    let command = Task { try await upgrader.upgrade(target, in: run) }
+    do {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while (run.steps[target.id]?.started != true || !FileManager.default.fileExists(atPath: marker.path)) && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(run.steps[target.id]?.started == true && run.steps[target.id]?.exitCode == nil)
+        try Data().write(to: release)
+        #expect(try await command.value.exitCode == 0)
+    } catch {
+        try? Data().write(to: release); _ = try? await command.value; throw error
+    }
+    try upgrader.finishRun(run)
+}
+
 @Test func caskPreflightRejectsSavedVersionThatConflictsWithSelectedMetadata() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-version-conflict-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
@@ -838,18 +913,29 @@ private final class SyntheticEnvironment: @unchecked Sendable {
 @Test @MainActor func finishRunRefusesActiveChildThenReleasesSettledState() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-live-finish-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    defer { try? FileManager.default.removeItem(at: root) }
     let executable = root.appendingPathComponent("synthetic-brew"), marker = root.appendingPathComponent("started")
-    try Data("#!/bin/sh\nprintf started > \"$SYNTHETIC_MARKER\"\nexec sleep 1\n".utf8).write(to: executable)
+    let release = root.appendingPathComponent("release"), acknowledged = root.appendingPathComponent("acknowledged")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = "#!/bin/sh\nprintf started > \"$SYNTHETIC_MARKER\"\nn=0\nwhile [ ! -e \"$SYNTHETIC_RELEASE\" ] && [ \"$n\" -lt 600 ]; do /bin/sleep 0.05; n=$((n + 1)); done\n[ -e \"$SYNTHETIC_RELEASE\" ] || exit 1\nprintf done > \"$SYNTHETIC_ACK\"\n"
+    try Data(script.utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-tool")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
-    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_MARKER": marker.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path, "SYNTHETIC_MARKER": marker.path, "SYNTHETIC_RELEASE": release.path, "SYNTHETIC_ACK": acknowledged.path], systemConfig: root.appendingPathComponent("missing"), observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
     let run = try await upgrader.beginRun(scope: .all, targets: [target])
     let command = Task { try await upgrader.update(run) }
-    for _ in 0..<500 where !FileManager.default.fileExists(atPath: marker.path) { try await Task.sleep(for: .milliseconds(10)) }
-    #expect(FileManager.default.fileExists(atPath: marker.path))
-    do { try upgrader.finishRun(run); Issue.record("Expected active run to remain owned") } catch {}
-    _ = try await command.value
+    do {
+        for _ in 0..<500 where !FileManager.default.fileExists(atPath: marker.path) { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        do { try upgrader.finishRun(run); Issue.record("Expected active run to remain owned") } catch {}
+        try Data().write(to: release)
+        let result = try await command.value
+        #expect(result.exitCode == 0)
+        #expect(FileManager.default.fileExists(atPath: acknowledged.path))
+    } catch {
+        try? Data().write(to: release)
+        _ = try? await command.value
+        throw error
+    }
     try upgrader.finishRun(run)
     #expect(run.phase == .finished)
     do { _ = try await upgrader.update(run); Issue.record("Expected released run to reject work") } catch {}
@@ -911,6 +997,16 @@ private final class ScriptedOwnedRunner: OwnedCommandRunning, @unchecked Sendabl
     #expect(gate.executablePath == executable.path)
     let evidence = await upgrader.observe(PackageID(kind: .formula, name: PackageName("synthetic-tool")!))
     #expect(evidence.observation == .absent)
+    #expect(evidence.installedInOtherPrefix)
+    try FileManager.default.removeItem(at: fixture.root.appendingPathComponent("first/Cellar/synthetic-tool/1/INSTALL_RECEIPT.json"))
+    let unreadable = await upgrader.observe(PackageID(kind: .formula, name: PackageName("synthetic-tool")!))
+    #expect(unreadable.observation == .absent && !unreadable.installedInOtherPrefix)
+    try fixture.install("first/Cellar/synthetic-tool/1", kind: .formula)
+    try fixture.install("second/Cellar/synthetic-tool/1", kind: .formula, tap: "synthetic-owner/synthetic-tap")
+    let reader = InstalledReader(prefixes: prefixes, applicationDirectories: [], tappedTaps: { [TapName("synthetic-owner/synthetic-tap")!] })
+    let mismatched = try #require(LiveBrewUpgrader.live(prefixes: prefixes, home: fixture.root, reader: reader))
+    let alternate = await mismatched.observe(PackageID(kind: .formula, name: PackageName("synthetic-tool")!))
+    #expect(alternate.observation == .differentIdentity && alternate.installedInOtherPrefix)
 }
 
 @Test func noSudoAndAutoUpdateRejectRubyBlankCRLF() throws {
@@ -1062,6 +1158,29 @@ private final class ScriptedOwnedRunner: OwnedCommandRunning, @unchecked Sendabl
     #expect(run.terminalState == .cancelled)
 }
 
+@Test @MainActor func terminalOpenFailureWithUnreadableClaimKeepsHandoffOwned() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-terminal-ambiguous-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let brew = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: brew)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: brew.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs"))
+    let upgrader = LiveBrewUpgrader(executable: brew, prefix: HomebrewPrefix(root: root), logStore: logs, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), terminalOpener: { command in
+        let resolution = command.deletingLastPathComponent().appendingPathComponent("resolution.json")
+        try Data("synthetic corrupt resolution".utf8).write(to: resolution)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: resolution.path)
+        throw OwnedBrewError("synthetic open failure")
+    }, observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
+    try await upgrader.startInTerminal(run)
+    #expect(run.phase == .inTerminal && run.terminalState == .unresolved)
+    #expect(run.problem != nil)
+    #expect(throws: (any Error).self) { try upgrader.finishRun(run) }
+    #expect(try logs.terminalHandoffs().count == 1)
+}
+
 @Test @MainActor func terminalProgressProjectsStepEvidenceAndRejectsPrematureFinish() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-terminal-progress-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -1085,6 +1204,33 @@ private final class ScriptedOwnedRunner: OwnedCommandRunning, @unchecked Sendabl
     #expect(run.terminalState == .completed)
     let evidence = try #require(run.steps[target.id])
     #expect(!evidence.started && evidence.exitCode == nil && evidence.diagnostic == "synthetic exec failure")
+    try await upgrader.finishTerminal(run)
+    #expect(run.phase == .finished)
+}
+
+@Test @MainActor func terminalProgressRetainsSettledExitWhenDiagnosticRangeIsUnavailable() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-terminal-diagnostic-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let brew = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: brew)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: brew.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs"))
+    let upgrader = LiveBrewUpgrader(executable: brew, prefix: HomebrewPrefix(root: root), logStore: logs, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), terminalOpener: { command in
+        let store = TerminalHandoffStore(logStore: logs, name: command.deletingLastPathComponent().lastPathComponent)
+        let process = try TerminalProcessProbe.current(), boot = try TerminalProcessProbe.bootSession()
+        _ = try store.resolve(.helper(pid: process.pid, seconds: process.seconds + 1, micros: process.micros), at: Date(), boot: boot)
+        try store.appendStatus(.started(index: 0, pid: process.pid, seconds: process.seconds + 1, micros: process.micros))
+        try store.appendStatus(.exited(index: 0, code: 0, from: 0, to: 1_000_000))
+        try store.appendStatus(.completed)
+    }, observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
+    try await upgrader.startInTerminal(run)
+    try await upgrader.terminalProgress(run)
+    #expect(run.terminalState == .completed)
+    #expect(run.steps[target.id]?.exitCode == 0)
+    #expect(run.problem != nil)
     try await upgrader.finishTerminal(run)
     #expect(run.phase == .finished)
 }
@@ -1233,9 +1379,75 @@ private final class ScriptedOwnedRunner: OwnedCommandRunning, @unchecked Sendabl
         try Data("synthetic invalid".utf8).write(to: file)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
     }
-    let upgrader = LiveBrewUpgrader(executable: root.appendingPathComponent("synthetic-brew"), prefix: HomebrewPrefix(root: root), logStore: logs, observe: { _ in UpgradeInstallationEvidence(observation: .identityUnverified) })
-    let recovered = try await upgrader.recoverTerminalHandoffs()
+    let recovery = LiveTerminalRecovery(logStore: logs)
+    let recovered = try await recovery.recoverTerminalHandoffs()
     #expect(recovered.count == 1 && recovered[0].state == .incomplete && recovered[0].logURL == nil)
-    try await upgrader.finishTerminalRecovery(recovered[0])
+    try await recovery.finishTerminalRecovery(recovered[0])
     #expect(!FileManager.default.fileExists(atPath: store.directory.path))
+}
+
+@Test @MainActor func openerFailureAfterCompletedHelperProjectsEvidenceBeforeReturning() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-open-completed-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let brew = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: brew)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: brew.path)
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs"))
+    let upgrader = LiveBrewUpgrader(executable: brew, prefix: HomebrewPrefix(root: root), logStore: logs, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), terminalOpener: { command in
+        let store = TerminalHandoffStore(logStore: logs, name: command.deletingLastPathComponent().lastPathComponent)
+        let process = try TerminalProcessProbe.current(), boot = try TerminalProcessProbe.bootSession()
+        _ = try store.resolve(.helper(pid: process.pid, seconds: process.seconds + 1, micros: process.micros), at: Date(), boot: boot)
+        try store.appendStatus(.started(index: 0, pid: process.pid, seconds: process.seconds + 1, micros: process.micros))
+        try store.appendStatus(.exited(index: 0, code: 0, from: 0, to: 0))
+        try store.appendStatus(.completed)
+        throw OwnedBrewError("synthetic open failure")
+    }, observe: { _ in UpgradeInstallationEvidence(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target]); _ = try await upgrader.update(run)
+    try await upgrader.startInTerminal(run)
+    #expect(run.terminalState == .completed)
+    #expect(run.steps[target.id]?.exitCode == 0)
+    #expect(try logs.terminalHandoffs().count == 1)
+    try await upgrader.finishTerminal(run)
+}
+
+private final class LateProgressRunner: OwnedCommandRunning, @unchecked Sendable {
+    private let lock = NSLock()
+    private var callback: (@Sendable (OwnedCommandProgress) -> Void)?
+    private var continuation: CheckedContinuation<Void, Never>?
+    var waiting: Bool { lock.withLock { continuation != nil } }
+    func late() { let cb = lock.withLock { callback }; cb?(.started) }
+    func release() { let c = lock.withLock { let c = continuation; continuation = nil; return c }; c?.resume() }
+    func interrupt() { release() }
+    func run(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval?, validateEnvironment: @escaping @Sendable ([String: String]) throws -> [String: String], onProblem: @escaping @Sendable (String) -> Void, sink: @escaping @Sendable (ProcessBrewRunner.Stream, Data) throws -> Void) async throws -> OwnedBrewRunner.Result {
+        fatalError("progress overload expected")
+    }
+    func run(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval?, validateEnvironment: @escaping @Sendable ([String: String]) throws -> [String: String], onProblem: @escaping @Sendable (String) -> Void, progress: @escaping @Sendable (OwnedCommandProgress) -> Void, sink: @escaping @Sendable (ProcessBrewRunner.Stream, Data) throws -> Void) async throws -> OwnedBrewRunner.Result {
+        _ = try validateEnvironment(environment)
+        if arguments.last == "synthetic-a" { lock.withLock { callback = progress }; progress(.started); try sink(.stderr, Data("Error: synthetic diagnostic\n".utf8)) }
+        if arguments.last == "synthetic-b" { await withCheckedContinuation { c in lock.withLock { continuation = c } } }
+        return .init(exitCode: 0, stdout: Data(), stderr: Data(), stdoutComplete: true, stderrComplete: true, interrupted: false, timedOut: false)
+    }
+}
+
+@Test @MainActor func lateProgressFromFirstStepCannotOverwriteItsFinishedEvidence() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-late-progress-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let targets = ["synthetic-a", "synthetic-b"].map { UpgradeTarget(listing: Listing(name: PackageName($0)!, kind: .formula, version: "2"), baseline: .verified(version: "1")) }
+    let runner = LateProgressRunner(); defer { runner.release() }
+    let upgrader = LiveBrewUpgrader(executable: root.appendingPathComponent("synthetic-brew"), prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(directory: root.appendingPathComponent("logs")), environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), runnerFactory: { runner }, observe: { _ in .init(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: targets); _ = try await upgrader.update(run); _ = try await upgrader.route(run)
+    let first = try await upgrader.upgrade(targets[0], in: run)
+    let second = Task { try await upgrader.upgrade(targets[1], in: run) }
+    let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+    while !runner.waiting && ContinuousClock.now < deadline { await Task.yield() }
+    #expect(runner.waiting)
+    runner.late()
+    for _ in 0..<100 { await Task.yield() }
+    #expect(run.steps[targets[0].id]?.outputRange == first.outputRange)
+    #expect(run.steps[targets[0].id]?.diagnostic == first.diagnostic)
+    #expect(run.steps[targets[0].id]?.exitCode == first.exitCode)
+    runner.release(); _ = try await second.value
 }

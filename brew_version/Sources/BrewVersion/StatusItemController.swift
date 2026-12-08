@@ -38,7 +38,8 @@ struct StatusContent: View {
     var measuredSizeChanged: (NSSize) -> Void = { _ in }
     override func cancelOperation(_ sender: Any?) { dismiss() }
 }
-@MainActor protocol PopoverPresenting: AnyObject { func showPopover() }
+@MainActor protocol PopoverPresenting: AnyObject { func showPopover(); func showUpgradePopover() }
+extension PopoverPresenting { func showUpgradePopover() { showPopover() } }
 
 /// On macOS 27 MenuBarAgent hosts the status item, so the expanded-interface
 /// session is the reliable record of a press that opens the panel: begin shows
@@ -68,6 +69,7 @@ struct StatusContent: View {
     /// System uptime when the visible session began, on the NSEvent clock.
     private var sessionBegan: TimeInterval = 0
     private var iconPressStartedWhileOpen = false
+    private var preservesAlertsForPresentation = false
     init(controller: WatchController, notifier: UserNotifier, accessory: AnyView? = nil,
          item suppliedItem: NSStatusItem? = nil, panel suppliedPanel: StatusPanel? = nil,
          settings suppliedSettings: SettingsWindowController? = nil, notifications: NotificationCenter = .default,
@@ -169,23 +171,32 @@ struct StatusContent: View {
         activate()
         presentPanel()
     }
+    func showUpgradePopover() {
+        guard !panel.isVisible else { return }
+        activate()
+        presentPanel(preserveAlerts: true)
+    }
     func dismiss() {
         hidePanel()
         guard let ending = session else { return }
         session = nil
         cancelSession(ending)
     }
-    private func presentPanel() {
+    private func presentPanel(preserveAlerts: Bool = false) {
         guard !panel.isVisible else { return }
+        preservesAlertsForPresentation = preserveAlerts
+        controller.setPanelVisible(true)
         focus.generation = UUID()
         positionPanel()
         panel.makeKeyAndOrderFront(nil)
-        controller.acknowledgeAlerts()
+        if !preserveAlerts { controller.acknowledgeAlerts() }
     }
     private func hidePanel() {
         guard panel.isVisible else { return }
+        controller.setPanelVisible(false)
         panel.orderOut(nil)
-        controller.popoverClosed()
+        if !preservesAlertsForPresentation { controller.popoverClosed() }
+        preservesAlertsForPresentation = false
     }
     @objc private func applicationResignedActive(_ notification: Notification) { focusLeft() }
     @objc private func workspaceActivatedApplication(_ notification: Notification) {

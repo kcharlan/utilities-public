@@ -25,9 +25,11 @@ import BrewVersionCore
 }
 @MainActor @Observable final class UserNotifier: NSObject, Notifier, UNUserNotificationCenterDelegate {
     static let alertIdentifier = "brew-version.updates"
+    static let upgradeIdentifier = "brew-version.upgrade"
     static let deliveryGrace: TimeInterval = 5
     var log: any EventLogging = NoEventLog()
     var showPopover: (() -> Void)?
+    var showUpgradePopover: (() -> Void)?
     var acknowledgeAlert: (() -> Void)?
     private(set) var isSendingTestNotification = false
     private(set) var lastAlertPost: Date?
@@ -40,17 +42,18 @@ import BrewVersionCore
     private let service: any NotificationService
     private let now: () -> Date
     private var authorizationError: String?
-    private enum NoticeKind: Hashable { case package, test }
+    private enum NoticeKind: Hashable { case package, test, upgrade }
     private struct PendingPost { let identifier: String; var title: String; var body: String; var sound: Bool; let category: String? }
     private struct Failure { var post: PendingPost; let postingError: String? }
     private var currentPackage: PendingPost?
     private var packageEpisode = UUID()
     private var packageDeliveryNeeded = false
     private var packageWorker: Task<Void, Never>?
+    private var upgradeWorker: Task<Void, Never>?
     private var failures: [NoticeKind: Failure] = [:]
     private var latestPosts: [NoticeKind: UUID] = [:]
     var lastError: String? {
-        let errors = [authorizationError, failures[.package]?.postingError, failures[.test]?.postingError].compactMap { $0 }
+        let errors = [authorizationError, failures[.package]?.postingError, failures[.test]?.postingError, failures[.upgrade]?.postingError].compactMap { $0 }
         if errors.isEmpty, !failures.isEmpty { return "A notification is waiting to be retried. Retry notifications." }
         return errors.joined(separator: " ").nilIfEmpty
     }
@@ -134,11 +137,25 @@ import BrewVersionCore
     private func postTest(_ payload: PendingPost) async {
         let token = UUID()
         latestPosts[.test] = token
+        await postStandalone(payload, kind: .test, token: token)
+    }
+    func invalidateUpgradeResult() {
+        latestPosts[.upgrade] = UUID(); failures[.upgrade] = nil
+    }
+    func postUpgradeResult(_ summary: String, sound: Bool) async {
+        let token = UUID(); latestPosts[.upgrade] = token
+        let payload = PendingPost(identifier: Self.upgradeIdentifier, title: "Brew Version upgrade", body: summary, sound: sound, category: nil)
+        let previous = upgradeWorker
+        let worker = Task { await previous?.value; await self.postStandalone(payload, kind: .upgrade, token: token) }
+        upgradeWorker = worker
+        await worker.value
+    }
+    private func postStandalone(_ payload: PendingPost, kind: NoticeKind, token: UUID) async {
         await requestAuthorization()
-        guard latestPosts[.test] == token else { return }
+        guard latestPosts[kind] == token else { return }
         if let authorizationError {
             log.record("notify.failed", ["title": .string(payload.title), "error": .string(authorizationError)])
-            failures[.test] = Failure(post: payload, postingError: failures[.test]?.postingError)
+            failures[kind] = Failure(post: payload, postingError: failures[kind]?.postingError)
             return
         }
         let content = UNMutableNotificationContent()
@@ -147,12 +164,16 @@ import BrewVersionCore
         if let category = payload.category { content.categoryIdentifier = category }
         do {
             try await service.post(UNNotificationRequest(identifier: payload.identifier, content: content, trigger: nil))
+            guard latestPosts[kind] == token else {
+                if kind == .upgrade { service.removeDelivered([Self.upgradeIdentifier]) }
+                return
+            }
             log.record("notify.posted", ["title": .string(payload.title), "sound": .bool(payload.sound)])
-            if latestPosts[.test] == token { failures[.test] = nil }
+            failures[kind] = nil
         } catch {
             log.record("notify.failed", ["title": .string(payload.title), "error": .string(error.localizedDescription)])
-            if latestPosts[.test] == token {
-                failures[.test] = Failure(post: payload, postingError: failureMessage("Couldn't post notification", error: error))
+            if latestPosts[kind] == token {
+                failures[kind] = Failure(post: payload, postingError: failureMessage("Couldn't post notification", error: error))
             }
         }
     }
@@ -164,6 +185,7 @@ import BrewVersionCore
             else { packageDeliveryNeeded = true; await startPackageWorker().value }
         }
         if let failure = failures[.test] { await postTest(failure.post) }
+        if let failure = failures[.upgrade] { await postUpgradeResult(failure.post.body, sound: failure.post.sound) }
     }
     func alertWasCleared() async -> Bool {
         guard await service.authorizationStatus() == .authorized, await service.listsInNotificationCenter(), failures[.package] == nil,
@@ -177,7 +199,10 @@ import BrewVersionCore
     func handleResponse(actionIdentifier: String, requestIdentifier: String, title: String = "") {
         log.record("notify.response", ["title": .string(title), "action": .string(actionIdentifier == UNNotificationDismissActionIdentifier ? "dismiss" : "click")])
         if requestIdentifier == Self.alertIdentifier { acknowledgeAlert?() }
-        if actionIdentifier != UNNotificationDismissActionIdentifier { showPopover?() }
+        if actionIdentifier != UNNotificationDismissActionIdentifier {
+            if requestIdentifier == Self.upgradeIdentifier { showUpgradePopover?() }
+            else { showPopover?() }
+        }
     }
     private func failureMessage(_ context: String, error: any Error) -> String {
         let detail = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)

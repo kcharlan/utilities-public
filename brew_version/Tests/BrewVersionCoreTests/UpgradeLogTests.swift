@@ -408,7 +408,10 @@ import Testing
     #expect(throws: (any Error).self) { try store.observe(boot: "synthetic-old-boot") }
 }
 
-@Test func cancelledHandoffRetiresBeforePausedContenderCanActivate() throws {
+@Test func cancelledHandoffRetiresBeforePausedContenderCanActivate() async throws {
+    try await runBlockingPTY { try cancelledHandoffRetiresFixture() }
+}
+private func cancelledHandoffRetiresFixture() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-retire-race-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     defer { try? FileManager.default.removeItem(at: root) }

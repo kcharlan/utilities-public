@@ -6,6 +6,8 @@ public protocol Notifier: Sendable {
     @MainActor func publishAlert(_ digest: AlertDigest?, delivery: AlertDelivery) -> Task<Void, Never>
     func alertWasCleared() async -> Bool
     func requestAuthorization() async
+    @MainActor func postUpgradeResult(_ summary: String, sound: Bool) async
+    @MainActor func invalidateUpgradeResult()
 }
 public extension Notifier {
     func syncAlert(_ digest: AlertDigest?, delivery: AlertDelivery) async {}
@@ -14,6 +16,8 @@ public extension Notifier {
     }
     func alertWasCleared() async -> Bool { false }
     func requestAuthorization() async {}
+    @MainActor func postUpgradeResult(_ summary: String, sound: Bool) async {}
+    @MainActor func invalidateUpgradeResult() {}
 }
 
 public struct Suggestion: Equatable, Sendable {
@@ -53,6 +57,19 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     }
     public private(set) var catalog: Catalog?
     public private(set) var others: [OtherUpdate] = []
+    public var upgradeTargets: [Listing] {
+        let watched = state.watched.compactMap { entry -> Listing? in
+            guard entry.isAmber, entry.installed != nil else { return nil }
+            return entry.lastListing
+        }
+        var seen = Set<PackageID>()
+        return (watched + others.map(\.listing)).filter {
+            seen.insert(PackageID(kind: $0.kind, name: $0.name)).inserted
+        }.sorted {
+            if $0.kind != $1.kind { return $0.kind == .formula }
+            return $0.name.rawValue < $1.name.rawValue
+        }
+    }
     public private(set) var isRefreshingCatalog = false
     public private(set) var catalogWriteError: String?
     /// Why the most recent catalog refresh failed; cleared by the next success.
@@ -78,11 +95,53 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     private let installed: (any InstalledReading)?
     private var installedUpdates: [OtherUpdate] = []
     private var installationCapture: InstallationCapture?
+    private var latestInstallationCaptureID: UUID?
     private var installedCallers = 0
     private var targetedVersions: [PackageKind: [PackageName: TargetedInstallation]] = [:]
     private var installationRevision = 0
     private let store: WatchStore
     private let brewGate: (any BrewConfirming)?
+    private let upgrader: (any BrewUpgrading)?
+    private let terminalRecovery: (any TerminalRecovering)?
+    private let upgradePoll: @Sendable () async -> Void
+    public private(set) var upgradeRun: UpgradeRun?
+    private var upgradeCancelled = false
+    private var upgradeBusy = false
+    private var quitWaiters: [CheckedContinuation<Void, Never>] = []
+    public private(set) var panelVisible = false
+    private var panelGeneration = UUID()
+    public func setPanelVisible(_ visible: Bool) {
+        if panelVisible != visible { panelGeneration = UUID() }
+        panelVisible = visible
+        if visible { notifier.invalidateUpgradeResult() }
+    }
+    private var upgradeRecoveryPending: Bool
+    public private(set) var terminalRecoveries: [TerminalRecovery] = []
+    public private(set) var recoveredLogURL: URL?
+    public private(set) var terminalRecoveryProblem: String?
+    public var upgradeAvailable: Bool { upgrader != nil }
+    public var retryTargets: [Listing] {
+        guard let run = upgradeRun, run.phase == .finished else { return [] }
+        let candidates: [UpgradeTarget]
+        if run.problem != nil && run.steps.isEmpty { candidates = run.targets }
+        else { candidates = run.targets.filter { target in
+            guard target.id.kind == .cask, let outcome = run.outcomes[target.id] else { return false }
+            switch outcome { case .failed, .needsPassword: return true; default: return false }
+        } }
+        return candidates.filter { target in
+            installedNames[target.id.kind]?.contains(target.id.name) == true ||
+            state.watched.contains { $0.name == target.id.name && $0.kind == target.id.kind && $0.installed != nil } ||
+            others.contains { $0.listing.name == target.id.name && $0.listing.kind == target.id.kind }
+        }.map(\.listing)
+    }
+    public var retryAvailable: Bool { !retryTargets.isEmpty }
+    public var retryScope: UpgradeScope? {
+        guard retryAvailable, let run = upgradeRun else { return nil }
+        return .retry(run.id)
+    }
+    public var canStartUpgrade: Bool {
+        upgradeAvailable && canSave && !isChecking && !isRefreshingCatalog && !upgradeBusy && !upgradeRecoveryPending
+    }
     public var brewGateAvailable: Bool { brewGate?.isAvailable ?? false }
     private var gateActive: Bool { state.confirmWithBrew && (brewGate?.isAvailable ?? false) }
     public private(set) var brewCheckProblem: String?
@@ -113,20 +172,23 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
 
     public convenience init(transport: any HTTPTransport, installed: (any InstalledReading)?, store: WatchStore,
                 notifier: any Notifier, now: @escaping () -> Date = Date.init,
-                catalogClient: CatalogClient? = nil, networkAvailable: Bool = true, taps: @escaping @Sendable () -> TapIndex = { .empty }, brewGate: (any BrewConfirming)? = nil, log: any EventLogging = NoEventLog()) {
+                catalogClient: CatalogClient? = nil, networkAvailable: Bool = true, taps: @escaping @Sendable () -> TapIndex = { .empty }, brewGate: (any BrewConfirming)? = nil, log: any EventLogging = NoEventLog(), upgrader: (any BrewUpgrading)? = nil, terminalRecovery: (any TerminalRecovering)? = nil, upgradePoll: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }) {
         self.init(transport: transport, installed: installed, store: store, notifier: notifier, now: now,
-                  catalogClient: catalogClient, networkAvailable: networkAvailable, initialCache: nil, taps: taps, brewGate: brewGate, log: log)
+                  catalogClient: catalogClient, networkAvailable: networkAvailable, initialCache: nil, taps: taps, brewGate: brewGate, log: log, upgrader: upgrader, terminalRecovery: terminalRecovery, upgradePoll: upgradePoll)
     }
 
     init(transport: any HTTPTransport, installed: (any InstalledReading)?, store: WatchStore,
          notifier: any Notifier, now: @escaping () -> Date = Date.init,
-         catalogClient: CatalogClient? = nil, networkAvailable: Bool = true, initialCache: ListingCache?, taps: @escaping @Sendable () -> TapIndex = { .empty }, brewGate: (any BrewConfirming)? = nil, log: any EventLogging = NoEventLog()) {
+         catalogClient: CatalogClient? = nil, networkAvailable: Bool = true, initialCache: ListingCache?, taps: @escaping @Sendable () -> TapIndex = { .empty }, brewGate: (any BrewConfirming)? = nil, log: any EventLogging = NoEventLog(), upgrader: (any BrewUpgrading)? = nil, terminalRecovery: (any TerminalRecovering)? = nil, upgradePoll: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(2)) }) {
         let load = store.load()
         state = load.state; persistenceError = load.problem; canSave = load.canSave
         persistenceIssue = load.problem == nil ? nil : (load.canSave ? .recoveryWarning : .loadFailure)
         self.networkAvailable = networkAvailable
         self.transport = transport; self.installed = installed; self.store = store
-        self.notifier = notifier; self.now = now; self.brewGate = brewGate; self.log = log
+        self.notifier = notifier; self.now = now; self.brewGate = brewGate; self.log = log; self.upgrader = upgrader
+        self.terminalRecovery = terminalRecovery ?? upgrader
+        self.upgradeRecoveryPending = (terminalRecovery ?? upgrader) != nil
+        self.upgradePoll = upgradePoll
         self.catalogClient = catalogClient
         self.taps = taps; tapIndex = taps()
         let cache = initialCache ?? ListingCache(entries: load.state.listingCache)
@@ -152,6 +214,289 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     }
 
     public func reconcileAlert() { if canSave { enqueueAlert(.keepCurrent) } }
+    public func recoverTerminalHandoffs() async {
+        guard upgradeRecoveryPending, !upgradeBusy, let recovery = terminalRecovery else { return }
+        upgradeBusy = true
+        defer { upgradeBusy = false }
+        while true {
+            do { terminalRecoveries = try await recovery.recoverTerminalHandoffs(); break }
+            catch { terminalRecoveryProblem = error.localizedDescription; await upgradePoll() }
+        }
+        resumeQuitWaitersIfSafe()
+        while !terminalRecoveries.isEmpty {
+            var remaining: [TerminalRecovery] = []
+            for recovered in terminalRecoveries {
+                let current: TerminalRecovery
+                do { current = try await recovery.terminalRecoveryProgress(recovered) }
+                catch {
+                    terminalRecoveryProblem = error.localizedDescription
+                    remaining.append(TerminalRecovery(name: recovered.name, logURL: recovered.logURL, state: .unresolved, problem: error.localizedDescription))
+                    continue
+                }
+                if [TerminalHandoffState.pending, .busy, .unresolved].contains(current.state) {
+                    remaining.append(current)
+                } else {
+                    recoveredLogURL = current.logURL
+                    let reconciled = await reconcileAfterUpgrade()
+                    if !reconciled && installed == nil { terminalRecoveryProblem = "Couldn't refresh installed packages." }
+                    do { try await recovery.finishTerminalRecovery(current) }
+                    catch { terminalRecoveryProblem = error.localizedDescription; remaining.append(current) }
+                }
+            }
+            terminalRecoveries = remaining
+            resumeQuitWaitersIfSafe()
+            if !remaining.isEmpty { await upgradePoll() }
+        }
+        upgradeRecoveryPending = false
+        if installed != nil { terminalRecoveryProblem = nil }
+        resumeQuitWaitersIfSafe()
+    }
+    public func stopUpgrade() {
+        guard let run = upgradeRun, run.phase == .running else { return }
+        upgradeCancelled = true
+        upgrader?.interrupt(run)
+    }
+    public func prepareForQuit() async {
+        guard upgradeNeedsQuitWait else { return }
+        if let run = upgradeRun, run.phase != .inTerminal { upgradeCancelled = true }
+        await withCheckedContinuation { quitWaiters.append($0) }
+    }
+    public var upgradeNeedsQuitWait: Bool {
+        if upgradeRecoveryPending {
+            if terminalRecoveries.isEmpty { return true }
+            return terminalRecoveries.contains { [.pending, .unresolved].contains($0.state) }
+        }
+        guard upgradeBusy, let run = upgradeRun, run.phase != .finished else { return false }
+        if run.phase != .inTerminal { return true }
+        return run.terminalState == nil || run.terminalState == .pending || run.terminalState == .unresolved
+    }
+    private func resumeQuitWaitersIfSafe() {
+        guard !upgradeNeedsQuitWait else { return }
+        let waiters = quitWaiters; quitWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+    public func dismissUpgradeResult() {
+        if !upgradeBusy, upgradeRun?.phase == .finished {
+            notifier.invalidateUpgradeResult()
+            upgradeRun = nil
+        }
+    }
+    public func upgrade(_ scope: UpgradeScope) async {
+        guard canStartUpgrade, let upgrader else { return }
+        let selected: [Listing]
+        let isRetry: Bool
+        if case .retry(let id) = scope {
+            guard upgradeRun?.id == id, upgradeRun?.phase == .finished else { return }
+            isRetry = true
+        } else { isRetry = false }
+        let preparationRetry = upgradeRun.map { $0.problem != nil && $0.steps.isEmpty } ?? false
+        let terminalRetry = isRetry && !preparationRetry
+        switch scope {
+        case .all: selected = upgradeTargets
+        case .package(let id): selected = upgradeTargets.filter { $0.kind == id.kind && $0.name == id.name }
+        case .retry: selected = retryTargets
+        }
+        guard !selected.isEmpty else {
+            if isRetry {
+                notifier.invalidateUpgradeResult()
+                let run = UpgradeRun(scope: scope, targets: [], startedAt: now())
+                run.problem = "No selected packages are still installed."
+                run.phase = .finished; upgradeRun = run
+            }
+            return
+        }
+        upgradeBusy = true
+        defer {
+            upgradeBusy = false
+            let waiters = quitWaiters; quitWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        notifier.invalidateUpgradeResult()
+        let run = UpgradeRun(scope: scope, targets: selected.map { UpgradeTarget(listing: $0, baseline: .identityUnverified) }, startedAt: now())
+        upgradeRun = run; upgradeCancelled = false
+        var admitted: [UpgradeTarget] = []
+        var otherPrefix: Set<PackageID> = []
+        for listing in selected {
+            let evidence = await upgrader.observe(PackageID(kind: listing.kind, name: listing.name))
+            if evidence.installedInOtherPrefix { otherPrefix.insert(PackageID(kind: listing.kind, name: listing.name)) }
+            admitted.append(UpgradeTarget(listing: listing, baseline: evidence.observation, caskfile: evidence.caskfile, versionScheme: evidence.versionScheme))
+        }
+        run.installAdmission(admitted)
+        for target in admitted where !target.isAdmitted {
+            let reason: String
+            switch target.baseline {
+            case .absent: reason = otherPrefix.contains(target.id) ? "Installed in another Homebrew prefix. Use that installation's brew command to upgrade it." : "The installation is absent."
+            case .differentIdentity: reason = otherPrefix.contains(target.id) ? "Installed in another Homebrew prefix. Use that installation's brew command to upgrade it." : "The installation has a different identity."
+            case .identityUnverified: reason = "The target installation couldn't be verified."
+            case .verified:
+                reason = target.id.kind == .cask && target.caskfile == nil ? "Couldn't verify an installed caskfile. Repair or inspect the installation with Homebrew before retrying." : "The target installation couldn't be verified."
+            }
+            run.outcomes[target.id] = .failed(reason)
+        }
+        let scopeName: String
+        switch scope { case .all: scopeName = "all"; case .package: scopeName = "package"; case .retry: scopeName = "retry" }
+        log.record("upgrade.start", ["scope": .string(scopeName), "packages": .list(admitted.map { "\($0.id.kind.rawValue):\($0.id.name.rawValue)" })])
+        if isRetry && admitted.allSatisfy({ $0.baseline == .absent && !otherPrefix.contains($0.id) }) {
+            run.problem = "No selected packages are still installed."
+            run.phase = .finished
+        } else if !upgradeCancelled, admitted.contains(where: \.isAdmitted) {
+            await executeUpgrade(run, admitted: admitted, terminalRetry: terminalRetry, upgrader: upgrader)
+        } else { run.phase = .finished }
+        let results = run.targets.map { ($0.id.name, run.outcomes[$0.id] ?? .notAttempted) }
+        let summary = UpgradeSummary.format(results, problem: run.problem)
+        for target in run.targets {
+            var fields: [String: LogValue] = ["name": .string(target.id.name.rawValue), "kind": .string(target.id.kind.rawValue), "outcome": .string((run.outcomes[target.id] ?? .notAttempted).rowText)]
+            if let step = run.steps[target.id] {
+                if let exit = step.exitCode { fields["exit"] = .int(Int(exit)) }
+                if run.route == .silent, let seconds = step.seconds { fields["ms"] = .int(Int(seconds * 1000)) }
+            }
+            log.record("upgrade.step", fields)
+        }
+        var end: [String: LogValue] = ["ms": .int(max(0, Int(now().timeIntervalSince(run.startedAt) * 1000))), "summary": .string(summary), "targets": .int(run.targets.count)]
+        var counts: [String: Int] = ["upgraded": 0, "failed": 0, "password": 0, "unverified": 0, "unchanged": 0, "notAttempted": 0]
+        for outcome in run.outcomes.values {
+            let key: String
+            switch outcome {
+            case .upgraded: key = "upgraded"
+            case .failed: key = "failed"
+            case .needsPassword: key = "password"
+            case .completedUnverified: key = "unverified"
+            case .nothingToUpgrade: key = "unchanged"
+            case .notAttempted: key = "notAttempted"
+            }
+            counts[key, default: 0] += 1
+        }
+        for (key, value) in counts { end[key] = .int(value) }
+        if let problem = run.problem { end["problem"] = .string(problem) }
+        if let url = run.logURL { end["log"] = .string(url.lastPathComponent) }
+        log.record("upgrade.end", end)
+        if !panelVisible {
+            let sound = run.problem != nil || run.outcomes.values.contains { if case .failed = $0 { true } else if case .needsPassword = $0 { true } else { false } }
+            let generation = panelGeneration
+            Task { [weak self] in
+                guard let self, self.upgradeRun?.id == run.id, !self.panelVisible, self.panelGeneration == generation else { return }
+                await self.notifier.postUpgradeResult(summary, sound: sound)
+            }
+        }
+    }
+    private func executeUpgrade(_ run: UpgradeRun, admitted: [UpgradeTarget], terminalRetry: Bool, upgrader: any BrewUpgrading) async {
+        var stage = "Couldn't create the upgrade log"
+        do {
+            try await upgrader.beginRun(run)
+            guard !upgradeCancelled else { try upgrader.finishRun(run); return }
+            stage = "Couldn't update Homebrew"
+            let update = try await upgrader.update(run)
+            guard update.started, update.exitCode == 0, !update.interrupted, !update.timedOut else {
+                run.problem = "Couldn't update Homebrew: \(update.diagnostic ?? "Homebrew did not complete successfully.")"
+                try upgrader.finishRun(run); return
+            }
+            guard !upgradeCancelled else { try upgrader.finishRun(run); return }
+            let route: UpgradeRoute = terminalRetry ? .terminal(package: nil, reason: nil) : try await upgrader.route(run)
+            run.route = route
+            var fields: [String: LogValue] = [:]
+            switch route {
+            case .silent: fields["route"] = .string("silent")
+            case .terminal(let package, let reason):
+                fields["route"] = .string("terminal")
+                if let package { fields["package"] = .string("\(package.kind.rawValue):\(package.name.rawValue)") }
+                if let reason { fields["reason"] = .string(reason) }
+            }
+            log.record("upgrade.route", fields)
+            guard !upgradeCancelled else { try upgrader.finishRun(run); return }
+            if route == .silent {
+                stage = "Couldn't complete the upgrade"
+                run.phase = .running
+                for (index, target) in admitted.enumerated() where target.isAdmitted {
+                    guard !upgradeCancelled, run.problem == nil else { break }
+                    run.currentIndex = index
+                    let step = try await upgrader.upgrade(target, in: run)
+                    run.steps[target.id] = step
+                    if step.interrupted { upgradeCancelled = true }
+                    let after = await upgrader.observe(target.id)
+                    run.outcomes[target.id] = UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: false, exitCode: step.exitCode, diagnostic: step.diagnostic, before: target.baseline, after: after.observation, noSudoRefusal: step.noSudoRefusal)
+                }
+                _ = await finalizeUpgradeEvidence(run, admitted: admitted, terminal: false, upgrader: upgrader)
+                try upgrader.finishRun(run)
+            } else {
+                stage = "Couldn't open Terminal"
+                try await upgrader.startInTerminal(run)
+                resumeQuitWaitersIfSafe()
+                while true {
+                    if let state = run.terminalState, ![TerminalHandoffState.pending, .busy, .unresolved].contains(state) {
+                        _ = await finalizeUpgradeEvidence(run, admitted: admitted, terminal: true, upgrader: upgrader)
+                        do { try await upgrader.finishTerminal(run); break }
+                        catch { run.problem = error.localizedDescription }
+                    }
+                    await upgradePoll()
+                    do { try await upgrader.terminalProgress(run); resumeQuitWaitersIfSafe() }
+                    catch { run.problem = error.localizedDescription }
+                }
+            }
+        } catch {
+            if run.problem == nil { run.problem = "\(stage): \(error.localizedDescription)" }
+            if stage == "Couldn't complete the upgrade" || !run.steps.isEmpty {
+                _ = await finalizeUpgradeEvidence(run, admitted: admitted, terminal: false, upgrader: upgrader)
+            }
+            try? upgrader.finishRun(run)
+            run.phase = .finished
+        }
+    }
+    private func finalizeUpgradeEvidence(_ run: UpgradeRun, admitted: [UpgradeTarget], terminal: Bool, upgrader: any BrewUpgrading) async -> Bool {
+        for target in admitted where target.isAdmitted {
+            guard let step = run.steps[target.id] else { continue }
+            let after = await upgrader.observe(target.id)
+            run.outcomes[target.id] = UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: terminal, exitCode: step.exitCode, diagnostic: step.diagnostic, before: target.baseline, after: after.observation, noSudoRefusal: step.noSudoRefusal)
+        }
+        return await reconcileAfterUpgrade()
+    }
+    private func reconcileAfterUpgrade() async -> Bool {
+        guard installed != nil else { return false }
+        let watched = state.watched.compactMap { entry -> (PackageName, UUID?, Listing)? in
+            entry.lastListing.map { (entry.name, generations[entry.name], $0) }
+        }
+        installationCapture = nil
+        targetedVersions = [:]
+        let snapshot = await refreshInstalled()
+        let reader = installed
+        let verified: [PackageName: VerifiedInstalledDisplay] = await withCheckedContinuation { continuation in
+            DispatchQueue.global().async {
+                var values: [PackageName: VerifiedInstalledDisplay] = [:]
+                for (name, _, listing) in watched {
+                    values[name] = reader?.verifiedDisplay(name, kind: listing.kind, listing: listing)
+                }
+                continuation.resume(returning: values)
+            }
+        }
+        guard snapshot.captureID == latestInstallationCaptureID else {
+            return await reconcileAfterUpgrade()
+        }
+        var candidate = state
+        var changed: [(PackageName, String?, String?)] = []
+        var cleared = false
+        for (name, generation, listing) in watched {
+            guard generations[name] == generation,
+                  let index = candidate.watched.firstIndex(where: { $0.name == name }),
+                  candidate.watched[index].lastListing == listing else { continue }
+            let before = candidate.watched[index].installed?.version
+            let local: InstalledVersion?
+            switch verified[name] {
+            case .installed(let value): local = value
+            case .absent: local = nil
+            default: continue
+            }
+            candidate.watched[index].installed = local
+            if before != local?.version { changed.append((name, before, local?.version)) }
+            if !candidate.watched[index].isAmber && candidate.watched[index].alertPendingSince != nil {
+                candidate.watched[index].alertPendingSince = nil; cleared = true
+            }
+        }
+        guard commit(candidate) else { return false }
+        for (name, before, after) in changed {
+            log.record("installed.changed", ["name": .string(name.rawValue), "from": .string(before ?? "none"), "to": .string(after ?? "none")])
+        }
+        if cleared { log.record("alert.ack", ["how": "upgrade"]); enqueueAlert(.keepCurrent) }
+        return true
+    }
     public func acknowledgeAlerts() {
         guard canSave, state.watched.contains(where: { $0.alertPendingSince != nil }) else { return }
         var candidate = state
@@ -389,6 +734,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
                     return (snapshot, updates)
                 })
             installationCapture = capture
+            latestInstallationCaptureID = capture.id
         }
         var capture = installationCapture!
         var result = await capture.task.value
@@ -438,6 +784,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             installedUpdates = updates
             recomputeOthers()
         }
+        snapshot.captureID = capture.id
         return snapshot
     }
 
@@ -499,7 +846,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     private func refreshCatalog(manual: Bool, tapsAlreadyRefreshed: Bool = false) async {
         // Failed automatic attempts retry no sooner than the shortest check interval.
         let retryFloor = CheckInterval(minutes: CheckInterval.allowedMinutes.lowerBound)!
-        guard canSave, !isRefreshingCatalog,
+        guard canSave, !isRefreshingCatalog, !upgradeBusy, !upgradeRecoveryPending,
               manual || (automaticRequestsAllowed && CheckSchedule.isDue(lastCheck: lastCatalogAttempt, interval: retryFloor, now: now()))
         else { return }
         isRefreshingCatalog = true
@@ -703,7 +1050,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     }
 
     public func checkNow(trigger: String = "manual") async {
-        guard canSave, !isChecking else { return }
+        guard canSave, !isChecking, !upgradeBusy, !upgradeRecoveryPending else { return }
         let started = Date()
         log.record("check.start", ["trigger": .string(trigger), "watched": .int(state.watched.count)])
         var saved = false, announced = 0, alerted = 0, ok = 0, failed = 0, unreachable = 0

@@ -3003,3 +3003,46 @@ canonical directory after linking its claim. A gated child is only preparation:
 record its cancellation separately from a released step, and publish a released
 step's interruption and exit together in one synced status record. Treat outer
 PTY disconnection as a stop while continuing to drain the transcript.
+
+## 2026-12-08: Hold synthetic children until ownership assertions finish
+
+A one-second child in Brew Version's active-run test could finish before the
+main actor observed its startup marker under full-suite load. Hold the child on
+an explicit release marker with a bounded watchdog, and acknowledge release
+before cleanup. Keep the original ownership assertion and test the same case in
+the concurrent suite.
+
+## 2026-12-08: Keep owned-process polling off cooperative workers
+
+Brew Version's detached Swift tasks ran synchronous process polling loops and
+could occupy every cooperative worker during the concurrent suite. Dispatch the
+blocking loop through a continuation instead, and put semaphore-driven test
+fixtures on a blocking executor. A synthetic set of 32 held validations checks
+that every operation can start without starving unrelated work.
+
+## 2026-12-08: Tie persisted display values to their own receipt evidence
+
+A fresh targeted identity check cannot prove a version captured by an earlier
+full scan. Persist the display value produced by the verified receipt read
+itself, retain the prior value when that read cannot be verified, and keep
+ordinary prefix and self-updating app display semantics. Test mismatched scan
+and receipt versions and a redirected Homebrew container.
+
+## 2026-12-08: Preserve ownership and evidence when upgrade logs fail
+
+A Terminal sidecar can prove settlement even when its transcript is truncated;
+keep the recorded exit and report the log error independently. Retain pending
+handoffs through reconciliation attempts, and record silent child start and
+exit before fallible log finalization so failures do not become unattempted work.
+
+## 2026-12-08: Bind upgrade evidence to the exact step and managed version
+
+A cask's highest staged directory may be left over from an older operation;
+use the current saved caskfile's managed version for verified fallback display.
+Treat proven absence separately from unverified identity. Scope asynchronous
+progress to its originating command, and project a settled Terminal sidecar
+before using its outcome even when opening Terminal reports an error.
+
+A verified different canonical package in an earlier prefix is not an ambiguous
+receipt: continue searching other prefixes, while keeping an unreadable or
+inconsistent receipt unknown. Test same-short-name packages in both prefixes.
