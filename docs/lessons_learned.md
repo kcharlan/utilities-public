@@ -1,5 +1,15 @@
 # Lessons learned
 
+## 2026-12-08: Check Brew Version's upgrade route against real casks
+
+Brew Version's password check sent most real casks to Terminal. Each rule was
+cautious on its own: zap directives were inspected though Homebrew never runs
+zap on upgrade, and link sources had to be bare names though casks commonly
+link `bin/tool` or a command inside their own app. Together they rejected the
+ordinary shapes. Check an allow-list for a risky operation against the real
+inputs it will see before release, and include only the steps Homebrew
+actually runs for the operation being predicted.
+
 ## 2026-12-08: Preserve explicit log selections
 
 A missing selected run must remain unavailable rather than silently selecting a

@@ -525,55 +525,150 @@ public struct SudoClassifier: Sendable {
                 oldArtifacts = installedArtifacts + inline
             } else { oldArtifacts = installedArtifacts }
         }
-        let allowed: Set<String> = ["app", "suite", "binary", "manpage", "font", "stage_only", "bash_completion", "fish_completion", "zsh_completion", "uninstall", "zap"]
+        let allowed: Set<String> = ["app", "suite", "binary", "manpage", "font", "stage_only", "bash_completion", "fish_completion", "zsh_completion", "uninstall", "zap", "generate_completions_from_executable"]
         let links: Set<String> = ["binary", "manpage", "bash_completion", "fish_completion", "zsh_completion"]
         let directives: Set<String> = ["quit", "signal", "login_item", "trash", "on_upgrade"]
-        for entry in newArtifacts + oldArtifacts {
-            let keys = Set(entry.keys).subtracting(["target"])
-            guard keys.count == 1, let kind = keys.first, allowed.contains(kind) else { return "An artifact may require interactive installation." }
-            if kind == "uninstall" || kind == "zap" {
-                guard entry["target"] == nil, let array = entry[kind] as? [[String: Any]], !array.isEmpty,
-                      array.allSatisfy({ !$0.isEmpty && Set($0.keys).isSubset(of: directives) && $0.allSatisfy { Self.validDirective($0.key, $0.value) } }) else { return "An uninstall directive may require elevated access." }
-                continue
+        for list in [newArtifacts, oldArtifacts] {
+            // Apps this list places, which an absolute binary or completion executable may live inside.
+            let apps = list.compactMap { entry -> String? in
+                guard Set(entry.keys).subtracting(["target"]) == ["app"], let args = entry["app"] as? [Any], args.count == 1,
+                      let name = args.first as? String, Self.plainFileName(name) else { return nil }
+                return name
             }
-            if kind == "stage_only" {
-                guard entry["target"] == nil, let args = entry[kind] as? [Any], args.count == 1,
-                      let value = args.first as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID(), value.boolValue else { return "An artifact has invalid metadata." }
-                continue
-            }
-            guard let args = entry[kind] as? [Any], args.count == 1, let name = args.first as? String,
-                  !name.isEmpty, name != ".", name != "..", name == (name as NSString).lastPathComponent,
-                  let base = destinations[kind] else { return "An artifact destination couldn't be verified." }
-            let target: URL
-            switch kind {
-            case "manpage":
-                let uncompressed = name.hasSuffix(".gz") ? String(name.dropLast(3)) : name
-                let section = (uncompressed as NSString).pathExtension
-                guard ["1", "2", "3", "4", "5", "6", "7", "8", "n", "l"].contains(section) else { return "A manpage section couldn't be verified." }
-                target = base.appendingPathComponent("man\(section)").appendingPathComponent(name)
-            case "bash_completion": target = base.appendingPathComponent((name as NSString).deletingPathExtension)
-            case "fish_completion": target = base.appendingPathComponent(name.hasSuffix(".fish") ? name : (name as NSString).deletingPathExtension + ".fish")
-            case "zsh_completion": target = base.appendingPathComponent(name.hasPrefix("_") ? name : "_" + (name as NSString).deletingPathExtension)
-            default: target = base.appendingPathComponent(name)
-            }
-            if let reported = entry["target"] {
-                guard let path = reported as? String, URL(fileURLWithPath: path).standardizedFileURL.path == target.standardizedFileURL.path else { return "An artifact has a custom destination." }
-            }
-            guard access(target.deletingLastPathComponent().path, W_OK | X_OK) == 0 else { return "An artifact destination isn't writable." }
-            var info = stat()
-            if lstat(target.path, &info) == 0 {
-                guard info.st_uid == getuid() else { return "An existing artifact has another owner." }
-                if (info.st_mode & S_IFMT) == S_IFLNK {
-                    guard links.contains(kind) else { return "An existing artifact is a symbolic link." }
-                    let resolved = target.resolvingSymlinksInPath().standardizedFileURL.path
-                    let stage = stagedDirectory.resolvingSymlinksInPath().standardizedFileURL.path
-                    guard resolved.hasPrefix(stage + "/") else { return "An existing link points outside this cask." }
-                } else if !links.contains(kind), !Self.removableTree(target) {
-                    return "An existing artifact can't be removed without elevated access."
+            for entry in list {
+                let keys = Set(entry.keys).subtracting(["target"])
+                guard keys.count == 1, let kind = keys.first, allowed.contains(kind) else { return "An artifact may require interactive installation." }
+                if kind == "zap" {
+                    // Homebrew never runs zap on upgrade, so its directives don't affect the route.
+                    guard entry["target"] == nil else { return "An uninstall directive may require elevated access." }
+                    continue
                 }
-            } else if errno != ENOENT { return "An artifact destination couldn't be inspected." }
+                if kind == "uninstall" {
+                    guard entry["target"] == nil, let array = entry[kind] as? [[String: Any]], !array.isEmpty,
+                          array.allSatisfy({ !$0.isEmpty && Set($0.keys).isSubset(of: directives) && $0.allSatisfy { Self.validDirective($0.key, $0.value) } }) else { return "An uninstall directive may require elevated access." }
+                    continue
+                }
+                if kind == "stage_only" {
+                    guard entry["target"] == nil, let args = entry[kind] as? [Any], args.count == 1,
+                          let value = args.first as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID(), value.boolValue else { return "An artifact has invalid metadata." }
+                    continue
+                }
+                if kind == "generate_completions_from_executable" {
+                    if let reason = Self.generatedCompletionsReason(entry, apps: apps, stagedDirectory: stagedDirectory, destinations: destinations) { return reason }
+                    continue
+                }
+                guard let args = entry[kind] as? [Any], let source = args.first as? String, let base = destinations[kind] else { return "An artifact destination couldn't be verified." }
+                let name: String
+                var appSource: String?
+                if kind == "binary" {
+                    var rename: String?
+                    if args.count == 2 {
+                        guard let options = args[1] as? [String: Any], options.count == 1, let value = options["target"] as? String,
+                              Self.plainFileName(value) else { return "An artifact destination couldn't be verified." }
+                        rename = value
+                    }
+                    guard args.count == 1 || rename != nil, let resolved = Self.binarySource(source, apps: apps, appDirectory: destinations["app"]) else { return "An artifact destination couldn't be verified." }
+                    name = rename ?? resolved.name
+                    appSource = resolved.absolutePath
+                } else if links.contains(kind) {
+                    guard args.count == 1, Self.relativeStagedPath(source) else { return "An artifact destination couldn't be verified." }
+                    name = (source as NSString).lastPathComponent
+                } else {
+                    guard args.count == 1, !source.isEmpty, source != ".", source != "..", source == (source as NSString).lastPathComponent else { return "An artifact destination couldn't be verified." }
+                    name = source
+                }
+                guard let target = Self.destination(kind, name: name, base: base) else { return "A manpage section couldn't be verified." }
+                if let reported = entry["target"] {
+                    guard let path = reported as? String, URL(fileURLWithPath: path).standardizedFileURL.path == target.standardizedFileURL.path else { return "An artifact has a custom destination." }
+                }
+                if let reason = Self.destinationReason(target, link: links.contains(kind), stagedDirectory: stagedDirectory, appSource: appSource, creatingDirectory: false) { return reason }
+            }
         }
         return nil
+    }
+    /// Checks a `generate_completions_from_executable` entry: the shape Homebrew serializes, the executable, and each output.
+    private static func generatedCompletionsReason(_ entry: [String: Any], apps: [String], stagedDirectory: URL, destinations: [String: URL]) -> String? {
+        let invalid = "An artifact has invalid metadata."
+        guard entry["target"] == nil, let args = entry["generate_completions_from_executable"] as? [Any], args.count >= 2,
+              args.dropFirst().dropLast().allSatisfy({ $0 is String }),
+              let options = args.last as? [String: Any], Set(options.keys).isSubset(of: ["base_name", "shell_parameter_format", "shells"]),
+              let shells = options["shells"] as? [String], !shells.isEmpty,
+              shells.allSatisfy({ ["bash", "zsh", "fish", "pwsh"].contains($0) }) else { return invalid }
+        var baseName: String?
+        if let value = options["base_name"], !(value is NSNull) {
+            guard let name = value as? String, plainFileName(name) else { return invalid }
+            baseName = name
+        }
+        if let format = options["shell_parameter_format"], !(format is NSNull), !(format is String) { return invalid }
+        guard let executable = args.first as? String, let source = binarySource(executable, apps: apps, appDirectory: destinations["app"]) else { return "An artifact destination couldn't be verified." }
+        let name = baseName ?? source.name
+        for shell in shells {
+            let kind = shell + "_completion"
+            guard let base = destinations[kind], let target = destination(kind, name: name, base: base) else { return "An artifact destination couldn't be verified." }
+            if let reason = destinationReason(target, link: true, stagedDirectory: stagedDirectory, appSource: nil, creatingDirectory: true) { return reason }
+        }
+        return nil
+    }
+    /// The installed path for an artifact `name` of `kind` under `base`, renamed as Homebrew does; nil for an unsupported manpage section.
+    private static func destination(_ kind: String, name: String, base: URL) -> URL? {
+        let stem = (name as NSString).deletingPathExtension
+        switch kind {
+        case "manpage":
+            let uncompressed = name.hasSuffix(".gz") ? String(name.dropLast(3)) : name
+            let section = (uncompressed as NSString).pathExtension
+            guard ["1", "2", "3", "4", "5", "6", "7", "8", "n", "l"].contains(section) else { return nil }
+            return base.appendingPathComponent("man\(section)").appendingPathComponent(name)
+        case "bash_completion": return base.appendingPathComponent(stem)
+        case "fish_completion": return base.appendingPathComponent(name.hasSuffix(".fish") ? name : stem + ".fish")
+        case "zsh_completion": return base.appendingPathComponent(name.hasPrefix("_") ? name : "_" + stem)
+        case "pwsh_completion": return base.appendingPathComponent(name.hasPrefix("_") && name.hasSuffix(".ps1") ? name : "_" + stem + ".ps1")
+        default: return base.appendingPathComponent(name)
+        }
+    }
+    /// Checks that `target` can be replaced without elevated access. A link kind accepts an existing link into the
+    /// stage, or, with `appSource`, one resolving to that source. `creatingDirectory` accepts a missing parent
+    /// directory when its nearest existing ancestor is a writable directory.
+    private static func destinationReason(_ target: URL, link: Bool, stagedDirectory: URL, appSource: String?, creatingDirectory: Bool) -> String? {
+        var directory = target.deletingLastPathComponent(), info = stat(), missing = false
+        while creatingDirectory, directory.path != "/", lstat(directory.path, &info) != 0, errno == ENOENT {
+            directory = directory.deletingLastPathComponent()
+            missing = true
+        }
+        if missing {
+            guard stat(directory.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else { return "An artifact destination isn't writable." }
+        }
+        guard access(directory.path, W_OK | X_OK) == 0 else { return "An artifact destination isn't writable." }
+        if lstat(target.path, &info) == 0 {
+            guard info.st_uid == getuid() else { return "An existing artifact has another owner." }
+            if (info.st_mode & S_IFMT) == S_IFLNK {
+                guard link else { return "An existing artifact is a symbolic link." }
+                let resolved = target.resolvingSymlinksInPath().standardizedFileURL.path
+                let stage = stagedDirectory.resolvingSymlinksInPath().standardizedFileURL.path
+                let source = appSource.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path }
+                guard resolved.hasPrefix(stage + "/") || resolved == source else { return "An existing link points outside this cask." }
+            } else if !link, !removableTree(target) {
+                return "An existing artifact can't be removed without elevated access."
+            }
+        } else if errno != ENOENT { return "An artifact destination couldn't be inspected." }
+        return nil
+    }
+    /// A binary source: a relative staged path, or an absolute path strictly inside one of `apps` under `appDirectory`.
+    /// Returns the source's file name and, for an absolute source, its standardized path.
+    private static func binarySource(_ source: String, apps: [String], appDirectory: URL?) -> (name: String, absolutePath: String?)? {
+        if relativeStagedPath(source) { return ((source as NSString).lastPathComponent, nil) }
+        guard source.hasPrefix("/"), let appDirectory else { return nil }
+        let path = URL(fileURLWithPath: source).standardizedFileURL.path
+        guard apps.contains(where: { path.hasPrefix(appDirectory.appendingPathComponent($0).standardizedFileURL.path + "/") }) else { return nil }
+        return ((path as NSString).lastPathComponent, path)
+    }
+    /// A non-empty path relative to the stage whose components are all non-empty and neither `.` nor `..`.
+    private static func relativeStagedPath(_ path: String) -> Bool {
+        !path.isEmpty && !path.hasPrefix("/") && !path.hasPrefix("~")
+            && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+    }
+    /// A single file name: non-empty, no `/`, not `.` or `..`, and not starting with `~`.
+    private static func plainFileName(_ name: String) -> Bool {
+        !name.isEmpty && !name.contains("/") && name != "." && name != ".." && !name.hasPrefix("~")
     }
     static func removableTree(_ root: URL) -> Bool {
         func inspect(_ url: URL) -> Bool {
@@ -1237,7 +1332,8 @@ public enum CaskPreflight {
             "manpage": prefix.root.appendingPathComponent("share/man"),
             "bash_completion": prefix.root.appendingPathComponent("etc/bash_completion.d"),
             "fish_completion": prefix.root.appendingPathComponent("share/fish/vendor_completions.d"),
-            "zsh_completion": prefix.root.appendingPathComponent("share/zsh/site-functions")
+            "zsh_completion": prefix.root.appendingPathComponent("share/zsh/site-functions"),
+            "pwsh_completion": prefix.root.appendingPathComponent("share/pwsh/completions")
         ]
         return SudoClassifier().reason(newDefinition: definition, savedDefinition: saved, receipt: receipt, stagedDirectory: stage, destinations: destinations)
     }
