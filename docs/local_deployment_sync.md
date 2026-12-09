@@ -664,6 +664,16 @@ Office Picnic is a maintained static runtime under `web_games/office_picnic/dist
 
 `npm run deploy -- --dry-run` validates without writes; `--check` compares installed maintained files with staged source. Before activation it saves the complete prior managed inventory in private persistent `~/.utilities-deploy-backups/office-picnic/copy-*` backups. Successful forward deployments retain the newest two. `--rollback BACKUP` restores independently of the current source state, saves current files first, preserves recovery history, and preserves unrelated files. The fleet audit does not yet inspect this game; use its explicit `--check`. Its full `npm test` suite includes isolated deployment/update/rollback and rejection tests in removed OS temporary directories. See the [game README](../web_games/office_picnic/README.md#local-webserver-deployment).
 
+## RPS Screen static game deployment
+
+Run `node tools/deploy_rps_screen.mjs` from updated `main` to install the
+committed runtime at `~/webroot/games/rps_screen/`. Use `--dry-run` to preview
+the copy, `--check` to verify bytes and modes, or `--rollback BACKUP` to restore
+a saved copy. The installer preserves local files and neighboring games. Saved
+copies live under `~/.utilities-deploy-backups/rps-screen/`. Verify the Skin
+picker at [localhost:7711/games/rps_screen/index.html](http://localhost:7711/games/rps_screen/index.html)
+after installation. See the [RPS Screen README](../web_games/rps_screen/README.md#local-webserver-deployment).
+
 ## My Bingo static game deployment
 
 My Bingo is maintained in the sibling `my_bingo` repository. The [installer](../tools/deploy_my_bingo.mjs)
