@@ -36,6 +36,7 @@ const november26 = require('../docs/ai_model_timeline_update_sources_2026_11_26.
 const december02 = require('../docs/ai_model_timeline_update_sources_2026_12_02.json');
 const december04 = require('../docs/ai_model_timeline_update_sources_2026_12_04.json');
 const december06 = require('../docs/ai_model_timeline_update_sources_2026_12_06.json');
+const december09 = require('../docs/ai_model_timeline_update_sources_2026_12_09.json');
 
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
@@ -93,7 +94,7 @@ for (const width of [1440, 375]) {
       await page.getByRole('button', {name:'Everything', exact:true}).click();
       await expect(page.locator('#period-label')).toHaveText('November 2026');
       await page.getByRole('button', { name: 'Report', exact: true }).click();
-      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02, december06]
+      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02, december06, december09]
         .flatMap(update => update.additions).filter(row => row.date.startsWith('2026-11'));
       await expect(page.locator('#report tr.release')).toHaveCount(raw.filter(row => row.date.startsWith('2026-11')).length);
       for (const row of novemberRows) {
@@ -105,7 +106,7 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Next period' }).click();
       await expect(page.locator('#period-label')).toHaveText('December 2026');
-      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions]
+      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions]
         .map(row => december04.corrections.find(({before}) =>
           before.model === row.model && before.lab === row.lab && before.date === row.date)?.after ?? row)
         .filter(row => row.date.startsWith('2026-12'));
@@ -531,7 +532,9 @@ test('dense phone timeline keeps main and folded dots naturally clickable', asyn
   const {joinedRows} = require('./helpers/timeline-page');
   const rows = joinedRows();
   await page.setViewportSize({width:375,height:900});
-  await page.goto(pathToFileURL(path.join(__dirname,'..','ai-model-timeline.html')).href);
+  // Keep the scale fixed for the native hit targets in this dense historical view.
+  const url = pathToFileURL(path.join(__dirname,'..','ai-model-timeline.html')).href;
+  await page.goto(`${url}#range=c:2024-01-16..2026-12-05`);
   await page.getByRole('button',{name:'Everything',exact:true}).click();
   const nativeTargets = ['Phai-M1','Qwen3.8-Omni-Flash-Realtime'];
   for (const model of ['CSAM Image Classifier','Olala mini 7A1B','Edge0-145B / Edge0-120B','Sarvam-105B-1711 (hosted rollout)','Kanana-2-v-decide-3b-2611',...nativeTargets]) {
@@ -578,6 +581,13 @@ test('dense phone timeline keeps main and folded dots naturally clickable', asyn
   await page.mouse.click(center.x,center.y);
   await page.mouse.move(10,center.y);
   await expect(page.locator('#tooltip .tt-model')).toBeVisible();
+
+  // A month range makes a covered all-history dot directly selectable.
+  await page.goto(`${url}#range=m:2026-11&show=all`);
+  await expect(page.locator('#period-label')).toHaveText('November 2026');
+  const phai = await dotFor(page,rows.find(row => row.model === 'Phai-M1'));
+  await phai.click();
+  await expect(page.locator('#tooltip .tt-model')).toHaveText(/^Phai-M1\s*specialty$/);
 });
 
 for (const width of [1440, 375]) {
