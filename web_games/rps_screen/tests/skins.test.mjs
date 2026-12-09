@@ -253,6 +253,31 @@ test('resize stays inert when classic is missing', async () => {
     assert.equal(p.drawCalls.length, 0);
 });
 
+test('container resize updates canvas dimensions during a running round without redundant resets', async () => {
+    const p = await loaded();
+    p.run("setSkinChoice('christmas')");
+    p.drawCalls.length = 0; p.resizeGame(691, 615);
+    assert.equal(p.run('width'), 691); assert.equal(p.run('height'), 615);
+    assert.equal(p.element('simCanvas').width, 691); assert.equal(p.element('simCanvas').height, 615);
+    assert.ok(p.drawCalls.some(call => call.name === 'scale'));
+    p.drawCalls.length = 0; p.resizeGame(691, 615);
+    assert.equal(p.drawCalls.length, 0);
+});
+
+test('container resize redraws a frozen winner without awarding another win', async () => {
+    const p = await loaded(); p.run('items.forEach(item => item.type = 0); updateStats()');
+    const wins = p.run('JSON.stringify(winCounts)'); p.drawCalls.length = 0;
+    p.resizeGame(691, 615);
+    assert.equal(p.run('height'), 615); assert.equal(p.element('simCanvas').height, 615);
+    assert.ok(p.drawCalls.some(call => call.name === 'fillText' && call.args[0] === 'Rock wins!' && call.args[2] === 307.5));
+    assert.equal(p.run('JSON.stringify(winCounts)'), wins); assert.equal(p.run('isRunning'), false);
+});
+
+test('container resize stays inert without a classic pack', async () => {
+    const p = await loaded({ omitPacks: ['classic'] }); p.resizeGame(691, 615);
+    assert.equal(p.drawCalls.length, 0); assert.equal(p.element('simCanvas').width, undefined);
+});
+
 const openPicker = p => p.fire(p.element('skinButton'), 'click');
 const tiles = p => p.element('skinTiles').children;
 const tile = (p, id) => tiles(p).find(el => el.dataset.skin === id);

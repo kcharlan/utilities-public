@@ -91,6 +91,9 @@ async function init() {
 
     // --- Event Listeners (Attach FIRST so they always work) ---
     window.addEventListener('resize', resizeCanvas);
+    new ResizeObserver(() => {
+        if (activeSkin && (gameContainer.clientWidth !== width || gameContainer.clientHeight !== height)) resizeCanvas();
+    }).observe(gameContainer);
     restartBtn.addEventListener('click', () => startSimulation(true));
 
     countInput.addEventListener('change', () => {
@@ -238,6 +241,7 @@ function resizeCanvas() {
         });
     }
     ctx.imageSmoothingQuality = 'high';
+    if (!isRunning && items.length) drawEndScreen(items[0].type);
 }
 
 function applyTheme(theme) {

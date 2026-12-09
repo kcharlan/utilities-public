@@ -91,7 +91,9 @@ export async function createPage(options = {}) {
         el.checked = /\bchecked\b/.test(attrs);
     }
     document.getElementById('themeSelect').value = /<select\b[^>]*id="themeSelect"[^>]*>[\s\S]*?<option\b[^>]*value="([^"]*)"/.exec(html)?.[1] || '';
-    document.getElementById('simCanvas').parentElement = { clientWidth: 800, clientHeight: 600 };
+    const gameContainer = document.getElementById('gameContainer');
+    gameContainer.clientWidth = 800; gameContainer.clientHeight = 600;
+    document.getElementById('simCanvas').parentElement = gameContainer;
     for (const [parent, children] of [['skinControl', ['skinLabel', 'skinButton', 'skinTray']], ['skinTray', ['skinTiles', 'skinCaption']]]) {
         if (html.includes(`id="${parent}"`)) children.forEach(id => { if (html.includes(`id="${id}"`)) document.getElementById(parent).appendChild(document.getElementById(id)); });
     }
@@ -109,8 +111,13 @@ export async function createPage(options = {}) {
     }
     Object.defineProperty(localStorage, 'length', { get() { if (options.storageThrows) throw new Error('Storage unavailable'); return storage.size; } });
     const window = { addEventListener: addListener, devicePixelRatio: 1, matchMedia, localStorage };
+    const resizeObservers = [];
+    class ResizeObserver {
+        constructor(callback) { this.callback = callback; this.targets = []; resizeObservers.push(this); }
+        observe(target) { this.targets.push(target); }
+    }
     const noop = () => {};
-    const context = vm.createContext({ document, window, Image: FakeImage, Date: FakeDate, matchMedia, localStorage,
+    const context = vm.createContext({ document, window, Image: FakeImage, Date: FakeDate, ResizeObserver, matchMedia, localStorage,
         console: { error: (...args) => consoleErrors.push(args.map(String).join(' ')), log: (...args) => consoleLogs.push(args.map(String).join(' ')) },
         requestAnimationFrame: noop, cancelAnimationFrame: noop, setTimeout: noop, clearTimeout: noop });
     const run = code => vm.runInContext(code, context);
@@ -122,5 +129,11 @@ export async function createPage(options = {}) {
     const ready = run("typeof ready === 'undefined' ? Promise.resolve() : ready");
     return { context, run, ready, element: id => document.getElementById(id), window, consoleErrors, consoleLogs, storage, drawCalls,
         setDark(value) { dark = value; media.forEach(item => { item.matches = value; fire(item, 'change', { matches: value, media: item.media, bubbles: false }); }); },
-        setDate(value) { currentDate = value; }, fire, packIds };
+        setDate(value) { currentDate = value; },
+        resizeGame(width, height) {
+            gameContainer.clientWidth = width; gameContainer.clientHeight = height;
+            resizeObservers.forEach(observer => {
+                if (observer.targets.includes(gameContainer)) observer.callback([{ target: gameContainer }]);
+            });
+        }, fire, packIds };
 }
