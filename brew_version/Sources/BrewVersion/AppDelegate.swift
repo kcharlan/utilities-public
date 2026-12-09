@@ -8,6 +8,9 @@ import BrewVersionCore
     private var events: SystemEvents?
     private let log: any EventLogging
     private let brewPath: String
+    private let uptime: @MainActor () -> TimeInterval
+    /// Monotonic uptime at launch, for the quit event's `uptimeSeconds`.
+    var launchUptime: TimeInterval?
     override convenience init() {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let prefixes = HomebrewPrefix.detectAll(candidates: [URL(fileURLWithPath: "/opt/homebrew"), URL(fileURLWithPath: "/usr/local")])
@@ -32,11 +35,13 @@ import BrewVersionCore
             terminalRecovery: LiveTerminalRecovery(logStore: UpgradeLogStore(home: home)))
         self.init(controller: controller, notifier: notifier, log: log, brewPath: gate?.executablePath ?? "none")
     }
-    init(controller: WatchController, notifier: UserNotifier, status: (any PopoverPresenting)? = nil, log: any EventLogging = NoEventLog(), brewPath: String = "none") {
-        self.controller = controller; self.notifier = notifier; self.status = status; self.log = log; self.brewPath = brewPath
+    init(controller: WatchController, notifier: UserNotifier, status: (any PopoverPresenting)? = nil, log: any EventLogging = NoEventLog(), brewPath: String = "none",
+         uptime: @escaping @MainActor () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.controller = controller; self.notifier = notifier; self.status = status; self.log = log; self.brewPath = brewPath; self.uptime = uptime
         super.init()
     }
     func applicationDidFinishLaunching(_ notification: Notification) {
+        launchUptime = uptime()
         log.record("app.launch", ["version": .string(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "unknown"), "build": .string(Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "unknown"), "os": .string(ProcessInfo.processInfo.operatingSystemVersionString), "brew": .string(brewPath), "upgrader": .bool(controller.upgradeAvailable), "confirmWithBrew": .bool(controller.state.confirmWithBrew), "watched": .int(controller.state.watched.count)])
         let status = StatusItemController(controller: controller, notifier: notifier)
         self.status = status
@@ -54,10 +59,29 @@ import BrewVersionCore
     }
     func flushLog() async { await (log as? EventLog)?.flush() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let appleEvent = NSAppleEventManager.shared().currentAppleEvent
+        let trigger = QuitTrigger.classify(appleEventClass: appleEvent?.eventClass, appleEventID: appleEvent?.eventID, eventType: sender.currentEvent?.type)
+        let seconds = launchUptime.map { max(0, Int(uptime() - $0)) } ?? 0
+        log.record("app.quit", ["trigger": .string(trigger.rawValue), "upgradeWaiting": .bool(controller.upgradeNeedsQuitWait), "uptimeSeconds": .int(seconds)])
         guard log is EventLog || controller.upgradeNeedsQuitWait else { return .terminateNow }
         events?.stop()
         Task { await controller.prepareForQuit(); await flushLog(); sender.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
     func applicationWillTerminate(_ notification: Notification) { events?.stop() }
+}
+
+/// What asked the app to quit, for the `app.quit` event's `trigger` field.
+enum QuitTrigger: String, CaseIterable {
+    case system, keyboard, click, other
+    /// A quit Apple Event (logout, restart, shutdown, Dock Quit, `osascript`)
+    /// wins over whatever input event is current.
+    static func classify(appleEventClass: AEEventClass?, appleEventID: AEEventID?, eventType: NSEvent.EventType?) -> QuitTrigger {
+        if appleEventClass == AEEventClass(kCoreEventClass), appleEventID == AEEventID(kAEQuitApplication) { return .system }
+        switch eventType {
+        case .keyDown: return .keyboard
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp: return .click
+        default: return .other
+        }
+    }
 }

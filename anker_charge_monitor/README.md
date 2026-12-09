@@ -453,7 +453,10 @@ a port comment's commit when it takes changes from its source. Release, installe
 and snapshot structure provenance is recorded in [Attribution](#attribution).
 Paths below are repository-relative and commits identify the comparison source.
 The Homebrew-specific upgrade interface and process handling have no Anker
-counterpart because this app focuses on monitoring charging devices.
+counterpart because this app focuses on monitoring charging devices. Brew
+Version's JSON Lines event log, including the `app.launch` and `app.quit`
+records in its `AppDelegate.swift`, has no Anker counterpart because this app
+keeps no event log.
 
 | Brew Version source and responsibility | Anker adaptation | Commit |
 | --- | --- | --- |

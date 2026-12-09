@@ -1284,3 +1284,38 @@ private final class AppEventRecorder: EventLogging, @unchecked Sendable {
         }
     }
 }
+
+@MainActor extension NativeActionsTests {
+    @Test func quitTriggerClassifiesAppleEventsAndInputEvents() {
+        let quitClass = AEEventClass(kCoreEventClass), quitID = AEEventID(kAEQuitApplication)
+        #expect(QuitTrigger.classify(appleEventClass: quitClass, appleEventID: quitID, eventType: nil) == .system)
+        #expect(QuitTrigger.classify(appleEventClass: quitClass, appleEventID: quitID, eventType: .keyDown) == .system)
+        #expect(QuitTrigger.classify(appleEventClass: quitClass, appleEventID: AEEventID(kAEOpenApplication), eventType: .keyDown) == .keyboard)
+        #expect(QuitTrigger.classify(appleEventClass: nil, appleEventID: nil, eventType: .keyDown) == .keyboard)
+        for type: NSEvent.EventType in [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp] {
+            #expect(QuitTrigger.classify(appleEventClass: nil, appleEventID: nil, eventType: type) == .click)
+        }
+        #expect(QuitTrigger.classify(appleEventClass: nil, appleEventID: nil, eventType: .flagsChanged) == .other)
+        #expect(QuitTrigger.classify(appleEventClass: nil, appleEventID: nil, eventType: nil) == .other)
+        #expect(QuitTrigger.allCases.map(\.rawValue) == ["system", "keyboard", "click", "other"])
+    }
+    @Test func shouldTerminateRecordsOneQuitEvent() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-quit-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let notifier = UserNotifier(service: NotificationServiceStub())
+        let controller = WatchController(transport: URLSessionTransport.standard(), installed: nil, store: WatchStore(fileURL: dir.appendingPathComponent("state.json")), notifier: notifier)
+        let log = AppEventRecorder()
+        let delegate = AppDelegate(controller: controller, notifier: notifier, log: log, uptime: { 165.9 })
+        delegate.launchUptime = 100
+        #expect(delegate.applicationShouldTerminate(NSApplication.shared) == .terminateNow)
+        let quits = log.events.filter { $0.0 == "app.quit" }
+        #expect(quits.count == 1)
+        let fields = try #require(quits.first?.1)
+        #expect(fields == ["trigger": .string("other"), "upgradeWaiting": .bool(false), "uptimeSeconds": .int(65)])
+
+        let unlaunchedLog = AppEventRecorder()
+        _ = AppDelegate(controller: controller, notifier: notifier, log: unlaunchedLog, uptime: { 165.9 }).applicationShouldTerminate(NSApplication.shared)
+        #expect(unlaunchedLog.events.map(\.0) == ["app.quit"])
+        #expect(unlaunchedLog.events.first?.1["uptimeSeconds"] == .int(0))
+    }
+}

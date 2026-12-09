@@ -669,7 +669,13 @@ The app writes a local JSON Lines event log at
 UTC timestamp (`t`), event name, and relevant fields. It includes package names,
 versions, HTTP validators, and error details; nothing is sent elsewhere. Upgrade
 runs emit `upgrade.start`, `upgrade.route`, `upgrade.step`, and `upgrade.end`;
-`app.launch` records upgrader availability. Files
+`app.launch` records upgrader availability. Every quit request records
+`app.quit` with `trigger` (`system` for a quit Apple Event such as logout,
+restart, shutdown, Dock Quit or `osascript`; `keyboard` for ⌘Q; `click` for the
+popover's power button or a menu click; otherwise `other`), `upgradeWaiting`
+(whether quitting waits for an upgrade to settle) and `uptimeSeconds` since
+launch, so a log that ends without `app.quit` before the next `app.launch`
+points to a crash or forced kill rather than a quit. Files
 rotate at about 2 MB with two archives, for a ceiling of about 6 MB. Settings
 provides **Show log in Finder**. For example, read recent events with:
 
