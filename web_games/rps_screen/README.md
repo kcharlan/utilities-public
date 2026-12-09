@@ -44,7 +44,8 @@ Paper, and Paper beats Rock.
 - `script.js`: Game engine, physics, collision, balancing logic, and rendering.
 - `style.css` defines the layout and appearance modes.
 - `skins.js` registers packs and resolves choices and seasons.
-- `skins/classic/` and `skins/christmas/` contain pack definitions and piece pictures.
+- `skins/classic/`, `skins/christmas/` and `skins/new_year/` contain pack definitions and
+  piece pictures.
 - `tests/` contains the shared harness and Node tests.
 
 ## Adding a skin
@@ -65,9 +66,10 @@ complete example.
 
 Optional `field` and `accent` objects each provide `light` and `dark` CSS
 values. Optional `season` has inclusive `start` and `end` dates in `MM-DD`
-format. A start after the end wraps over New Year. Without a season, Auto does
-not select the pack. A pack with a missing picture is unavailable, except
-Classic, which falls back to a colored disc and text for that piece.
+format. A start after the end wraps over New Year, as `skins/new_year/skin.js`
+does. Without a season, Auto does not select the pack. A pack with a missing
+picture is unavailable, except Classic, which falls back to a colored disc and
+text for that piece.
 
 New pictures should be 512 × 512 PNGs with transparent backgrounds, rendered
 together in a consistent stylized 3D cartoon style with soft upper-left light,

@@ -149,10 +149,19 @@ test('classic by default', async () => {
 test('stored choice is read at start-up', async () => {
     const p = await loaded({ stored: 'christmas' }); assert.equal(p.run('activeSkin.id'), 'christmas');
 });
-test('auto picks christmas in season', async () => {
-    for (const [date, expected] of [[10, 'christmas'], [26, 'classic']]) {
-        const p = await loaded({ date: day(12, date) }); assert.equal(p.run('activeSkin.id'), expected);
+test('auto picks each seasonal pack in its season', async () => {
+    // The New Year season starts the day after Christmas ends and wraps over 1 January.
+    for (const [month, date, expected] of [[11, 30, 'classic'], [12, 10, 'christmas'], [12, 25, 'christmas'],
+        [12, 26, 'new_year'], [12, 31, 'new_year'], [1, 1, 'new_year'], [1, 2, 'new_year'], [1, 3, 'classic']]) {
+        const p = await loaded({ date: day(month, date) }); assert.equal(p.run('activeSkin.id'), expected, `${month}-${date}`);
     }
+});
+test('new year pack names its pieces in beat order', async () => {
+    const p = await loaded({ stored: 'new_year' });
+    assert.deepEqual(entryNames(p, ['rockCount', 'paperCount', 'scissorsCount']), ['Clock', 'Champagne', 'Fireworks']);
+    assert.deepEqual([0, 1, 2].map(slot => p.run(`RPS_SKINS.verbSentence(activeSkin, ${slot})`)),
+        ['Clock sets off fireworks.', 'Champagne toasts clock.', 'Fireworks pop champagne.']);
+    for (const slot of [0, 1, 2]) assert.match(p.run(`RPS_SKINS.imagePath(activeSkin, ${slot})`), /^skins\/new_year\/[a-z]+\.png$/);
 });
 test('throwing storage does not stop the page', async () => {
     const p = await loaded({ storageThrows: true }); assert.equal(p.run('activeSkin.id'), 'classic');
@@ -285,17 +294,17 @@ const label = el => el.children.at(-1)?.textContent;
 const key = (p, value) => p.fire(p.element('skinTray'), 'keydown', { key: value });
 
 test('skin button reflects fixed and automatic choices', async () => {
-    for (const [options, expected] of [[{ stored: 'classic' }, 'Classic'], [{}, 'Auto: Classic'], [{ date: day(12, 10) }, 'Auto: Christmas']]) {
+    for (const [options, expected] of [[{ stored: 'classic' }, 'Classic'], [{}, 'Auto: Classic'], [{ date: day(12, 10) }, 'Auto: Christmas'], [{ date: day(12, 31) }, 'Auto: New Year']]) {
         const p = await loaded(options);
         assert.equal(label(p.element('skinButton')), expected);
     }
 });
 
 test('picker lists available skins with beat-order pictures and labels', async () => {
-    for (const [options, expected] of [[{ date: day(12, 10) }, ['auto', 'classic', 'christmas']], [{ failImages: ['sleigh'] }, ['auto', 'classic']]]) {
+    for (const [options, expected] of [[{ date: day(12, 10) }, ['auto', 'classic', 'christmas', 'new_year']], [{ failImages: ['sleigh'] }, ['auto', 'classic', 'new_year']], [{ failImages: ['sleigh', 'clock'] }, ['auto', 'classic']]]) {
         const p = await loaded(options); openPicker(p);
         assert.deepEqual(tiles(p).map(t => t.dataset.skin), expected);
-        assert.deepEqual(tiles(p).map(label), expected.map(id => ({ auto: 'Auto, by date', classic: 'Classic', christmas: 'Christmas' })[id]));
+        assert.deepEqual(tiles(p).map(label), expected.map(id => ({ auto: 'Auto, by date', classic: 'Classic', christmas: 'Christmas', new_year: 'New Year' })[id]));
         if (tile(p, 'christmas')) {
             const sources = t => t.children[0].children.filter(el => el.tagName === 'IMG').map(el => el.src);
             assert.deepEqual(sources(tile(p, 'auto')), ['skins/christmas/sleigh.png', 'skins/christmas/candy_canes.png', 'skins/christmas/reindeer.png']);
