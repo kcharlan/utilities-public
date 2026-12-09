@@ -581,7 +581,7 @@ public struct SudoClassifier: Sendable {
                 if let reported = entry["target"] {
                     guard let path = reported as? String, URL(fileURLWithPath: path).standardizedFileURL.path == target.standardizedFileURL.path else { return "An artifact has a custom destination." }
                 }
-                if let reason = Self.destinationReason(target, link: links.contains(kind), stagedDirectory: stagedDirectory, appSource: appSource, creatingDirectory: false) { return reason }
+                if let reason = Self.destinationReason(target, link: links.contains(kind), app: kind == "app" || kind == "suite", stagedDirectory: stagedDirectory, appSource: appSource, creatingDirectory: false) { return reason }
             }
         }
         return nil
@@ -590,7 +590,7 @@ public struct SudoClassifier: Sendable {
     private static func generatedCompletionsReason(_ entry: [String: Any], apps: [String], stagedDirectory: URL, destinations: [String: URL]) -> String? {
         let invalid = "An artifact has invalid metadata."
         guard entry["target"] == nil, let args = entry["generate_completions_from_executable"] as? [Any], args.count >= 2,
-              args.dropFirst().dropLast().allSatisfy({ $0 is String }),
+              args.dropLast().allSatisfy({ $0 is String }),
               let options = args.last as? [String: Any], Set(options.keys).isSubset(of: ["base_name", "shell_parameter_format", "shells"]),
               let shells = options["shells"] as? [String], !shells.isEmpty,
               shells.allSatisfy({ ["bash", "zsh", "fish", "pwsh"].contains($0) }) else { return invalid }
@@ -605,7 +605,7 @@ public struct SudoClassifier: Sendable {
         for shell in shells {
             let kind = shell + "_completion"
             guard let base = destinations[kind], let target = destination(kind, name: name, base: base) else { return "An artifact destination couldn't be verified." }
-            if let reason = destinationReason(target, link: true, stagedDirectory: stagedDirectory, appSource: nil, creatingDirectory: true) { return reason }
+            if let reason = destinationReason(target, link: true, app: false, stagedDirectory: stagedDirectory, appSource: nil, creatingDirectory: true) { return reason }
         }
         return nil
     }
@@ -627,8 +627,9 @@ public struct SudoClassifier: Sendable {
     }
     /// Checks that `target` can be replaced without elevated access. A link kind accepts an existing link into the
     /// stage, or, with `appSource`, one resolving to that source. `creatingDirectory` accepts a missing parent
-    /// directory when its nearest existing ancestor is a writable directory.
-    private static func destinationReason(_ target: URL, link: Bool, stagedDirectory: URL, appSource: String?, creatingDirectory: Bool) -> String? {
+    /// directory when its nearest existing ancestor is a writable directory. `app` marks an `app` or `suite` destination,
+    /// whose removal failure may be macOS App Management rather than file permissions.
+    private static func destinationReason(_ target: URL, link: Bool, app: Bool, stagedDirectory: URL, appSource: String?, creatingDirectory: Bool) -> String? {
         var directory = target.deletingLastPathComponent(), info = stat(), missing = false
         while creatingDirectory, directory.path != "/", lstat(directory.path, &info) != 0, errno == ENOENT {
             directory = directory.deletingLastPathComponent()
@@ -647,24 +648,35 @@ public struct SudoClassifier: Sendable {
                 let source = appSource.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().standardizedFileURL.path }
                 guard resolved.hasPrefix(stage + "/") || resolved == source else { return "An existing link points outside this cask." }
             } else if !link, !removableTree(target) {
+                if app, let reason = appManagementReason(owner: info.st_uid, mode: info.st_mode, accessError: { access(target.path, W_OK) == 0 ? 0 : errno }) { return reason }
                 return "An existing artifact can't be removed without elevated access."
             }
         } else if errno != ENOENT { return "An artifact destination couldn't be inspected." }
         return nil
     }
+    /// macOS App Management denies writes to some apps with `EPERM` even when the current user owns them and holds the
+    /// owner-write bit. Returns the reason naming that permission when `owner`, `mode` and `accessError` (the `errno`
+    /// of a failed write `access` on the app, or 0) show exactly that; nil otherwise.
+    static func appManagementReason(owner: uid_t, mode: mode_t, accessError: () -> Int32) -> String? {
+        guard owner == getuid(), mode & S_IWUSR != 0, accessError() == EPERM else { return nil }
+        return "macOS App Management permission is needed to replace this app. Allow Brew Version in System Settings, Privacy & Security, App Management."
+    }
     /// A binary source: a relative staged path, or an absolute path strictly inside one of `apps` under `appDirectory`.
-    /// Returns the source's file name and, for an absolute source, its standardized path.
+    /// Homebrew uses an absolute source as written, so it is checked raw, never standardized.
+    /// Returns the source's file name and, for an absolute source, the path itself.
     private static func binarySource(_ source: String, apps: [String], appDirectory: URL?) -> (name: String, absolutePath: String?)? {
         if relativeStagedPath(source) { return ((source as NSString).lastPathComponent, nil) }
-        guard source.hasPrefix("/"), let appDirectory else { return nil }
-        let path = URL(fileURLWithPath: source).standardizedFileURL.path
-        guard apps.contains(where: { path.hasPrefix(appDirectory.appendingPathComponent($0).standardizedFileURL.path + "/") }) else { return nil }
-        return ((path as NSString).lastPathComponent, path)
+        guard source.hasPrefix("/"), plainComponents(source.dropFirst()), let appDirectory else { return nil }
+        guard apps.contains(where: { source.hasPrefix(appDirectory.appendingPathComponent($0).path + "/") }) else { return nil }
+        return ((source as NSString).lastPathComponent, source)
     }
     /// A non-empty path relative to the stage whose components are all non-empty and neither `.` nor `..`.
     private static func relativeStagedPath(_ path: String) -> Bool {
-        !path.isEmpty && !path.hasPrefix("/") && !path.hasPrefix("~")
-            && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
+        !path.hasPrefix("/") && !path.hasPrefix("~") && plainComponents(Substring(path))
+    }
+    /// A non-empty path whose `/`-separated components are all non-empty and neither `.` nor `..`.
+    private static func plainComponents(_ path: Substring) -> Bool {
+        !path.isEmpty && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
     }
     /// A single file name: non-empty, no `/`, not `.` or `..`, and not starting with `~`.
     private static func plainFileName(_ name: String) -> Bool {

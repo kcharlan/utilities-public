@@ -1537,7 +1537,7 @@ private func syntheticCaskReason(_ artifacts: [[String: Any]], installed: [[Stri
     #expect(try syntheticCaskReason([["zap": directives]], stage: root, destinations: [:]) == nil)
     #expect(try syntheticCaskReason([["zap": directives]], installed: [], stage: root, destinations: [:]) == nil)
     #expect(try syntheticCaskReason([["uninstall": directives]], stage: root, destinations: [:]) == "An uninstall directive may require elevated access.")
-    #expect(try syntheticCaskReason([["zap": directives, "target": root.path]], stage: root, destinations: [:]) != nil)
+    #expect(try syntheticCaskReason([["zap": directives, "target": root.path]], stage: root, destinations: [:]) == "An uninstall directive may require elevated access.")
 }
 
 @Test func caskClassifierAdmitsBinaryInsideStageSubdirectory() throws {
@@ -1600,9 +1600,30 @@ private func syntheticCaskReason(_ artifacts: [[String: Any]], installed: [[Stri
     let escaping = app.path + "/../Other.app/synthetic-tool"
     #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [escaping]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
     #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [app.path]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    // Homebrew uses an absolute source as written, so a `.` or `..` component is refused rather than standardized away.
+    for raw in [app.path + "/Contents/Resources/synthetic-tool/.", app.path + "/Contents/x/../MacOS/synthetic-tool"] {
+        #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [raw]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.", "source \(raw)")
+    }
     try FileManager.default.removeItem(at: link)
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("elsewhere"))
     #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [source.path]]], stage: stage, destinations: destinations) == "An existing link points outside this cask.")
+}
+
+@Test func caskClassifierNamesAppManagementDenial() throws {
+    let appManagement = "macOS App Management permission is needed to replace this app. Allow Brew Version in System Settings, Privacy & Security, App Management."
+    let me = getuid(), directory = S_IFDIR | 0o755
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: directory, accessError: { EPERM }) == appManagement)
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: directory, accessError: { EACCES }) == nil)
+    #expect(SudoClassifier.appManagementReason(owner: me &+ 1, mode: directory, accessError: { EPERM }) == nil)
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: S_IFDIR | 0o555, accessError: { EPERM }) == nil)
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: directory, accessError: { 0 }) == nil)
+    // End to end: an app the owner can't write fails access with EACCES, so the generic reason stands.
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-app-management-\(UUID())")
+    let stage = root.appendingPathComponent("stage"), apps = root.appendingPathComponent("apps"), app = apps.appendingPathComponent("Synthetic.app")
+    defer { chmod(app.path, 0o700); try? FileManager.default.removeItem(at: root) }
+    for directory in [stage, app] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    #expect(chmod(app.path, 0o500) == 0)
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]]], stage: stage, destinations: ["app": apps]) == "An existing artifact can't be removed without elevated access.")
 }
 
 @Test func caskClassifierAdmitsGeneratedCompletions() throws {
@@ -1642,6 +1663,7 @@ private func syntheticCaskReason(_ artifacts: [[String: Any]], installed: [[Stri
         [["generate_completions_from_executable": ["bin/synthetic-tool", "completion"]]],
         [["generate_completions_from_executable": ["bin/synthetic-tool", 1, ["shells": ["bash"]]]]],
         [["generate_completions_from_executable": [["shells": ["bash"]]]]],
+        [["generate_completions_from_executable": [1, ["shells": ["bash"]]]]],
         [["generate_completions_from_executable": ["bin/synthetic-tool", ["shells": ["bash"]]], "target": bash.path]]
     ]
     for artifacts in invalid {

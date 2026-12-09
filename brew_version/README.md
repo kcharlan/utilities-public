@@ -469,8 +469,8 @@ attempt failed before package work. **Run in Terminal** retries still-installed
 casks that failed or refused without a password.
 
 **What runs without Terminal.** Formulae always upgrade silently. A cask does
-when both its new definition and its installed definition only place apps,
-fonts, command-line tools, manual pages and shell completions (including
+when both its new definition and its installed definition only place apps and
+app suites, fonts, command-line tools, manual pages and shell completions (including
 completions generated from the cask's own command) in Homebrew's default
 directories, and otherwise only quit or signal the app, remove its login item
 or move files to the Trash; when those destinations are writable and anything
@@ -483,11 +483,12 @@ and the strip names the package and the reason. `SudoClassifier` and
 `CaskPreflight` in `Sources/BrewVersionCore/BrewUpgrade.swift` hold the exact
 rules.
 
-The first silent upgrade that replaces an app in `/Applications` can make macOS
-ask whether Brew Version may update other apps. Without that permission the
-upgrade fails and the row shows brew's own message naming App Management.
-Allow Brew Version under Privacy & Security, App Management, or use **Run in
-Terminal**.
+macOS protects some apps in `/Applications` with App Management. Until Brew
+Version is allowed under System Settings, Privacy & Security, App Management,
+those apps upgrade in Terminal and the strip says so. macOS does not prompt for
+this on its own, so add Brew Version there with the + button. If the permission
+is lost mid-upgrade, the row shows brew's own App Management message and offers
+**Run in Terminal**.
 
 **Show output** opens the private per-run log. Settings also provides **Show
 upgrade output**. The newest five logs are retained under `~/Library/Logs/Brew
