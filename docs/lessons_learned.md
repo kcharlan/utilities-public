@@ -1,5 +1,11 @@
 # Lessons learned
 
+## 2026-12-09: Fix the date range for dense chart hit tests
+
+A wider all-history range changed the overlap of release dots on phones.
+Keep the date range fixed when a test depends on a specific overlap, and
+verify that narrowing the range makes a covered release directly selectable.
+
 ## 2026-12-08: Check Brew Version's upgrade route against real casks
 
 Brew Version's password check sent most real casks to Terminal. Each rule was

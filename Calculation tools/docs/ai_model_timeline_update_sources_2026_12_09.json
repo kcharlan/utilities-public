@@ -1,0 +1,318 @@
+{
+  "checked": "2026-12-09",
+  "latestRelease": "2026-12-09",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_06.json",
+  "preservedHistoricalRows": 765,
+  "additions": [
+    {
+      "model": "GENESIS 2.0 (announcement)",
+      "lab": "WeRide",
+      "date": "2026-12-09",
+      "tier": "specialty",
+      "note": "Proprietary driving world model that turns recorded road scenes into controllable simulations. WeRide described internal use and did not announce public model access.",
+      "source": "https://ir.weride.ai/news-releases/news-release-details/weride-unveils-genesis-20-advancing-world-models-reconstructing"
+    },
+    {
+      "model": "Magenta RealTime 3",
+      "lab": "Google",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "Local music model that listens to live audio and generates synchronized accompaniment. Google published downloadable weights, inference code and a macOS app.",
+      "source": "https://magenta.withgoogle.com/magenta-realtime-3"
+    },
+    {
+      "model": "MIRAGE family",
+      "lab": "Kyutai",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "Seven streaming vision-language assistants from 0.8B to 9B parameters. They continuously process video and learn when to answer or remain silent. Kyutai published checkpoints, code and a demo.",
+      "source": "https://kyutai.org/blog/2026-12-08-mirage/"
+    },
+    {
+      "model": "Muse Ember 1.1",
+      "lab": "Meta",
+      "date": "2026-12-08",
+      "tier": "small",
+      "note": "Update to the smallest Muse model, with improvements in coding, computer use and multimodal reasoning. Meta launched it in Muse Code and the Meta Model API.",
+      "source": "https://research.meta.ai/blog/muse-ember-1-1"
+    },
+    {
+      "model": "Nano Banana 3",
+      "lab": "Google",
+      "date": "2026-12-08",
+      "tier": "specialty",
+      "note": "Google’s lead image generation and editing model adds object-level edits, transparent backgrounds and better consistency across edits. Google introduced it in Gemini and made it available through the Gemini API.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/"
+    },
+    {
+      "model": "Qwen-Audio-3.1-Understanding",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-08",
+      "tier": "specialty",
+      "note": "Hosted audio-language model for speech and general audio understanding, including transcription that identifies speakers and analysis of music and environmental sounds.",
+      "source": "https://www.alibabacloud.com/help/en/model-studio/newly-released-models"
+    },
+    {
+      "model": "Theta",
+      "lab": "Weight Space Labs",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "Three-billion-parameter research model that compresses neural-network weights into representations and decodes them back into weights. The release includes a checkpoint and code.",
+      "source": "https://weightspacelabs.ai/theta/"
+    },
+    {
+      "model": "Vega (early access)",
+      "lab": "Niantic Spatial",
+      "date": "2026-12-08",
+      "tier": "specialty",
+      "note": "Geospatial foundation model that reconstructs real places in 3D from photos and sensor data. Niantic Spatial opened early access for reconstruction and visual positioning.",
+      "source": "https://www.nianticspatial.com/blog/vega"
+    },
+    {
+      "model": "Beyond Pixels world model family",
+      "lab": "Kyutai",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "Research checkpoints that simulate gameplay from video and structured game state. Kyutai published weights for its state-centric and dual-stream approaches.",
+      "source": "https://kyutai.org/beyondpixels/"
+    },
+    {
+      "model": "Cohere Transcribe 2",
+      "lab": "Cohere",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "Two-billion-parameter speech recognizer for 14 languages with automatic language detection and word-level timestamps. Cohere released Apache-2.0 weights and hosted API access.",
+      "source": "https://docs.cohere.com/changelog/transcribe-2"
+    },
+    {
+      "model": "Cohere Transcribe 2 Nano",
+      "lab": "Cohere",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "Smaller 450M speech recognition checkpoint for edge and high-throughput use, released with Apache-2.0 weights and hosted API access.",
+      "source": "https://docs.cohere.com/changelog/transcribe-2"
+    },
+    {
+      "model": "HappyWan",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-07",
+      "tier": "specialty",
+      "note": "Hosted reference-guided video model for generation and extension, with optional first- and last-frame controls. Model Studio lists clips up to 45 seconds at resolutions up to 1080p.",
+      "source": "https://www.alibabacloud.com/help/en/model-studio/newly-released-models"
+    },
+    {
+      "model": "HappyWan Prime",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-07",
+      "tier": "specialty",
+      "note": "Faster hosted version of HappyWan with the same generation and extension modes.",
+      "source": "https://www.alibabacloud.com/help/en/model-studio/newly-released-models"
+    },
+    {
+      "model": "Scribe v3 Live Medical (realtime translation access)",
+      "lab": "ElevenLabs",
+      "date": "2026-12-07",
+      "tier": "specialty",
+      "note": "ElevenLabs made the existing medical transcription model selectable in its realtime translation API.",
+      "source": "https://elevenlabs.io/docs/changelog/2026/12/7"
+    },
+    {
+      "model": "Vidu S3 family (open weights)",
+      "lab": "ShengShu Technology",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "ShengShu released Pro and Mini weights for the Avatar and Editing models. The community license restricts use in several territories. The Game research model was described in the paper.",
+      "source": "https://huggingface.co/GensPI/Vidu-S3"
+    },
+    {
+      "model": "Spero-1 (open weights)",
+      "lab": "PatientDesk AI",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "English text-to-speech model based on Qwen3-TTS. The release includes Apache-2.0 adapters and inference code.",
+      "source": "https://huggingface.co/cloud0day3/spero-1"
+    },
+    {
+      "model": "Vidu S3 family (research announcement)",
+      "lab": "ShengShu Technology",
+      "date": "2026-12-03",
+      "tier": "specialty",
+      "note": "Technical report introduced real-time video models for avatars, live video editing and stylizing gameplay. The later public weight release covered the Avatar and Editing models.",
+      "source": "https://arxiv.org/abs/2612.05429v1"
+    },
+    {
+      "model": "Scribe v3 Live Medical (ElevenAgents release)",
+      "lab": "ElevenLabs",
+      "date": "2026-11-17",
+      "tier": "specialty",
+      "note": "ElevenLabs made the medical speech recognition model available in ElevenAgents for live healthcare conversations.",
+      "source": "https://elevenlabs.io/blog/scribe-v3-live-medical"
+    }
+  ],
+  "corrections": [],
+  "dateEvidence": [
+    {
+      "models": [
+        "Nano Banana 3",
+        "Muse Ember 1.1",
+        "Magenta RealTime 3"
+      ],
+      "sourceURLs": [
+        "https://blog.google/innovation-and-ai/models-and-research/gemini-models/nano-banana-3/",
+        "https://research.meta.ai/blog/muse-ember-1-1",
+        "https://magenta.withgoogle.com/magenta-realtime-3"
+      ],
+      "result": "All three maker announcements are dated December 8. Secondary coverage of Ember and Magenta on December 9 does not move the original events."
+    },
+    {
+      "models": [
+        "HappyWan",
+        "HappyWan Prime"
+      ],
+      "sourceURLs": [
+        "https://www.alibabacloud.com/help/en/model-studio/newly-released-models"
+      ],
+      "result": "Model Studio dates both endpoints December 7. The December 8 US endpoint for Prime adds a regional route for the same variant."
+    },
+    {
+      "models": [
+        "Vidu S3 family (research announcement)",
+        "Vidu S3 family (open weights)"
+      ],
+      "sourceURLs": [
+        "https://arxiv.org/abs/2612.05429",
+        "https://huggingface.co/GensPI/Vidu-S3"
+      ],
+      "result": "The original report is dated December 3. Its December 7 revision and the checkpoint repository establish the Avatar and Editing weight release."
+    },
+    {
+      "models": [
+        "MIRAGE family"
+      ],
+      "sourceURLs": [
+        "https://arxiv.org/abs/2612.11602",
+        "https://github.com/kyutai-labs/mirage",
+        "https://kyutai.org/blog/2026-12-08-mirage/"
+      ],
+      "result": "The report was submitted December 7 UTC. Kyutai dates the public rollout December 8 and links the checkpoints and code."
+    },
+    {
+      "models": [
+        "Spero-1 (open weights)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/cloud0day3/spero-1/commits/main",
+        "https://arxiv.org/abs/2612.08475",
+        "https://www.designarena.ai/leaderboard/audio/audiorealismbench",
+        "https://ttsnavi.com/blog/spero-1-open-english-tts-qwen3-tts-lora-top-model-design-arena-audio-realism-281-battles-vendor-run-evals/"
+      ],
+      "result": "The checkpoint repository was published December 3. The technical report was submitted December 5 and does not set the weights date."
+    },
+    {
+      "models": [
+        "Scribe v3 Live Medical (ElevenAgents release)",
+        "Scribe v3 Live Medical (realtime translation access)"
+      ],
+      "sourceURLs": [
+        "https://elevenlabs.io/blog/scribe-v3-live-medical",
+        "https://elevenlabs.io/docs/changelog/2026/12/7"
+      ],
+      "result": "The maker dated ElevenAgents access November 17 and added realtime translation access December 7. The earlier November 11 announcement remains the main entry."
+    },
+    {
+      "models": [
+        "Beyond Pixels world model family"
+      ],
+      "sourceURLs": [
+        "https://kyutai.org/",
+        "https://kyutai.org/beyondpixels/"
+      ],
+      "result": "The lab’s news index dates the research release December 7. The linked project page supplies the weights and code."
+    }
+  ],
+  "exclusions": [
+    {
+      "candidate": "Tinsel Alpha and the December 8 Muse Ember gateway listings",
+      "reason": "The stealth listing and subsequent partner endpoints represent the same Meta release. Meta’s own December 8 API launch is recorded.",
+      "sources": [
+        "https://research.meta.ai/blog/muse-ember-1-1",
+        "https://vercel.com/changelog/muse-ember-1-1-now-available-on-ai-gateway-for-free"
+      ]
+    },
+    {
+      "candidate": "GLM 5.3 Flash Cybersecurity (HeimdaLLM)",
+      "reason": "Gateway listing with no dated maker announcement for this exact configuration.",
+      "sources": [
+        "https://llmgateway.io/timeline",
+        "https://docs.z.ai/guides/vlm/glm-5.3-flash"
+      ]
+    },
+    {
+      "candidate": "HappyWan on fal and HappyWan Prime US",
+      "reason": "The former is a reseller listing and the latter an additional regional route for the already released fast variant.",
+      "sources": [
+        "https://www.alibabacloud.com/help/en/model-studio/newly-released-models",
+        "https://fal.ai/changelog"
+      ]
+    },
+    {
+      "candidate": "Qwen and Wan global deployment-scope listings",
+      "reason": "The December 7–8 entries for Qwen4-Max, Qwen3.8-Omni-Flash, Qwen3.8-Flash, Qwen3.7-Plus, Qwen3.7-Text-Embedding, Qwen-Image 3.0 and 3.0 Pro, and Wan 3.0 and Prime concern prior models on the same service.",
+      "sources": [
+        "https://www.alibabacloud.com/help/en/model-studio/newly-released-models",
+        "https://docs.qwencloud.com/changelog/models"
+      ]
+    },
+    {
+      "candidate": "DeepSeek V4 Pro 0813 and Kimi K3.1 Pro on Model Studio",
+      "reason": "New hosting for existing third-party models.",
+      "sources": [
+        "https://www.alibabacloud.com/help/en/model-studio/newly-released-models"
+      ]
+    },
+    {
+      "candidate": "Nano Banana 3 in Search, Flow, Workspace and Gemini Notebook",
+      "reason": "Product integrations for the same model included in the December 8 launch, or new features for those products.",
+      "sources": [
+        "https://blog.google/innovation-and-ai/products/gemini-app/nano-banana-3-gemini-app/",
+        "https://blog.google/innovation-and-ai/products/gemini-notebook/comic/"
+      ]
+    },
+    {
+      "candidate": "JoyAI-VL-Preview",
+      "reason": "The intelligence index lists this exact checkpoint, but no dated first-party release was established.",
+      "sources": [
+        "https://artificialanalysis.ai/leaderboards/models"
+      ]
+    },
+    {
+      "candidate": "Theta as first of a new kind",
+      "reason": "Earlier weight-space models also learn representations and generate weights. The release establishes a change in scale, without independent evidence of a new kind.",
+      "sources": [
+        "https://weightspacelabs.ai/theta/",
+        "https://openaccess.thecvf.com/content/CVPR2026/papers/Zeng_Generative_Modeling_of_Weights_Generalization_or_Memorization_CVPR_2026_paper.pdf"
+      ]
+    }
+  ],
+  "levelChanges": [],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month",
+      "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+      "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+      "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+      "https://artificialanalysis.ai/music/leaderboard/instrumental",
+      "https://openrouter.ai/rankings/image",
+      "https://openrouter.ai/rankings/video",
+      "https://openrouter.ai/rankings/speech",
+      "https://openrouter.ai/rankings/decisions",
+      "https://openrouter.ai/rankings/transcription",
+      "https://openrouter.ai/rankings/embeddings",
+      "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html",
+      "https://huggingface.co/spaces/hf-audio/open_asr_leaderboard",
+      "https://www.designarena.ai/leaderboard/audio/audiorealismbench"
+    ],
+    "result": "The top 25 scored entries in the current intelligence table and the named authors at or above 1% of the latest complete week’s OpenRouter text requests were already represented on the roster. The specialist checks supplied evidence for the Cohere and Spero additions."
+  }
+}

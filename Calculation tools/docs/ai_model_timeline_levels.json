@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-06",
+ "checked": "2026-12-09",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -45,6 +45,188 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "GENESIS 2.0 (announcement)",
+   "lab": "WeRide",
+   "date": "2026-12-09",
+   "level": 3,
+   "field": "world",
+   "reason": "Announced; no public access verified"
+  },
+  {
+   "model": "Magenta RealTime 3",
+   "lab": "Google",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "audio",
+   "reason": "Research music model outside the lab’s lead Lyria line"
+  },
+  {
+   "model": "MIRAGE family",
+   "lab": "Kyutai",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Muse Ember 1.1",
+   "lab": "Meta",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "general",
+   "reason": "Snapshot: version 1.1 with improved coding and multimodal reasoning",
+   "of": {
+    "model": "Muse Ember",
+    "date": "2026-11-09"
+   },
+   "kind": "snapshot",
+   "label": "version 1.1 with improved coding and multimodal reasoning"
+  },
+  {
+   "model": "Nano Banana 3",
+   "lab": "Google",
+   "date": "2026-12-08",
+   "level": 2,
+   "field": "image",
+   "reason": "Roster lab, lead image model"
+  },
+  {
+   "model": "Qwen-Audio-3.1-Understanding",
+   "lab": "Alibaba (Qwen)",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "audio",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Theta",
+   "lab": "Weight Space Labs",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Vega (early access)",
+   "lab": "Niantic Spatial",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Beyond Pixels world model family",
+   "lab": "Kyutai",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Cohere Transcribe 2",
+   "lab": "Cohere",
+   "date": "2026-12-07",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Cohere Transcribe 2 placed third overall and first among open models on the independent Hugging Face Open ASR Leaderboard at launch (https://huggingface.co/spaces/hf-audio/open_asr_leaderboard)."
+  },
+  {
+   "model": "Cohere Transcribe 2 Nano",
+   "lab": "Cohere",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "audio",
+   "reason": "Variant: smaller 450M checkpoint",
+   "of": {
+    "model": "Cohere Transcribe 2",
+    "date": "2026-12-07"
+   },
+   "kind": "variant",
+   "label": "smaller 450M checkpoint"
+  },
+  {
+   "model": "HappyWan",
+   "lab": "Alibaba (Qwen)",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "video",
+   "reason": "Distinct reference-video line with no verified ranking or usage evidence"
+  },
+  {
+   "model": "HappyWan Prime",
+   "lab": "Alibaba (Qwen)",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "video",
+   "reason": "Variant: faster hosted version",
+   "of": {
+    "model": "HappyWan",
+    "date": "2026-12-07"
+   },
+   "kind": "variant",
+   "label": "faster hosted version"
+  },
+  {
+   "model": "Scribe v3 Live Medical (realtime translation access)",
+   "lab": "ElevenLabs",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "audio",
+   "reason": "Later stage: realtime translation access",
+   "of": {
+    "model": "Scribe v3 Medical (announcement)",
+    "date": "2026-11-11"
+   },
+   "kind": "stage",
+   "label": "realtime translation access"
+  },
+  {
+   "model": "Vidu S3 family (open weights)",
+   "lab": "ShengShu Technology",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "video",
+   "reason": "Later stage: open weights for Avatar and Editing",
+   "of": {
+    "model": "Vidu S3 family (research announcement)",
+    "date": "2026-12-03"
+   },
+   "kind": "stage",
+   "label": "open weights for Avatar and Editing"
+  },
+  {
+   "model": "Spero-1 (open weights)",
+   "lab": "PatientDesk AI",
+   "date": "2026-12-03",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Spero v1 placed first among synthetic voices on the independent Design Arena Audio Realism Bench (https://www.designarena.ai/leaderboard/audio/audiorealismbench)."
+  },
+  {
+   "model": "Vidu S3 family (research announcement)",
+   "lab": "ShengShu Technology",
+   "date": "2026-12-03",
+   "level": 3,
+   "field": "video",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Scribe v3 Live Medical (ElevenAgents release)",
+   "lab": "ElevenLabs",
+   "date": "2026-11-17",
+   "level": 3,
+   "field": "audio",
+   "reason": "Later stage: ElevenAgents access",
+   "of": {
+    "model": "Scribe v3 Medical (announcement)",
+    "date": "2026-11-11"
+   },
+   "kind": "stage",
+   "label": "ElevenAgents access"
+  },
   {
    "model": "Vernier family",
    "lab": "Ai2",
@@ -1474,7 +1656,7 @@
    "date": "2026-11-11",
    "level": 3,
    "field": "audio",
-   "reason": "announced; nothing usable yet"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Scribe v3 / v3 Live",
@@ -6959,6 +7141,30 @@
   "World Labs": {
    "about": "World-model company founded in 2024 by Fei-Fei Li and others; acquired by AMD in 2026.",
    "source": "https://en.wikipedia.org/wiki/World_Labs"
+  },
+  "Kyutai": {
+   "about": "Paris nonprofit AI research lab founded in 2023, known for open speech and multimodal models.",
+   "source": "https://kyutai.org/"
+  },
+  "Niantic Spatial": {
+   "about": "Spatial computing company spun out of Niantic in 2025, focused on mapping and positioning.",
+   "source": "https://www.nianticspatial.com/blog/vega"
+  },
+  "PatientDesk AI": {
+   "about": "Healthcare voice automation company whose Spero Voice Lab develops speech synthesis models.",
+   "source": "https://arxiv.org/abs/2612.08475"
+  },
+  "ShengShu Technology": {
+   "about": "Chinese generative AI company that develops the Vidu video model family.",
+   "source": "https://www.genspi.com/en/vidu-s3/"
+  },
+  "Weight Space Labs": {
+   "about": "Research lab that develops models for encoding and generating neural-network weights.",
+   "source": "https://weightspacelabs.ai/theta/"
+  },
+  "WeRide": {
+   "about": "Autonomous driving company founded in 2017 that develops robotaxis and driver assistance.",
+   "source": "https://ir.weride.ai/news-releases/news-release-details/weride-unveils-genesis-20-advancing-world-models-reconstructing"
   }
  },
  "reasonText": {
