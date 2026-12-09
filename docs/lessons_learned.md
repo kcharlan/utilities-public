@@ -1,5 +1,22 @@
 # Lessons learned
 
+## 2026-12-08: Preserve explicit log selections
+
+A missing selected run must remain unavailable rather than silently selecting a
+different run. Revalidate the selected file against the store immediately
+before a Finder action, because an entry can disappear or change after listing.
+An explicit request for the default view clears the old selection even when the
+store is empty, while remaining ready to select a later first log.
+Track the selected active run across polls so its final output is followed even
+when it finishes between refreshes.
+
+## 2026-12-08: Compare temporary paths through canonical parents
+
+macOS may return the same temporary directory as `/var/...` and `/private/var/...`.
+Normalize the containing directory before comparing a selected log with an
+enumerated log, while retaining the final component so the log store's
+no-symlink file checks still apply. Cover both spellings in a selection test.
+
 ## 2026-12-05: Anchor shared check intervals
 
 Tripwire rescheduled checks from their finish times, so confirmation rechecks
@@ -2909,3 +2926,144 @@ the payload to the current drag token before changing state. An asynchronous
 completion must only clear the token that owns it; a later drag can already be
 in progress. SwiftUI's provider callback does not expose a reliable drag-end
 notification, so do not treat lingering local state alone as proof of a drag.
+
+## 2026-12-08: Allow a synthetic timeout child to start under load
+
+A 100 ms process deadline could expire before a synthetic shell emitted either
+stream during a busy full suite. Use a longer real deadline and a child that
+runs well beyond it, while still checking both output streams and an upper
+bound on elapsed time. Replace the shell with `exec` after its writes so the
+fixture leaves no sleeping descendant behind.
+
+## 2026-12-08: Reset signal dispositions in a spawned session
+
+A spawned process inherits ignored signals and the caller's signal mask even
+when it starts a new session. Synthetic timeout and Stop commands can then
+ignore SIGINT until they finish naturally. Set explicit default dispositions
+and an empty mask in the spawn attributes, and test the deadline against a
+child that would otherwise outlive it.
+
+## 2026-12-08: Do not validate capped command output as complete JSON
+
+A capture limit can stop after a syntactically valid JSON prefix while the
+command is still writing more bytes. Track truncation independently of the
+captured data, and reject incomplete captures before parsing them as evidence.
+
+## 2026-12-08: Keep verified identity separate from a managed version
+
+A package can have verified provenance while its managed version is unavailable.
+Do not treat identity alone as permission to start a formula upgrade: require the
+managed version at the execution boundary as well as at initial selection.
+
+## 2026-12-08: Let Stop latch while launch validation is running
+
+Holding a cancellation lock while reading launch configuration prevented Stop
+from being recorded until after spawn. Validate outside the lock, then acquire
+it to recheck cancellation and spawn as one short critical section. A held
+synthetic validator verifies that Stop returns and no child starts.
+
+## 2026-12-08: Select a cask metadata winner before validating its type
+
+Homebrew selects the greatest timestamp basename from every `.metadata/*/*`
+match before it checks for the caskfile. Filtering out non-directories before
+that selection can incorrectly recover an older caskfile and version. Select
+the winner first, then fail closed if it cannot contain the expected file.
+
+## 2026-12-08: Bind cask classification to the options used for info
+
+A cask's language and other options can change the definition returned by
+`brew info` without changing its destination settings. Record the effective
+cask options used for that query and require them to remain unchanged through
+classification and the eventual launch; otherwise the inspected artifacts may
+not be the ones Homebrew runs.
+
+## 2026-12-08: Darwin process exit can precede zombie status
+
+During Brew Version's synthetic PTY cancellation, `getsid` and `getpgid` both
+returned `ESRCH` for a process that `proc_pidinfo` still reported as non-zombie.
+Capture each syscall's errno immediately. Skip signaling an `ESRCH` target for
+that pass and repeat the owned-group inspection; keep other errors fail-closed
+and do not declare the group settled without the existing stable roster proof.
+
+## 2026-12-08: Prevent concurrent PTY owners inheriting each other's masters
+
+Brew Version's independent PTY tests passed alone but one waited for another
+helper to exit when both ran together. `forkpty` returned a master without
+close-on-exec, so a concurrent child inherited it and kept the first PTY open.
+Serialize the bridge's pipe setup, fork and master close-on-exec publication;
+the child must not acquire the inherited mutex. Run PTY tests together as well
+as individually so cross-process descriptor leaks are visible.
+
+## 2026-12-08: Keep PTY control input responsive under output backpressure
+
+A synchronous Terminal-output write blocked Brew Version from reading Control-C
+when the outer PTY stopped draining. Buffer output and input with bounded
+queues and poll both directions, retaining the group and draining output before
+committing completion. Use a synthetic signal handler for the regression: a
+shell trap may wait until its interrupted output operation returns.
+
+## 2026-12-08: Publish and retire PTY handoffs in ownership order
+
+A helper can publish a child record immediately before it dies, so recovery
+must inspect the helper first and then use one final status snapshot for both
+liveness and evidence. Retire a cancelled handoff from the active namespace
+before deleting its claim, and require a contender to reopen that namespace
+and verify its own claim before releasing its child. Preserve indexed step
+interruption, continue draining the transcript after display loss, and surface
+ownership errors while the run remains busy. Outer PTY signal processing keeps
+Control-C independent of a full helper input queue; a byte the OS refuses to
+enqueue cannot be observed by the helper.
+
+A retired directory can still be modified through a contender's already-open
+file descriptor. Check that the descriptor still identifies the active
+canonical directory after linking its claim. A gated child is only preparation:
+record its cancellation separately from a released step, and publish a released
+step's interruption and exit together in one synced status record. Treat outer
+PTY disconnection as a stop while continuing to drain the transcript.
+
+## 2026-12-08: Hold synthetic children until ownership assertions finish
+
+A one-second child in Brew Version's active-run test could finish before the
+main actor observed its startup marker under full-suite load. Hold the child on
+an explicit release marker with a bounded watchdog, and acknowledge release
+before cleanup. Keep the original ownership assertion and test the same case in
+the concurrent suite.
+
+## 2026-12-08: Keep owned-process polling off cooperative workers
+
+Brew Version's detached Swift tasks ran synchronous process polling loops and
+could occupy every cooperative worker during the concurrent suite. Dispatch the
+blocking loop through a continuation instead, and put semaphore-driven test
+fixtures on a blocking executor. A synthetic set of 32 held validations checks
+that every operation can start without starving unrelated work.
+
+## 2026-12-08: Tie persisted display values to their own receipt evidence
+
+A fresh targeted identity check cannot prove a version captured by an earlier
+full scan. Persist the display value produced by the verified receipt read
+itself, retain the prior value when that read cannot be verified, and keep
+ordinary prefix and self-updating app display semantics. Test mismatched scan
+and receipt versions and a redirected Homebrew container.
+
+## 2026-12-08: Preserve ownership and evidence when upgrade logs fail
+
+A Terminal sidecar can prove settlement even when its transcript is truncated;
+keep the recorded exit and report the log error independently. Retain pending
+handoffs through reconciliation attempts, and record silent child start and
+exit before fallible log finalization so failures do not become unattempted work.
+
+## 2026-12-08: Bind upgrade evidence to the exact step and managed version
+
+A cask's highest staged directory may be left over from an older operation;
+use the current saved caskfile's managed version for verified fallback display.
+Treat proven absence separately from unverified identity. Scope asynchronous
+progress to its originating command, and project a settled Terminal sidecar
+before using its outcome even when opening Terminal reports an error.
+
+A verified different canonical package in an earlier prefix is not an ambiguous
+receipt: continue searching other prefixes, while keeping an unreadable or
+inconsistent receipt unknown. Test same-short-name packages in both prefixes.
+
+### 2026-12-08: Terminal handoff publication and retirement
+
+A handoff is visible to recovery as soon as its canonical pending name exists. Write and sync a private scratch record before linking that name, and make the exclusive link the publication point. Retire malformed legacy pending records only after an exclusive cancellation wins against a helper claim; a helper must still revalidate the canonical directory before releasing work. After the active directory has been renamed to retired scratch, cleanup failures must not resurrect it as an active blocker. Startup log retention must first discover every possible live transcript and defer pruning when its path is unknown.

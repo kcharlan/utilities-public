@@ -15,8 +15,9 @@ import BrewVersionCore
         guard home.resolvingSymlinksInPath().path.hasPrefix(temporary.path + "/"),
               (try FileManager.default.attributesOfItem(atPath: home.path)[.posixPermissions] as? NSNumber)?.intValue == 0o700 else { fatalError("Snapshots require a private OS temporary home") }
         var heights: [String: CGFloat] = [:]
+        let states = ["empty", "watching", "other-updates", "search-results", "suggestions", "error", "settings", "tap-watching", "tap-suggestions", "scrolled", "upgrade-running", "upgrade-result"]
         for dark in [false, true] {
-            for state in ["empty", "watching", "other-updates", "search-results", "suggestions", "error", "settings", "tap-watching", "tap-suggestions", "scrolled"] {
+            for state in states {
                 let directory = home.appendingPathComponent("fixture-\(state)-\(dark)")
                 let fixture = try await makeFixture(state: state, home: directory)
                 let view: AnyView
@@ -37,12 +38,15 @@ import BrewVersionCore
             let warningLong = try await makeFixture(state: "long-warning", home: home.appendingPathComponent("fixture-long-warning-\(dark)"))
             let warningSize = try render(AnyView(PopoverView(controller: warningLong.controller, notifier: warningLong.notifier, openSettings: {}, focusGeneration: UUID())), width: 340, dark: dark, to: nil)
             guard warningSize.height <= 560, warningSize.height > 400 else { fatalError("Wrapped notification warning displaced the footer: \(warningSize)") }
+            let upgradeLong = try await makeFixture(state: "long-upgrade", home: home.appendingPathComponent("fixture-long-upgrade-\(dark)"))
+            let upgradeSize = try render(AnyView(PopoverView(controller: upgradeLong.controller, notifier: upgradeLong.notifier, openSettings: {}, focusGeneration: UUID())), width: 340, dark: dark, to: nil)
+            guard upgradeSize.height <= 560, upgradeSize.height > 400 else { fatalError("Wrapped upgrade reason displaced the footer: \(upgradeSize)") }
             let palette = dark ? "dark" : "light"
             guard heights["empty-\(palette)"]! < heights["watching-\(palette)"]!, heights["empty-\(palette)"]! < 300 else { fatalError("Empty popover does not hug content") }
         }
         let pngs = try FileManager.default.contentsOfDirectory(at: home, includingPropertiesForKeys: nil).filter { $0.pathExtension == "png" }
-        guard pngs.count == 20 else { fatalError("Expected twenty PNGs") }
-        print("Validated twenty maintained-view PNGs, both appearances, content-hugging empty state, bounded long lists and pinned list headers.")
+        guard pngs.count == states.count * 2 else { fatalError("Expected \(states.count * 2) PNGs") }
+        print("Validated \(states.count * 2) maintained-view PNGs, both appearances, content-hugging empty state, bounded long lists and pinned list headers.")
     }
 
     @MainActor private static func render(_ root: AnyView, width: CGFloat, dark: Bool, to destination: URL?, scrollOffset: CGFloat? = nil) throws -> NSSize {
@@ -64,7 +68,7 @@ import BrewVersionCore
         }
         let size = view.fittingSize
         // Settings has a taller bound to fit its controls and captions.
-        guard abs(size.width - width) < 0.5, size.height > 100, size.height <= (width == 460 ? 824 : 560) else { fatalError("Invalid maintained layout \(size), expected width \(width)") }
+        guard abs(size.width - width) < 0.5, size.height > 100, size.height <= (width == 460 ? 880 : 560) else { fatalError("Invalid maintained layout \(size), expected width \(width)") }
         view.frame.size = size
         window.setContentSize(size)
         view.layoutSubtreeIfNeeded()
@@ -166,7 +170,23 @@ import BrewVersionCore
             try Data(#"{"source":{"tap":"synthetic-owner/synthetic-tap"}}"#.utf8).write(to: installed.appendingPathComponent("INSTALL_RECEIPT.json"))
         }
         let prefixes = HomebrewPrefix.detectAll(candidates: [prefix])
-        let controller = WatchController(transport: service, installed: InstalledReader(prefixes: prefixes, applicationDirectories: [], tappedTaps: { TapIndex.scan(prefixes: prefixes).taps }), store: store, notifier: notifier, catalogClient: CatalogClient(transport: service, cacheDirectory: home.appendingPathComponent("cache")), taps: { TapIndex.scan(prefixes: prefixes) })
+        let reader = SnapshotReader(base: InstalledReader(prefixes: prefixes, applicationDirectories: [], tappedTaps: { TapIndex.scan(prefixes: prefixes).taps }))
+        let isUpgrade = ["upgrade-running", "upgrade-result", "long-upgrade"].contains(state)
+        if isUpgrade { for entry in saved.watched { if let kind = entry.kind, let installed = entry.installed { reader.set(entry.name, kind: kind, value: installed) } } }
+        let snapshotUpgrader = isUpgrade ? SnapshotUpgrader(hold: state != "upgrade-result", terminal: state == "long-upgrade", home: home, reader: reader) : nil
+        let controller = WatchController(transport: service, installed: reader, store: store, notifier: notifier, catalogClient: CatalogClient(transport: service, cacheDirectory: home.appendingPathComponent("cache")), taps: { TapIndex.scan(prefixes: prefixes) }, upgrader: snapshotUpgrader)
+        if snapshotUpgrader != nil {
+            await controller.recoverTerminalHandoffs()
+            Task { await controller.upgrade(.all) }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while (controller.upgradeRun == nil || controller.upgradeRun?.phase == .preparing), ContinuousClock.now < deadline { await Task.yield() }
+            if state == "upgrade-result" { while controller.upgradeRun?.phase != .finished, ContinuousClock.now < deadline { await Task.yield() } }
+            let expected: UpgradePhase = state == "upgrade-result" ? .finished : state == "long-upgrade" ? .inTerminal : .running
+            guard let run = controller.upgradeRun, run.phase == expected else { fatalError("Synthetic upgrade did not reach the expected phase") }
+            if state == "upgrade-result" {
+                guard let target = run.targets.first, controller.state.watched.first(where: { $0.name == target.id.name })?.installed?.version == target.listing.version else { fatalError("Synthetic installed version was not reconciled") }
+            }
+        }
         if ["other-updates", "suggestions", "tap-suggestions", "scrolled"].contains(state) { await controller.refreshCatalogIfDue() }
         let input = SearchInput()
         if state == "search-results" { input.text = "synthetic-a synthetic-b synthetic-c"; await input.lookup(controller: controller) }
@@ -175,6 +195,44 @@ import BrewVersionCore
         if state == "watching", let name = saved.watched.first?.name { selection.select(name) }
         return Fixture(controller: controller, notifier: notifier, input: input, selection: selection)
     }
+}
+private final class SnapshotReader: InstalledReading, @unchecked Sendable {
+    let base: InstalledReader
+    private let lock = NSLock()
+    private var values: [PackageID: InstalledVersion] = [:]
+    init(base: InstalledReader) { self.base = base }
+    func set(_ name: PackageName, kind: PackageKind, value: InstalledVersion) { lock.withLock { values[PackageID(kind: kind, name: name)] = value } }
+    func installed(_ name: PackageName, kind: PackageKind, listing: Listing?) -> InstalledVersion? { lock.withLock { values[PackageID(kind: kind, name: name)] } ?? base.installed(name, kind: kind, listing: listing) }
+    func verifiedDisplay(_ name: PackageName, kind: PackageKind, listing: Listing?) -> VerifiedInstalledDisplay {
+        if let value = lock.withLock({ values[PackageID(kind: kind, name: name)] }) { return .installed(value) }
+        return base.verifiedDisplay(name, kind: kind, listing: listing)
+    }
+    func snapshot(listings: [Listing]) -> InstalledSnapshot {
+        var result = base.snapshot(listings: listings)
+        for listing in listings { if let value = lock.withLock({ values[PackageID(kind: listing.kind, name: listing.name)] }) { result.setInstalled(value, for: listing.name, kind: listing.kind) } }
+        return result
+    }
+}
+@MainActor private final class SnapshotUpgrader: BrewUpgrading {
+    let hold: Bool
+    let terminal: Bool
+    let store: UpgradeLogStore
+    let reader: SnapshotReader
+    init(hold: Bool, terminal: Bool, home: URL, reader: SnapshotReader) { self.hold = hold; self.terminal = terminal; self.reader = reader; store = UpgradeLogStore(directory: home.appendingPathComponent("logs")) }
+    func observe(_ id: PackageID) async -> UpgradeInstallationEvidence { .init(observation: reader.installed(id.name, kind: id.kind, listing: nil).map { .verified(version: $0.version) } ?? .absent, caskfile: id.kind == .cask ? store.directory.appendingPathComponent("synthetic.rb") : nil) }
+    func beginRun(_ run: UpgradeRun) async throws { run.logURL = try store.reserve() }
+    func update(_ run: UpgradeRun) async throws -> UpgradeStepEvidence { evidence() }
+    func route(_ run: UpgradeRun) async throws -> UpgradeRoute { terminal ? .terminal(package: run.targets.first?.id, reason: "Synthetic classification requires a long explanation that wraps while the package list remains scrollable") : .silent }
+    func upgrade(_ target: UpgradeTarget, in run: UpgradeRun) async throws -> UpgradeStepEvidence {
+        if hold { try? await Task.sleep(for: .seconds(30)) }
+        reader.set(target.id.name, kind: target.id.kind, value: InstalledVersion(version: target.listing.version, source: target.id.kind == .cask ? .caskroom : .cellar)); return evidence()
+    }
+    func interrupt(_ run: UpgradeRun) {}
+    func finishRun(_ run: UpgradeRun) throws { run.phase = .finished }
+    func startInTerminal(_ run: UpgradeRun) async throws { run.phase = .inTerminal; run.terminalState = .pending }
+    func terminalProgress(_ run: UpgradeRun) async throws {}
+    func finishTerminal(_ run: UpgradeRun) async throws {}
+    private func evidence() -> UpgradeStepEvidence { .init(started: true, exitCode: 0, seconds: 0, outputRange: nil, interrupted: false, timedOut: false, diagnostic: nil) }
 }
 private struct Fixture {
     let controller: WatchController

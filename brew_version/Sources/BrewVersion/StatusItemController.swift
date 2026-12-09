@@ -10,16 +10,18 @@ struct StatusContent: View {
     let settings: SettingsWindowController
     let focus: PopoverFocus
     let accessory: AnyView?
+    var showUpgradeOutput: (URL?) -> Void = { _ in }
     var dismiss: () -> Void = {}
     var sizeChanged: (NSSize) -> Void = { _ in }
     var body: some View {
         VStack(spacing: 0) {
-            PopoverView(controller: controller, notifier: notifier, openSettings: showSettings, focusGeneration: focus.generation, openCustomInterval: showCustomInterval)
+            PopoverView(controller: controller, notifier: notifier, openSettings: showSettings, focusGeneration: focus.generation, openCustomInterval: showCustomInterval, showUpgradeOutput: openUpgradeOutput)
             if let accessory { accessory }
         }.fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: NSSize.self, of: { $0.size }, action: sizeChanged)
     }
     func showSettings() { dismiss(); settings.show() }
+    func openUpgradeOutput(_ url: URL?) { dismiss(); showUpgradeOutput(url) }
     func showCustomInterval() { dismiss(); settings.showCustomInterval() }
     func makeHostingController() -> StatusHostingController {
         let hosting = StatusHostingController(rootView: self)
@@ -38,7 +40,8 @@ struct StatusContent: View {
     var measuredSizeChanged: (NSSize) -> Void = { _ in }
     override func cancelOperation(_ sender: Any?) { dismiss() }
 }
-@MainActor protocol PopoverPresenting: AnyObject { func showPopover() }
+@MainActor protocol PopoverPresenting: AnyObject { func showPopover(); func showUpgradePopover() }
+extension PopoverPresenting { func showUpgradePopover() { showPopover() } }
 
 /// On macOS 27 MenuBarAgent hosts the status item, so the expanded-interface
 /// session is the reliable record of a press that opens the panel: begin shows
@@ -52,6 +55,7 @@ struct StatusContent: View {
     private let panel: StatusPanel
     private let focus = PopoverFocus()
     private let settings: SettingsWindowController
+    private let upgradeOutput: UpgradeOutputWindowController
     private let notifications: NotificationCenter
     private let workspaceNotifications: NotificationCenter
     private let screens: () -> [StatusScreen]
@@ -68,7 +72,9 @@ struct StatusContent: View {
     /// System uptime when the visible session began, on the NSEvent clock.
     private var sessionBegan: TimeInterval = 0
     private var iconPressStartedWhileOpen = false
+    private var preservesAlertsForPresentation = false
     init(controller: WatchController, notifier: UserNotifier, accessory: AnyView? = nil,
+         upgradeLogStore: UpgradeLogStore = UpgradeLogStore(home: FileManager.default.homeDirectoryForCurrentUser),
          item suppliedItem: NSStatusItem? = nil, panel suppliedPanel: StatusPanel? = nil,
          settings suppliedSettings: SettingsWindowController? = nil, notifications: NotificationCenter = .default,
          workspaceNotifications: NotificationCenter = NSWorkspace.shared.notificationCenter,
@@ -90,6 +96,7 @@ struct StatusContent: View {
         self.item = item
         panel = suppliedPanel ?? StatusPanel()
         settings = suppliedSettings ?? SettingsWindowController(controller: controller, notifier: notifier)
+        upgradeOutput = UpgradeOutputWindowController(controller: controller, store: upgradeLogStore)
         self.notifications = notifications
         self.workspaceNotifications = workspaceNotifications
         self.screens = screens
@@ -102,7 +109,8 @@ struct StatusContent: View {
             return window.convertToScreen(button.convert(button.bounds, to: nil))
         }
         super.init()
-        let hosting = StatusContent(controller: controller, notifier: notifier, settings: settings, focus: focus, accessory: accessory, dismiss: { [weak self] in self?.dismiss() }).makeHostingController()
+        settings.showUpgradeOutput = { [weak self] in self?.upgradeOutput.show() }
+        let hosting = StatusContent(controller: controller, notifier: notifier, settings: settings, focus: focus, accessory: accessory, showUpgradeOutput: { [weak self] url in self?.upgradeOutput.show(url) }, dismiss: { [weak self] in self?.dismiss() }).makeHostingController()
         let content = StatusPanelContentController(hosting: hosting)
         content.sizeChanged = { [weak self] in self?.positionPanel() }
         panel.contentViewController = content
@@ -169,23 +177,32 @@ struct StatusContent: View {
         activate()
         presentPanel()
     }
+    func showUpgradePopover() {
+        guard !panel.isVisible else { return }
+        activate()
+        presentPanel(preserveAlerts: true)
+    }
     func dismiss() {
         hidePanel()
         guard let ending = session else { return }
         session = nil
         cancelSession(ending)
     }
-    private func presentPanel() {
+    private func presentPanel(preserveAlerts: Bool = false) {
         guard !panel.isVisible else { return }
+        preservesAlertsForPresentation = preserveAlerts
+        controller.setPanelVisible(true)
         focus.generation = UUID()
         positionPanel()
         panel.makeKeyAndOrderFront(nil)
-        controller.acknowledgeAlerts()
+        if !preserveAlerts { controller.acknowledgeAlerts() }
     }
     private func hidePanel() {
         guard panel.isVisible else { return }
+        controller.setPanelVisible(false)
         panel.orderOut(nil)
-        controller.popoverClosed()
+        if !preservesAlertsForPresentation { controller.popoverClosed() }
+        preservesAlertsForPresentation = false
     }
     @objc private func applicationResignedActive(_ notification: Notification) { focusLeft() }
     @objc private func workspaceActivatedApplication(_ notification: Notification) {

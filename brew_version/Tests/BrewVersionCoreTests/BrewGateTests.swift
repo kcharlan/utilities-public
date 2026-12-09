@@ -172,23 +172,87 @@ final class FieldRecorder: EventLogging, @unchecked Sendable {
     _ = await BrewGate(runner: missing, log: log, apiCacheDirectory: nil).confirm([])
     #expect(log.fields("gate.update")["timedOut"] == .bool(false) && log.fields("gate.update")["ms"] != nil && log.fields("gate.update")["error"] != nil)
     let script = dir.appendingPathComponent("synthetic-brew")
-    try Data("#!/bin/sh\nprintf 'started\\n'\nprintf 'synthetic lock\\n' >&2\nsleep 2 &\nwait\n".utf8).write(to: script)
+    try Data("#!/bin/sh\nprintf 'started\\n'\nprintf 'synthetic lock\\n' >&2\nexec sleep 5\n".utf8).write(to: script)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
     let timed = TimeoutRunner(base: ProcessBrewRunner(executable: script))
     let timeoutLog = FieldRecorder()
     _ = await BrewGate(runner: timed, log: timeoutLog, apiCacheDirectory: nil).confirm([])
     let fields = timeoutLog.fields("gate.update")
     #expect(fields["timedOut"] == .bool(true) && fields["summary"] == .string("started") && fields["error"] == .string("synthetic lock"))
-    if case .int(let ms) = fields["ms"] { #expect(ms >= 100 && ms < 1500) } else { Issue.record("Missing timeout duration") }
+    if case .int(let ms) = fields["ms"] { #expect(ms >= 1000 && ms < 4000) } else { Issue.record("Missing timeout duration") }
 }
 private struct TimeoutRunner: BrewRunning {
     let base: ProcessBrewRunner
     func run(_ arguments: [String], environment: [String: String], timeout: TimeInterval) async throws -> BrewOutput {
-        try await base.run(arguments, environment: environment, timeout: 0.1)
+        try await base.run(arguments, environment: environment, timeout: 1)
     }
 }
 @Test func gateRecordsCoveredVersion() async {
     let listing = Listing(name: PackageName("synthetic-a")!, kind: .formula, version: "2"), log = FieldRecorder()
     _ = await BrewGate(runner: ScriptedRunner([output(), output(0, "{\"formulae\":[{\"versions\":{\"stable\":\"3\"}}]}")]), log: log, apiCacheDirectory: nil).confirm([listing])
     #expect(log.fields("gate.info")["brew"] == .string("3") && log.fields("gate.info")["covered"] == .bool(true))
+}
+
+private final class StreamCollector: @unchecked Sendable {
+    private let lock = NSLock()
+    private var streams = [Data(), Data()]
+    func append(_ data: Data, stream: Int) { lock.withLock { streams[stream].append(data) } }
+    func count(_ stream: Int) -> Int { lock.withLock { streams[stream].count } }
+}
+
+@Test func processRunnerStreamsBytesBeyondCaptureLimit() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-stream-\(UUID())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let script = dir.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nhead -c 400000 /dev/zero\nhead -c 400000 /dev/zero >&2\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let collector = StreamCollector()
+    let result = try await ProcessBrewRunner(executable: script).run([], environment: [:], timeout: 10, sink: { stream, bytes in
+        collector.append(bytes, stream: stream == .stdout ? 0 : 1)
+    })
+    #expect(result.exitCode == 0)
+    #expect(result.stdout.count == 256 * 1024 && result.stderr.count == 256 * 1024)
+    #expect(!result.stdoutComplete && !result.stderrComplete)
+    #expect(collector.count(0) == 400000 && collector.count(1) == 400000)
+}
+
+private struct SyntheticSinkError: Error {}
+@Test func processRunnerPropagatesStreamingWriteFailure() async throws {
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-sink-error-\(UUID())")
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let script = dir.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf 'synthetic output'\nexec sleep 5\n".utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    do {
+        _ = try await ProcessBrewRunner(executable: script).run([], environment: [:], timeout: 10, sink: { _, _ in throw SyntheticSinkError() })
+        Issue.record("Expected write failure")
+    } catch is SyntheticSinkError { } catch { Issue.record("Unexpected error: \(error)") }
+}
+
+@Test func gateRejectsIncompleteCapturedInfoEvenIfPrefixIsValidJSON() async {
+    let listing = Listing(name: PackageName("synthetic-a")!, kind: .formula, version: "2")
+    let partial = BrewOutput(exitCode: 0, stdout: Data("{\"formulae\":[{\"versions\":{\"stable\":\"2\"}}]}".utf8), stderr: Data(), seconds: 0, stdoutComplete: false)
+    let result = await BrewGate(runner: ScriptedRunner([output(), partial]), log: NoEventLog(), apiCacheDirectory: nil).confirm([listing])
+    #expect(result.listings[listing.name] == nil && result.problem != nil)
+}
+
+@Test func processCaptureReportsPipeReadFailure() {
+    var capture = BrewProcessCapture()
+    _ = capture.drain([-1, -1], sink: nil)
+    #expect(capture.failure != nil)
+}
+
+@Test func processRunnerMarksOutputIncompleteWhenDescendantKeepsWriterOpen() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-inherited-pipe-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data("#!/bin/sh\nprintf '{\"formulae\":[]}'\nsleep 2 &\nexit 0\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let start = Date()
+    let result = try await ProcessBrewRunner(executable: executable).run([], environment: [:], timeout: 5)
+    #expect(result.stdout.count > 0 && !result.stdoutComplete)
+    #expect(Date().timeIntervalSince(start) < 1.5)
 }

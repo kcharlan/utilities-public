@@ -436,6 +436,27 @@ private actor PanelNotifier: Notifier {
     }
 }
 @MainActor struct DirectPanelOpeningTests {
+    @Test func upgradePresentationClickAwayPreservesUnrelatedAlerts() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-panel-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let fixture = try PanelFixture(home: home, pending: true)
+        fixture.status.showUpgradePopover(); fixture.pointElsewhere(); fixture.loseFocus()
+        #expect(!fixture.panel.isVisible)
+        #expect(fixture.controller.state.watched.allSatisfy { $0.alertPendingSince != nil })
+        fixture.status.showPopover()
+        #expect(fixture.controller.state.watched.allSatisfy { $0.alertPendingSince == nil })
+    }
+    @Test func upgradePresentationPreservesUnrelatedAlertsThroughDismissal() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-panel-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let fixture = try PanelFixture(home: home, pending: true)
+        fixture.status.showUpgradePopover()
+        #expect(fixture.controller.state.watched.allSatisfy { $0.alertPendingSince != nil })
+        fixture.status.dismiss()
+        #expect(fixture.controller.state.watched.allSatisfy { $0.alertPendingSince != nil })
+        fixture.status.showPopover()
+        #expect(fixture.controller.state.watched.allSatisfy { $0.alertPendingSince == nil })
+    }
     @Test func openingPopoverAcknowledgesAlerts() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-panel-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }

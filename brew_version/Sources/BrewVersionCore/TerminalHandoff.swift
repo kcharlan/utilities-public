@@ -1,0 +1,553 @@
+import Darwin
+import Foundation
+
+public struct TerminalHandoffPending: Codable, Sendable {
+    public let createdAt: Date
+    public let boot: String
+    public init(createdAt: Date, boot: String) { self.createdAt = createdAt; self.boot = boot }
+}
+public enum TerminalHandoffResolution: Codable, Equatable, Sendable {
+    case helper(pid: Int32, seconds: UInt64, micros: UInt64)
+    case cancelled
+}
+private struct TerminalResolutionRecord: Codable {
+    let candidate: TerminalHandoffResolution
+    let date: Date
+    let boot: String
+}
+/// Hard-link resolution ensures that a helper and the app cannot both win.
+public struct TerminalHandoffStore: Sendable {
+    public let directory: URL
+    private let logStore: UpgradeLogStore?
+    private let name: String
+    // Internal initializer for tests using an already trusted directory.
+    init(directory: URL) { self.directory = directory; logStore = nil; name = directory.lastPathComponent }
+    public init(logStore: UpgradeLogStore, name: String) {
+        self.logStore = logStore; self.name = name; directory = logStore.directory.appendingPathComponent(name)
+    }
+    private func openDirectory() throws -> Int32 {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { throw POSIXError(.EINVAL) }
+        let fd: Int32
+        if let logStore {
+            guard let parent = try logStore.openDirectory(create: false) else { throw POSIXError(.ENOENT) }
+            defer { close(parent) }
+            fd = openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        } else { fd = open(directory.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_uid == getuid(), (info.st_mode & 0o777) == 0o700 else { close(fd); throw POSIXError(.EACCES) }
+        return fd
+    }
+    private func write(_ data: Data, name: String, dir: Int32, sync: ((Int32) throws -> Void)? = nil, writeBytes: ((Int32, UnsafeRawPointer, Int) -> Int)? = nil) throws {
+        let fd = openat(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard fchmod(fd, 0o600) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try data.withUnsafeBytes { bytes in
+            var offset = 0
+            while offset < bytes.count {
+                let pointer = bytes.baseAddress!.advanced(by: offset)
+                let n = writeBytes?(fd, pointer, bytes.count - offset) ?? Darwin.write(fd, pointer, bytes.count - offset)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                offset += n
+            }
+        }
+        if let sync { try sync(fd) }
+        else if fsync(fd) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+    private func read<T: Decodable>(_ type: T.Type, name: String, dir: Int32) throws -> T? {
+        let fd = openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 && errno == ENOENT { return nil }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(), (info.st_mode & 0o777) == 0o600, info.st_size > 0, info.st_size <= 1_048_576 else { throw POSIXError(.EINVAL) }
+        var data = Data(count: Int(info.st_size)), offset = 0
+        try data.withUnsafeMutableBytes { bytes in
+            while offset < bytes.count {
+                let n = Darwin.read(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { throw POSIXError(.EIO) }
+                offset += n
+            }
+        }
+        return try JSONDecoder().decode(type, from: data)
+    }
+    public func publish(_ pending: TerminalHandoffPending) throws {
+        try publish(pending, syncPending: nil)
+    }
+    func publish(_ pending: TerminalHandoffPending, syncPending: ((Int32) throws -> Void)?, writePending: ((Int32, UnsafeRawPointer, Int) -> Int)? = nil) throws {
+        guard !pending.boot.isEmpty, pending.createdAt.timeIntervalSince1970.isFinite else { throw POSIXError(.EINVAL) }
+        let fd = try openDirectory(); defer { close(fd) }
+        let temporary = ".pending-\(UUID().uuidString)"
+        defer { unlinkat(fd, temporary, 0) }
+        try write(JSONEncoder().encode(pending), name: temporary, dir: fd, sync: syncPending, writeBytes: writePending)
+        guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard linkat(fd, temporary, fd, "pending.json", 0) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+    /// Only a validated regular pending file with invalid contents and no claim
+    /// can be retired. A helper revalidates the canonical directory before use.
+    func hasUnclaimedMalformedPending() throws -> Bool {
+        let fd = try openDirectory(); defer { close(fd) }
+        let pendingFD = openat(fd, "pending.json", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if pendingFD < 0 && errno == ENOENT { return false }
+        guard pendingFD >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(pendingFD) }
+        var info = stat()
+        guard fstat(pendingFD, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == getuid(), (info.st_mode & 0o777) == 0o600,
+              info.st_size >= 0, info.st_size <= 1_048_576 else { throw POSIXError(.EINVAL) }
+        let malformed: Bool
+        if info.st_size == 0 { malformed = true }
+        else {
+            do {
+                guard let pending = try read(TerminalHandoffPending.self, name: "pending.json", dir: fd) else { return false }
+                malformed = pending.boot.isEmpty || !pending.createdAt.timeIntervalSince1970.isFinite
+            } catch is DecodingError { malformed = true }
+        }
+        guard malformed else { return false }
+        var claim = stat()
+        if fstatat(fd, "resolution.json", &claim, AT_SYMLINK_NOFOLLOW) == 0 {
+            return try resolution() == .cancelled
+        }
+        guard errno == ENOENT else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return true
+    }
+    func cancelMalformedPending() throws -> Bool {
+        let fd = try openDirectory(); defer { close(fd) }
+        let temporary = ".resolution-\(UUID().uuidString)"
+        defer { unlinkat(fd, temporary, 0) }
+        let record = TerminalResolutionRecord(candidate: .cancelled, date: Date(), boot: "")
+        try write(JSONEncoder().encode(record), name: temporary, dir: fd)
+        if linkat(fd, temporary, fd, "resolution.json", 0) == 0 { return true }
+        if errno == EEXIST { return try resolution() == .cancelled }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    public func isCurrent(at date: Date = Date(), boot: String) throws -> Bool {
+        let fd = try openDirectory(); defer { close(fd) }
+        guard let pending = try read(TerminalHandoffPending.self, name: "pending.json", dir: fd),
+              !pending.boot.isEmpty, pending.createdAt.timeIntervalSince1970.isFinite else { throw POSIXError(.EINVAL) }
+        return date.timeIntervalSince1970.isFinite && boot == pending.boot && date >= pending.createdAt && date.timeIntervalSince(pending.createdAt) <= 60
+    }
+    public func resolution() throws -> TerminalHandoffResolution? {
+        let fd = try openDirectory(); defer { close(fd) }
+        guard let record = try read(TerminalResolutionRecord.self, name: "resolution.json", dir: fd) else { return nil }
+        guard record.date.timeIntervalSince1970.isFinite else { throw POSIXError(.EINVAL) }
+        let value = record.candidate
+        if case .helper(let pid, let seconds, let micros) = value {
+            guard let pending = try read(TerminalHandoffPending.self, name: "pending.json", dir: fd),
+                  pid > 0, seconds != 0 || micros != 0, micros < 1_000_000,
+                  record.boot == pending.boot, record.date >= pending.createdAt,
+                  record.date.timeIntervalSince(pending.createdAt) <= 60 else { throw POSIXError(.EINVAL) }
+        }
+        return value
+    }
+    public func hasPending() throws -> Bool {
+        let fd = try openDirectory(); defer { close(fd) }
+        var info = stat()
+        if fstatat(fd, "pending.json", &info, AT_SYMLINK_NOFOLLOW) == 0 { return true }
+        if errno == ENOENT { return false }
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    public func pendingBoot() throws -> String {
+        let fd = try openDirectory(); defer { close(fd) }
+        guard let pending = try read(TerminalHandoffPending.self, name: "pending.json", dir: fd), !pending.boot.isEmpty,
+              pending.createdAt.timeIntervalSince1970.isFinite else { throw POSIXError(.EINVAL) }
+        return pending.boot
+    }
+    public func resolve(_ candidate: TerminalHandoffResolution, at date: Date, boot: String) throws -> Bool {
+        try resolve(candidate, at: date, boot: boot, beforeLink: {})
+    }
+    func resolve(_ candidate: TerminalHandoffResolution, at date: Date, boot: String, beforeLink: () -> Void) throws -> Bool {
+        let fd = try openDirectory(); defer { close(fd) }
+        guard let pending = try read(TerminalHandoffPending.self, name: "pending.json", dir: fd), !pending.boot.isEmpty,
+              pending.createdAt.timeIntervalSince1970.isFinite, date.timeIntervalSince1970.isFinite else { throw POSIXError(.EINVAL) }
+        if case .helper(let pid, let seconds, let micros) = candidate {
+            guard pid > 0, (seconds != 0 || micros != 0), micros < 1_000_000, boot == pending.boot,
+                  date >= pending.createdAt, date.timeIntervalSince(pending.createdAt) <= 60 else { return false }
+        }
+        let temporary = ".resolution-\(UUID().uuidString)"
+        defer { unlinkat(fd, temporary, 0) }
+        try write(JSONEncoder().encode(TerminalResolutionRecord(candidate: candidate, date: date, boot: boot)), name: temporary, dir: fd)
+        beforeLink()
+        if linkat(fd, temporary, fd, "resolution.json", 0) != 0 {
+            if errno == EEXIST { return false }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        guard let current = try? openDirectory() else { return false }
+        defer { close(current) }
+        var linked = stat(), active = stat()
+        guard fstat(fd, &linked) == 0, fstat(current, &active) == 0,
+              linked.st_dev == active.st_dev, linked.st_ino == active.st_ino else { return false }
+        guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return true
+    }
+    public func validateActivation(_ candidate: TerminalHandoffResolution, at date: Date = Date(), boot: String) throws -> Bool {
+        guard case .helper = candidate else { return false }
+        return try isCurrent(at: date, boot: boot) && resolution() == candidate
+    }
+}
+
+public enum TerminalStatusRecord: Codable, Equatable, Sendable {
+    case started(index: Int, pid: Int32, seconds: UInt64, micros: UInt64)
+    case exited(index: Int, code: Int32, from: Int, to: Int)
+    case launchFailed(index: Int, reason: String, from: Int, to: Int)
+    case notReleased(index: Int)
+    case interrupted(index: Int, code: Int32, from: Int, to: Int)
+    case notice(String)
+    case completed
+    case stopped
+    case problem(String)
+}
+
+private struct TerminalStatusEnvelope: Codable {
+    let record: TerminalStatusRecord
+    let session: Int32?
+    let group: Int32?
+    init(_ record: TerminalStatusRecord) {
+        self.record = record
+        if case .started(_, let pid, _, _) = record { session = pid; group = pid }
+        else { session = nil; group = nil }
+    }
+    var valid: Bool {
+        if case .started(_, let pid, _, _) = record { return session == pid && group == pid }
+        return session == nil && group == nil
+    }
+}
+
+extension TerminalHandoffStore {
+    private func statusRecords(_ fd: Int32) throws -> (records: [TerminalStatusRecord], partial: Bool) {
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
+              (info.st_mode & 0o777) == 0o600, info.st_size >= 0, info.st_size <= 1_048_576 else { throw POSIXError(.EINVAL) }
+        guard lseek(fd, 0, SEEK_SET) >= 0 else { throw POSIXError(.EIO) }
+        var bytes = Data(count: Int(info.st_size)), offset = 0
+        try bytes.withUnsafeMutableBytes { buffer in
+            while offset < buffer.count {
+                let n = Darwin.read(fd, buffer.baseAddress!.advanced(by: offset), buffer.count - offset)
+                if n < 0 && errno == EINTR { continue }
+                guard n > 0 else { throw POSIXError(.EIO) }
+                offset += n
+            }
+        }
+        let partial = !bytes.isEmpty && bytes.last != 10
+        let lines = bytes.split(separator: 10, omittingEmptySubsequences: false)
+        var records: [TerminalStatusRecord] = [], next = 0, active = false, terminal = false
+        for line in lines.dropLast() {
+            guard !line.isEmpty, !terminal else { throw POSIXError(.EINVAL) }
+            let envelope = try JSONDecoder().decode(TerminalStatusEnvelope.self, from: Data(line))
+            guard envelope.valid else { throw POSIXError(.EINVAL) }
+            let record = envelope.record
+            switch record {
+            case .started(let index, let pid, let seconds, let micros):
+                guard !active, index == next, pid > 0, (seconds != 0 || micros != 0), micros < 1_000_000 else { throw POSIXError(.EINVAL) }
+                active = true
+            case .exited(let index, _, let from, let to):
+                guard active, index == next, from >= 0, to >= from else { throw POSIXError(.EINVAL) }
+                active = false; next += 1
+            case .launchFailed(let index, let reason, let from, let to):
+                guard active, index == next, !reason.isEmpty, from >= 0, to >= from else { throw POSIXError(.EINVAL) }
+                active = false; next += 1
+            case .notReleased(let index):
+                guard active, index == next else { throw POSIXError(.EINVAL) }
+                active = false
+            case .interrupted(let index, _, let from, let to):
+                guard active, index == next, from >= 0, to >= from else { throw POSIXError(.EINVAL) }
+                active = false; next += 1
+            case .notice(let message): guard !message.isEmpty else { throw POSIXError(.EINVAL) }
+            case .completed:
+                guard !active else { throw POSIXError(.EINVAL) }; terminal = true
+            case .stopped, .problem:
+                terminal = true
+            }
+            records.append(record)
+        }
+        return (records, partial)
+    }
+    public func status() throws -> [TerminalStatusRecord] {
+        let dir = try openDirectory(); defer { close(dir) }
+        let fd = openat(dir, "status.jsonl", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if fd < 0 && errno == ENOENT { return [] }
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        return try statusRecords(fd).records
+    }
+    public func appendStatus(_ record: TerminalStatusRecord) throws {
+        try appendStatus(record, syncSnapshot: nil)
+    }
+    func appendStatus(_ record: TerminalStatusRecord, syncSnapshot: ((Int32) throws -> Void)?) throws {
+        let dir = try openDirectory(); defer { close(dir) }
+        let fd = openat(dir, "status.jsonl", O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard flock(fd, LOCK_EX) == 0 else { throw POSIXError(.EIO) }
+        defer { flock(fd, LOCK_UN) }
+        let previous = try statusRecords(fd)
+        guard !previous.partial else { throw POSIXError(.EINVAL) }
+        // Validate the prospective record with the same parser before committing it.
+        let data = try JSONEncoder().encode(TerminalStatusEnvelope(record)) + Data([10])
+        let scratch = ".status-\(UUID().uuidString)"
+        var existing = Data()
+        guard lseek(fd, 0, SEEK_SET) >= 0 else { throw POSIXError(.EIO) }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while true {
+            let n = Darwin.read(fd, &buffer, buffer.count)
+            if n < 0 && errno == EINTR { continue }
+            guard n >= 0 else { throw POSIXError(.EIO) }
+            if n == 0 { break }; existing.append(contentsOf: buffer.prefix(n))
+        }
+        defer { unlinkat(dir, scratch, 0) }
+        try write(existing + data, name: scratch, dir: dir, sync: syncSnapshot)
+        let check = openat(dir, scratch, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard check >= 0 else { throw POSIXError(.EIO) }
+        defer { close(check) }
+        _ = try statusRecords(check)
+        // Publish only the validated and fully synced snapshot, so a reader never
+        // observes a complete record that is still being written or flushed.
+        guard renameat(dir, scratch, dir, "status.jsonl") == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        // The synced file's rename is the publication point. Recovery is
+        // same-boot; old-boot handoffs are expired rather than resumed.
+    }
+}
+
+extension UpgradeLogStore {
+    public func terminalHandoffs() throws -> [TerminalHandoffStore] {
+        guard let parent = try openDirectory(create: false) else { return [] }
+        defer { close(parent) }
+        let copy = dup(parent)
+        guard copy >= 0, let stream = fdopendir(copy) else { if copy >= 0 { close(copy) }; throw POSIXError(.EIO) }
+        defer { closedir(stream) }
+        var result: [TerminalHandoffStore] = [], retired: [TerminalHandoffStore] = []
+        errno = 0
+        while let entry = readdir(stream) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) } }
+            if name.hasPrefix("handoff-"), UUID(uuidString: String(name.dropFirst(8))) != nil {
+                var info = stat()
+                guard fstatat(parent, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else { throw POSIXError(.EIO) }
+                result.append(TerminalHandoffStore(logStore: self, name: name))
+            } else if name.hasPrefix(".retired-"), UUID(uuidString: String(name.dropFirst(9))) != nil {
+                retired.append(TerminalHandoffStore(logStore: self, name: name))
+            }
+            errno = 0
+        }
+        guard errno == 0 else { throw POSIXError(.EIO) }
+        for store in retired { try? store.remove() }
+        return result.sorted { $0.directory.lastPathComponent < $1.directory.lastPathComponent }
+    }
+    public func createTerminalHandoff() throws -> TerminalHandoffStore {
+        try createTerminalHandoff(openNew: { parent, name in openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) }, setMode: { fchmod($0, 0o700) })
+    }
+    func createTerminalHandoff(openNew: (Int32, String) -> Int32, setMode: (Int32) -> Int32) throws -> TerminalHandoffStore {
+        guard let parent = try openDirectory(create: true) else { throw POSIXError(.ENOENT) }
+        defer { close(parent) }
+        let name = "handoff-" + UUID().uuidString
+        guard mkdirat(parent, name, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        var created = true
+        defer { if created { unlinkat(parent, name, AT_REMOVEDIR) } }
+        let fd = openNew(parent, name)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard setMode(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard fsync(parent) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        created = false
+        return TerminalHandoffStore(logStore: self, name: name)
+    }
+}
+
+extension TerminalHandoffStore {
+    public func remove() throws {
+        try remove(beforeRetire: {})
+    }
+    func remove(beforeRetire: () -> Void) throws {
+        let isRetired = name.hasPrefix(".retired-")
+        let prefix = isRetired ? ".retired-" : "handoff-"
+        guard let logStore, name.hasPrefix(prefix), UUID(uuidString: String(name.dropFirst(prefix.count))) != nil,
+              let parent = try logStore.openDirectory(create: false) else { throw POSIXError(.EINVAL) }
+        defer { close(parent) }
+        let fd = try openDirectory(); defer { close(fd) }
+        let duplicate = dup(fd)
+        guard duplicate >= 0, let stream = fdopendir(duplicate) else { if duplicate >= 0 { close(duplicate) }; throw POSIXError(.EIO) }
+        var names: [String] = []
+        errno = 0
+        while let entry = readdir(stream) {
+            let value = withUnsafePointer(to: &entry.pointee.d_name) { $0.withMemoryRebound(to: CChar.self, capacity: Int(NAME_MAX) + 1) { String(cString: $0) } }
+            if value != "." && value != ".." { names.append(value) }
+            errno = 0
+        }
+        let failure = errno; closedir(stream)
+        guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
+        let known = Set(["pending.json", "resolution.json", "status.jsonl", "manifest.json", "run.command"])
+        func knownScratch(_ name: String) -> Bool {
+            for prefix in [".pending-", ".resolution-", ".status-"] where name.hasPrefix(prefix) {
+                return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
+            }
+            return false
+        }
+        guard names.allSatisfy({ known.contains($0) || knownScratch($0) }) else { throw POSIXError(.ENOTEMPTY) }
+        beforeRetire()
+        var opened = stat(), current = stat()
+        guard fstat(fd, &opened) == 0, fstatat(parent, name, &current, AT_SYMLINK_NOFOLLOW) == 0,
+              opened.st_dev == current.st_dev, opened.st_ino == current.st_ino else { throw POSIXError(.ESTALE) }
+        let retired = isRetired ? name : ".retired-" + UUID().uuidString
+        if !isRetired {
+            guard renameatx_np(parent, name, parent, retired, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
+        do {
+            for file in names {
+                if unlinkat(fd, file, 0) != 0 && errno != ENOENT { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            }
+            guard unlinkat(parent, retired, AT_REMOVEDIR) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            guard fsync(parent) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        } catch {
+            // Once renamed, this is cleanup of retired scratch, not active work.
+            if isRetired { throw error }
+        }
+    }
+}
+
+public struct TerminalManifest: Codable, Equatable, Sendable {
+    public let executable: String
+    public let prefix: String
+    public let systemConfig: String
+    public let log: String
+    public let arguments: [[String]]
+    public init(executable: String, prefix: String, systemConfig: String, log: String, arguments: [[String]]) {
+        self.executable = executable; self.prefix = prefix; self.systemConfig = systemConfig; self.log = log; self.arguments = arguments
+    }
+    fileprivate var valid: Bool {
+        [executable, prefix, systemConfig, log].allSatisfy { $0.hasPrefix("/") && !$0.utf8.contains(0) } && !arguments.isEmpty && arguments.allSatisfy {
+            $0.count == 4 && $0[0] == "upgrade" && $0[1] == "--yes" && ["--formula", "--cask"].contains($0[2]) && !$0[3].isEmpty && !$0[3].utf8.contains(0)
+        }
+    }
+}
+extension TerminalHandoffStore {
+    public func writeManifest(_ manifest: TerminalManifest) throws {
+        guard manifest.valid else { throw POSIXError(.EINVAL) }
+        let fd = try openDirectory(); defer { close(fd) }
+        try write(JSONEncoder().encode(manifest), name: "manifest.json", dir: fd)
+    }
+    public func readManifest() throws -> TerminalManifest {
+        let fd = try openDirectory(); defer { close(fd) }
+        guard let manifest = try read(TerminalManifest.self, name: "manifest.json", dir: fd), manifest.valid else { throw POSIXError(.EINVAL) }
+        return manifest
+    }
+    public func writeCommand(helper: URL) throws -> URL {
+        guard helper.path.hasPrefix("/"), !helper.path.utf8.contains(0), !directory.path.utf8.contains(0) else { throw POSIXError(.EINVAL) }
+        func quote(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let script = "#!/bin/sh\numask 077\nexec " + quote(helper.path) + " " + quote(directory.path) + "\n"
+        let dir = try openDirectory(); defer { close(dir) }
+        try write(Data(script.utf8), name: "run.command", dir: dir)
+        let fd = openat(dir, "run.command", O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        guard fchmod(fd, 0o700) == 0, fsync(fd) == 0, fsync(dir) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return directory.appendingPathComponent("run.command")
+    }
+}
+
+public enum TerminalProcessProbe {
+    public static func bootSession() throws -> String {
+        var size: size_t = 0
+        guard sysctlbyname("kern.bootsessionuuid", nil, &size, nil, 0) == 0, size > 1, size <= 256 else { throw POSIXError(.EIO) }
+        var bytes = [CChar](repeating: 0, count: size)
+        guard sysctlbyname("kern.bootsessionuuid", &bytes, &size, nil, 0) == 0 else { throw POSIXError(.EIO) }
+        let value = String(decoding: bytes.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+        guard !value.isEmpty else { throw POSIXError(.EIO) }
+        return value
+    }
+    public static func current() throws -> OwnedBrewRunner.OwnedProcessIdentity {
+        let pid = getpid()
+        var info = proc_bsdinfo()
+        guard proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) == MemoryLayout<proc_bsdinfo>.size,
+              info.pbi_start_tvsec != 0 || info.pbi_start_tvusec != 0 else { throw POSIXError(.EIO) }
+        return .init(pid: pid, seconds: info.pbi_start_tvsec, micros: info.pbi_start_tvusec)
+    }
+    public static func observe(_ identity: OwnedBrewRunner.OwnedProcessIdentity) -> OwnedBrewRunner.RecordedGroupStatus {
+        guard identity.pid > 0, identity.seconds != 0 || identity.micros != 0, identity.micros < 1_000_000 else { return .unresolved }
+        var info = proc_bsdinfo()
+        let size = proc_pidinfo(identity.pid, PROC_PIDTBSDINFO, 1, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
+        if size != MemoryLayout<proc_bsdinfo>.size { return errno == ESRCH ? .settled : .unresolved }
+        if info.pbi_start_tvsec != identity.seconds || info.pbi_start_tvusec != identity.micros || info.pbi_status == UInt32(SZOMB) { return .settled }
+        return .live
+    }
+}
+
+public enum TerminalHandoffState: Equatable, Sendable { case pending, busy, completed, stopped, cancelled, incomplete, unresolved }
+public struct TerminalHandoffSnapshot: Sendable {
+    public let state: TerminalHandoffState
+    public let records: [TerminalStatusRecord]
+}
+
+public struct TerminalRecovery: Sendable {
+    public let name: String
+    public let logURL: URL?
+    public let state: TerminalHandoffState
+    public let problem: String?
+    public init(name: String, logURL: URL?, state: TerminalHandoffState, problem: String? = nil) {
+        self.name = name; self.logURL = logURL; self.state = state; self.problem = problem
+    }
+}
+extension TerminalHandoffStore {
+    /// Recovery is observational: it never signals a recorded process.
+    public func observe(at date: Date = Date(), boot: String) throws -> TerminalHandoffState {
+        try snapshot(at: date, boot: boot).state
+    }
+    public func snapshot(at date: Date = Date(), boot: String) throws -> TerminalHandoffSnapshot {
+        try snapshot(at: date, boot: boot, helperProbe: { TerminalProcessProbe.observe($0) }, groupProbe: { OwnedBrewRunner.observeRecordedGroup(leader: $0) })
+    }
+    func snapshot(at date: Date, boot: String, helperProbe: (OwnedBrewRunner.OwnedProcessIdentity) throws -> OwnedBrewRunner.RecordedGroupStatus, groupProbe: (OwnedBrewRunner.OwnedProcessIdentity) -> OwnedBrewRunner.RecordedGroupStatus) throws -> TerminalHandoffSnapshot {
+        let dir = try openDirectory(); defer { close(dir) }
+        guard let pending = try read(TerminalHandoffPending.self, name: "pending.json", dir: dir),
+              !pending.boot.isEmpty, pending.createdAt.timeIntervalSince1970.isFinite else { throw POSIXError(.EINVAL) }
+        if boot != pending.boot { return TerminalHandoffSnapshot(state: .incomplete, records: []) }
+        var winner = try resolution()
+        if winner == nil && (date < pending.createdAt || date.timeIntervalSince(pending.createdAt) > 60) {
+            _ = try resolve(.cancelled, at: date, boot: boot)
+            winner = try resolution()
+        }
+        guard let winner else { return TerminalHandoffSnapshot(state: .pending, records: []) }
+        if case .cancelled = winner { return TerminalHandoffSnapshot(state: .cancelled, records: []) }
+        guard case .helper(let pid, let seconds, let micros) = winner else { throw POSIXError(.EINVAL) }
+        let helper = OwnedBrewRunner.OwnedProcessIdentity(pid: pid, seconds: seconds, micros: micros)
+        let helperState = try helperProbe(helper)
+        let records = try status()
+        if !records.isEmpty {
+            let count = try readManifest().arguments.count
+            var closed = 0
+            for record in records {
+                switch record {
+                case .started(let index, _, _, _): guard index < count else { throw POSIXError(.EINVAL) }
+                case .exited, .launchFailed, .interrupted: closed += 1
+                case .completed: guard closed == count else { throw POSIXError(.EINVAL) }
+                default: break
+                }
+            }
+        }
+        do {
+            switch helperState {
+            case .live, .unresolved: return TerminalHandoffSnapshot(state: .busy, records: records)
+            case .settled: break
+            }
+            var active: OwnedBrewRunner.OwnedProcessIdentity?
+            for record in records {
+                switch record {
+                case .started(_, let child, let start, let fraction): active = .init(pid: child, seconds: start, micros: fraction)
+                case .exited, .launchFailed, .interrupted, .notReleased: active = nil
+                default: break
+                }
+            }
+            if let active {
+                switch groupProbe(active) {
+                case .live, .unresolved: return TerminalHandoffSnapshot(state: .busy, records: records)
+                case .settled: break
+                }
+            }
+        }
+        switch records.last {
+        case .completed: return TerminalHandoffSnapshot(state: .completed, records: records)
+        case .stopped: return TerminalHandoffSnapshot(state: .stopped, records: records)
+        default: return TerminalHandoffSnapshot(state: .incomplete, records: records)
+        }
+    }
+}

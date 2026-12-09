@@ -42,7 +42,9 @@ struct OtherUpdatesSection: View {
                 ForEach(Array(controller.others.enumerated()), id: \.offset) { _, row in
                     PackageRow(name: row.listing.name, kind: row.listing.kind, listing: row.listing, installed: row.installed,
                                amber: true, watched: false, canSave: controller.canSave,
-                               watch: { Task { await undo.watch(row.listing.name, kind: row.listing.kind, controller: controller) } })
+                               watch: { Task { await undo.watch(row.listing.name, kind: row.listing.kind, controller: controller) } },
+                               upgradeResult: upgradeRowText(controller.upgradeRun, id: PackageID(kind: row.listing.kind, name: row.listing.name)),
+                               upgradeFailed: upgradeRowFailed(controller.upgradeRun, id: PackageID(kind: row.listing.kind, name: row.listing.name)))
                 }
                 if controller.hiddenSelfUpdatingCount > 0 {
                     Text(hiddenText(controller.hiddenSelfUpdatingCount))

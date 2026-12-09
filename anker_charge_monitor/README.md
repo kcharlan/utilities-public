@@ -452,6 +452,8 @@ compare the copies and carry over applicable fixes or record why they differ; up
 a port comment's commit when it takes changes from its source. Release, installer
 and snapshot structure provenance is recorded in [Attribution](#attribution).
 Paths below are repository-relative and commits identify the comparison source.
+The Homebrew-specific upgrade interface and process handling have no Anker
+counterpart because this app focuses on monitoring charging devices.
 
 | Brew Version source and responsibility | Anker adaptation | Commit |
 | --- | --- | --- |

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 public struct HomebrewPrefix: Sendable {
@@ -19,13 +20,36 @@ public struct InstalledVersion: Equatable, Codable, Sendable {
 
 public struct InstalledSnapshot: Sendable {
     var versions: [PackageKind: [PackageName: InstalledVersion]] = [:]
+    var captureID: UUID?
     public init() {}
     public func installed(_ name: PackageName, kind: PackageKind) -> InstalledVersion? { versions[kind]?[name] }
+    public mutating func setInstalled(_ value: InstalledVersion, for name: PackageName, kind: PackageKind) { versions[kind, default: [:]][name] = value }
 }
 
 public protocol InstalledReading: Sendable {
     func snapshot(listings: [Listing]) -> InstalledSnapshot
     func installed(_ name: PackageName, kind: PackageKind, listing: Listing?) -> InstalledVersion?
+    func verifiedInstalled(_ name: PackageName, kind: PackageKind, listing: Listing?) -> InstalledVersion?
+    func verifiedDisplay(_ name: PackageName, kind: PackageKind, listing: Listing?) -> VerifiedInstalledDisplay
+}
+public enum VerifiedInstalledDisplay: Sendable {
+    case installed(InstalledVersion), absent, unknown
+}
+public extension InstalledReading {
+    func verifiedInstalled(_ name: PackageName, kind: PackageKind, listing: Listing?) -> InstalledVersion? { nil }
+    func verifiedDisplay(_ name: PackageName, kind: PackageKind, listing: Listing?) -> VerifiedInstalledDisplay {
+        verifiedInstalled(name, kind: kind, listing: listing).map { .installed($0) } ?? .unknown
+    }
+}
+
+public struct UpgradeInstallationEvidence: Sendable {
+    public let observation: UpgradeObservation
+    public let caskfile: URL?
+    public let versionScheme: Int?
+    public let installedInOtherPrefix: Bool
+    public init(observation: UpgradeObservation, caskfile: URL? = nil, versionScheme: Int? = nil, installedInOtherPrefix: Bool = false) {
+        self.observation = observation; self.caskfile = caskfile; self.versionScheme = versionScheme; self.installedInOtherPrefix = installedInOtherPrefix
+    }
 }
 
 public struct InstalledReader: InstalledReading {
@@ -50,6 +74,86 @@ public struct InstalledReader: InstalledReading {
                   installation.name == name else { continue }
             return resolvedVersion(installation.version, versionScheme: installation.versionScheme, kind: kind, listing: listing)
         }
+        return nil
+    }
+
+    /// The returned display value comes from the same strict receipt read that
+    /// proves its identity. Preserve ordinary prefix precedence, including a
+    /// legacy first installation that cannot be verified for persistence.
+    public func verifiedInstalled(_ name: PackageName, kind: PackageKind, listing: Listing?) -> InstalledVersion? {
+        if case .installed(let value) = verifiedDisplay(name, kind: kind, listing: listing) { return value }
+        return nil
+    }
+
+    public func verifiedDisplay(_ name: PackageName, kind: PackageKind, listing: Listing?) -> VerifiedInstalledDisplay {
+        let taps = tappedTaps()
+        guard !prefixes.isEmpty else { return .unknown }
+        for prefix in prefixes {
+            if let status = upgradeRackStatus(name, kind: kind, prefix: prefix) {
+                if status == .absent { continue }
+                return .unknown
+            }
+            guard let ordinary = admittedVersion(name, kind: kind, prefix: prefix, taps: taps) else { return .unknown }
+            guard let verified = admittedVersion(name, kind: kind, prefix: prefix, taps: taps, requireReceipt: true),
+                  verified.name == ordinary.name, verified.version == ordinary.version,
+                  verified.versionScheme == ordinary.versionScheme else { return .unknown }
+            guard verified.name == name else { continue }
+            let display = resolvedVersion(verified.version, versionScheme: verified.versionScheme, kind: kind, listing: listing)
+            if kind == .cask && display.source != .appBundle {
+                let evidence = upgradeObservation(name, kind: kind, prefix: prefix)
+                guard case .verified(let managed?) = evidence.observation, evidence.caskfile != nil,
+                      isDirectory(prefix.root.appendingPathComponent("Caskroom").appendingPathComponent(name.shortName).appendingPathComponent(managed)) else { return .unknown }
+                return .installed(resolvedVersion(managed, versionScheme: nil, kind: kind, listing: listing))
+            }
+            return .installed(display)
+        }
+        return .absent
+    }
+
+    public func upgradeObservation(_ name: PackageName, kind: PackageKind, prefix: HomebrewPrefix) -> UpgradeInstallationEvidence {
+        func evidence(_ observation: UpgradeObservation, _ file: URL? = nil, _ scheme: Int? = nil) -> UpgradeInstallationEvidence {
+            UpgradeInstallationEvidence(observation: observation, caskfile: file, versionScheme: scheme)
+        }
+        if let status = upgradeRackStatus(name, kind: kind, prefix: prefix) { return evidence(status) }
+        let rack = prefix.root.appendingPathComponent(kind == .formula ? "Cellar" : "Caskroom").appendingPathComponent(name.shortName)
+        // Ordinary watch display admits legacy casks without receipts; upgrades do not.
+        guard let admitted = admittedVersion(name, kind: kind, prefix: prefix, taps: tappedTaps(), requireReceipt: true) else { return evidence(.identityUnverified) }
+        guard admitted.name == name else { return evidence(.differentIdentity) }
+        if kind == .formula { return evidence(.verified(version: admitted.version), nil, admitted.versionScheme) }
+        let metadata = rack.appendingPathComponent(".metadata")
+        var metadataInfo = stat()
+        guard lstat(metadata.path, &metadataInfo) == 0, (metadataInfo.st_mode & S_IFMT) == S_IFDIR,
+              metadata.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent().path == rack.resolvingSymlinksInPath().standardizedFileURL.path else { return evidence(.identityUnverified) }
+        var candidates: [URL] = []
+        for version in directories(metadata) {
+            guard let entries = try? FileManager.default.contentsOfDirectory(at: version, includingPropertiesForKeys: nil, options: .skipsHiddenFiles) else { return evidence(.verified(version: nil)) }
+            candidates.append(contentsOf: entries)
+        }
+        guard let lastName = candidates.map(\.lastPathComponent).max() else { return evidence(.verified(version: nil)) }
+        let winners = candidates.filter { $0.lastPathComponent == lastName }
+        guard winners.count == 1, let timestamped = winners.first, isDirectory(timestamped) else { return evidence(.verified(version: nil)) }
+        let casks = timestamped.appendingPathComponent("Casks")
+        let file = ["json", "internal.json", "rb"].map { casks.appendingPathComponent("\(name.shortName).\($0)") }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        guard let file else { return evidence(.verified(version: nil)) }
+        var fileInfo = stat()
+        guard lstat(file.path, &fileInfo) == 0, (fileInfo.st_mode & S_IFMT) == S_IFREG,
+              file.resolvingSymlinksInPath().standardizedFileURL.path.hasPrefix(metadata.resolvingSymlinksInPath().standardizedFileURL.path + "/") else { return evidence(.verified(version: nil)) }
+        return evidence(.verified(version: timestamped.deletingLastPathComponent().lastPathComponent), file)
+    }
+
+    private func upgradeRackStatus(_ name: PackageName, kind: PackageKind, prefix: HomebrewPrefix) -> UpgradeObservation? {
+        let container = prefix.root.appendingPathComponent(kind == .formula ? "Cellar" : "Caskroom")
+        let rack = container.appendingPathComponent(name.shortName)
+        let rootPath = prefix.root.resolvingSymlinksInPath().standardizedFileURL.path
+        let containerPath = container.resolvingSymlinksInPath().standardizedFileURL.path
+        guard containerPath.hasPrefix(rootPath == "/" ? "/" : rootPath + "/") else { return .identityUnverified }
+        var rackInfo = stat()
+        if lstat(rack.path, &rackInfo) != 0 {
+            return errno == ENOENT ? .absent : .identityUnverified
+        }
+        guard (rackInfo.st_mode & S_IFMT) == S_IFDIR, !isSymbolicLink(rack),
+              rack.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent().path == containerPath else { return .identityUnverified }
         return nil
     }
 
@@ -106,7 +210,7 @@ public struct InstalledReader: InstalledReading {
     // typed/directory prefix aliases cannot establish receipt provenance.
     // Formulas always require a receipt. Both read paths use the receipt's
     // admitted identity, so a tap rack can never satisfy an official watch.
-    private func admittedVersion(_ name: PackageName, kind: PackageKind, prefix: HomebrewPrefix, taps: Set<TapName>) -> (name: PackageName, version: String, versionScheme: Int?)? {
+    private func admittedVersion(_ name: PackageName, kind: PackageKind, prefix: HomebrewPrefix, taps: Set<TapName>, requireReceipt: Bool = false) -> (name: PackageName, version: String, versionScheme: Int?)? {
         let shortName = name.shortName
         let rack = prefix.root.appendingPathComponent(kind == .formula ? "Cellar" : "Caskroom").appendingPathComponent(shortName)
         guard isDirectory(rack) else { return nil }
@@ -124,9 +228,19 @@ public struct InstalledReader: InstalledReading {
         let receiptDirectory = kind == .formula ? selected : rack.appendingPathComponent(".metadata")
         let receipt = receiptDirectory.appendingPathComponent("INSTALL_RECEIPT.json")
         let data: Data
-        do { data = try readData(receipt) }
+        do {
+            if requireReceipt {
+                if kind == .cask {
+                    var info = stat()
+                    guard lstat(receiptDirectory.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR,
+                          receiptDirectory.resolvingSymlinksInPath().standardizedFileURL.deletingLastPathComponent() == rack.resolvingSymlinksInPath().standardizedFileURL else { return nil }
+                }
+                guard let checked = try BoundedRegularFile.read(receipt, followSymlinks: false) else { return nil }
+                data = checked
+            } else { data = try readData(receipt) }
+        }
         catch {
-            if kind == .cask, (error as? CocoaError)?.code == .fileReadNoSuchFile,
+            if !requireReceipt, kind == .cask, (error as? CocoaError)?.code == .fileReadNoSuchFile,
                !isSymbolicLink(receipt), let officialName = PackageName(shortName) {
                 return (officialName, selected.lastPathComponent, nil)
             }

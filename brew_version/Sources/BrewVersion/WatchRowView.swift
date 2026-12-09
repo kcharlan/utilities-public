@@ -15,6 +15,11 @@ func statusText(_ listing: Listing, installed: InstalledVersion?, announced: Boo
     case .unversioned: "Updates itself"
     }
 }
+struct PackageUpgradeControl {
+    let enabled: Bool
+    let action: () -> Void
+    func perform() { if enabled { action() } }
+}
 
 /// Shared columns and controls for watches, updates, results and suggestions.
 struct PackageRow: View {
@@ -35,10 +40,15 @@ struct PackageRow: View {
     var watch: (() -> Void)?
     var skip: (() -> Void)?
     var remove: (() -> Void)?
+    var upgrade: (() -> Void)? = nil
+    var upgradeEnabled = true
+    var upgradeResult: String? = nil
+    var upgradeFailed = false
     @State private var hovering = false
     var title: String { name.shortName }
     var tapLabel: String? { name.tap?.description }
     var accessibilityName: String { name.rawValue }
+    var upgradeControl: PackageUpgradeControl? { upgrade.map { PackageUpgradeControl(enabled: upgradeEnabled, action: $0) } }
     private var actionsVisible: Bool { hovering || selected }
     private var commandTitle: String { installed == nil ? "Copy install command" : "Copy upgrade command" }
     var body: some View {
@@ -66,7 +76,8 @@ struct PackageRow: View {
                 }
                 HStack(alignment: .top, spacing: 4) {
                     VStack(alignment: .leading, spacing: 2) {
-                        if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                        if let upgradeResult { Text(upgradeResult).foregroundStyle(upgradeFailed ? Color.red : Color.secondary).fixedSize(horizontal: false, vertical: true) }
+                        else if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                         else if compact { Text((kind?.rawValue ?? "Package") + (suggestionInstalled ? " · Installed" : "")).foregroundStyle(.secondary) }
                         else if let listing { Text(statusText(listing, installed: installed, announced: announced)).foregroundStyle(.secondary) }
                         if let note = installedSourceNote(installed), !compact { Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
@@ -76,6 +87,7 @@ struct PackageRow: View {
                         else if let watch { Button("Watch", action: watch).buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule).clipShape(Capsule()).contentShape(Capsule()).disabled(!canSave) }
                     } else if !compact {
                         HStack(spacing: 8) {
+                            if let control = upgradeControl { Button("Upgrade", action: control.perform).disabled(!control.enabled) }
                             if let listing, amber {
                                 Button { copyText(packageCommand(listing, installed: installed)) } label: { Image(systemName: "doc.on.doc") }
                                     .help(commandTitle).accessibilityLabel(commandTitle)
@@ -100,6 +112,7 @@ struct PackageRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 6)).onHover { hovering = $0 }.contextMenu { actions }
     }
     @ViewBuilder private var actions: some View {
+        if let control = upgradeControl { Button("Upgrade", action: control.perform).disabled(!control.enabled) }
         if let listing {
             if !announced { Button(commandTitle) { copyText(packageCommand(listing, installed: installed)) } }
             if let homepage = listing.homepage, HomepageAction.isAvailable(homepage) { Button("Open homepage") { HomepageAction().open(homepage) } }
@@ -115,12 +128,27 @@ struct WatchRowView: View {
     var canRemove = true
     var selected = false
     let remove: () -> Void
-    var body: some View {
-        PackageRow(name: entry.name, kind: entry.kind, listing: entry.lastListing, installed: entry.installed,
+    private var upgradeID: PackageID? { (entry.kind ?? entry.lastListing?.kind).map { PackageID(kind: $0, name: entry.name) } }
+    var showsUpgrade: Bool {
+        guard controller.upgradeAvailable, !controller.brewBusy, let id = upgradeID,
+              !(controller.upgradeRun.map { $0.phase != .finished } ?? false) else { return false }
+        return controller.upgradeTargets.contains { $0.kind == id.kind && $0.name == id.name }
+    }
+    var upgradeAction: (() -> Void)? {
+        guard showsUpgrade, let id = upgradeID else { return nil }
+        return { Task { await controller.upgrade(.package(id)) } }
+    }
+    var packageRow: PackageRow {
+        let id = upgradeID
+        return PackageRow(name: entry.name, kind: entry.kind, listing: entry.lastListing, installed: entry.installed,
                    previousVersion: entry.lastSeenRelease?.displayVersion, amber: entry.isAmber, announced: entry.isAnnounced, error: entry.lastError,
                    selected: selected, canSave: controller.canSave, canRemove: canRemove,
-                   skip: { controller.skip(entry.name) }, remove: remove)
+                   skip: { controller.skip(entry.name) }, remove: remove,
+                   upgrade: upgradeAction,
+                   upgradeEnabled: controller.canStartUpgrade, upgradeResult: id.flatMap { upgradeRowText(controller.upgradeRun, id: $0) },
+                   upgradeFailed: id.map { upgradeRowFailed(controller.upgradeRun, id: $0) } ?? false)
     }
+    var body: some View { packageRow }
 }
 
 /// Explicit intrinsic height avoids a zero viewport in an AppKit host. The

@@ -5,7 +5,7 @@ and packages in your taps from their GitHub repositories.
 The Swift `brew-version` command supports one-time lookups and watching until a
 version changes. The shared core also supports the native menu bar app,
 which watches chosen packages and can wait until local Homebrew can install a
-release before notifying. It never upgrades packages.
+release before notifying. The app can also upgrade selected installed packages.
 
 This native macOS app is a deliberate exception to the UI Shapes defaults in
 the repository's `agents.md`.
@@ -23,7 +23,7 @@ nor `jq`. The app bundle is named `Brew Version.app`, uses the
 `local.utilities.brew-version` bundle identifier and `BrewVersion` executable,
 and is a menu bar app without a Dock icon. The app is not sandboxed because it
 reads Homebrew installation folders and application bundles. The release
-target packages and signs both products; deployment uses the repository
+target packages and signs the CLI, app executable and nested Terminal helper; deployment uses the repository
 installer.
 
 ## Build and test
@@ -41,7 +41,7 @@ Node release build integration tests. Those tests build twice in private OS
 temporary space, check that stale signed resources disappear, and hold old
 executable file descriptors to verify their inodes and bytes survive a rebuild.
 They invoke release directly rather than recursively invoking the test target.
-They also check that the release plist, both Mach-O products and the snapshot
+They also check that the release plist, all three Mach-O products and the snapshot
 builder require the supported macOS 27 runtime.
 The integration category also runs the acceptance builder with an invented
 HOME, requiring its printed private home to be a mode-0700 child of its
@@ -81,9 +81,9 @@ make -C brew_version snapshots
 
 This required visual category builds in a fresh mode-0700
 `$TMPDIR/brew-version-snapshots.*` directory and prints its path and the command
-that removes it. It writes twenty mode-0600 PNGs: `empty`, `watching`,
+that removes it. It writes twenty-four mode-0600 PNGs: `empty`, `watching`,
 `other-updates`, `search-results`, `suggestions`, `error`, `settings`, `tap-watching`,
-`tap-suggestions` and `scrolled` (a long list scrolled under its pinned header), each with
+`tap-suggestions`, `upgrade-running`, `upgrade-result` and `scrolled` (a long list scrolled under its pinned header), each with
 `-light.png` and `-dark.png`. The renderer checks actual painted pixels, widths,
 content-hugging empty state, long-list bounds and native scroll viewports.
 Inspect every PNG, then check the real popover, menus and Settings in both
@@ -392,7 +392,7 @@ reachable. Arrow selection scrolls the selected result into view.
 
 Watching sorts installable updates first, then announced releases, then names. Amber rows offer an upgrade command
 for installed packages or an install command for packages not installed, plus a
-skip action. The app only copies commands. A row's context
+skip action. Eligible installed watched rows can also run **Upgrade**. A row's context
 menu and its hover ellipsis menu contain **Stop watching NAME**. Selecting a row
 and pressing Delete also removes it. Removal deletes its saved watch state;
 **Undo** restores it for five seconds. Closing the popover acknowledges unseen
@@ -445,6 +445,41 @@ them by hand if the saved watches and catalog are no longer wanted.
 Persistence problems appear in the popover; a blocked load disables mutations
 and refresh until Retry succeeds. A recovered quarantine warning is distinct
 from a failed save; only the latter calls for retrying the failed action.
+
+### Upgrading packages
+
+**Upgrade all** selects installed amber watched packages and current Other
+updates, including Other updates when the section is collapsed. Disabled Other
+updates contribute no targets. Skipped, announced, current and uninstalled
+watched packages are excluded. The run orders formulae before casks and sorts
+each kind by name. An eligible watched row also offers **Upgrade** and the same
+action in its context menu. Homebrew can change dependencies, remove old
+versions, quit an app and run package-defined installation steps. The first
+detected executable Homebrew installation owns the run. Packages installed
+only in another prefix receive an error.
+
+The app updates Homebrew first, then checks cask definitions. When an admitted
+cask requires Terminal, the entire ordered run goes to Terminal. Silent upgrades
+use Homebrew's no-sudo mode. Terminal runs accept input in Terminal. Close that
+window to stop them. **Stop** interrupts silent package work. Quit waits for an
+in-flight silent command to settle and abandons the remaining queue. It waits for
+a pending Terminal handoff to be claimed or expire. A claimed Terminal run remains
+controlled in Terminal. **Try again** repeats still-installed targets when an
+attempt failed before package work. **Run in Terminal** retries still-installed
+casks that failed or refused without a password.
+
+**Show output** opens the private per-run log. Settings also provides **Show
+upgrade output**. The newest five logs are retained under `~/Library/Logs/Brew
+Version/upgrades`, with active runs protected. They can contain package names
+and Homebrew output. Silent commands inherit the app's launch environment.
+Terminal uses its own inherited shell environment. Homebrew's configuration is
+checked for conflicting overrides before commands run.
+
+The synthetic acceptance app offers **Upgrades succeed**, **Next upgrade fails**,
+**Next upgrade needs password** and **Next run needs Terminal**. Its invented
+inventory, logs and simulated Terminal state stay in its private home. Optional
+native checks can exercise row actions, the output window, Stop, retry and
+Terminal handoff with explicitly authorized real packages.
 
 ### Settings and native acceptance gates
 
@@ -538,36 +573,15 @@ The harness immediately opens the maintained popover. Search for
 Use **Brew holds releases**, then **Advance release and check**, to see an
 announced row; **Brew lists releases** advances the clock and checks again so
 the release becomes installable. The default is that brew lists releases.
-**Advance release and check** changes its listing and checks again; click the
-delivered notification and require the popover to open. **Other updates**
+**Advance release and check** changes its listing and checks again. **Other updates**
 contains `synthetic-installed`, from a private invented Homebrew receipt, and
 `synthetic-fallback`, an invented legacy self-updating cask whose app is absent.
 Watch that cask to check its fallback note in both sections. Search
 `synthetic-shared` and select the cask suggestion: its version is `4.0-synthetic`,
 while the formula is `3.0-synthetic`. `synthetic-cask` is another watchable cask;
 add two watches to exercise click/Delete/Undo without real inventory.
-For rolling-alert acceptance use a fresh home under the user's home directory
-(`BREW_VERSION_HARNESS_HOME`): on macOS 27 `usernoted` rejected a bundle in
-`/private/tmp` but accepted the probe under the user's home. For this gate, set
-`BREW_VERSION_HARNESS_HOME` to a fresh path and run `make -C brew_version acceptance`.
-Remove that home when the check ends. Establish permission in
-System Settings > Notifications. Watch
-`synthetic-formula` and `synthetic-cask`, then close the popover after pressing
-**Both in 5s** or **Cask then formula**. Verify same-check ordering, silent
-replacement and newest-first order, one delivered entry, click, dismiss, popover
-acknowledgement, and clearing in Notification Center followed by a fresh list.
-The latter may be reported as a click by macOS. Finish delayed sequences before
-testing the failure and retry controls.
-
-Record each native result separately. With **Both in 5s**, check the initial
-sound and alphabetical order, then click the alert. With **Cask then formula**,
-check the first sound, silent replacement, newest-first order and single delivered
-entry, then open the popover from the menu bar. Repeat, dismiss the cask alert,
-and require the following formula alert to start a fresh list containing only the
-formula. Acknowledge it. Run **Both in 5s** again, let the banner slide away,
-and clear it in Notification Center; then use **Cask then formula** to verify
-that the cask starts a fresh list and the formula replaces it silently. Wait for
-the formula and acknowledge before proceeding.
+The synthetic notification service records no live system notifications. Use a
+separately authorized native check for actual notification delivery and clicks.
 
 The macOS 27 synthetic probe on 2026-10-30 observed that identifier replacement
 raises a banner even when silent, delivered-list queries lag posts, and a clear
@@ -579,18 +593,15 @@ ad hoc signed probe was not retained; the owner performed the clicks and reporte
 the sounds. The probe did not establish behavior after a Mac restart, with Notification
 Center listing disabled, or whether its authorization carries to a differently
 signed harness. It did not run the harness from its default temporary home.
-Establish the harness's permission separately; these observations are not a result
-of the native acceptance checklist.
+These historical observations are not a result of the synthetic harness.
 
 **Light** and **Dark** are harness appearance controls. **Delay next lookup** holds the next individual
 synthetic lookup for two seconds, so type and press Return while it is pending.
-After real notification authorization, **Test posting failure** injects one
+**Test posting failure** injects one
 harness-only service error through the maintained notifier. Require its error
 in the popover and Settings; **Retry notifications** must deliver the synthetic
-retry notice and clear the error. Normal prompt/delivery/click still uses the
-real system notification center. The production app has
-no simulation environment switch. Use normal OS notification controls for any
-permission changes; do not erase notification databases. Quit the harness,
+retry notice and clear the error. The production app has
+no simulation environment switch. Quit the harness,
 turn its login toggle off, and remove only its printed fresh home when finished.
 
 The native search checklist also includes a large query: enter
@@ -633,7 +644,9 @@ the app. Quit and reopen an already running app after deployment.
 The app writes a local JSON Lines event log at
 `~/Library/Logs/Brew Version/events.jsonl`. Each line is a JSON object with a
 UTC timestamp (`t`), event name, and relevant fields. It includes package names,
-versions, HTTP validators, and error details; nothing is sent elsewhere. Files
+versions, HTTP validators, and error details; nothing is sent elsewhere. Upgrade
+runs emit `upgrade.start`, `upgrade.route`, `upgrade.step`, and `upgrade.end`;
+`app.launch` records upgrader availability. Files
 rotate at about 2 MB with two archives, for a ceiling of about 6 MB. Settings
 provides **Show log in Finder**. For example, read recent events with:
 

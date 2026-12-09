@@ -225,3 +225,148 @@ struct InstalledReaderTests {
         #expect(packages.contains { $0.name == cask && $0.kind == .cask })
     }
 }
+
+@Test func managedCaskVersionIgnoresLeftoverStage() throws {
+    let f = try InstallationFixture()
+    try f.install("prefix/Caskroom/synthetic-cask/9.0", kind: .cask)
+    try f.install("prefix/Caskroom/synthetic-cask/1.0", kind: .cask)
+    let casks = try f.directory("prefix/Caskroom/synthetic-cask/.metadata/1.0/20261208000000.000/Casks")
+    let caskfile = casks.appendingPathComponent("synthetic-cask.json")
+    try Data("{\"artifacts\":[]}".utf8).write(to: caskfile)
+    let evidence = f.reader().upgradeObservation(PackageName("synthetic-cask")!, kind: .cask, prefix: HomebrewPrefix(root: f.root.appendingPathComponent("prefix")))
+    #expect(evidence.observation == .verified(version: "1.0"))
+    #expect(evidence.caskfile?.resolvingSymlinksInPath() == caskfile.resolvingSymlinksInPath())
+}
+
+@Test func upgradeObservationDistinguishesMissingUnverifiedAndOtherIdentity() throws {
+    let f = try InstallationFixture()
+    let prefix = HomebrewPrefix(root: f.root.appendingPathComponent("prefix"))
+    let name = PackageName("synthetic-cask")!
+    let reader = f.reader()
+    #expect(reader.upgradeObservation(name, kind: .cask, prefix: prefix).observation == .absent)
+    try f.install("prefix/Caskroom/synthetic-cask/1", kind: .cask)
+    #expect(reader.upgradeObservation(name, kind: .cask, prefix: prefix).observation == .verified(version: nil))
+    let receipt = f.root.appendingPathComponent("prefix/Caskroom/synthetic-cask/.metadata/INSTALL_RECEIPT.json")
+    try f.fm.removeItem(at: receipt)
+    #expect(reader.upgradeObservation(name, kind: .cask, prefix: prefix).observation == .identityUnverified)
+    try Data("{\"source\":{\"tap\":\"synthetic-owner/synthetic-tap\"}}".utf8).write(to: receipt)
+    let tapped = InstalledReader(prefixes: [prefix], applicationDirectories: [], tappedTaps: { [TapName("synthetic-owner/synthetic-tap")!] })
+    #expect(tapped.upgradeObservation(name, kind: .cask, prefix: prefix).observation == .differentIdentity)
+}
+
+@Test func upgradeObservationNeverUsesAnotherPrefixOrUnverifiedFormulaReceipt() throws {
+    let f = try InstallationFixture()
+    try f.install("other/Cellar/synthetic-formula/2", kind: .formula)
+    let selected = HomebrewPrefix(root: f.root.appendingPathComponent("selected"))
+    let name = PackageName("synthetic-formula")!
+    let reader = f.reader(["selected", "other"])
+    #expect(reader.upgradeObservation(name, kind: .formula, prefix: selected).observation == .absent)
+    let keg = try f.install("selected/Cellar/synthetic-formula/1", kind: .formula, versionScheme: 3)
+    let verified = reader.upgradeObservation(name, kind: .formula, prefix: selected)
+    #expect(verified.observation == .verified(version: "1"))
+    #expect(verified.versionScheme == 3)
+    try f.fm.removeItem(at: keg.appendingPathComponent("INSTALL_RECEIPT.json"))
+    #expect(reader.upgradeObservation(name, kind: .formula, prefix: selected).observation == .identityUnverified)
+}
+
+@Test func verifiedDisplayPreservesOtherPrefixAndAutoUpdatingCaskValues() throws {
+    let f = try InstallationFixture()
+    _ = try f.directory("selected/Cellar")
+    let formula = PackageName("synthetic-formula")!, cask = PackageName("synthetic-cask")!
+    let keg = try f.install("other/Cellar/synthetic-formula/1", kind: .formula)
+    try f.install("other/Caskroom/synthetic-cask/1", kind: .cask)
+    try f.app("2")
+    let reader = f.reader(["selected", "other"])
+    let listing = Listing(name: cask, kind: .cask, version: "3", autoUpdates: true, appNames: ["Synthetic.app"])
+    #expect(reader.verifiedInstalled(formula, kind: .formula, listing: nil)?.version == "1")
+    #expect(reader.verifiedInstalled(cask, kind: .cask, listing: listing) == InstalledVersion(version: "2", source: .appBundle))
+    try f.fm.removeItem(at: keg.appendingPathComponent("INSTALL_RECEIPT.json"))
+    #expect(reader.verifiedInstalled(formula, kind: .formula, listing: nil) == nil)
+}
+
+@Test func verifiedDisplayRejectsRackRedirectedOutsideSelectedPrefix() throws {
+    let f = try InstallationFixture()
+    try f.install("other/Cellar/synthetic-formula/1", kind: .formula)
+    let selected = try f.directory("selected")
+    try f.fm.createSymbolicLink(at: selected.appendingPathComponent("Cellar"), withDestinationURL: f.root.appendingPathComponent("other/Cellar"))
+    let reader = f.reader(["selected"]), name = PackageName("synthetic-formula")!
+    #expect(reader.installed(name, kind: .formula, listing: nil)?.version == "1")
+    #expect(reader.verifiedInstalled(name, kind: .formula, listing: nil) == nil)
+}
+
+@Test func upgradeObservationDoesNotTreatNonDirectoryRackAsConfirmedAbsence() throws {
+    let f = try InstallationFixture()
+    let caskroom = try f.directory("prefix/Caskroom")
+    try Data("synthetic".utf8).write(to: caskroom.appendingPathComponent("synthetic-cask"))
+    let evidence = f.reader().upgradeObservation(PackageName("synthetic-cask")!, kind: .cask, prefix: HomebrewPrefix(root: f.root.appendingPathComponent("prefix")))
+    #expect(evidence.observation == .identityUnverified)
+}
+
+@Test func managedCaskSelectionDoesNotFallBackPastNewerNonDirectory() throws {
+    let f = try InstallationFixture()
+    try f.install("prefix/Caskroom/synthetic-cask/1", kind: .cask)
+    let old = try f.directory("prefix/Caskroom/synthetic-cask/.metadata/1/20260101000000.000/Casks")
+    try Data("{\"artifacts\":[]}".utf8).write(to: old.appendingPathComponent("synthetic-cask.json"))
+    let newerParent = try f.directory("prefix/Caskroom/synthetic-cask/.metadata/9")
+    try Data("synthetic non-directory".utf8).write(to: newerParent.appendingPathComponent("20261208000000.000"))
+    let evidence = f.reader().upgradeObservation(PackageName("synthetic-cask")!, kind: .cask, prefix: HomebrewPrefix(root: f.root.appendingPathComponent("prefix")))
+    #expect(evidence.caskfile == nil)
+    #expect(evidence.observation == .verified(version: nil))
+}
+
+@Test func targetedCaskRejectsReceiptAndMetadataSymlinksFromAnotherPrefix() throws {
+    let f = try InstallationFixture()
+    try f.install("selected/Caskroom/synthetic-cask/1", kind: .cask)
+    try f.install("other/Caskroom/synthetic-cask/1", kind: .cask)
+    let selected = f.root.appendingPathComponent("selected/Caskroom/synthetic-cask/.metadata")
+    let other = f.root.appendingPathComponent("other/Caskroom/synthetic-cask/.metadata")
+    let name = PackageName("synthetic-cask")!, prefix = HomebrewPrefix(root: f.root.appendingPathComponent("selected"))
+    let reader = f.reader(["selected", "other"])
+    let receipt = selected.appendingPathComponent("INSTALL_RECEIPT.json")
+    try f.fm.removeItem(at: receipt)
+    try f.fm.createSymbolicLink(at: receipt, withDestinationURL: other.appendingPathComponent("INSTALL_RECEIPT.json"))
+    #expect(reader.upgradeObservation(name, kind: .cask, prefix: prefix).observation == .identityUnverified)
+    try f.fm.removeItem(at: selected)
+    try f.fm.createSymbolicLink(at: selected, withDestinationURL: other)
+    #expect(reader.upgradeObservation(name, kind: .cask, prefix: prefix).observation == .identityUnverified)
+}
+
+@Test func targetedCaskRejectsDirectoryNamedLikeSelectedCaskfile() throws {
+    let f = try InstallationFixture()
+    try f.install("prefix/Caskroom/synthetic-cask/1", kind: .cask)
+    _ = try f.directory("prefix/Caskroom/synthetic-cask/.metadata/1/20261208000000.000/Casks/synthetic-cask.json")
+    let evidence = f.reader().upgradeObservation(PackageName("synthetic-cask")!, kind: .cask, prefix: HomebrewPrefix(root: f.root.appendingPathComponent("prefix")))
+    #expect(evidence.caskfile == nil)
+    #expect(evidence.observation == .verified(version: nil))
+}
+
+@Test func verifiedCaskDisplayUsesCurrentManagedVersionInsteadOfLeftoverStage() throws {
+    let f = try InstallationFixture()
+    try f.install("prefix/Caskroom/synthetic-cask/1", kind: .cask)
+    _ = try f.directory("prefix/Caskroom/synthetic-cask/9")
+    let current = try f.directory("prefix/Caskroom/synthetic-cask/.metadata/1/20261208000000.000/Casks")
+    try Data("{}".utf8).write(to: current.appendingPathComponent("synthetic-cask.json"))
+    let name = PackageName("synthetic-cask")!
+    #expect(f.reader().verifiedInstalled(name, kind: .cask, listing: nil)?.version == "1")
+}
+
+@Test func verifiedDisplaySkipsProvenDifferentCanonicalIdentityAcrossPrefixes() throws {
+    for kind in [PackageKind.formula, .cask] {
+        let f = try InstallationFixture()
+        let container = kind == .formula ? "Cellar" : "Caskroom"
+        try f.install("first/\(container)/synthetic-tool/1", kind: kind, tap: "synthetic-owner/other-tap")
+        let second = try f.install("second/\(container)/synthetic-tool/2", kind: kind, tap: "synthetic-owner/wanted-tap")
+        if kind == .cask {
+            let casks = try f.directory("second/Caskroom/synthetic-tool/.metadata/2/20261208000000.000/Casks")
+            try Data("{}".utf8).write(to: casks.appendingPathComponent("synthetic-tool.json"))
+        }
+        let prefixes = ["first", "second"].map { HomebrewPrefix(root: f.root.appendingPathComponent($0)) }
+        let reader = InstalledReader(prefixes: prefixes, applicationDirectories: [], tappedTaps: { [TapName("synthetic-owner/other-tap")!, TapName("synthetic-owner/wanted-tap")!] })
+        let name = PackageName("synthetic-owner/wanted-tap/synthetic-tool")!
+        #expect(reader.verifiedInstalled(name, kind: kind, listing: nil)?.version == "2")
+        try f.fm.removeItem(at: kind == .formula ? second.appendingPathComponent("INSTALL_RECEIPT.json") : second.deletingLastPathComponent().appendingPathComponent(".metadata/INSTALL_RECEIPT.json"))
+        if case .unknown = reader.verifiedDisplay(name, kind: kind, listing: nil) {} else { Issue.record("Expected unverified later receipt to remain unknown") }
+        try f.fm.removeItem(at: second.deletingLastPathComponent())
+        if case .absent = reader.verifiedDisplay(name, kind: kind, listing: nil) {} else { Issue.record("Expected only a different identity to be absent") }
+    }
+}

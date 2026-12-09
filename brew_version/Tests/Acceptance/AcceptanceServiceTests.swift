@@ -4,6 +4,47 @@ import BrewVersionCore
 @testable import Acceptance
 
 struct AcceptanceServiceTests {
+    @MainActor @Test func syntheticCatalogUpgradeClearsOtherAndKeepsOutputResult() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-other-upgrade-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let service = SyntheticTransport(), reader = SyntheticUpgradeReader(base: InstalledReader(prefixes: [], applicationDirectories: []))
+        let name = PackageName("synthetic-installed")!
+        reader.set(name, kind: .formula, version: "1.0-synthetic")
+        let upgrader = SyntheticAcceptanceUpgrader(reader: reader, home: home)
+        let store = WatchStore(fileURL: home.appendingPathComponent("state.json"))
+        var state = AppState.initial; state.showOtherUpdates = true; state.otherUpdatesCollapsed = false; try store.save(state)
+        let controller = WatchController(transport: service, installed: reader, store: store, notifier: AcceptanceQuietNotifier(), catalogClient: CatalogClient(transport: service, cacheDirectory: home.appendingPathComponent("cache")), upgrader: upgrader)
+        await controller.recoverTerminalHandoffs(); await controller.refreshCatalogIfDue()
+        #expect(controller.others.map(\.listing.name) == [name])
+        await controller.upgrade(.all)
+        #expect(controller.others.isEmpty)
+        let run = try #require(controller.upgradeRun)
+        #expect(UpgradeResultsView(run: run).rows.first?.1 == "Upgraded to 2.0-synthetic")
+        let model = UpgradeOutputModel(controller: controller, store: upgrader.store)
+        model.select(try #require(run.logURL))
+        #expect(model.text.contains("synthetic-installed"))
+    }
+    @MainActor @Test func syntheticUpgradeAllClearsUpdates() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-upgrade-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let name = PackageName("synthetic-installed")!
+        let listing = Listing(name: name, kind: .formula, version: "2.0-synthetic")
+        let reader = SyntheticUpgradeReader(base: InstalledReader(prefixes: [], applicationDirectories: []))
+        reader.set(name, kind: .formula, version: "1.0-synthetic")
+        let upgrader = SyntheticAcceptanceUpgrader(reader: reader, home: home)
+        var state = AppState.initial
+        state.watched = [WatchEntry(name: name, kind: .formula, lastListing: listing, installed: .init(version: "1.0-synthetic", source: .cellar), unseenRelease: true)]
+        let store = WatchStore(fileURL: home.appendingPathComponent("state.json")); try store.save(state)
+        let controller = WatchController(transport: SyntheticTransport(), installed: reader, store: store, notifier: AcceptanceQuietNotifier(), upgrader: upgrader)
+        await controller.recoverTerminalHandoffs()
+        #expect(controller.upgradeTargets.count == 1)
+        await controller.upgrade(.all)
+        #expect(controller.upgradeRun?.phase == .finished)
+        #expect(controller.upgradeTargets.isEmpty)
+        #expect(controller.state.watched.first?.installed?.version == "2.0-synthetic")
+    }
     @MainActor @Test func heldReleaseBecomesListed() async throws {
         let service = SyntheticTransport(), gate = SyntheticBrewGate()
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-gate-" + UUID().uuidString)
@@ -65,6 +106,12 @@ struct AcceptanceServiceTests {
         clock.now = clock.now.addingTimeInterval(601)
         await controller.refreshNow()
         #expect(controller.state.watched.first?.lastError == "synthetic-owner/synthetic-tap is no longer tapped.")
+        try SyntheticEnvironment.setTapPresent(true, home: home)
+        #expect(TapIndex.scan(prefixes: prefixes).entry(name, kind: .formula) != nil)
+        try SyntheticEnvironment.setTapPresent(false, home: home)
+        _ = try SyntheticEnvironment.prepareTapFixtures(home: home)
+        try SyntheticEnvironment.setTapPresent(false, home: home)
+        #expect(TapIndex.scan(prefixes: prefixes).entry(name, kind: .formula) == nil)
         try SyntheticEnvironment.setTapPresent(true, home: home)
         #expect(TapIndex.scan(prefixes: prefixes).entry(name, kind: .formula) != nil)
     }
