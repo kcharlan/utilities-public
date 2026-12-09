@@ -43,6 +43,7 @@ let skinChoice = 'auto';
 let activeSkin;
 let availableIds = [];
 let autoHold = false;
+let trayBaseId = null;
 
 let canvas, ctx;
 let items = [];
@@ -63,6 +64,11 @@ const saveInput = document.getElementById('saveInput');
 const timerEl = document.getElementById('timer');
 const handicapEl = document.getElementById('handicapIndicator');
 const gameContainer = document.getElementById('gameContainer');
+const skinControl = document.getElementById('skinControl');
+const skinButton = document.getElementById('skinButton');
+const skinTray = document.getElementById('skinTray');
+const skinTiles = document.getElementById('skinTiles');
+const skinCaption = document.getElementById('skinCaption');
 const stats = ['rockCount', 'paperCount', 'scissorsCount'].map(id => document.getElementById(id));
 const winList = document.getElementById('winsList');
 const winStats = ['rockWins', 'paperWins', 'scissorsWins'].map(id => document.getElementById(id));
@@ -117,6 +123,36 @@ async function init() {
 
     themeSelect.addEventListener('change', (e) => applyTheme(e.target.value));
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySkinColors);
+    skinButton.addEventListener('click', () => {
+        if (!activeSkin) return;
+        if (trayBaseId === null) openSkinTray(); else closeSkinTray();
+    });
+    skinTiles.addEventListener('mouseleave', () => {
+        if (trayBaseId === null) return;
+        applySkin(trayBaseId);
+        skinCaption.textContent = '';
+    });
+    skinTray.addEventListener('keydown', event => {
+        const all = Array.from(skinTiles.children);
+        const index = all.indexOf(document.activeElement);
+        if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            const direction = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1;
+            all[(index + direction + all.length) % all.length].focus();
+        } else if ((event.key === 'Enter' || event.key === ' ') && index >= 0) {
+            event.preventDefault();
+            closeSkinTray(all[index].dataset.skin);
+        } else if (event.key === 'Escape' || event.key === 'Tab') {
+            event.preventDefault();
+            closeSkinTray();
+        }
+    });
+    skinTray.addEventListener('focusout', event => {
+        if (event.relatedTarget && !skinControl.contains(event.relatedTarget)) closeSkinTray();
+    });
+    document.addEventListener('click', event => {
+        if (!skinControl.contains(event.target)) closeSkinTray();
+    });
 
     passThruCheck.addEventListener('change', () => {
         CONFIG.passThru = passThruCheck.checked;
@@ -252,6 +288,82 @@ function applySkin(id) {
     updateHandicapLabel();
     applySkinColors();
     if (!isRunning && items.length) drawEndScreen(items[0].type);
+    if (trayBaseId === null) renderSkinButton();
+}
+
+function skinPicture(pack, slot, className) {
+    const piece = pack.pieces[slot];
+    const picture = document.createElement(skinImage(pack.id, slot) ? 'img' : 'span');
+    if (picture.tagName === 'IMG') {
+        picture.src = RPS_SKINS.imagePath(pack, slot);
+        picture.alt = piece.name;
+        if (className) picture.classList.add(className);
+    } else picture.textContent = piece.name;
+    return picture;
+}
+
+function renderSkinButton() {
+    const pictures = activeSkin.pieces.map((_, slot) => skinPicture(activeSkin, slot, 'piece-icon'));
+    const name = document.createElement('span');
+    name.textContent = `${availableIds.includes(skinChoice) ? '' : 'Auto: '}${activeSkin.name}`;
+    skinButton.replaceChildren(...pictures, name);
+}
+
+function openSkinTray() {
+    trayBaseId = activeSkin.id;
+    autoHold = true;
+    const checked = availableIds.includes(skinChoice) ? skinChoice : 'auto';
+    const values = ['auto', ...availableIds];
+    const buttons = values.map(value => {
+        const pack = RPS_SKINS.get(RPS_SKINS.resolveChoice(value, new Date(), availableIds));
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.classList.add('skin-tile');
+        button.dataset.skin = value;
+        button.setAttribute('role', 'menuitemradio');
+        button.setAttribute('aria-checked', String(value === checked));
+        button.setAttribute('tabindex', '-1');
+        const triangle = document.createElement('div');
+        triangle.classList.add('skin-triangle');
+        [0, 2, 1].forEach(slot => triangle.appendChild(skinPicture(pack, slot)));
+        for (const [position, arrow] of [['a', '↘'], ['b', '←'], ['c', '↗']]) {
+            const marker = document.createElement('span');
+            marker.classList.add('skin-arrow', position);
+            marker.setAttribute('aria-hidden', 'true');
+            marker.textContent = arrow;
+            triangle.appendChild(marker);
+        }
+        const name = document.createElement('span');
+        name.textContent = value === 'auto' ? 'Auto, by date' : pack.name;
+        button.replaceChildren(triangle, name);
+        button.addEventListener('focus', () => previewSkin(value));
+        button.addEventListener('mouseenter', () => previewSkin(value));
+        button.addEventListener('click', () => closeSkinTray(value));
+        return button;
+    });
+    skinTiles.replaceChildren(...buttons);
+    skinCaption.textContent = '';
+    skinTray.hidden = false;
+    skinButton.setAttribute('aria-expanded', 'true');
+    buttons[values.indexOf(checked)].focus();
+}
+
+function previewSkin(value) {
+    const id = RPS_SKINS.resolveChoice(value, new Date(), availableIds);
+    applySkin(id);
+    skinCaption.textContent = [0, 2, 1].map(slot => RPS_SKINS.verbSentence(activeSkin, slot)).join(' ');
+}
+
+function closeSkinTray(keepValue) {
+    if (trayBaseId === null) return;
+    skinTray.hidden = true;
+    skinButton.setAttribute('aria-expanded', 'false');
+    autoHold = false;
+    if (keepValue !== undefined) setSkinChoice(keepValue);
+    else { applySkin(trayBaseId); refreshAutoSkin(); }
+    trayBaseId = null;
+    renderSkinButton();
+    skinButton.focus();
 }
 
 function setSkinChoice(value) {

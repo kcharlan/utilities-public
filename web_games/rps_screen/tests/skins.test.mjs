@@ -252,3 +252,114 @@ test('resize stays inert when classic is missing', async () => {
     p.fire(p.window, 'resize');
     assert.equal(p.drawCalls.length, 0);
 });
+
+const openPicker = p => p.fire(p.element('skinButton'), 'click');
+const tiles = p => p.element('skinTiles').children;
+const tile = (p, id) => tiles(p).find(el => el.dataset.skin === id);
+const label = el => el.children.at(-1)?.textContent;
+const key = (p, value) => p.fire(p.element('skinTray'), 'keydown', { key: value });
+
+test('skin button reflects fixed and automatic choices', async () => {
+    for (const [options, expected] of [[{ stored: 'classic' }, 'Classic'], [{}, 'Auto: Classic'], [{ date: day(12, 10) }, 'Auto: Christmas']]) {
+        const p = await loaded(options);
+        assert.equal(label(p.element('skinButton')), expected);
+    }
+});
+
+test('picker lists available skins with beat-order pictures and labels', async () => {
+    for (const [options, expected] of [[{ date: day(12, 10) }, ['auto', 'classic', 'christmas']], [{ failImages: ['sleigh'] }, ['auto', 'classic']]]) {
+        const p = await loaded(options); openPicker(p);
+        assert.deepEqual(tiles(p).map(t => t.dataset.skin), expected);
+        assert.deepEqual(tiles(p).map(label), expected.map(id => ({ auto: 'Auto, by date', classic: 'Classic', christmas: 'Christmas' })[id]));
+        if (tile(p, 'christmas')) {
+            const sources = t => t.children[0].children.filter(el => el.tagName === 'IMG').map(el => el.src);
+            assert.deepEqual(sources(tile(p, 'auto')), ['skins/christmas/sleigh.png', 'skins/christmas/candy_canes.png', 'skins/christmas/reindeer.png']);
+            assert.deepEqual(sources(tile(p, 'christmas')), sources(tile(p, 'auto')));
+        }
+    }
+});
+
+test('focus and hover preview with caption without saving', async () => {
+    for (const event of ['focus', 'mouseenter']) {
+        const p = await loaded(); openPicker(p); const christmas = tile(p, 'christmas');
+        p.fire(christmas, event); assert.equal(p.run('activeSkin.id'), 'christmas');
+        assert.equal(p.element('skinCaption').textContent, 'Sleigh hauls candy canes. Candy canes lure reindeer. Reindeer pulls sleigh.');
+        assert.equal(p.storage.size, 0);
+    }
+});
+
+test('click, Enter and Space keep a choice and return focus', async () => {
+    for (const action of ['click', 'Enter', ' ']) {
+        const p = await loaded(); openPicker(p); const christmas = tile(p, 'christmas'); christmas.focus();
+        if (action === 'click') p.fire(christmas, 'click'); else key(p, action);
+        assert.equal(p.storage.get('rps_screen.skin'), 'christmas');
+        assert.equal(p.element('skinTray').hidden, true); assert.equal(p.element('skinButton').getAttribute('aria-expanded'), 'false');
+        assert.equal(p.run('document.activeElement'), p.element('skinButton'));
+    }
+});
+
+test('each dismissal immediately restores the preview', async () => {
+    for (const action of ['Escape', 'outside', 'focusout', 'button']) {
+        const p = await loaded(); openPicker(p); tile(p, 'christmas').focus();
+        if (action === 'Escape') key(p, 'Escape');
+        if (action === 'outside') p.fire(p.run('document'), 'click');
+        if (action === 'focusout') p.fire(p.element('skinTray'), 'focusout', { relatedTarget: p.element('restartBtn') });
+        if (action === 'button') p.fire(p.element('skinButton'), 'click');
+        assert.equal(p.run('activeSkin.id'), 'classic'); assert.equal(p.storage.size, 0);
+        assert.equal(p.element('skinTray').hidden, true); assert.equal(p.run('document.activeElement'), p.element('skinButton'));
+        assert.deepEqual(p.consoleErrors, []);
+    }
+});
+
+test('Tab and Shift+Tab dismiss the tray and restore the preview', async () => {
+    for (const shiftKey of [false, true]) {
+        const p = await loaded(); openPicker(p); tile(p, 'christmas').focus();
+        const event = p.fire(p.element('skinTray'), 'keydown', { key: 'Tab', shiftKey });
+        assert.equal(event.defaultPrevented, true);
+        assert.equal(p.run('activeSkin.id'), 'classic'); assert.equal(p.storage.size, 0);
+        assert.equal(p.element('skinTray').hidden, true);
+        assert.equal(p.run('document.activeElement'), p.element('skinButton'));
+    }
+});
+
+test('repeated closure is harmless', async () => {
+    const p = await loaded(); openPicker(p); tile(p, 'christmas').focus();
+    p.fire(p.element('skinTray'), 'focusout', { relatedTarget: p.element('restartBtn') });
+    p.fire(p.run('document'), 'click');
+    assert.equal(p.run('activeSkin.id'), 'classic'); assert.deepEqual(p.consoleErrors, []);
+});
+
+test('null focusout is ignored and leaving tiles restores without closing', async () => {
+    const p = await loaded(); openPicker(p); p.fire(p.element('skinTray'), 'focusout', { relatedTarget: null });
+    assert.equal(p.element('skinTray').hidden, false);
+    tile(p, 'christmas').focus(); p.fire(p.element('skinTiles'), 'mouseleave');
+    assert.equal(p.run('activeSkin.id'), 'classic'); assert.equal(p.element('skinCaption').textContent, ''); assert.equal(p.element('skinTray').hidden, false);
+});
+
+test('arrow keys wrap focus and checked choice resolves through Auto', async () => {
+    for (const [options, checked] of [[{ stored: 'christmas' }, 'christmas'], [{}, 'auto'], [{ stored: 'christmas', failImages: ['sleigh'] }, 'auto']]) {
+        const p = await loaded(options); openPicker(p);
+        assert.equal(tile(p, checked).getAttribute('aria-checked'), 'true'); assert.equal(p.run('document.activeElement'), tile(p, checked));
+        const sequence = tiles(p), start = sequence.indexOf(tile(p, checked));
+        for (const [arrow, offset] of [['ArrowRight', 1], ['ArrowDown', 2], ['ArrowLeft', 1], ['ArrowUp', 0]]) {
+            key(p, arrow); assert.equal(p.run('document.activeElement'), sequence[(start + offset) % sequence.length]);
+        }
+        assert.equal(p.element('skinTray').hidden, false);
+        assert.equal(p.storage.get('rps_screen.skin'), options.stored);
+    }
+});
+
+test('automatic date changes wait for closing the picker', async () => {
+    const p = await loaded({ date: day(11, 30) }); openPicker(p); p.setDate(day(12, 1)); p.run('startSimulation(false)');
+    assert.equal(p.run('activeSkin.id'), 'classic'); key(p, 'Escape'); assert.equal(p.run('activeSkin.id'), 'christmas');
+});
+
+test('closing preview redraws the end screen and restores appearance', async () => {
+    const p = await loaded(); openPicker(p); tile(p, 'christmas').focus();
+    p.run('items.forEach(i => i.type = 0); updateStats()'); key(p, 'Escape');
+    const captions = p.drawCalls.filter(c => c.name === 'fillText').map(c => c.args[0]);
+    assert.ok(captions.indexOf('Sleighs win!') >= 0); assert.ok(captions.lastIndexOf('Rock wins!') > captions.indexOf('Sleighs win!'));
+    const q = await loaded({ stored: 'christmas' }); openPicker(q); tile(q, 'classic').focus(); q.setDark(true);
+    assert.equal(q.element('gameContainer').style.getPropertyValue('--field-bg'), ''); key(q, 'Escape');
+    assert.equal(q.element('gameContainer').style.getPropertyValue('--field-bg'), 'radial-gradient(circle at 50% 35%, #10291f, #07130f)');
+});

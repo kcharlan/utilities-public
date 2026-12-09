@@ -28,8 +28,17 @@
             <input type="range" id="sizeRange" value="4" min="1" max="10">
             <input type="number" id="sizeInput" value="4" min="1" max="10">
         </div>
+        <div class="control-group" id="skinControl">
+            <span id="skinLabel">Skin:</span>
+            <button id="skinButton" type="button" class="skin-button" aria-haspopup="menu"
+                aria-expanded="false" aria-controls="skinTray" aria-labelledby="skinLabel skinButton"></button>
+            <div id="skinTray" class="skin-tray" role="menu" aria-labelledby="skinLabel" hidden>
+                <div id="skinTiles" class="skin-tiles"></div>
+                <p id="skinCaption" class="skin-caption"></p>
+            </div>
+        </div>
         <div class="control-group">
-            <label for="themeSelect">Theme:</label>
+            <label for="themeSelect">Appearance:</label>
             <select id="themeSelect">
                 <option value="system">System</option>
                 <option value="light">Light</option>
