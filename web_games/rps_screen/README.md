@@ -44,8 +44,8 @@ Paper, and Paper beats Rock.
 - `script.js`: Game engine, physics, collision, balancing logic, and rendering.
 - `style.css` defines the layout and appearance modes.
 - `skins.js` registers packs and resolves choices and seasons.
-- `skins/classic/`, `skins/christmas/` and `skins/new_year/` contain pack definitions and
-  piece pictures.
+- `skins/classic/`, `skins/thanksgiving/`, `skins/christmas/` and `skins/new_year/` contain
+  pack definitions and piece pictures.
 - `tests/` contains the shared harness and Node tests.
 
 ## Adding a skin
