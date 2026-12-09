@@ -7,6 +7,22 @@ A browser-based artillery game inspired by the classic QBasic **Gorilla.BAS**. T
 - Open `index.html` directly in a modern browser. You can also serve this directory with any static file server.
 - The game has no runtime dependencies, build step, external assets, or network calls.
 
+## Local webserver deployment
+
+From the repository root on `main`, use the shared Node.js installer.
+
+```sh
+node tools/deploy_web_game.mjs gorilla --dry-run
+node tools/deploy_web_game.mjs gorilla
+node tools/deploy_web_game.mjs gorilla --check
+```
+
+The installer publishes the committed `index.html` to
+`~/webroot/games/gorilla/`. Play at
+[localhost:7711/games/gorilla/index.html](http://localhost:7711/games/gorilla/index.html).
+See the [deployment guide](../../docs/local_deployment_sync.md#gorillabas-and-multibody-gravity-lab-static-game-deployment)
+for backup and rollback commands.
+
 ## Key Features
 
 - **Three Game Modes:**

@@ -39,6 +39,23 @@ or serve locally:
 # then open http://127.0.0.1:4173/index.html
 ```
 
+## Local webserver deployment
+
+From the repository root on `main`, use the shared Node.js installer.
+
+```sh
+node tools/deploy_web_game.mjs multibody_sim --dry-run
+node tools/deploy_web_game.mjs multibody_sim
+node tools/deploy_web_game.mjs multibody_sim --check
+```
+
+The installer publishes the committed `index.html` to
+`~/webroot/games/multibody_sim/`. Open
+[localhost:7711/games/multibody_sim/index.html](http://localhost:7711/games/multibody_sim/index.html).
+The installed game uses the browser's regular JSON load and save controls.
+See the [deployment guide](../../docs/local_deployment_sync.md#gorillabas-and-multibody-gravity-lab-static-game-deployment)
+for backup and rollback commands.
+
 ## Project Layout
 
 - `index.html`: complete application (UI, simulation, rendering, persistence). Intentionally a single-file app.
