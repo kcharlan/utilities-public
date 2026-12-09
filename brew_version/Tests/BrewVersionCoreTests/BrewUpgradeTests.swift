@@ -1519,3 +1519,216 @@ private final class LateProgressRunner: OwnedCommandRunning, @unchecked Sendable
     #expect(run.problem?.localizedCaseInsensitiveContains("terminal") == true)
     #expect(run.problem?.localizedCaseInsensitiveContains("timed out") == true)
 }
+
+/// Classifies `artifacts` as the new definition and `installed` (default: the same entries) as both the saved definition and the receipt.
+private func syntheticCaskReason(_ artifacts: [[String: Any]], installed: [[String: Any]]? = nil, stage: URL, destinations: [String: URL]) throws -> String? {
+    let old = installed ?? artifacts
+    let definition = try JSONSerialization.data(withJSONObject: ["old_tokens": [], "artifacts": artifacts, "depends_on": [:]])
+    let saved = try JSONSerialization.data(withJSONObject: ["artifacts": old])
+    let receipt = try JSONSerialization.data(withJSONObject: ["uninstall_flight_blocks": false, "uninstall_artifacts": old])
+    return SudoClassifier().reason(newDefinition: definition, savedDefinition: saved, receipt: receipt, stagedDirectory: stage, destinations: destinations)
+}
+
+@Test func caskClassifierIgnoresZapDirectives() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-zap-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+    let directives: [[String: Any]] = [["rmdir": "~/Library/Synthetic", "delete": ["/Library/Synthetic"], "pkgutil": "com.example.synthetic"]]
+    #expect(try syntheticCaskReason([["zap": directives]], stage: root, destinations: [:]) == nil)
+    #expect(try syntheticCaskReason([["zap": directives]], installed: [], stage: root, destinations: [:]) == nil)
+    #expect(try syntheticCaskReason([["uninstall": directives]], stage: root, destinations: [:]) == "An uninstall directive may require elevated access.")
+    #expect(try syntheticCaskReason([["zap": directives, "target": root.path]], stage: root, destinations: [:]) == "An uninstall directive may require elevated access.")
+}
+
+@Test func caskClassifierAdmitsBinaryInsideStageSubdirectory() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-staged-binary-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stage = root.appendingPathComponent("stage"), bin = root.appendingPathComponent("bin")
+    try FileManager.default.createDirectory(at: stage.appendingPathComponent("bin"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    let payload = stage.appendingPathComponent("bin/synthetic-tool")
+    try Data().write(to: payload)
+    try FileManager.default.createSymbolicLink(at: bin.appendingPathComponent("synthetic-tool"), withDestinationURL: payload)
+    #expect(try syntheticCaskReason([["binary": ["bin/synthetic-tool"]]], stage: stage, destinations: ["binary": bin]) == nil)
+    for source in ["../synthetic-tool", "bin//synthetic-tool", "./synthetic-tool", "~/synthetic-tool", "bin/", ""] {
+        #expect(try syntheticCaskReason([["binary": [source]]], stage: stage, destinations: ["binary": bin]) == "An artifact destination couldn't be verified.", "source \(source)")
+    }
+}
+
+@Test func caskClassifierAdmitsRenamedBinary() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-renamed-binary-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stage = root.appendingPathComponent("stage"), bin = root.appendingPathComponent("bin"), man = root.appendingPathComponent("man")
+    try FileManager.default.createDirectory(at: stage.appendingPathComponent("bin"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: man.appendingPathComponent("man1"), withIntermediateDirectories: true)
+    let renamed: [[String: Any]] = [["binary": ["bin/synthetic-tool", ["target": "synthetic"]]]]
+    #expect(try syntheticCaskReason(renamed, stage: stage, destinations: ["binary": bin]) == nil)
+    // The rename names the checked destination: a link there resolving outside the stage is refused.
+    try FileManager.default.createSymbolicLink(at: bin.appendingPathComponent("synthetic"), withDestinationURL: root.appendingPathComponent("elsewhere"))
+    #expect(try syntheticCaskReason(renamed, stage: stage, destinations: ["binary": bin]) == "An existing link points outside this cask.")
+    let reported: [[String: Any]] = [["binary": ["bin/synthetic-tool", ["target": "synthetic"]], "target": bin.appendingPathComponent("synthetic-tool").path]]
+    #expect(try syntheticCaskReason(reported, installed: [], stage: stage, destinations: ["binary": bin]) == "An artifact has a custom destination.")
+    for target in ["/usr/local/bin/synthetic", "sub/synthetic", "~/synthetic", "..", ""] {
+        #expect(try syntheticCaskReason([["binary": ["bin/synthetic-tool", ["target": target]]]], stage: stage, destinations: ["binary": bin]) == "An artifact destination couldn't be verified.", "target \(target)")
+    }
+    #expect(try syntheticCaskReason([["binary": ["bin/synthetic-tool", ["target": "synthetic", "mode": "synthetic"]]]], stage: stage, destinations: ["binary": bin]) == "An artifact destination couldn't be verified.")
+    #expect(try syntheticCaskReason([["binary": ["bin/synthetic-tool", ["source": "synthetic"]]]], stage: stage, destinations: ["binary": bin]) == "An artifact destination couldn't be verified.")
+    #expect(try syntheticCaskReason([["binary": ["bin/synthetic-tool", ["target": "synthetic"], ["target": "synthetic"]]]], stage: stage, destinations: ["binary": bin]) == "An artifact destination couldn't be verified.")
+    #expect(try syntheticCaskReason([["manpage": ["synthetic.1", ["target": "synthetic.1"]]]], stage: stage, destinations: ["manpage": man]) == "An artifact destination couldn't be verified.")
+    #expect(try syntheticCaskReason([["manpage": ["share/synthetic.1"]]], stage: stage, destinations: ["manpage": man]) == nil)
+}
+
+@Test func caskClassifierAdmitsBinaryInsideOwnApp() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-app-binary-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stage = root.appendingPathComponent("stage"), bin = root.appendingPathComponent("bin"), apps = root.appendingPathComponent("apps")
+    let app = apps.appendingPathComponent("Synthetic.app"), source = app.appendingPathComponent("Contents/Resources/synthetic-tool")
+    try FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: source)
+    let link = bin.appendingPathComponent("synthetic-tool")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: source)
+    let destinations = ["binary": bin, "app": apps]
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [source.path]]], stage: stage, destinations: destinations) == nil)
+    #expect(try syntheticCaskReason([["binary": [source.path]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    // Each list needs its own app: an app only in the installed definition doesn't admit the new definition's binary.
+    #expect(try syntheticCaskReason([["binary": [source.path]]], installed: [["app": ["Synthetic.app"]], ["binary": [source.path]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    let other = apps.appendingPathComponent("Other.app/Contents/Resources/synthetic-tool").path
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [other]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    let escaping = app.path + "/../Other.app/synthetic-tool"
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [escaping]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [app.path]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    // Homebrew uses an absolute source as written, so a `.` or `..` component is refused rather than standardized away.
+    for raw in [app.path + "/Contents/Resources/synthetic-tool/.", app.path + "/Contents/x/../MacOS/synthetic-tool"] {
+        #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [raw]]], stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.", "source \(raw)")
+    }
+    try FileManager.default.removeItem(at: link)
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: root.appendingPathComponent("elsewhere"))
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]], ["binary": [source.path]]], stage: stage, destinations: destinations) == "An existing link points outside this cask.")
+}
+
+@Test func caskClassifierNamesAppManagementDenial() throws {
+    let appManagement = "macOS App Management permission is needed to replace this app. Allow Brew Version in System Settings, Privacy & Security, App Management."
+    let me = getuid(), directory = S_IFDIR | 0o755
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: directory, accessError: { EPERM }) == appManagement)
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: directory, accessError: { EACCES }) == nil)
+    #expect(SudoClassifier.appManagementReason(owner: me &+ 1, mode: directory, accessError: { EPERM }) == nil)
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: S_IFDIR | 0o555, accessError: { EPERM }) == nil)
+    #expect(SudoClassifier.appManagementReason(owner: me, mode: directory, accessError: { 0 }) == nil)
+    // End to end: an app the owner can't write fails access with EACCES, so the generic reason stands.
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-app-management-\(UUID())")
+    let stage = root.appendingPathComponent("stage"), apps = root.appendingPathComponent("apps"), app = apps.appendingPathComponent("Synthetic.app")
+    defer { chmod(app.path, 0o700); try? FileManager.default.removeItem(at: root) }
+    for directory in [stage, app] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    #expect(chmod(app.path, 0o500) == 0)
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]]], stage: stage, destinations: ["app": apps]) == "An existing artifact can't be removed without elevated access.")
+}
+
+@Test func caskClassifierAdmitsGeneratedCompletions() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-generated-\(UUID())")
+    let locked = root.appendingPathComponent("locked")
+    defer { chmod(locked.path, 0o700); try? FileManager.default.removeItem(at: root) }
+    let stage = root.appendingPathComponent("stage"), apps = root.appendingPathComponent("apps")
+    let bash = root.appendingPathComponent("bash"), zsh = root.appendingPathComponent("zsh"), fish = root.appendingPathComponent("fish"), pwsh = root.appendingPathComponent("pwsh")
+    for directory in [stage, apps, bash, zsh, fish, pwsh, locked] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    for file in [bash.appendingPathComponent("synthetic-tool"), zsh.appendingPathComponent("_synthetic-tool"), fish.appendingPathComponent("synthetic-tool.fish"), pwsh.appendingPathComponent("_synthetic-tool.ps1"),
+                 bash.appendingPathComponent("synthetic"), zsh.appendingPathComponent("_synthetic"), fish.appendingPathComponent("synthetic.fish"), pwsh.appendingPathComponent("_synthetic.ps1")] {
+        try Data("synthetic completion".utf8).write(to: file)
+    }
+    var destinations = ["bash_completion": bash, "zsh_completion": zsh, "fish_completion": fish, "pwsh_completion": pwsh, "app": apps]
+    func generated(_ executable: String, _ options: Any) -> [[String: Any]] { [["generate_completions_from_executable": [executable, "completion", options]]] }
+    let shells = ["bash", "zsh", "fish", "pwsh"]
+    #expect(try syntheticCaskReason(generated("bin/synthetic-tool", ["shells": shells]), stage: stage, destinations: destinations) == nil)
+    #expect(try syntheticCaskReason(generated("bin/synthetic-tool", ["shells": shells, "base_name": NSNull(), "shell_parameter_format": NSNull()]), stage: stage, destinations: destinations) == nil)
+    #expect(try syntheticCaskReason(generated("bin/synthetic-tool", ["shells": shells, "base_name": "synthetic", "shell_parameter_format": "arg"]), stage: stage, destinations: destinations) == nil)
+    #expect(try syntheticCaskReason([["generate_completions_from_executable": ["synthetic-tool", ["shells": ["zsh"]]]]], stage: stage, destinations: destinations) == nil)
+    let inApp = apps.appendingPathComponent("Synthetic.app/Contents/MacOS/synthetic-tool").path
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]]] + generated(inApp, ["shells": shells]), stage: stage, destinations: destinations) == nil)
+    destinations["pwsh_completion"] = root.appendingPathComponent("share/pwsh/completions")
+    #expect(try syntheticCaskReason(generated("bin/synthetic-tool", ["shells": ["pwsh"]]), stage: stage, destinations: destinations) == nil)
+    destinations["pwsh_completion"] = locked.appendingPathComponent("share/pwsh/completions")
+    #expect(chmod(locked.path, 0o500) == 0)
+    #expect(try syntheticCaskReason(generated("bin/synthetic-tool", ["shells": ["pwsh"]]), stage: stage, destinations: destinations) == "An artifact destination isn't writable.")
+    destinations["pwsh_completion"] = pwsh
+    let invalid: [[[String: Any]]] = [
+        generated("bin/synthetic-tool", ["shells": ["bash", "synthetic-shell"]]),
+        generated("bin/synthetic-tool", ["shells": NSNull()]),
+        generated("bin/synthetic-tool", [:]),
+        generated("bin/synthetic-tool", ["shells": []]),
+        generated("bin/synthetic-tool", ["shells": ["bash"], "base_name": "sub/synthetic"]),
+        generated("bin/synthetic-tool", ["shells": ["bash"], "synthetic_option": true]),
+        generated("bin/synthetic-tool", ["shells": ["bash"], "shell_parameter_format": 1]),
+        [["generate_completions_from_executable": ["bin/synthetic-tool", "completion"]]],
+        [["generate_completions_from_executable": ["bin/synthetic-tool", 1, ["shells": ["bash"]]]]],
+        [["generate_completions_from_executable": [["shells": ["bash"]]]]],
+        [["generate_completions_from_executable": [1, ["shells": ["bash"]]]]],
+        [["generate_completions_from_executable": ["bin/synthetic-tool", ["shells": ["bash"]]], "target": bash.path]]
+    ]
+    for artifacts in invalid {
+        #expect(try syntheticCaskReason(artifacts, stage: stage, destinations: destinations) == "An artifact has invalid metadata.", "\(artifacts)")
+    }
+    let outside = root.appendingPathComponent("other/synthetic-tool").path
+    #expect(try syntheticCaskReason([["app": ["Synthetic.app"]]] + generated(outside, ["shells": ["bash"]]), stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    #expect(try syntheticCaskReason(generated("../synthetic-tool", ["shells": ["bash"]]), stage: stage, destinations: destinations) == "An artifact destination couldn't be verified.")
+    try FileManager.default.removeItem(at: bash.appendingPathComponent("synthetic-tool"))
+    try FileManager.default.createSymbolicLink(at: bash.appendingPathComponent("synthetic-tool"), withDestinationURL: root.appendingPathComponent("elsewhere"))
+    #expect(try syntheticCaskReason(generated("bin/synthetic-tool", ["shells": ["bash"]]), stage: stage, destinations: destinations) == "An existing link points outside this cask.")
+}
+
+@Test func caskPreflightProvidesPwshCompletionDestination() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-cask-pwsh-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let rack = root.appendingPathComponent("Caskroom/synthetic-app"), metadata = rack.appendingPathComponent(".metadata"), casks = metadata.appendingPathComponent("1/20261208000000.000/Casks")
+    try FileManager.default.createDirectory(at: rack.appendingPathComponent("1"), withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: casks, withIntermediateDirectories: true)
+    let file = casks.appendingPathComponent("synthetic-app.json")
+    try Data("{\"version\":\"1\",\"artifacts\":[]}".utf8).write(to: file)
+    try Data("{\"source\":{\"tap\":\"homebrew/cask\"},\"uninstall_flight_blocks\":false,\"uninstall_artifacts\":[]}".utf8).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2"), baseline: .verified(version: "1"), caskfile: file)
+    let definition = try JSONSerialization.data(withJSONObject: ["old_tokens": [], "depends_on": [:], "artifacts": [["generate_completions_from_executable": ["synthetic-tool", "completion", ["shells": ["pwsh"], "base_name": NSNull()]]]]])
+    let evidence = UpgradeInstallationEvidence(observation: .verified(version: "1"), caskfile: file)
+    // A missing completions directory under the writable prefix is eligible.
+    #expect(CaskPreflight.reason(target: target, definition: definition, prefix: HomebrewPrefix(root: root), effectiveEnvironment: ["HOME": root.path], observation: evidence) == nil)
+    // The checked output is share/pwsh/completions/_synthetic-tool.ps1 under the prefix.
+    let completions = root.appendingPathComponent("share/pwsh/completions")
+    try FileManager.default.createDirectory(at: completions, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: completions.appendingPathComponent("_synthetic-tool.ps1"), withDestinationURL: root.appendingPathComponent("elsewhere"))
+    #expect(CaskPreflight.reason(target: target, definition: definition, prefix: HomebrewPrefix(root: root), effectiveEnvironment: ["HOME": root.path], observation: evidence) == "An existing link points outside this cask.")
+    try FileManager.default.removeItem(at: completions.appendingPathComponent("_synthetic-tool.ps1"))
+    try Data("synthetic completion".utf8).write(to: completions.appendingPathComponent("_synthetic-tool.ps1"))
+    #expect(CaskPreflight.reason(target: target, definition: definition, prefix: HomebrewPrefix(root: root), effectiveEnvironment: ["HOME": root.path], observation: evidence) == nil)
+}
+
+@Test func caskClassifierAcceptsCommonCommandLineCaskShapes() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-classifier-shapes-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let stage = root.appendingPathComponent("stage"), prefix = root.appendingPathComponent("prefix"), apps = root.appendingPathComponent("apps")
+    for directory in [stage, prefix.appendingPathComponent("bin"), apps] { try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true) }
+    let destinations = ["app": apps, "binary": prefix.appendingPathComponent("bin"),
+                        "bash_completion": prefix.appendingPathComponent("etc/bash_completion.d"), "zsh_completion": prefix.appendingPathComponent("share/zsh/site-functions"),
+                        "fish_completion": prefix.appendingPathComponent("share/fish/vendor_completions.d"), "pwsh_completion": prefix.appendingPathComponent("share/pwsh/completions")]
+    let plainBinary: [[String: Any]] = [
+        ["binary": ["synthetic-cli"]],
+        ["zap": [["trash": ["~/Library/Preferences/com.example.synthetic.plist", "~/.synthetic"], "rmdir": "~/.synthetic-cache"]]]
+    ]
+    #expect(try syntheticCaskReason(plainBinary, stage: stage, destinations: destinations) == nil)
+    let completed: [[String: Any]] = [
+        ["binary": ["bin/synthetic-cli"]],
+        ["generate_completions_from_executable": ["bin/synthetic-cli", "completion", ["base_name": NSNull(), "shell_parameter_format": NSNull(), "shells": ["bash", "zsh", "fish", "pwsh"]]]],
+        ["zap": [["rmdir": "~/.synthetic-cli"]]]
+    ]
+    #expect(try syntheticCaskReason(completed, stage: stage, destinations: destinations) == nil)
+    let appBinary = apps.appendingPathComponent("Synthetic.app/Contents/Resources/bin/synthetic-cli").path
+    let bundled: [[String: Any]] = [
+        ["uninstall": [["quit": "com.example.synthetic"]]],
+        ["app": ["Synthetic.app"]],
+        ["binary": [appBinary, ["target": "synthetic"]]],
+        ["zap": [["trash": ["~/Library/Application Support/Synthetic"]]]]
+    ]
+    var reported = bundled
+    reported[1]["target"] = apps.appendingPathComponent("Synthetic.app").path
+    reported[2]["target"] = prefix.appendingPathComponent("bin/synthetic").path
+    #expect(try syntheticCaskReason(reported, installed: bundled, stage: stage, destinations: destinations) == nil)
+}

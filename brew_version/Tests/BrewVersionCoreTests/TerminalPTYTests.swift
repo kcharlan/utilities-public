@@ -14,6 +14,26 @@ import BrewVersionPTY
 @testable import BrewVersionCore
 @testable import BrewVersionTerminal
 
+/// Reads what remains on a PTY master after its helper exited, until `read` returns 0 or an error.
+func drainPTY(_ master: Int32, into output: inout Data) {
+    while true {
+        var pollfdValue = pollfd(fd: master, events: Int16(POLLIN), revents: 0)
+        let ready = poll(&pollfdValue, 1, 1000)
+        if ready < 0 && errno == EINTR { continue }
+        if ready <= 0 { return }
+        var bytes = [UInt8](repeating: 0, count: 4096)
+        let n = read(master, &bytes, bytes.count)
+        if n > 0 { output.append(contentsOf: bytes.prefix(n)) } else if n == 0 || errno != EINTR { return }
+    }
+}
+
+/// Terminal text as the helper wrote it: CRLF as LF and no trailing whitespace.
+func normalizedPTYText(_ output: Data) -> String {
+    var text = String(decoding: output, as: UTF8.self).replacingOccurrences(of: "\r\n", with: "\n")
+    while let last = text.last, last.isWhitespace { text.removeLast() }
+    return text
+}
+
 func runBlockingPTY<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
     try await withCheckedThrowingContinuation { continuation in
         DispatchQueue.global().async { continuation.resume(with: Result { try body() }) }
@@ -110,12 +130,19 @@ func terminalFixture_terminalHelperRunsEverySyntheticCommandAndRecordsOutput() t
     var byte: UInt8 = 0
     #expect(read(ready, &byte, 1) == 1)
     #expect(write(release, &byte, 1) == 1)
-    var status: Int32 = 0, reaped: pid_t = 0
+    _ = fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK)
+    var kept = Data(), status: Int32 = 0, reaped: pid_t = 0
     let deadline = Date().addingTimeInterval(8)
-    while reaped == 0 && Date() < deadline { reaped = waitpid(pid, &status, WNOHANG); if reaped == 0 { usleep(10000) } }
+    while reaped == 0 && Date() < deadline {
+        var bytes = [UInt8](repeating: 0, count: 4096); let n = read(master, &bytes, bytes.count)
+        if n > 0 { kept.append(contentsOf: bytes.prefix(n)) }
+        reaped = waitpid(pid, &status, WNOHANG); if reaped == 0 && n <= 0 { usleep(10000) }
+    }
     if reaped == 0 { kill(pid, SIGKILL); _ = waitpid(pid, &status, 0) }
     #expect(reaped == pid)
     #expect(status == 0)
+    drainPTY(master, into: &kept)
+    #expect(normalizedPTYText(kept).hasSuffix("\nBrew Version: upgrades finished. You can close this window."))
     let records = try store.status()
     #expect(records.count == 5)
     if case .exited(let index, let code, _, _) = records.dropFirst().first { #expect(index == 0 && code == 7) }
@@ -124,6 +151,9 @@ func terminalFixture_terminalHelperRunsEverySyntheticCommandAndRecordsOutput() t
     let transcript = try logs.displayText(at: log)
     #expect(transcript.contains("synthetic: synthetic-a"))
     #expect(transcript.contains("synthetic: synthetic-b"))
+    #expect(!transcript.contains("You can close this window"))
+    let statusText = String(decoding: try Data(contentsOf: store.directory.appendingPathComponent("status.jsonl")), as: UTF8.self)
+    #expect(!statusText.contains("You can close this window"))
 }
 
 func terminalFixture_terminalInteractivePromptDoesNotRecordHiddenInputAndForwardsResize() throws {
@@ -217,14 +247,17 @@ func terminalFixture_terminalInterruptEscalatesAndStopsRemainingCommands() throw
     var status: Int32 = 0, reaped: pid_t = 0
     let deadline = Date().addingTimeInterval(30)
     while reaped == 0 && Date() < deadline {
-        var bytes = [UInt8](repeating: 0, count: 4096); _ = read(master, &bytes, bytes.count)
+        var bytes = [UInt8](repeating: 0, count: 4096); let n = read(master, &bytes, bytes.count)
+        if n > 0 { output.append(contentsOf: bytes.prefix(n)) }
         reaped = waitpid(pid, &status, WNOHANG); if reaped == 0 { usleep(20000) }
     }
     if reaped == 0 { kill(pid, SIGTERM); _ = waitpid(pid, &status, 0) }
+    drainPTY(master, into: &output)
     #expect(reaped == pid && status == 0)
     #expect(Date().timeIntervalSince(interruptedAt) >= 15 && Date().timeIntervalSince(interruptedAt) < 22)
     #expect(!FileManager.default.fileExists(atPath: marker.path))
     let records = try store.status()
+    #expect(normalizedPTYText(output).hasSuffix("\nBrew Version: upgrade run stopped. You can close this window."))
     #expect(records.last == .stopped)
     #expect(records.filter { if case .started = $0 { return true }; return false }.count == 1)
 }
@@ -339,11 +372,21 @@ func terminalFixture_terminalRejectsChangedBootstrapAndStopsAfterTranscriptFailu
         defer { close(master); close(ready); close(release); close(failure) }
         var byte: UInt8 = 0
         #expect(read(ready, &byte, 1) == 1); #expect(write(release, &byte, 1) == 1)
-        var status: Int32 = 0, reaped: pid_t = 0
+        _ = fcntl(master, F_SETFL, fcntl(master, F_GETFL) | O_NONBLOCK)
+        var kept = Data(), status: Int32 = 0, reaped: pid_t = 0
         let deadline = Date().addingTimeInterval(10)
-        while reaped == 0 && Date() < deadline { reaped = waitpid(pid, &status, WNOHANG); if reaped == 0 { usleep(10000) } }
+        while reaped == 0 && Date() < deadline {
+            var bytes = [UInt8](repeating: 0, count: 4096); let n = read(master, &bytes, bytes.count)
+            if n > 0 { kept.append(contentsOf: bytes.prefix(n)) }
+            reaped = waitpid(pid, &status, WNOHANG); if reaped == 0 && n <= 0 { usleep(10000) }
+        }
         if reaped == 0 { kill(pid, SIGTERM); _ = waitpid(pid, &status, 0) }
         #expect(reaped == pid && status != 0)
+        drainPTY(master, into: &kept)
+        if mode == "log" {
+            #expect(((status >> 8) & 0xff) == 1)
+            #expect(normalizedPTYText(kept).contains("You can close this window."))
+        }
         #expect(!FileManager.default.fileExists(atPath: marker.path))
         #expect(FileManager.default.fileExists(atPath: log.path))
         if mode == "status" {

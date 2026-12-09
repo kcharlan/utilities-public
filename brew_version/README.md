@@ -468,12 +468,35 @@ controlled in Terminal. **Try again** repeats still-installed targets when an
 attempt failed before package work. **Run in Terminal** retries still-installed
 casks that failed or refused without a password.
 
+**What runs without Terminal.** Formulae always upgrade silently. A cask does
+when both its new definition and its installed definition only place apps and
+app suites, fonts, command-line tools, manual pages and shell completions (including
+completions generated from the cask's own command) in Homebrew's default
+directories, and otherwise only quit or signal the app, remove its login item
+or move files to the Trash; when those destinations are writable and anything
+already there belongs to the current user; and when the cask has no cask
+dependencies, was not renamed, and no saved cask setting or
+`HOMEBREW_CASK_OPTS` changes a destination. A cask's zap steps never matter,
+because Homebrew does not run them on upgrade. Installers, packages, scripts,
+any other artifact and anything the app cannot read send the run to Terminal,
+and the strip names the package and the reason. `SudoClassifier` and
+`CaskPreflight` in `Sources/BrewVersionCore/BrewUpgrade.swift` hold the exact
+rules.
+
+macOS protects some apps in `/Applications` with App Management. Until Brew
+Version is allowed under System Settings, Privacy & Security, App Management,
+those apps upgrade in Terminal and the strip says so. macOS does not prompt for
+this on its own, so add Brew Version there with the + button. If the permission
+is lost mid-upgrade, the row shows brew's own App Management message and offers
+**Run in Terminal**.
+
 **Show output** opens the private per-run log. Settings also provides **Show
 upgrade output**. The newest five logs are retained under `~/Library/Logs/Brew
 Version/upgrades`, with active runs protected. They can contain package names
 and Homebrew output. Silent commands inherit the app's launch environment.
 Terminal uses its own inherited shell environment. Homebrew's configuration is
-checked for conflicting overrides before commands run.
+checked for conflicting overrides before commands run. When a Terminal run ends,
+the helper prints that the window can be closed.
 
 The synthetic acceptance app offers **Upgrades succeed**, **Next upgrade fails**,
 **Next upgrade needs password** and **Next run needs Terminal**. Its invented

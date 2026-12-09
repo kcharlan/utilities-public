@@ -4,6 +4,12 @@ import BrewVersionCore
 import BrewVersionPTY
 
 func fail(_ text: String) { FileHandle.standardError.write(Data((text + "\n").utf8)) }
+/// Writes one closing line to the terminal with POSIX `write(2)`. The run's result is already recorded, so a failed write is ignored.
+func writeClosingLine(_ text: String, to fd: Int32) {
+    signal(SIGPIPE, SIG_IGN)
+    let bytes = Array(("\n" + text + "\n").utf8)
+    _ = bytes.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }
+}
 func nonblocking(_ fd: Int32) throws {
     let flags = fcntl(fd, F_GETFL)
     guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { throw POSIXError(.EIO) }
@@ -22,13 +28,16 @@ func commitTerminalStep(index: Int, code: Int32, launchFailure: String?, outputS
     else { try store.appendStatus(.exited(index: index, code: code, from: outputStart, to: outputEnd)) }
 }
 
-func runTerminalQueue(manifest: TerminalManifest, store: TerminalHandoffStore, cancelled: () -> Bool, step: (Int, [String]) throws -> Bool) throws {
+/// Returns whether the queue was stopped.
+@discardableResult
+func runTerminalQueue(manifest: TerminalManifest, store: TerminalHandoffStore, cancelled: () -> Bool, step: (Int, [String]) throws -> Bool) throws -> Bool {
     do {
         for (index, args) in manifest.arguments.enumerated() {
-            if cancelled() { try store.appendStatus(.stopped); return }
-            if try step(index, args) { try store.appendStatus(.stopped); return }
+            if cancelled() { try store.appendStatus(.stopped); return true }
+            if try step(index, args) { try store.appendStatus(.stopped); return true }
         }
         try store.appendStatus(.completed)
+        return false
     } catch {
         try? store.appendStatus(.problem(error.localizedDescription))
         throw error
@@ -196,7 +205,8 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
     return stopped
 }
 
-func execute() throws {
+/// Returns whether the run was stopped.
+func execute() throws -> Bool {
     guard CommandLine.arguments.count == 2 else { throw OwnedBrewError("Expected one private handoff directory.") }
     let run = URL(fileURLWithPath: CommandLine.arguments[1]).standardizedFileURL
     let upgrades = run.deletingLastPathComponent(), app = upgrades.deletingLastPathComponent(), logsDir = app.deletingLastPathComponent(), library = logsDir.deletingLastPathComponent(), home = library.deletingLastPathComponent()
@@ -213,7 +223,7 @@ func execute() throws {
         let outputFlags = fcntl(STDOUT_FILENO, F_GETFL)
         guard outputFlags >= 0, fcntl(STDOUT_FILENO, F_SETFL, outputFlags | O_NONBLOCK) == 0 else { throw OwnedBrewError("Couldn't configure Terminal output.") }
         defer { _ = fcntl(STDOUT_FILENO, F_SETFL, outputFlags) }
-        try runTerminalQueue(manifest: manifest, store: store, cancelled: { bv_terminal_cancelled() != 0 }, step: { index, args in
+        return try runTerminalQueue(manifest: manifest, store: store, cancelled: { bv_terminal_cancelled() != 0 }, step: { index, args in
             try runStep(index, args: args, manifest: manifest, store: store, logs: logs, log: log)
         })
     } catch {
@@ -221,4 +231,12 @@ func execute() throws {
         throw error
     }
 }
-do { try execute() } catch { fail(error.localizedDescription); exit(1) }
+// Every `defer` in `execute()` has run, so the terminal is back in its original mode.
+do {
+    let stopped = try execute()
+    writeClosingLine(stopped ? "Brew Version: upgrade run stopped. You can close this window." : "Brew Version: upgrades finished. You can close this window.", to: STDOUT_FILENO)
+} catch {
+    fail(error.localizedDescription)
+    writeClosingLine("You can close this window.", to: STDERR_FILENO)
+    exit(1)
+}
