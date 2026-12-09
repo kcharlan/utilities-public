@@ -50,8 +50,8 @@ test('release preserves previous executable inodes and bytes for existing reader
 });
 test('release plist and all Mach-O products require the supported runtime',()=>{
   const info=JSON.parse(run('plutil',['-convert','json','-o','-',path.join(app,'Contents/Info.plist')]));
-  assert.equal(info.CFBundleShortVersionString,'1.6.0');
-  assert.equal(info.CFBundleVersion,'18');
+  assert.equal(info.CFBundleShortVersionString,'1.6.1');
+  assert.equal(info.CFBundleVersion,'19');
   assert.equal(info.NSAppleEventsUsageDescription,'Homebrew asks an app to quit before it upgrades it.');
   assert.equal(info.LSMinimumSystemVersion,'27.0');
   const helper=path.join(app,'Contents/Helpers/BrewVersionTerminal');
@@ -60,7 +60,7 @@ test('release plist and all Mach-O products require the supported runtime',()=>{
   run('codesign',['--verify','--strict',app]);
 });
 test('released CLI reports its version and retained help',()=>{
-  assert.equal(run(command,['--version']).toString(),'brew-version 1.6.0\n');
+  assert.equal(run(command,['--version']).toString(),'brew-version 1.6.1\n');
   assert.equal(run(command,['--help']).toString(),fs.readFileSync(path.join(scratch,'Tests/BrewVersionCLITests/Fixtures/expected-help.txt'),'utf8'));
 });
 test('acceptance builder keeps only its signed bundle in a fresh private home',()=>{
