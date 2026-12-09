@@ -128,8 +128,37 @@ open web_games/rps_screen/index.html
 
 No build steps or dependencies required.
 
+## Local webserver deployment
+
+From the repository root on `main`, run the installer with Node.js.
+
+```sh
+node tools/deploy_rps_screen.mjs --dry-run
+node tools/deploy_rps_screen.mjs
+node tools/deploy_rps_screen.mjs --check
+```
+
+The installer verifies the tracked runtime against committed source and copies
+it to `~/webroot/games/rps_screen/`. Use `--webroot DIR` or
+`UTILITIES_WEBROOT_DIR` for a different webroot. The installed game is served at
+[localhost:7711/games/rps_screen/index.html](http://localhost:7711/games/rps_screen/index.html).
+Use the explicit `index.html` URL because the directory URL opens the file browser.
+The static server serves the updated files on reload.
+
+Each update preserves neighboring games and local files outside the managed
+inventory, including the old root-level sprites. The installer saves the previous
+managed files and their modes in a private backup under
+`~/.utilities-deploy-backups/rps-screen/`. It retains the newest two copy
+backups after a successful update. To restore a copy, use the exact backup
+directory printed by the installer.
+
+```sh
+node tools/deploy_rps_screen.mjs --rollback BACKUP
+```
+
 ## Tests
 
 ```bash
 node --test 'web_games/rps_screen/tests/*.test.mjs'
+node --test tools/tests/deploy_rps_screen.test.mjs tools/tests/deploy_my_bingo.test.mjs
 ```

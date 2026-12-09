@@ -3083,3 +3083,10 @@ inconsistent receipt unknown. Test same-short-name packages in both prefixes.
 ### 2026-12-08: Terminal handoff publication and retirement
 
 A handoff is visible to recovery as soon as its canonical pending name exists. Write and sync a private scratch record before linking that name, and make the exclusive link the publication point. Retire malformed legacy pending records only after an exclusive cancellation wins against a helper claim; a helper must still revalidate the canonical directory before releasing work. After the active directory has been renamed to retired scratch, cleanup failures must not resurrect it as an active blocker. Startup log retention must first discover every possible live transcript and defer pruning when its path is unknown.
+
+## 2026-12-09 — Restore only static files that need recovery
+
+Track attempted publications and compare their live bytes and mode with the
+backup before restoring them. A failed rename can leave the original file
+intact. If a recovery write fails, continue restoring the other files and
+report the failed paths with the retained backup.
