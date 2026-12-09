@@ -6,7 +6,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Rock Paper Scissors Simulator</title>
     <link rel="stylesheet" href="style.css">
-    <link rel="icon" type="image/x-icon" href="rock.png">
+    <link rel="icon" type="image/x-icon" href="skins/classic/rock.png">
 </head>
 
 <body>
@@ -45,22 +45,22 @@
             <input type="number" id="saveInput" min="0" max="100" value="0" style="width: 50px;">
         </div>
         <div class="stats">
-            <span id="rockCount">Rock: 0</span>
-            <span id="paperCount">Paper: 0</span>
-            <span id="scissorsCount">Scissors: 0</span>
+            <span id="rockCount"></span>
+            <span id="paperCount"></span>
+            <span id="scissorsCount"></span>
             <span class="separator">|</span>
             <span id="timer">Time: 00:00</span>
             <span class="separator">|</span>
             <span id="handicapIndicator" style="display:none; color: red; margin-right: 15px;">Handicap: NONE</span>
             <span class="wins-label">Wins:</span>
             <span id="winsList">
-                <span id="rockWins">Rock: 0</span>
-                <span id="paperWins">Paper: 0</span>
-                <span id="scissorsWins">Scissors: 0</span>
+                <span id="rockWins"></span>
+                <span id="paperWins"></span>
+                <span id="scissorsWins"></span>
             </span>
         </div>
     </div>
-    <div class="game-container">
+    <div class="game-container" id="gameContainer">
         <canvas id="simCanvas"></canvas>
     </div>
     <script src="skins.js"></script>

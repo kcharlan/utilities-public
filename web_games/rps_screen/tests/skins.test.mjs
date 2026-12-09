@@ -137,3 +137,118 @@ test('verb sentence and image path use pack data', async () => {
     assert.equal(page.run("RPS_SKINS.verbSentence(RPS_SKINS.get('plain'), 2)"), 'Candy canes lure red nose deer.');
     assert.equal(page.run("RPS_SKINS.imagePath(RPS_SKINS.get('christmas'), 0)"), 'skins/christmas/sleigh.png');
 });
+
+const loaded = async options => { const page = await createPage(options); await page.ready; return page; };
+const entryNames = (page, ids) => ids.map(id => page.element(id).children[0]?.alt);
+
+test('classic by default', async () => {
+    const p = await loaded();
+    assert.equal(p.run('activeSkin.id'), 'classic');
+    assert.deepEqual(entryNames(p, ['rockCount', 'paperCount', 'scissorsCount']), ['Rock', 'Paper', 'Scissors']);
+});
+test('stored choice is read at start-up', async () => {
+    const p = await loaded({ stored: 'christmas' }); assert.equal(p.run('activeSkin.id'), 'christmas');
+});
+test('auto picks christmas in season', async () => {
+    for (const [date, expected] of [[10, 'christmas'], [26, 'classic']]) {
+        const p = await loaded({ date: day(12, date) }); assert.equal(p.run('activeSkin.id'), expected);
+    }
+});
+test('throwing storage does not stop the page', async () => {
+    const p = await loaded({ storageThrows: true }); assert.equal(p.run('activeSkin.id'), 'classic');
+    p.run("setSkinChoice('christmas')"); assert.equal(p.run('activeSkin.id'), 'christmas');
+});
+test('applySkin swaps text and keeps game state', async () => {
+    const p = await loaded();
+    p.run('winCounts[0] = 4; winCounts[1] = 4; winCounts[2] = 4; BALANCING.active = true; BALANCING.handicapType = 0');
+    const before = p.run('JSON.stringify([items.length, CONFIG.startTime, winCounts, BALANCING.active, BALANCING.handicapType])');
+    p.run("applySkin('christmas')");
+    assert.equal(p.run('items.length'), Number(p.element('countInput').value));
+    assert.equal(p.run('JSON.stringify([items.length, CONFIG.startTime, winCounts, BALANCING.active, BALANCING.handicapType])'), before);
+    for (const [id, name] of [['rock', 'Sleigh'], ['paper', 'Reindeer'], ['scissors', 'Candy Canes']]) {
+        for (const suffix of ['Count', 'Wins']) { const el = p.element(id + suffix); assert.equal(el.children[0].alt, name); assert.equal(el.title, name); }
+    }
+    assert.equal(p.element('handicapIndicator').textContent, 'Handicap: Sleigh');
+    assert.deepEqual(p.element('winsList').children.map(el => el.title), ['Candy Canes', 'Reindeer', 'Sleigh']);
+});
+test('balancing console message uses the piece name', async () => {
+    const p = await loaded(); p.run("applySkin('christmas'); winCounts[0] = 25; winCounts[1] = 6; winCounts[2] = 6; analyzeBalance()");
+    assert.ok(p.consoleLogs.some(line => line.includes('Capping Sleigh')));
+});
+test('banner uses winText', async () => {
+    const p = await loaded(); p.run("applySkin('christmas'); items.forEach(i => i.type = 2); updateStats(); applySkin('classic')");
+    assert.ok(p.drawCalls.some(call => call.name === 'fillText' && call.args[0] === 'Candy canes win!'));
+    assert.ok(p.drawCalls.some(call => call.name === 'fillText' && call.args[0] === 'Scissors win!'));
+});
+test('field and accent follow appearance', async () => {
+    const p = await loaded(); p.run("applySkin('christmas')");
+    const field = () => p.element('gameContainer').style.getPropertyValue('--field-bg');
+    const accent = () => p.run("document.body.style.getPropertyValue('--accent-color')");
+    assert.equal(field(), '#6f9a86'); assert.equal(accent(), '#b3202a');
+    p.setDark(true); assert.equal(field(), 'radial-gradient(circle at 50% 35%, #10291f, #07130f)'); assert.equal(accent(), '#d9434c');
+    p.element('themeSelect').value = 'light'; p.fire(p.element('themeSelect'), 'change');
+    assert.equal(field(), '#6f9a86'); assert.equal(accent(), '#b3202a');
+    p.run("applySkin('classic')"); assert.equal(field(), ''); assert.equal(accent(), '');
+});
+test('field without accent', async () => {
+    const p = await loaded({ extraPacks: [{ ...pack('fieldonly'), field: { light: 'white', dark: 'black' } }] });
+    p.run("applySkin('fieldonly')"); assert.equal(p.element('gameContainer').style.getPropertyValue('--field-bg'), 'white');
+    assert.equal(p.run("document.body.style.getPropertyValue('--accent-color')"), '');
+});
+test('failed picture hides the pack without rewriting storage', async () => {
+    for (const stored of [undefined, 'christmas']) {
+        const p = await loaded({ failImages: ['reindeer'], date: day(12, 10), stored });
+        assert.equal(p.run("availableIds.includes('christmas')"), false); assert.equal(p.run('activeSkin.id'), 'classic');
+        assert.ok(p.consoleErrors.some(line => line.includes('christmas') && line.includes('reindeer.png')));
+        if (stored) assert.equal(p.storage.get('rps_screen.skin'), stored);
+    }
+});
+test('classic survives a failed picture', async () => {
+    const p = await loaded({ failImages: ['paper'] });
+    assert.equal(p.run('items.length'), Number(p.element('countInput').value));
+    p.drawCalls.length = 0; p.run('items[0].type = 1; items[0].draw()');
+    assert.ok(p.drawCalls.some(c => c.name === 'arc')); assert.ok(p.drawCalls.some(c => c.name === 'fillStyle' && c.args[0] === '#eee'));
+    assert.equal(p.element('paperCount').children[0].textContent, 'Paper: ');
+    assert.equal(p.element('rockCount').children[0].alt, 'Rock');
+    assert.ok(p.consoleErrors.some(line => line.includes('paper.png')));
+});
+test('missing classic stops the page', async () => {
+    const p = await loaded({ omitPacks: ['classic'] });
+    assert.ok(p.consoleErrors.some(line => line.includes('classic'))); assert.equal(p.run('items.length'), 0); assert.equal(p.drawCalls.length, 0);
+});
+test('auto re-resolves at round start unless held', async () => {
+    for (const held of [false, true]) {
+        const p = await loaded({ date: day(11, 30) }); assert.equal(p.run('activeSkin.id'), 'classic');
+        p.setDate(day(12, 1)); p.run(`autoHold = ${held}; startSimulation(false)`);
+        assert.equal(p.run('activeSkin.id'), held ? 'classic' : 'christmas');
+    }
+});
+test('image smoothing is set on every resize', async () => {
+    const p = await loaded(); p.drawCalls.length = 0; p.fire(p.window, 'resize');
+    assert.ok(p.drawCalls.some(c => c.name === 'imageSmoothingQuality' && c.args[0] === 'high'));
+});
+
+test('restart stays inert when classic is missing', async () => {
+    const p = await loaded({ omitPacks: ['classic'] });
+    assert.doesNotThrow(() => p.fire(p.element('restartBtn'), 'click'));
+    assert.equal(p.run('isRunning'), false);
+    assert.equal(p.run('items.length'), 0);
+    assert.equal(p.run('CONFIG.startTime'), 0);
+    assert.equal(p.drawCalls.length, 0);
+});
+
+test('changing skin with a single remaining type does not finish the round', async () => {
+    const p = await loaded();
+    p.run('items.forEach(item => item.type = 0)');
+    const wins = p.run('JSON.stringify(winCounts)');
+    p.run("applySkin('christmas')");
+    assert.equal(p.run('isRunning'), true);
+    assert.equal(p.run('JSON.stringify(winCounts)'), wins);
+    assert.equal(Number(p.element('rockCount').children[1].textContent), p.run('items.length'));
+});
+
+test('resize stays inert when classic is missing', async () => {
+    const p = await loaded({ omitPacks: ['classic'] });
+    p.fire(p.window, 'resize');
+    assert.equal(p.drawCalls.length, 0);
+});
