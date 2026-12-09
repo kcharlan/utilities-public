@@ -664,6 +664,34 @@ Office Picnic is a maintained static runtime under `web_games/office_picnic/dist
 
 `npm run deploy -- --dry-run` validates without writes; `--check` compares installed maintained files with staged source. Before activation it saves the complete prior managed inventory in private persistent `~/.utilities-deploy-backups/office-picnic/copy-*` backups. Successful forward deployments retain the newest two. `--rollback BACKUP` restores independently of the current source state, saves current files first, preserves recovery history, and preserves unrelated files. The fleet audit does not yet inspect this game; use its explicit `--check`. Its full `npm test` suite includes isolated deployment/update/rollback and rejection tests in removed OS temporary directories. See the [game README](../web_games/office_picnic/README.md#local-webserver-deployment).
 
+## Gorilla.BAS and Multibody Gravity Lab static game deployment
+
+From the repository root on `main`, select `gorilla` or `multibody_sim` with the
+[web game installer](../tools/deploy_web_game.mjs). Each command manages only the
+selected game's committed `index.html` and preserves other files in the webroot.
+
+```sh
+node tools/deploy_web_game.mjs gorilla --dry-run
+node tools/deploy_web_game.mjs gorilla
+node tools/deploy_web_game.mjs gorilla --check
+node tools/deploy_web_game.mjs multibody_sim --dry-run
+node tools/deploy_web_game.mjs multibody_sim
+node tools/deploy_web_game.mjs multibody_sim --check
+```
+
+Open [Gorilla.BAS](http://localhost:7711/games/gorilla/index.html) or
+[Multibody Gravity Lab](http://localhost:7711/games/multibody_sim/index.html)
+from the existing static server. Use `--webroot DIR` or
+`UTILITIES_WEBROOT_DIR` to override `~/webroot`.
+
+After a successful forward update, the installer retains the two newest copies
+in `~/.utilities-deploy-backups/<game>/`. Use `--backup-root DIR` to put the
+separate game backup directories under a different parent. Restore a copy with
+`node tools/deploy_web_game.mjs GAME --rollback BACKUP`, using the game selector
+and exact backup directory printed during installation. Repeat
+`--backup-root DIR` when restoring from a custom parent. Run the installer tests
+with `node --test tools/tests/deploy_web_game.test.mjs tools/tests/deploy_rps_screen.test.mjs`.
+
 ## RPS Screen static game deployment
 
 Run `node tools/deploy_rps_screen.mjs` from updated `main` to install the
