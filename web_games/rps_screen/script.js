@@ -38,11 +38,12 @@ const RULES = {
     [TYPES.PAPER]: TYPES.ROCK
 };
 
-const ASSETS = {
-    [TYPES.ROCK]: { src: 'rock.png', img: null },
-    [TYPES.PAPER]: { src: 'paper.png', img: null },
-    [TYPES.SCISSORS]: { src: 'scissors.png', img: null },
-};
+const images = new Map();
+let skinChoice = 'auto';
+let activeSkin;
+let availableIds = [];
+let autoHold = false;
+let trayBaseId = null;
 
 let canvas, ctx;
 let items = [];
@@ -62,17 +63,16 @@ const passThruCheck = document.getElementById('passThruCheck');
 const saveInput = document.getElementById('saveInput');
 const timerEl = document.getElementById('timer');
 const handicapEl = document.getElementById('handicapIndicator');
-const stats = {
-    rock: document.getElementById('rockCount'),
-    paper: document.getElementById('paperCount'),
-    scissors: document.getElementById('scissorsCount')
-};
+const gameContainer = document.getElementById('gameContainer');
+const skinControl = document.getElementById('skinControl');
+const skinButton = document.getElementById('skinButton');
+const skinTray = document.getElementById('skinTray');
+const skinTiles = document.getElementById('skinTiles');
+const skinCaption = document.getElementById('skinCaption');
+const stats = ['rockCount', 'paperCount', 'scissorsCount'].map(id => document.getElementById(id));
 const winList = document.getElementById('winsList');
-const winStats = {
-    [TYPES.ROCK]: document.getElementById('rockWins'),
-    [TYPES.PAPER]: document.getElementById('paperWins'),
-    [TYPES.SCISSORS]: document.getElementById('scissorsWins')
-};
+const winStats = ['rockWins', 'paperWins', 'scissorsWins'].map(id => document.getElementById(id));
+let countNumbers = [], winNumbers = [];
 
 // --- Win State ---
 let winCounts = {
@@ -87,11 +87,13 @@ async function init() {
     canvas = document.getElementById('simCanvas');
     ctx = canvas.getContext('2d');
 
-    // --- Check System Theme ---
-    applyTheme(themeSelect.value);
+    try { skinChoice = localStorage.getItem('rps_screen.skin') || 'auto'; } catch (_) { skinChoice = 'auto'; }
 
     // --- Event Listeners (Attach FIRST so they always work) ---
     window.addEventListener('resize', resizeCanvas);
+    new ResizeObserver(() => {
+        if (activeSkin && (gameContainer.clientWidth !== width || gameContainer.clientHeight !== height)) resizeCanvas();
+    }).observe(gameContainer);
     restartBtn.addEventListener('click', () => startSimulation(true));
 
     countInput.addEventListener('change', () => {
@@ -123,6 +125,37 @@ async function init() {
     sizeInput.addEventListener('change', (e) => handleSizeChange(e.target.value));
 
     themeSelect.addEventListener('change', (e) => applyTheme(e.target.value));
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applySkinColors);
+    skinButton.addEventListener('click', () => {
+        if (!activeSkin) return;
+        if (trayBaseId === null) openSkinTray(); else closeSkinTray();
+    });
+    skinTiles.addEventListener('mouseleave', () => {
+        if (trayBaseId === null) return;
+        applySkin(trayBaseId);
+        skinCaption.textContent = '';
+    });
+    skinTray.addEventListener('keydown', event => {
+        const all = Array.from(skinTiles.children);
+        const index = all.indexOf(document.activeElement);
+        if (['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp'].includes(event.key)) {
+            event.preventDefault();
+            const direction = ['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1;
+            all[(index + direction + all.length) % all.length].focus();
+        } else if ((event.key === 'Enter' || event.key === ' ') && index >= 0) {
+            event.preventDefault();
+            closeSkinTray(all[index].dataset.skin);
+        } else if (event.key === 'Escape' || event.key === 'Tab') {
+            event.preventDefault();
+            closeSkinTray();
+        }
+    });
+    skinTray.addEventListener('focusout', event => {
+        if (event.relatedTarget && !skinControl.contains(event.relatedTarget)) closeSkinTray();
+    });
+    document.addEventListener('click', event => {
+        if (!skinControl.contains(event.target)) closeSkinTray();
+    });
 
     passThruCheck.addEventListener('change', () => {
         CONFIG.passThru = passThruCheck.checked;
@@ -136,27 +169,25 @@ async function init() {
         CONFIG.saveChance = val;
     });
 
-    // --- Load Images ---
-    // Note: Local file security restrictions prevent pixel manipulation (getImageData)
-    // without a web server. We try-catch to gracefully fallback if it fails.
-    try {
-        await Promise.all(Object.values(ASSETS).map(asset => {
-            return new Promise((resolve, reject) => {
-                const img = new Image();
-                img.src = asset.src;
-                img.onload = () => {
-                    asset.img = img;
-                    resolve();
-                };
-                img.onerror = (e) => {
-                    console.error("Failed to load image:", asset.src, e);
-                    resolve();
-                };
-            });
-        }));
-    } catch (e) {
-        console.error("Image loading error", e);
+    applyTheme(themeSelect.value);
+    await Promise.all(RPS_SKINS.list().map(async pack => {
+        const loaded = await Promise.all(pack.pieces.map((piece, slot) => new Promise(resolve => {
+            const img = new Image();
+            img.onload = () => resolve(img);
+            img.onerror = () => {
+                console.error(`Failed to load skin ${pack.id}: ${piece.image}`);
+                resolve(null);
+            };
+            img.src = RPS_SKINS.imagePath(pack, slot);
+        })));
+        images.set(pack.id, loaded);
+    }));
+    if (!RPS_SKINS.get('classic')) {
+        console.error('Missing classic skin');
+        return;
     }
+    availableIds = RPS_SKINS.list().filter(pack => pack.id === 'classic' || images.get(pack.id).every(Boolean)).map(pack => pack.id);
+    applySkin(RPS_SKINS.resolveChoice(skinChoice, new Date(), availableIds));
 
     // Initial Setup
     resizeCanvas();
@@ -193,6 +224,7 @@ function updateSize() {
 }
 
 function resizeCanvas() {
+    if (!activeSkin) return;
     width = canvas.parentElement.clientWidth;
     height = canvas.parentElement.clientHeight;
     // Handle High DPI
@@ -208,12 +240,146 @@ function resizeCanvas() {
             item.y = Math.min(Math.max(item.y, CONFIG.collisionRadius), height - CONFIG.collisionRadius);
         });
     }
+    ctx.imageSmoothingQuality = 'high';
+    if (!isRunning && items.length) drawEndScreen(items[0].type);
 }
 
 function applyTheme(theme) {
     document.body.classList.remove('light-theme', 'dark-theme');
     if (theme === 'light') document.body.classList.add('light-theme');
     if (theme === 'dark') document.body.classList.add('dark-theme');
+    applySkinColors();
+}
+
+function skinImage(id, slot) { return images.get(id)?.[slot] || null; }
+
+function applySkinColors() {
+    if (!activeSkin) return;
+    const dark = themeSelect.value === 'dark' || (themeSelect.value === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    const mode = dark ? 'dark' : 'light';
+    for (const [element, property, colors] of [[gameContainer, '--field-bg', activeSkin.field], [document.body, '--accent-color', activeSkin.accent]]) {
+        if (colors) element.style.setProperty(property, colors[mode]);
+        else element.style.removeProperty(property);
+    }
+}
+
+function updateHandicapLabel() {
+    if (BALANCING.active && BALANCING.handicapType !== null) {
+        handicapEl.textContent = `Handicap: ${activeSkin.pieces[BALANCING.handicapType].name}`;
+        handicapEl.style.display = 'inline';
+    } else handicapEl.style.display = 'none';
+}
+
+function applySkin(id) {
+    activeSkin = RPS_SKINS.get(id);
+    const makeEntry = (entry, piece, slot) => {
+        const img = skinImage(id, slot);
+        const label = document.createElement(img ? 'img' : 'span');
+        if (img) {
+            label.classList.add('piece-icon');
+            label.src = RPS_SKINS.imagePath(activeSkin, slot);
+            label.alt = piece.name;
+        } else label.textContent = `${piece.name}: `;
+        const number = document.createElement('span');
+        entry.title = piece.name;
+        entry.replaceChildren(label, number);
+        return number;
+    };
+    countNumbers = activeSkin.pieces.map((piece, slot) => makeEntry(stats[slot], piece, slot));
+    winNumbers = activeSkin.pieces.map((piece, slot) => makeEntry(winStats[slot], piece, slot));
+    updateCountUI();
+    updateWinUI();
+    updateHandicapLabel();
+    applySkinColors();
+    if (!isRunning && items.length) drawEndScreen(items[0].type);
+    if (trayBaseId === null) renderSkinButton();
+}
+
+function skinPicture(pack, slot, className) {
+    const piece = pack.pieces[slot];
+    const picture = document.createElement(skinImage(pack.id, slot) ? 'img' : 'span');
+    if (picture.tagName === 'IMG') {
+        picture.src = RPS_SKINS.imagePath(pack, slot);
+        picture.alt = piece.name;
+        if (className) picture.classList.add(className);
+    } else picture.textContent = piece.name;
+    return picture;
+}
+
+function renderSkinButton() {
+    const pictures = activeSkin.pieces.map((_, slot) => skinPicture(activeSkin, slot, 'piece-icon'));
+    const name = document.createElement('span');
+    name.textContent = `${availableIds.includes(skinChoice) ? '' : 'Auto: '}${activeSkin.name}`;
+    skinButton.replaceChildren(...pictures, name);
+}
+
+function openSkinTray() {
+    trayBaseId = activeSkin.id;
+    autoHold = true;
+    const checked = availableIds.includes(skinChoice) ? skinChoice : 'auto';
+    const values = ['auto', ...availableIds];
+    const buttons = values.map(value => {
+        const pack = RPS_SKINS.get(RPS_SKINS.resolveChoice(value, new Date(), availableIds));
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.classList.add('skin-tile');
+        button.dataset.skin = value;
+        button.setAttribute('role', 'menuitemradio');
+        button.setAttribute('aria-checked', String(value === checked));
+        button.setAttribute('tabindex', '-1');
+        const triangle = document.createElement('div');
+        triangle.classList.add('skin-triangle');
+        [0, 2, 1].forEach(slot => triangle.appendChild(skinPicture(pack, slot)));
+        for (const [position, arrow] of [['a', '↘'], ['b', '←'], ['c', '↗']]) {
+            const marker = document.createElement('span');
+            marker.classList.add('skin-arrow', position);
+            marker.setAttribute('aria-hidden', 'true');
+            marker.textContent = arrow;
+            triangle.appendChild(marker);
+        }
+        const name = document.createElement('span');
+        name.textContent = value === 'auto' ? 'Auto, by date' : pack.name;
+        button.replaceChildren(triangle, name);
+        button.addEventListener('focus', () => previewSkin(value));
+        button.addEventListener('mouseenter', () => previewSkin(value));
+        button.addEventListener('click', () => closeSkinTray(value));
+        return button;
+    });
+    skinTiles.replaceChildren(...buttons);
+    skinCaption.textContent = '';
+    skinTray.hidden = false;
+    skinButton.setAttribute('aria-expanded', 'true');
+    buttons[values.indexOf(checked)].focus();
+}
+
+function previewSkin(value) {
+    const id = RPS_SKINS.resolveChoice(value, new Date(), availableIds);
+    applySkin(id);
+    skinCaption.textContent = [0, 2, 1].map(slot => RPS_SKINS.verbSentence(activeSkin, slot)).join(' ');
+}
+
+function closeSkinTray(keepValue) {
+    if (trayBaseId === null) return;
+    skinTray.hidden = true;
+    skinButton.setAttribute('aria-expanded', 'false');
+    autoHold = false;
+    if (keepValue !== undefined) setSkinChoice(keepValue);
+    else { applySkin(trayBaseId); refreshAutoSkin(); }
+    trayBaseId = null;
+    renderSkinButton();
+    skinButton.focus();
+}
+
+function setSkinChoice(value) {
+    skinChoice = value;
+    try { localStorage.setItem('rps_screen.skin', value); } catch (_) { /* Storage may be unavailable. */ }
+    applySkin(RPS_SKINS.resolveChoice(skinChoice, new Date(), availableIds));
+}
+
+function refreshAutoSkin() {
+    if (autoHold || !activeSkin) return;
+    const id = RPS_SKINS.resolveChoice(skinChoice, new Date(), availableIds);
+    if (id !== activeSkin.id) applySkin(id);
 }
 
 // --- Game Logic ---
@@ -255,7 +421,7 @@ class Item {
             ctx.filter = 'invert(1) hue-rotate(180deg)'; // Invert + shift hue for distinct look
         }
 
-        const img = ASSETS[this.type].img;
+        const img = skinImage(activeSkin.id, this.type);
         const size = CONFIG.iconSize;
 
         if (img) {
@@ -288,11 +454,7 @@ class Item {
     }
 
     getColor() {
-        switch (this.type) {
-            case TYPES.ROCK: return '#888';
-            case TYPES.PAPER: return '#eee';
-            case TYPES.SCISSORS: return '#f00';
-        }
+        return activeSkin.pieces[this.type].color;
     }
 
     move() {
@@ -321,6 +483,8 @@ class Item {
 }
 
 function startSimulation(resetWins = false) {
+    if (!activeSkin) return;
+    refreshAutoSkin();
     if (restartTimeoutId) {
         clearTimeout(restartTimeoutId);
         restartTimeoutId = null;
@@ -459,7 +623,7 @@ function analyzeBalance() {
         const threshold = Math.max(min.val * BALANCING.triggerRatio, min.val + BALANCING.minCount);
 
         if (min.val > 0 && max.val > threshold) {
-            console.log(`Balancing Triggered: Capping ${Object.keys(TYPES).find(k => TYPES[k] === max.type)}`);
+            console.log(`Balancing Triggered: Capping ${activeSkin.pieces[max.type].name}`);
             BALANCING.active = true;
             BALANCING.handicapType = max.type;
         }
@@ -479,14 +643,7 @@ function analyzeBalance() {
         }
     }
 
-    // Update Indicator UI
-    if (BALANCING.active && BALANCING.handicapType !== null) {
-        const typeName = Object.keys(TYPES).find(k => TYPES[k] === BALANCING.handicapType);
-        handicapEl.textContent = `Handicap: ${typeName}`;
-        handicapEl.style.display = 'inline';
-    } else {
-        handicapEl.style.display = 'none';
-    }
+    updateHandicapLabel();
 }
 
 function checkCollision(p1, p2) {
@@ -591,13 +748,15 @@ function checkCollision(p1, p2) {
     }
 }
 
-function updateStats() {
-    let counts = { [TYPES.ROCK]: 0, [TYPES.PAPER]: 0, [TYPES.SCISSORS]: 0 };
+function updateCountUI() {
+    const counts = [0, 0, 0];
     items.forEach(item => counts[item.type]++);
+    countNumbers.forEach((number, slot) => { number.textContent = counts[slot]; });
+    return counts;
+}
 
-    stats.rock.textContent = `Rock: ${counts[TYPES.ROCK]}`;
-    stats.paper.textContent = `Paper: ${counts[TYPES.PAPER]}`;
-    stats.scissors.textContent = `Scissors: ${counts[TYPES.SCISSORS]}`;
+function updateStats() {
+    const counts = updateCountUI();
 
     // End Condition
     const activeTypes = Object.values(counts).filter(c => c > 0).length;
@@ -612,42 +771,7 @@ function updateStats() {
         analyzeBalance();
         updateWinUI();
 
-        // Draw one last frame to show final state clearly
-        ctx.clearRect(0, 0, width, height);
-        items.forEach(item => item.draw());
-
-        // Overlay?
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
-        ctx.fillRect(0, 0, width, height);
-
-        // Highlight MVPs (Highest Conversion Count)
-        const maxKills = Math.max(...items.map(i => i.conversionCount));
-        if (maxKills > 0) {
-            const mvps = items.filter(i => i.conversionCount === maxKills);
-            if (mvps.length <= 3) {
-                mvps.forEach(mvp => {
-                    ctx.save();
-                    // Gold outer glow
-                    ctx.shadowColor = '#FFD700';
-                    ctx.shadowBlur = 30;
-                    // Redraw item on top of overlay
-                    mvp.draw();
-                    ctx.restore();
-                });
-            }
-        }
-
-        ctx.fillStyle = '#fff';
-        ctx.font = 'bold 48px sans-serif';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-
-        let winnerText = "DRAW";
-        if (winnerType === TYPES.ROCK) winnerText = "ROCK WINS!";
-        if (winnerType === TYPES.PAPER) winnerText = "PAPER WINS!";
-        if (winnerType === TYPES.SCISSORS) winnerText = "SCISSORS WINS!";
-
-        ctx.fillText(winnerText, width / 2, height / 2);
+        drawEndScreen(winnerType);
 
         // Auto-Restart
         // Scale delay with speed: Speed 5 = 2000ms. Inverse relationship.
@@ -660,11 +784,45 @@ function updateStats() {
     }
 }
 
+function drawEndScreen(winnerType) {
+    // Draw one last frame to show final state clearly
+    ctx.clearRect(0, 0, width, height);
+    items.forEach(item => item.draw());
+
+    // Overlay?
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.5)';
+    ctx.fillRect(0, 0, width, height);
+
+    // Highlight MVPs (Highest Conversion Count)
+    const maxKills = Math.max(...items.map(i => i.conversionCount));
+    if (maxKills > 0) {
+        const mvps = items.filter(i => i.conversionCount === maxKills);
+        if (mvps.length <= 3) {
+            mvps.forEach(mvp => {
+                ctx.save();
+                // Gold outer glow
+                ctx.shadowColor = '#FFD700';
+                ctx.shadowBlur = 30;
+                // Redraw item on top of overlay
+                mvp.draw();
+                ctx.restore();
+            });
+        }
+    }
+
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 48px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const winnerText = activeSkin.pieces[winnerType].winText;
+
+    ctx.fillText(winnerText, width / 2, height / 2);
+
+}
+
 function updateWinUI() {
-    // Update Text
-    winStats[TYPES.ROCK].textContent = `Rock: ${winCounts[TYPES.ROCK]}`;
-    winStats[TYPES.PAPER].textContent = `Paper: ${winCounts[TYPES.PAPER]}`;
-    winStats[TYPES.SCISSORS].textContent = `Scissors: ${winCounts[TYPES.SCISSORS]}`;
+    winNumbers.forEach((number, slot) => { number.textContent = winCounts[slot]; });
 
     // Sorting
     const sortedStats = [
@@ -676,8 +834,7 @@ function updateWinUI() {
     sortedStats.sort((a, b) => {
         if (b.count !== a.count) return b.count - a.count; // High to Low
         // Alphabetical tie-break
-        const names = { [TYPES.ROCK]: "Rock", [TYPES.PAPER]: "Paper", [TYPES.SCISSORS]: "Scissors" };
-        return names[a.type].localeCompare(names[b.type]);
+        return activeSkin.pieces[a.type].name.localeCompare(activeSkin.pieces[b.type].name);
     });
 
     // Re-append in order (this moves them in DOM)
@@ -685,4 +842,4 @@ function updateWinUI() {
 }
 
 // Start
-init();
+const ready = init();

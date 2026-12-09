@@ -21,7 +21,10 @@ Paper, and Paper beats Rock.
   - **Speed:** Adjust movement speed immediately from 1 to 20.
   - **Size:** Adjust icon and collision size immediately on a logarithmic scale
     from 1 to 10.
-  - **Theme:** Follow the system color scheme or force light or dark mode.
+  - **Skin** opens the picker. Hover over or focus a tile to preview the pack,
+    then select it to keep it. Auto chooses by date and rechecks each round.
+    The page remembers your selection.
+  - **Appearance** follows the system color scheme or forces light or dark mode.
   - **Pass Thru:** Let same-type items pass through one another (enabled by
     default).
   - **Save %:** Give a loser a 0–100% chance to reverse the result and convert
@@ -39,8 +42,38 @@ Paper, and Paper beats Rock.
 
 - `index.html`: Page structure and controls.
 - `script.js`: Game engine, physics, collision, balancing logic, and rendering.
-- `style.css`: Layout and light/dark/system theme styling.
-- `rock.png`, `paper.png`, `scissors.png`: Item sprites.
+- `style.css` defines the layout and appearance modes.
+- `skins.js` registers packs and resolves choices and seasons.
+- `skins/classic/` and `skins/christmas/` contain pack definitions and piece pictures.
+- `tests/` contains the shared harness and Node tests.
+
+## Adding a skin
+
+Create `skins/<id>/skin.js` and its pictures, then add a
+`<script src="skins/<id>/skin.js"></script>` tag in `index.html` after
+`skins.js` and before `script.js`. The folder and unique id must match. Use
+lowercase letters, digits, underscores or hyphens for ids. `auto` is reserved for
+the built-in calendar choice. Pack scripts register in tag order, which also
+determines priority when seasons overlap.
+
+Call `RPS_SKINS.register` with an object containing `id`, `name`, and exactly
+three `pieces`. Each piece needs a nonempty `name`, a bare `image` filename,
+`winText`, and a `verb` describing what it does to the piece it beats. Slot 0
+beats 2, slot 2 beats 1, and slot 1 beats 0. An optional `color` supplies the
+fallback disc color (default `#888`). See `skins/christmas/skin.js` for a
+complete example.
+
+Optional `field` and `accent` objects each provide `light` and `dark` CSS
+values. Optional `season` has inclusive `start` and `end` dates in `MM-DD`
+format. A start after the end wraps over New Year. Without a season, Auto does
+not select the pack. A pack with a missing picture is unavailable, except
+Classic, which falls back to a colored disc and text for that piece.
+
+New pictures should be 512 × 512 PNGs with transparent backgrounds, rendered
+together in a consistent stylized 3D cartoon style with soft upper-left light,
+no cast shadow and no text. Center each compact three-quarter subject within
+about 90% of the frame width, keeping the middle visually calm for the counter.
+Classic's pictures predate this specification.
 
 ## Simulation mechanics
 
@@ -98,5 +131,5 @@ No build steps or dependencies required.
 ## Tests
 
 ```bash
-node --test web_games/rps_screen/tests/restart.test.mjs
+node --test 'web_games/rps_screen/tests/*.test.mjs'
 ```

@@ -101,7 +101,7 @@ The [Calculation Tools guide](../Calculation%20tools/README.md) documents the st
 | [MLS Tracker](../mls-tracker/README.md) | Local web app | Explores playoff races using ESPN standings and simplified cutoff projections. It does not model fixtures, tiebreakers, or other teams' movement and is not an official clinch/elimination model. |
 | [Multibody Gravity Lab](../web_games/multibody_sim/README.md) | Static page | N-body gravity sandbox and screensaver with collision merges, trails, predictions, and JSON save/load. |
 | [Office Picnic](../web_games/office_picnic/README.md) | Static browser game | One-input paper-airplane flight through five city districts, with three difficulty tiers, pickups, medals and best-time records. |
-| [Rock Paper Scissors Simulator](../web_games/rps_screen/README.md) | Static page | Particle simulation with elastic collisions, a configurable saving-throw reversal and same-type pass-through, a round-win handicap, and automatic round restarts. |
+| [Rock Paper Scissors Simulator](../web_games/rps_screen/README.md) | Static page | Particle simulation with selectable skin packs, elastic collisions, a configurable saving-throw reversal and same-type pass-through, a round-win handicap, and automatic round restarts. |
 
 ## Infrastructure and reference material
 
