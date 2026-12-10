@@ -10,11 +10,13 @@ struct AppState: Codable, Equatable {
     var menuBarTextSize: MenuBarTextSize? = nil
     var chargeAlerts: ChargeAlertSettings? = nil
     var recordHistory: Bool? = nil
-    init(charger: ChargerInfo?, closedInterval: ClosedInterval, credentials: CredentialSelection? = nil, menuBarTextSize: MenuBarTextSize? = nil, chargeAlerts: ChargeAlertSettings? = nil, recordHistory: Bool? = nil) {
+    var historyRange: HistoryRangePreference? = nil
+    init(charger: ChargerInfo?, closedInterval: ClosedInterval, credentials: CredentialSelection? = nil, menuBarTextSize: MenuBarTextSize? = nil, chargeAlerts: ChargeAlertSettings? = nil, recordHistory: Bool? = nil, historyRange: HistoryRangePreference? = nil) {
         self.charger = charger; self.closedInterval = closedInterval
         self.credentials = credentials; self.menuBarTextSize = menuBarTextSize
         self.chargeAlerts = chargeAlerts
         self.recordHistory = recordHistory
+        self.historyRange = historyRange
     }
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -24,6 +26,7 @@ struct AppState: Codable, Equatable {
         menuBarTextSize = try values.decodeIfPresent(Int.self, forKey: .menuBarTextSize).flatMap(MenuBarTextSize.init(rawValue:))
         chargeAlerts = try? values.decodeIfPresent(ChargeAlertSettings.self, forKey: .chargeAlerts)
         recordHistory = try? values.decodeIfPresent(Bool.self, forKey: .recordHistory)
+        historyRange = try? values.decodeIfPresent(HistoryRangePreference.self, forKey: .historyRange)
     }
     static let initial = AppState(charger: nil, closedInterval: .default)
 }

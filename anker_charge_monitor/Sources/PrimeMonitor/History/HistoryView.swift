@@ -3,6 +3,8 @@ import SwiftUI
 import PrimeMonitorCore
 
 struct HistoryView: View {
+    static let digestRowFont: Font = .body
+    static let digestHeaderFont: Font = .subheadline
     struct SessionAuthority {
         let session: UUID, charger: String, context: UUID, dataset: Int
         @MainActor func valid(monitor: MonitorController, model: HistoryBrowserModel, recorder: ChargeHistoryRecorder) -> Bool {
@@ -36,19 +38,24 @@ struct HistoryView: View {
     @State private var editorID = UUID()
     @FocusState private var nameFocused: Bool
     enum Editor: Equatable { case create, rename(UUID) }
-    private var interval: DateInterval { model.range.interval(ending: model.now) }
+    private var interval: DateInterval { model.window.span }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let warning = recorder.warning { InlineWarning(message: warning) }
+            if let problem = monitor.historyRangeProblem { InlineWarning(message: problem) }
             HStack {
                 Picker("Browse", selection: Binding(get: { model.mode }, set: { mode in Task { await model.changeFilters(mode: mode, now: model.now) } })) {
                     ForEach(HistoryMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).frame(width: 220)
                 Spacer()
-                Picker("Range", selection: Binding(get: { model.range }, set: { range in Task { await model.changeFilters(port: model.port, range: range, now: model.now) } })) {
-                    Text("24 hours").tag(HistoryRange.day); Text("7 days").tag(HistoryRange.week)
-                    Text("30 days").tag(HistoryRange.curves); Text("90 days").tag(HistoryRange.summaries)
-                }.frame(width: 180)
+                Picker("Range", selection: Binding(get: { model.range }, set: { range in Self.rememberRange(range, monitor: monitor); Task { await model.changeFilters(port: model.port, range: range, now: model.now) } })) {
+                    Text(model.label(for: .day)).tag(HistoryRange.day); Text(model.label(for: .week)).tag(HistoryRange.week)
+                    Divider()
+                    Text(model.label(for: .thisMonth)).tag(HistoryRange.thisMonth)
+                    ForEach(model.menuMonths, id: \.self) { month in Text(model.label(for: .month(month))).tag(HistoryRange.month(month)) }
+                    Divider()
+                    Text(model.label(for: .all)).tag(HistoryRange.all)
+                }.fixedSize()
             }
             if model.charger == nil { ContentUnavailableView("No charger selected.", systemImage: "powerplug") }
             else if !recorder.available { ContentUnavailableView("Charging history is unavailable.", systemImage: "externaldrive.badge.exclamationmark") }
@@ -86,6 +93,9 @@ struct HistoryView: View {
                 }
             }
     }
+    @MainActor static func rememberRange(_ range: HistoryRange, monitor: MonitorController) {
+        if let preference = range.preference { monitor.setHistoryRange(preference) }
+    }
     private var portPicker: some View {
         Picker("Port", selection: Binding(get: { model.port?.rawValue ?? "all" }, set: { value in Task { await model.changeFilters(port: PortID(rawValue: value), now: model.now) } })) {
             Text("All ports").tag("all")
@@ -111,8 +121,8 @@ struct HistoryView: View {
                     }
                 }
             }
-            RuleMark(x: .value("Now", interval.end)).foregroundStyle(.secondary)
-        }.chartXScale(domain: interval.start...interval.end)
+            if model.window.endsNow { RuleMark(x: .value("Now", interval.end)).foregroundStyle(.secondary) }
+        }.chartXScale(domain: interval.start...max(interval.end, interval.start.addingTimeInterval(1)))
             .chartYScale(domain: -0.5...5.5)
             .chartYAxis { AxisMarks(position: .leading, values: Array(0...5)) { value in
                 AxisGridLine(); AxisValueLabel { if let lane = value.as(Int.self), let port = HistoryTimeline.port(at: Double(lane)) { Text(port.label) } }
@@ -178,28 +188,36 @@ struct HistoryView: View {
             Text("Devices").font(.headline)
             ScrollView {
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-                    GridRow { Text("Name"); Text("Sessions"); Text("Estimated energy"); Text("Last seen"); Text("") }.font(.caption).foregroundStyle(.secondary)
+                    GridRow {
+                        Text("Name").lineLimit(1).fixedSize()
+                        Text("Sessions").lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                        Text("Energy").lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                        Text("Last seen").lineLimit(1).fixedSize()
+                        Text("").lineLimit(1).fixedSize()
+                    }.font(Self.digestHeaderFont).foregroundStyle(.secondary)
                     ForEach(model.digest, id: \.device?.id) { group in
                         GridRow {
-                            Button(group.device?.name ?? "Unassigned") {
+                            Button {
                                 let filter = group.device.map { HistoryDeviceFilter.device($0.id) } ?? .unassigned
                                 Task { await model.changeFilters(mode: .devices, device: filter, now: model.now) }
-                            }.buttonStyle(.link)
-                            Text("\(group.aggregate.sessionCount)").monospacedDigit()
-                            Text(DisplayFormatter.energy(centiwattSeconds: group.aggregate.energyCentiwattSeconds)).monospacedDigit()
-                            if let date = group.aggregate.lastSeen { Text(date.formatted(date: .abbreviated, time: .omitted)) } else { Text("—") }
+                            } label: {
+                                Text(group.device?.name ?? "Unassigned").lineLimit(1).truncationMode(.tail)
+                            }.buttonStyle(.link).help(group.device?.name ?? "Unassigned")
+                            Text("\(group.aggregate.sessionCount)").monospacedDigit().lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                            Text(DisplayFormatter.energy(centiwattSeconds: group.aggregate.energyCentiwattSeconds)).monospacedDigit().lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                            Text(group.aggregate.lastSeen.map(model.lastSeenLabel) ?? "—").lineLimit(1).fixedSize()
                             if let device = group.device {
                                 Menu {
                                     Button("Rename…") { model.requestRename(device) }
                                     Menu("Merge into…") { ForEach(model.devices.filter { $0.id != device.id }, id: \.id) { target in Button(target.name) { model.requestConfirmation(.merge(device, target)) } } }
                                     Button("Delete device…") { model.requestConfirmation(.delete(device)) }
                                 } label: { Image(systemName: "ellipsis.circle") }
-                                    .menuStyle(.borderlessButton).help("Actions for \(device.name)").accessibilityLabel("Actions for \(device.name)").disabled(model.mutationPending)
-                            } else { Text("") }
-                        }
+                                    .menuStyle(.borderlessButton).help("Actions for \(device.name)").accessibilityLabel("Actions for \(device.name)").disabled(model.mutationPending).lineLimit(1).fixedSize()
+                            } else { Text("").lineLimit(1).fixedSize() }
+                        }.font(Self.digestRowFont)
                     }
-                }.font(.caption)
-            }.frame(maxHeight: 180)
+                }
+            }.frame(maxHeight: 220)
             Button("All devices") { Task { await model.changeFilters(mode: .devices, device: .all, now: model.now) } }
         }
     }

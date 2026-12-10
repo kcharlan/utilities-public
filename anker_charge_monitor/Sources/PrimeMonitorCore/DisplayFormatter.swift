@@ -1,6 +1,13 @@
 import Foundation
 
 public enum DisplayFormatter {
+    public static func dayLabel(_ date: Date, showYear: Bool, calendar: Calendar, locale: Locale) -> String {
+        var style = Date.FormatStyle().month(.abbreviated).day().locale(locale)
+        style.calendar = calendar
+        style.timeZone = calendar.timeZone
+        if showYear { style = style.year() }
+        return date.formatted(style)
+    }
     /// The menu bar passes a thin space as the separator; other readings keep a full space.
     public static func watts(centi: Int, separator: String = " ") -> String { scaled(centi, divisor: 100, places: 2) + separator + "W" }
     public static func volts(milli: Int) -> String { scaled(milli, divisor: 1000, places: 3) + " V" }

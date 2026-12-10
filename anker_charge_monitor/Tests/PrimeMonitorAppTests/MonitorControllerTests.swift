@@ -189,6 +189,24 @@ actor AppBackend: ChargerBackend {
 }
 
 @Suite @MainActor struct MonitorControllerTests {
+    @Test func failedHistoryRangeSavePreservesSessionRecovery() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        rig.backend.output.yield(.status(.sessionEnded)); await settle()
+        let path = rig.directory.appending(path: "state.json")
+        try FileManager.default.removeItem(at: path)
+        try FileManager.default.createDirectory(at: path, withIntermediateDirectories: false)
+        rig.controller.setHistoryRange(.week)
+        #expect(rig.controller.appState.historyRange == .week)
+        #expect(rig.controller.status == .sessionEnded)
+        #expect(rig.controller.historyRangeProblem == "Couldn't save the History range.")
+        await rig.controller.signInAgain()
+        #expect(await rig.backend.log.filter { $0 == "login" }.count == 1)
+        try FileManager.default.removeItem(at: path)
+        rig.controller.setMenuBarTextSize(.pt13)
+        #expect(rig.controller.historyRangeProblem == nil)
+        #expect(StateStore(fileURL: path).load().state.historyRange == .week)
+        await rig.finish()
+    }
     @Test func credentialEditClosesHistoryWithoutAnotherReading() async throws {
         let rig = try ControllerRig()
         let url = rig.directory.appending(path: "history.sqlite")

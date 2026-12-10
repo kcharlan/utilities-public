@@ -911,6 +911,16 @@ private final class SyntheticStateWrites {
             #expect(store.load().state.menuBarTextSize == size)
         }
     }
+    @Test func historyRangePersistsTheChoice() throws {
+        let rig = try ControllerRig(configured: false)
+        defer { try? FileManager.default.removeItem(at: rig.directory) }
+        let store = StateStore(fileURL: rig.directory.appending(path: "state.json", directoryHint: .notDirectory))
+        for preference in HistoryRangePreference.allCases {
+            rig.controller.setHistoryRange(preference)
+            #expect(rig.controller.appState.historyRange == preference)
+            #expect(store.load().state.historyRange == preference)
+        }
+    }
     @Test func firstLaunchWithoutSecretsOpensSettings() async throws {
         for configured in [false, true] {
             let rig = try ControllerRig(configured: configured)

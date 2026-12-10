@@ -535,8 +535,8 @@ extension HistoryStoreTests {
         let device = try store.createDevice(name: "Synthetic Device")
         try store.assign(session: id, device: device.id, at: at)
         let range = DateInterval(start: at.addingTimeInterval(50), end: at.addingTimeInterval(200))
-        #expect(try store.aggregate(charger: "synthetic-charger", range: range).sessionCount == 1)
-        #expect(try store.sessions(charger: "synthetic-charger", range: range, before: nil).map(\.id) == [id])
+        #expect(try store.aggregate(charger: "synthetic-charger", window: .overlapping(range)).sessionCount == 1)
+        #expect(try store.sessions(charger: "synthetic-charger", window: .overlapping(range), before: nil).map(\.id) == [id])
         var segmenter = HistorySegmenter()
         try store.clearAll(segmenter: &segmenter)
         #expect(try store.assignment(session: id) == nil)
@@ -764,7 +764,7 @@ extension HistoryStoreTests {
         #expect(capture.energyCentiwattSeconds == stats.energyCentiwattSeconds && aggregate.energyCentiwattSeconds == stats.energyCentiwattSeconds)
         #expect(!capture.intervalGap && !aggregate.hasGaps && !stats.hasGaps)
         let range = DateInterval(start: second.at, end: second.at)
-        let listed = try #require(store.sessions(charger: "synthetic-charger", range: range, before: nil).first)
+        let listed = try #require(store.sessions(charger: "synthetic-charger", window: .overlapping(range), before: nil).first)
         #expect(listed.started == first.at && listed.lastSample == second.at && listed.ended == second.at)
         #expect(try store.curvePage(session: id, through: second.at, before: nil) == [second, first])
         let device = try store.createDevice(name: "Synthetic Device")
@@ -777,7 +777,7 @@ extension HistoryStoreTests {
         let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false)
         try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .close(id, .unplugged)])
         let device = try store.createDevice(name: "Synthetic Device")
-        now.addTimeInterval(91 * 86400)
+        now.addTimeInterval(HistoryPolicy.sessionRetention + 86_400)
         try store.renameDevice(device.id, name: "Synthetic Renamed")
         #expect(try store.capture(session: id, charger: "synthetic-charger") == nil)
     }
@@ -789,7 +789,7 @@ extension HistoryStoreTests {
         try store.apply([.open(old, "synthetic-charger", .c1, UUID(), key, 20, first, nil, nil, false), .close(old, .unplugged)])
         let device = try store.createDevice(name: "Synthetic Device")
         try store.assign(session: old, device: device.id, at: now)
-        now.addTimeInterval(91 * 86400)
+        now.addTimeInterval(HistoryPolicy.sessionRetention + 86_400)
         let next = HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false)
         try store.apply([.open(fresh, "synthetic-charger", .c1, UUID(), key, 20, next, nil, nil, false)])
         #expect(try store.assignment(session: fresh) == .untouched)
@@ -804,7 +804,7 @@ extension HistoryStoreTests {
         let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false)
         try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .close(id, .unplugged)])
         let a = try store.createDevice(name: "Synthetic A"), b = try store.createDevice(name: "Synthetic B")
-        now.addTimeInterval(91 * 86400)
+        now.addTimeInterval(HistoryPolicy.sessionRetention + 86_400)
         #expect(throws: (any Error).self) { try store.renameDevice(a.id, name: b.name) }
         #expect(try store.capture(session: id, charger: "synthetic-charger") != nil)
         try store.renameDevice(a.id, name: "Synthetic Renamed")
@@ -818,7 +818,7 @@ extension HistoryStoreTests {
         try store.apply([.open(old, "synthetic-charger", .c1, UUID(), key, 20, first, nil, nil, false), .close(old, .unplugged), .open(active, "synthetic-charger", .c2, UUID(), nil, 20, first, nil, nil, false)])
         let device = try store.createDevice(name: "Synthetic Device")
         try store.assign(session: old, device: device.id, at: now)
-        now.addTimeInterval(91 * 86400)
+        now.addTimeInterval(HistoryPolicy.sessionRetention + 86_400)
         try store.apply([.identify(active, key)])
         #expect(try store.assignment(session: active) == .untouched)
         #expect(try store.capture(session: old, charger: "synthetic-charger") == nil)
@@ -831,7 +831,7 @@ extension HistoryStoreTests {
         let store = try HistoryStore.memory(clock: { now }), id = UUID()
         let point = HistoryReading(at: now, powerCenti: 100, gapLimit: 120, afterBreak: false)
         try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false)])
-        now.addTimeInterval(91 * 86400)
+        now.addTimeInterval(HistoryPolicy.sessionRetention + 86_400)
         try store.apply([.close(id, .monitoringReset)])
         #expect(try store.capture(session: id, charger: "synthetic-charger") == nil)
     }
@@ -875,7 +875,7 @@ extension HistoryStoreTests {
         let device = try store.createAndAssign(name: "Synthetic Device", session: a, at: now)
         try store.assign(session: b, device: device.id, at: now)
         try store.assign(session: c, device: device.id, at: now)
-        let digest = try store.deviceDigest(charger: "synthetic-charger", range: DateInterval(start: now.addingTimeInterval(-1), end: now))
+        let digest = try store.deviceDigest(charger: "synthetic-charger", window: .overlapping(DateInterval(start: now.addingTimeInterval(-1), end: now)))
         #expect(digest.count == 1)
         #expect(digest.first?.device == device)
         #expect(digest.first?.aggregate.sessionCount == 2)
@@ -913,5 +913,52 @@ extension HistoryStoreTests {
         try store.apply([.open(closed, "synthetic-charger", .c1, UUID(), nil, 20, later, nil, nil, false), .close(closed, .gap), .open(open, "synthetic-charger", .c1, UUID(), nil, 20, earlier, nil, nil, false)])
         let rows = try store.sessions(charger: "synthetic-charger", port: .c1, before: nil, limit: 1, open: true)
         #expect(rows.first?.id == open)
+    }
+}
+
+extension HistoryStoreTests {
+    @Test func monthWindowsDoNotCountASessionTwice() throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let boundary = calendar.date(from: DateComponents(year: 2026, month: 12, day: 1))!
+        let now = boundary.addingTimeInterval(3 * 86_400), a = UUID(), b = UUID()
+        let store = try HistoryStore.memory(clock: { now })
+        let first = HistoryReading(at: boundary.addingTimeInterval(-60), powerCenti: 100, gapLimit: 3600, afterBreak: false)
+        let next = HistoryReading(at: boundary.addingTimeInterval(60), powerCenti: 100, gapLimit: 3600, afterBreak: false)
+        try store.apply([.open(a, "synthetic-charger", .c1, UUID(), nil, 20, first, nil, nil, false), .append(a, next), .close(a, .unplugged), .open(b, "synthetic-charger", .c2, UUID(), nil, 20, next, nil, nil, false), .close(b, .unplugged)])
+        let device = try store.createAndAssign(name: "Synthetic Device", session: a, at: now)
+        try store.assign(session: b, device: device.id, at: now)
+        let previous = HistoryRange.month(HistoryMonth(year: 2026, month: 11)).window(now: now, earliest: nil, calendar: calendar)
+        let current = HistoryRange.thisMonth.window(now: now, earliest: nil, calendar: calendar)
+        let all = HistoryWindow.overlapping(DateInterval(start: first.at, end: now))
+        #expect(try store.sessions(charger: "synthetic-charger", window: previous, before: nil).map(\.id) == [a])
+        #expect(try store.sessions(charger: "synthetic-charger", window: current, before: nil).map(\.id) == [b])
+        let earlier = try store.aggregate(charger: "synthetic-charger", window: previous), later = try store.aggregate(charger: "synthetic-charger", window: current), combined = try store.aggregate(charger: "synthetic-charger", window: all)
+        #expect(earlier.sessionCount == 1 && later.sessionCount == 1 && combined.sessionCount == 2)
+        let oldDigest = try #require(store.deviceDigest(charger: "synthetic-charger", window: previous).first?.aggregate)
+        let newDigest = try #require(store.deviceDigest(charger: "synthetic-charger", window: current).first?.aggregate)
+        let totalDigest = try #require(store.deviceDigest(charger: "synthetic-charger", window: all).first?.aggregate)
+        #expect(oldDigest.sessionCount == 1 && newDigest.sessionCount == 1)
+        #expect(oldDigest.energyCentiwattSeconds == 12_000 && newDigest.energyCentiwattSeconds == 0)
+        #expect(oldDigest.sessionCount + newDigest.sessionCount == totalDigest.sessionCount)
+        #expect(oldDigest.energyCentiwattSeconds + newDigest.energyCentiwattSeconds == totalDigest.energyCentiwattSeconds)
+    }
+    @Test func earliestSessionStartIsPerCharger() throws {
+        let store = try HistoryStore.memory(), now = Date(timeIntervalSinceReferenceDate: 900_000)
+        #expect(try store.earliestSessionStart(charger: "synthetic-charger") == nil)
+        let a = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        let b = HistoryReading(at: now.addingTimeInterval(-100), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        let c = HistoryReading(at: now.addingTimeInterval(-200), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try store.apply([.open(UUID(), "synthetic-charger", .c1, UUID(), nil, 20, a, nil, nil, false), .open(UUID(), "synthetic-charger", .c2, UUID(), nil, 20, b, nil, nil, false), .open(UUID(), "synthetic-other", .c1, UUID(), nil, 20, c, nil, nil, false)])
+        #expect(try store.earliestSessionStart(charger: "synthetic-charger") == b.at)
+    }
+    @Test func closedSummaryIsKeptUntilRetentionEnds() throws {
+        let start = Date(timeIntervalSinceReferenceDate: 900_000), id = UUID()
+        let store = try HistoryStore.memory(clock: { start })
+        let point = HistoryReading(at: start, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .close(id, .unplugged)])
+        try store.prune(now: start.addingTimeInterval(HistoryPolicy.sessionRetention - 1))
+        #expect(try store.capture(session: id, charger: "synthetic-charger") != nil)
+        try store.prune(now: start.addingTimeInterval(HistoryPolicy.sessionRetention + 1))
+        #expect(try store.capture(session: id, charger: "synthetic-charger") == nil)
     }
 }

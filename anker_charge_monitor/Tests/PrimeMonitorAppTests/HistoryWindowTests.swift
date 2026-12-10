@@ -14,6 +14,20 @@ private final class HistoryWindowGate: @unchecked Sendable {
 }
 
 @Suite @MainActor struct HistoryWindowTests {
+    @Test func firstShowAppliesTheSavedRange() throws {
+        for saved: HistoryRangePreference? in [nil, .thisMonth] {
+            let rig = try ControllerRig(configured: false)
+            defer { try? FileManager.default.removeItem(at: rig.directory) }
+            if let saved { rig.controller.setHistoryRange(saved) }
+            let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+            let controller = HistoryWindowController(monitor: rig.controller, recorder: recorder, activate: {}, present: { _ in })
+            controller.show(nil)
+            #expect(controller.model.range == (saved == nil ? .day : .thisMonth))
+            controller.model.range = .week
+            controller.show(nil)
+            #expect(controller.model.range == .week)
+        }
+    }
     @Test func renderedSessionActionsRejectStaleSelectionAndQueuedDispatch() async throws {
         let rig = try ControllerRig(); await rig.start()
         let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })

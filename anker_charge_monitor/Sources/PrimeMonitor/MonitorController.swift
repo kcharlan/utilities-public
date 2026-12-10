@@ -45,6 +45,7 @@ struct PortControlGenerations: Hashable, Sendable {
     var canChangeHistoryRecording: @MainActor () -> Bool = { true }
     var recordHistory: Bool { appState.recordHistory ?? true }
     private(set) var historySettingsProblem: String?
+    private(set) var historyRangeProblem: String?
     private var historyInterrupted = false
     private var historyConnection: ConnectionEpoch?
     var chargeAlertSettings: ChargeAlertSettings { appState.chargeAlerts ?? ChargeAlertSettings() }
@@ -634,14 +635,18 @@ struct PortControlGenerations: Hashable, Sendable {
     func setMenuBarTextSize(_ size: MenuBarTextSize) {
         appState.menuBarTextSize = size; persistState()
     }
+    func setHistoryRange(_ preference: HistoryRangePreference) {
+        appState.historyRange = preference; persistState(historyRange: true)
+    }
     private func persistSecrets() {
         guard let active else { return }
         do { try secrets.save(active); persistenceProblem = nil }
         catch { persistenceProblem = "Couldn't retain account session in memory."; status = .error(persistenceProblem!) }
     }
-    @discardableResult private func persistState(candidate: AppState? = nil, alertSettings: Bool = false, historySettings: Bool = false) -> Bool {
+    @discardableResult private func persistState(candidate: AppState? = nil, alertSettings: Bool = false, historySettings: Bool = false, historyRange: Bool = false) -> Bool {
         guard canSave else {
             if historySettings { historySettingsProblem = "Couldn't save the recording setting." }
+            else if historyRange { historyRangeProblem = "Couldn't save the History range." }
             else if alertSettings { alertSettingsProblem = "Saved state could not be preserved." }
             else { stateProblem = "Saved state could not be preserved."; status = .error(stateProblem!) }
             return false
@@ -650,11 +655,12 @@ struct PortControlGenerations: Hashable, Sendable {
             try state.save(candidate ?? appState)
             persistedAlertProfiles = chargeAlertSettings.devices
             saveRevision += 1
-            stateProblem = nil; alertSettingsProblem = nil
+            stateProblem = nil; alertSettingsProblem = nil; historyRangeProblem = nil
             if historySettings { historySettingsProblem = nil }
             return true
         } catch {
             if historySettings { historySettingsProblem = "Couldn't save the recording setting." }
+            else if historyRange { historyRangeProblem = "Couldn't save the History range." }
             else if alertSettings { alertSettingsProblem = "Couldn't save settings." }
             else { stateProblem = "Couldn't save settings."; status = .error(stateProblem!) }
             return false

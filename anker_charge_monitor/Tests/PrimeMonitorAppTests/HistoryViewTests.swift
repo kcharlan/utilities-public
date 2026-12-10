@@ -1,9 +1,34 @@
 import Foundation
 import Testing
+import SwiftUI
 import PrimeMonitorCore
 @testable import PrimeMonitor
 
 @Suite @MainActor struct HistoryViewTests {
+    @Test func rememberRangeSavesOnlyDurableRanges() throws {
+        let rig = try ControllerRig(configured: false)
+        defer { try? FileManager.default.removeItem(at: rig.directory) }
+        HistoryView.rememberRange(.week, monitor: rig.controller)
+        HistoryView.rememberRange(.month(HistoryMonth(year: 2025, month: 1)), monitor: rig.controller)
+        #expect(rig.controller.appState.historyRange == .week)
+        let store = StateStore(fileURL: rig.directory.appending(path: "state.json", directoryHint: .notDirectory))
+        #expect(store.load().state.historyRange == .week)
+    }
+    @Test func lastSeenLabelOmitsCurrentYear() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar)
+        model.now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!
+        let current = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10))!
+        let previous = calendar.date(from: DateComponents(year: 2025, month: 12, day: 10))!
+        #expect(model.lastSeenLabel(current) == DisplayFormatter.dayLabel(current, showYear: false, calendar: calendar, locale: .autoupdatingCurrent))
+        #expect(model.lastSeenLabel(previous) == DisplayFormatter.dayLabel(previous, showYear: true, calendar: calendar, locale: .autoupdatingCurrent))
+    }
+    @Test func digestFontsMatchTheSessionList() {
+        #expect(HistoryView.digestRowFont == .body)
+        #expect(HistoryView.digestHeaderFont == .subheadline)
+    }
     @Test func portsRefreshDefersDigestUntilDevicesMode() async throws {
         let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
         recorder.start(recording: true); await recorder.idle()
@@ -472,6 +497,217 @@ extension HistoryViewTests {
         #expect(model.selectedSession == current && model.capture?.id == current)
         await model.open(.session(id: future, fallbackPort: .c1, focusNewDevice: false), charger: "synthetic-charger", now: now)
         #expect(model.port == .c1 && model.selectedSession == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    private func monthFixture() async throws -> (HistoryBrowserModel, ChargeHistoryRecorder, Date, Date, UUID) {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10, hour: 12))!
+        let old = UUID(), recent = UUID(), recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { now }) })
+        recorder.start(recording: true); await recorder.idle()
+        let earlier = HistoryReading(at: now.addingTimeInterval(-40 * 86_400), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        let current = HistoryReading(at: now, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { store in
+            try store.apply([.open(old, "synthetic-charger", .c1, UUID(), nil, 20, earlier, nil, nil, false), .close(old, .unplugged), .open(recent, "synthetic-charger", .c2, UUID(), nil, 20, current, nil, nil, false)])
+            let device = try store.createAndAssign(name: "Synthetic Device", session: old, at: now)
+            try store.assign(session: recent, device: device.id, at: now)
+        }
+        return (HistoryBrowserModel(recorder: recorder, calendar: calendar), recorder, now, earlier.at, old)
+    }
+    @Test func monthRangeListsSessionsStartedInThatMonth() async throws {
+        let (model, recorder, now, _, old) = try await monthFixture()
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        await model.changeFilters(mode: .devices, range: .month(HistoryMonth(year: 2026, month: 10)), now: now)
+        #expect(model.sessions.map(\.id) == [old] && model.digest.first?.aggregate.sessionCount == 1)
+        await recorder.finish()
+    }
+    @Test func deepLinkToAnOlderSessionSelectsItsMonth() async throws {
+        let (model, recorder, now, _, old) = try await monthFixture()
+        await model.open(.session(id: old, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        #expect(model.range == .month(HistoryMonth(year: 2026, month: 10)) && model.selectedSession == old)
+        await recorder.finish()
+    }
+    @Test func earliestFollowsTheCharger() async throws {
+        let (model, recorder, now, earlier, _) = try await monthFixture()
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        #expect(model.earliest == earlier)
+        await model.open(nil, charger: "synthetic-other", now: now)
+        #expect(model.earliest == nil)
+        await recorder.finish()
+    }
+    @Test func onlyRangesEndingNowDrawTheNowRule() async throws {
+        let (model, recorder, now, _, _) = try await monthFixture()
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        await model.changeFilters(range: .month(HistoryMonth(year: 2026, month: 10)), now: now)
+        #expect(!model.window.endsNow)
+        await model.changeFilters(range: .thisMonth, now: now)
+        #expect(model.window.endsNow)
+        await recorder.finish()
+    }
+    @Test func thisMonthRollsOverAndClearsOldPagination() async throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23))!
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { now }) })
+        recorder.start(recording: true); await recorder.idle()
+        let ids = (0..<201).map { _ in UUID() }
+        try await recorder.mutate { store in
+            try store.apply(ids.enumerated().map { i, id in .open(id, "synthetic-charger", .c1, UUID(), nil, 20, HistoryReading(at: now.addingTimeInterval(Double(-i)), powerCenti: 100, gapLimit: 60, afterBreak: false), nil, nil, false) })
+        }
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar)
+        model.range = .thisMonth
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        await model.older()
+        #expect(model.canGoNewer)
+        let selected = try #require(model.sessions.first?.id)
+        await model.select(selected)
+        model.tick(now.addingTimeInterval(7200))
+        for _ in 0..<1000 { if model.sessions.isEmpty { break }; try await Task.sleep(for: .milliseconds(1)) }
+        #expect(model.range == .thisMonth && model.window.endsNow)
+        #expect(model.sessions.isEmpty && model.selectedSession == nil && !model.canGoNewer)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test(arguments: [false, true]) func monthChangeImmediatelyRetiresRowsAndPendingSelection(explicit: Bool) async throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let boundary = calendar.date(from: DateComponents(year: 2027, month: 1, day: 1))!
+        let before = boundary.addingTimeInterval(-3600), after = boundary.addingTimeInterval(3600)
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { before }) })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), gate = BrowserReadGate()
+        let start = HistoryReading(at: before, powerCenti: 100, gapLimit: 10_000, afterBreak: false)
+        let end = HistoryReading(at: after, powerCenti: 100, gapLimit: 10_000, afterBreak: false)
+        try await recorder.mutate { store in
+            try store.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, start, nil, nil, false), .append(id, end)])
+            _ = try store.createAndAssign(name: "Synthetic Device", session: id, at: before)
+        }
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar)
+        model.range = explicit ? .month(HistoryMonth(year: 2026, month: 12)) : .thisMonth
+        let initialTime = explicit ? after : before
+        await model.open(nil, charger: "synthetic-charger", now: initialTime)
+        await model.changeFilters(mode: .devices, now: initialTime)
+        #expect(model.sessions.map(\.id) == [id] && model.digest.count == 1)
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let selection = Task { await model.select(id) }
+        while model.selectedSession == nil { await Task.yield() }
+        if explicit {
+            let change = Task { await model.changeFilters(mode: .devices, range: .thisMonth, now: after) }
+            while model.range != .thisMonth { await Task.yield() }
+            #expect(model.sessions.isEmpty && model.digest.isEmpty && model.selectedSession == nil)
+            gate.release(); _ = try await blocked.value; await selection.value; await change.value
+        } else {
+            model.tick(after)
+            #expect(model.sessions.isEmpty && model.digest.isEmpty && model.selectedSession == nil)
+            gate.release(); _ = try await blocked.value; await selection.value
+        }
+        #expect(model.capture == nil && model.selectedSession == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func deepLinkUsesCurrentTimeAfterWaitingForCapture() async throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let before = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23))!
+        let after = before.addingTimeInterval(7200), started = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { before }) })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), gate = BrowserReadGate(), point = HistoryReading(at: started, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .close(id, .unplugged)]) }
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar)
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let opening = Task { await model.open(.session(id: id, fallbackPort: .c2, focusNewDevice: false), charger: "synthetic-charger", now: before) }
+        while model.charger == nil { await Task.yield() }
+        model.tick(after)
+        gate.release(); _ = try await blocked.value; await opening.value
+        #expect(model.range == .month(HistoryMonth(year: 2026, month: 12)))
+        #expect(model.selectedSession == id && model.port == nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func thisMonthDeepLinkSurvivesRolloverWhileCaptureWaits() async throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let before = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23))!
+        let after = before.addingTimeInterval(7200), started = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { before }) })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), gate = BrowserReadGate(), point = HistoryReading(at: started, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .close(id, .unplugged)]) }
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar)
+        model.range = .thisMonth
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let opening = Task { await model.open(.session(id: id, fallbackPort: .c2, focusNewDevice: true), charger: "synthetic-charger", now: before) }
+        while model.charger == nil { await Task.yield() }
+        model.tick(after)
+        #expect(model.sessions.isEmpty && model.capture == nil && !model.canGoNewer)
+        gate.release(); _ = try await blocked.value; await opening.value
+        for _ in 0..<1000 { if model.focusRequest != nil { break }; try await Task.sleep(for: .milliseconds(1)) }
+        #expect(model.range == .month(HistoryMonth(year: 2026, month: 12)))
+        #expect(model.selectedSession == id && model.capture?.id == id && model.port == nil && model.focusRequest != nil)
+        await recorder.finish()
+    }
+}
+
+extension HistoryViewTests {
+    @Test func thisMonthDeepLinkSurvivesRolloverAfterPageRead() async throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let before = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23))!
+        let after = before.addingTimeInterval(7200), started = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { before }) })
+        recorder.start(recording: true); await recorder.idle()
+        let id = UUID(), gate = BrowserAsyncGate(), point = HistoryReading(at: started, powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(id, "synthetic-charger", .c1, UUID(), nil, 20, point, nil, nil, false), .close(id, .unplugged)]) }
+        var holdFirstSelection = true
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar, beforeDeepLinkSelection: {
+            if holdFirstSelection { holdFirstSelection = false; await gate.wait() }
+        })
+        model.range = .thisMonth
+        let opening = Task { await model.open(.session(id: id, fallbackPort: .c2, focusNewDevice: false), charger: "synthetic-charger", now: before) }
+        while !(await gate.entered) { await Task.yield() }
+        model.tick(after)
+        #expect(model.sessions.isEmpty && model.selectedSession == nil && !model.canGoNewer)
+        await gate.release(); await opening.value
+        for _ in 0..<1000 { if model.capture?.id == id { break }; try await Task.sleep(for: .milliseconds(1)) }
+        #expect(model.range == .month(HistoryMonth(year: 2026, month: 12)) && model.selectedSession == id && model.capture?.id == id && model.port == nil)
+        await recorder.finish()
+    }
+    @Test(arguments: ["close", "selection", "charger"]) func rolloverRetryDoesNotOverrideLaterAuthority(action: String) async throws {
+        var calendar = Calendar(identifier: .gregorian); calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let before = calendar.date(from: DateComponents(year: 2026, month: 12, day: 31, hour: 23))!
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { before }) })
+        recorder.start(recording: true); await recorder.idle()
+        let old = UUID(), new = UUID(), gate = BrowserReadGate()
+        let earlier = HistoryReading(at: before.addingTimeInterval(-10 * 86_400), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        let recent = HistoryReading(at: before.addingTimeInterval(7200), powerCenti: 100, gapLimit: 60, afterBreak: false)
+        try await recorder.mutate { try $0.apply([.open(old, "synthetic-charger", .c1, UUID(), nil, 20, earlier, nil, nil, false), .open(new, "synthetic-charger", .c2, UUID(), nil, 20, recent, nil, nil, false)]) }
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar); model.range = .thisMonth
+        let blocked = Task { try await recorder.read { _ in gate.wait(); return true } }
+        while !gate.started { await Task.yield() }
+        let opening = Task { await model.open(.session(id: old, fallbackPort: .c1, focusNewDevice: true), charger: "synthetic-charger", now: before) }
+        while model.charger == nil { await Task.yield() }
+        model.tick(before.addingTimeInterval(7200))
+        var replacement: Task<Void, Never>?
+        if action == "close" { model.close() }
+        else if action == "selection" { model.selectManually(new) }
+        else {
+            replacement = Task { await model.open(nil, charger: "synthetic-other", now: before.addingTimeInterval(7200)) }
+            while model.charger != "synthetic-other" { await Task.yield() }
+        }
+        gate.release(); _ = try await blocked.value; await opening.value; await replacement?.value
+        if action == "selection" { for _ in 0..<1000 { if model.capture?.id == new { break }; try await Task.sleep(for: .milliseconds(1)) } }
+        await recorder.idle(); await settle()
+        let expected = action == "selection" ? new : nil
+        #expect(model.selectedSession == expected)
+        #expect(model.capture?.id == expected && model.focusRequest == nil && model.port == nil)
+        if action == "charger" { #expect(model.charger == "synthetic-other") }
         await recorder.finish()
     }
 }
