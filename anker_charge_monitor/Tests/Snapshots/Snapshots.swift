@@ -9,7 +9,7 @@ import PrimeMonitorCore
     static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10), ("done", .default)]
     static let appearances = [false, true]
     static let settingsPositions: [(String, CGFloat, Bool)] = [("top", 0, false), ("alerts", 0.30, false), ("devices", 0.47, false), ("profiles", 0.62, false), ("history", 0.85, false), ("history-warning", 0.85, true), ("bottom", 1, false)]
-    static let historyStates = ["ports", "devices", "gap", "gap-overview", "summary"]
+    static let historyStates = ["ports", "devices", "devices-compact", "gap", "gap-overview", "summary"]
     /// "details": invented faults, over-temperature, identity support 2 beside
     /// a resolved, a no-device and an unresolved port, and a catalog problem.
     /// "switches-off": invented switch states, C2 and the shared USB-A switch off,
@@ -128,10 +128,16 @@ import PrimeMonitorCore
                                      .append(id, HistoryReading(at: now.addingTimeInterval(-8_000), powerCenti: 200, gapLimit: 10_000, afterBreak: false)),
                                      .append(id, HistoryReading(at: now, powerCenti: 100, gapLimit: 10_000, afterBreak: false))])
                     _ = try store.createAndAssign(name: "Synthetic Device", session: id, at: now)
+                    if state == "devices" || state == "devices-compact" {
+                        let extra = UUID()
+                        let reading = HistoryReading(at: now.addingTimeInterval(-50_000), powerCenti: 600, gapLimit: 8_000, afterBreak: false)
+                        try store.apply([.open(extra, "synthetic-charger", .c3, UUID(), nil, 50, reading, nil, nil, false), .close(extra, .unplugged)])
+                        _ = try store.createAndAssign(name: "Synthetic Long Device Name", session: extra, at: now)
+                    }
                 }
                 let model = HistoryBrowserModel(recorder: history)
                 await model.open(.session(id: state == "summary" ? old : id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
-                if state == "devices" { await model.changeFilters(mode: .devices, now: now); await model.select(id) }
+                if state == "devices" || state == "devices-compact" { await model.changeFilters(mode: .devices, now: now); await model.select(id) }
                 for _ in 0..<1000 {
                     if (model.preview != nil || model.capture?.curveRetained == false) && model.stats != nil { break }
                     try await Task.sleep(for: .milliseconds(1))
@@ -140,7 +146,8 @@ import PrimeMonitorCore
                 if state == "gap-overview" { model.clearSelection() }
                 let hosting = NSHostingController(rootView: HistoryView(monitor: fixture.monitor, recorder: history, model: model))
                 hosting.sizingOptions = []
-                try capture(hosting.view, size: NSSize(width: 880, height: 620), dark: dark, to: home.appending(path: "history-\(state)-\(palette).png"))
+                let size = state == "devices-compact" ? HistoryWindowController.minimumContentSize : NSSize(width: 880, height: 620)
+                try capture(hosting.view, size: size, dark: dark, to: home.appending(path: "history-\(state)-\(palette).png"))
                 await history.finish()
             }
             await fixture.monitor.stop()

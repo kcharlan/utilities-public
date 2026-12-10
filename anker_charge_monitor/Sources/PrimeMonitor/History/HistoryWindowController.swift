@@ -3,6 +3,7 @@ import SwiftUI
 import PrimeMonitorCore
 
 @MainActor final class HistoryWindowController: NSObject, NSWindowDelegate {
+    static let minimumContentSize = NSSize(width: 720, height: 480)
     private let monitor: MonitorController
     private let recorder: ChargeHistoryRecorder
     let model: HistoryBrowserModel
@@ -24,7 +25,7 @@ import PrimeMonitorCore
             let window = NSWindow(contentViewController: hosting)
             window.title = "History"; window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.isReleasedWhenClosed = false; window.collectionBehavior.insert(.moveToActiveSpace)
-            window.setContentSize(NSSize(width: 880, height: 620)); window.contentMinSize = NSSize(width: 720, height: 480)
+            window.setContentSize(NSSize(width: 880, height: 620)); window.contentMinSize = Self.minimumContentSize
             window.appearance = appearance; window.delegate = self; window.center(); self.window = window
         }
         clockTick?.cancel(); clockGeneration = UUID()

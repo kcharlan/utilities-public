@@ -52,7 +52,7 @@ the bundle gate checks that nothing lands beside it. The target runs the builder
 under `tools/check_no_temp_leaks.sh --sweep-only`, which removes the build's
 empty per-user markers and fails if it leaves any Anker entry other than a
 directory in either temporary directory.
-The maintained captures include History's Ports, Devices, interrupted-curve,
+The maintained captures include History's Ports, Devices, compact Devices, interrupted-curve,
 unselected coverage and summary-only views in both appearances.
 Remove the directory once you have reviewed the images.
 Signing commands are synthetic only inside isolated release tests; these tests

@@ -1,5 +1,18 @@
+import Foundation
 import Testing
 @testable import PrimeMonitorCore
+
+@Test func dayLabelShowsYearOnlyWhenAsked() {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: "UTC")!
+    let locale = Locale(identifier: "en_US")
+    let date = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10))!
+    #expect(DisplayFormatter.dayLabel(date, showYear: false, calendar: calendar, locale: locale) == "Dec 10")
+    #expect(DisplayFormatter.dayLabel(date, showYear: true, calendar: calendar, locale: locale) == "Dec 10, 2026")
+    let instant = calendar.date(from: DateComponents(year: 2026, month: 1, day: 1, hour: 2))!
+    calendar.timeZone = TimeZone(identifier: "America/Chicago")!
+    #expect(DisplayFormatter.dayLabel(instant, showYear: false, calendar: calendar, locale: locale) == "Dec 31")
+}
 
 @Test func formatterShowsFieldResolutionAndNeverMore() {
     #expect(DisplayFormatter.watts(centi: 456) == "4.56 W")

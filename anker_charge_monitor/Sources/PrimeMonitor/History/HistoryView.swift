@@ -3,6 +3,8 @@ import SwiftUI
 import PrimeMonitorCore
 
 struct HistoryView: View {
+    static let digestRowFont: Font = .body
+    static let digestHeaderFont: Font = .subheadline
     struct SessionAuthority {
         let session: UUID, charger: String, context: UUID, dataset: Int
         @MainActor func valid(monitor: MonitorController, model: HistoryBrowserModel, recorder: ChargeHistoryRecorder) -> Bool {
@@ -178,28 +180,36 @@ struct HistoryView: View {
             Text("Devices").font(.headline)
             ScrollView {
                 Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 6) {
-                    GridRow { Text("Name"); Text("Sessions"); Text("Estimated energy"); Text("Last seen"); Text("") }.font(.caption).foregroundStyle(.secondary)
+                    GridRow {
+                        Text("Name").lineLimit(1).fixedSize()
+                        Text("Sessions").lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                        Text("Energy").lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                        Text("Last seen").lineLimit(1).fixedSize()
+                        Text("").lineLimit(1).fixedSize()
+                    }.font(Self.digestHeaderFont).foregroundStyle(.secondary)
                     ForEach(model.digest, id: \.device?.id) { group in
                         GridRow {
-                            Button(group.device?.name ?? "Unassigned") {
+                            Button {
                                 let filter = group.device.map { HistoryDeviceFilter.device($0.id) } ?? .unassigned
                                 Task { await model.changeFilters(mode: .devices, device: filter, now: model.now) }
-                            }.buttonStyle(.link)
-                            Text("\(group.aggregate.sessionCount)").monospacedDigit()
-                            Text(DisplayFormatter.energy(centiwattSeconds: group.aggregate.energyCentiwattSeconds)).monospacedDigit()
-                            if let date = group.aggregate.lastSeen { Text(date.formatted(date: .abbreviated, time: .omitted)) } else { Text("—") }
+                            } label: {
+                                Text(group.device?.name ?? "Unassigned").lineLimit(1).truncationMode(.tail)
+                            }.buttonStyle(.link).help(group.device?.name ?? "Unassigned")
+                            Text("\(group.aggregate.sessionCount)").monospacedDigit().lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                            Text(DisplayFormatter.energy(centiwattSeconds: group.aggregate.energyCentiwattSeconds)).monospacedDigit().lineLimit(1).fixedSize().gridColumnAlignment(.trailing)
+                            Text(group.aggregate.lastSeen.map(model.lastSeenLabel) ?? "—").lineLimit(1).fixedSize()
                             if let device = group.device {
                                 Menu {
                                     Button("Rename…") { model.requestRename(device) }
                                     Menu("Merge into…") { ForEach(model.devices.filter { $0.id != device.id }, id: \.id) { target in Button(target.name) { model.requestConfirmation(.merge(device, target)) } } }
                                     Button("Delete device…") { model.requestConfirmation(.delete(device)) }
                                 } label: { Image(systemName: "ellipsis.circle") }
-                                    .menuStyle(.borderlessButton).help("Actions for \(device.name)").accessibilityLabel("Actions for \(device.name)").disabled(model.mutationPending)
-                            } else { Text("") }
-                        }
+                                    .menuStyle(.borderlessButton).help("Actions for \(device.name)").accessibilityLabel("Actions for \(device.name)").disabled(model.mutationPending).lineLimit(1).fixedSize()
+                            } else { Text("").lineLimit(1).fixedSize() }
+                        }.font(Self.digestRowFont)
                     }
-                }.font(.caption)
-            }.frame(maxHeight: 180)
+                }
+            }.frame(maxHeight: 220)
             Button("All devices") { Task { await model.changeFilters(mode: .devices, device: .all, now: model.now) } }
         }
     }

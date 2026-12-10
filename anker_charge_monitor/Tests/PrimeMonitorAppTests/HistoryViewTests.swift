@@ -1,9 +1,25 @@
 import Foundation
 import Testing
+import SwiftUI
 import PrimeMonitorCore
 @testable import PrimeMonitor
 
 @Suite @MainActor struct HistoryViewTests {
+    @Test func lastSeenLabelOmitsCurrentYear() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
+        let model = HistoryBrowserModel(recorder: recorder, calendar: calendar)
+        model.now = calendar.date(from: DateComponents(year: 2026, month: 12, day: 15))!
+        let current = calendar.date(from: DateComponents(year: 2026, month: 12, day: 10))!
+        let previous = calendar.date(from: DateComponents(year: 2025, month: 12, day: 10))!
+        #expect(model.lastSeenLabel(current) == DisplayFormatter.dayLabel(current, showYear: false, calendar: calendar, locale: .autoupdatingCurrent))
+        #expect(model.lastSeenLabel(previous) == DisplayFormatter.dayLabel(previous, showYear: true, calendar: calendar, locale: .autoupdatingCurrent))
+    }
+    @Test func digestFontsMatchTheSessionList() {
+        #expect(HistoryView.digestRowFont == .body)
+        #expect(HistoryView.digestHeaderFont == .subheadline)
+    }
     @Test func portsRefreshDefersDigestUntilDevicesMode() async throws {
         let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory() })
         recorder.start(recording: true); await recorder.idle()

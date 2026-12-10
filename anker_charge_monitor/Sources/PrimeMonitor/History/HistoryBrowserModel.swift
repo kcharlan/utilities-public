@@ -24,6 +24,7 @@ enum HistoryRange: CaseIterable {
 }
 @MainActor @Observable final class HistoryBrowserModel {
     private let recorder: ChargeHistoryRecorder
+    private let calendar: Calendar
     private let beforeDeepLinkSelection: @MainActor () async -> Void
     private let beforeDeepLinkValidation: @MainActor () async -> Void
     private let makeCurveReader: @MainActor (ChargeHistoryRecorder) -> HistoryCurveReader
@@ -61,7 +62,10 @@ enum HistoryRange: CaseIterable {
     private var statsTask: Task<Void, Never>?
     private var previewTask: Task<Void, Never>?
     private var pendingStats: (capture: HistoryCapture, charger: String, token: UUID, dataset: Int)?
-    init(recorder: ChargeHistoryRecorder, beforeDeepLinkSelection: @escaping @MainActor () async -> Void = {}, beforeDeepLinkValidation: @escaping @MainActor () async -> Void = {}, makeCurveReader: @escaping @MainActor (ChargeHistoryRecorder) -> HistoryCurveReader = { HistoryCurveReader(recorder: $0) }) { self.recorder = recorder; self.beforeDeepLinkSelection = beforeDeepLinkSelection; self.beforeDeepLinkValidation = beforeDeepLinkValidation; self.makeCurveReader = makeCurveReader }
+    init(recorder: ChargeHistoryRecorder, calendar: Calendar = .autoupdatingCurrent, beforeDeepLinkSelection: @escaping @MainActor () async -> Void = {}, beforeDeepLinkValidation: @escaping @MainActor () async -> Void = {}, makeCurveReader: @escaping @MainActor (ChargeHistoryRecorder) -> HistoryCurveReader = { HistoryCurveReader(recorder: $0) }) { self.recorder = recorder; self.calendar = calendar; self.beforeDeepLinkSelection = beforeDeepLinkSelection; self.beforeDeepLinkValidation = beforeDeepLinkValidation; self.makeCurveReader = makeCurveReader }
+    func lastSeenLabel(_ date: Date) -> String {
+        DisplayFormatter.dayLabel(date, showYear: !calendar.isDate(date, equalTo: now, toGranularity: .year), calendar: calendar, locale: .autoupdatingCurrent)
+    }
     func open(_ selection: HistorySelection?, charger: String?, now: Date) async {
         request = UUID(); let token = request, dataset = recorder.datasetGeneration
         self.charger = charger; self.now = now; port = nil; mode = .ports; deviceFilter = .all; pageAnchors = [nil]; clearSelection(); cancelConfirmation(); sessions = []; digest = []; devices = []
