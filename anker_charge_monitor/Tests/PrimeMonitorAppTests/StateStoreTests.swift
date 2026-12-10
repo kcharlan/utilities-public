@@ -3,6 +3,19 @@ import Testing
 import PrimeMonitorCore
 @testable import PrimeMonitor
 @Suite struct StateStoreTests {
+    @Test func historyRangeDecodesLeniently() throws {
+        let old = #"{"charger":{"serial":"synthetic-charger","model":"A2345","alias":"Desk","name":"Prime"},"closedInterval":300,"recordHistory":false}"#
+        let decoder = JSONDecoder()
+        let original = try decoder.decode(AppState.self, from: Data(old.utf8))
+        #expect(original.historyRange == nil)
+        for preference in HistoryRangePreference.allCases {
+            var state = original; state.historyRange = preference
+            #expect(try decoder.decode(AppState.self, from: JSONEncoder().encode(state)) == state)
+        }
+        let unknown = old.dropLast() + #", "historyRange":"future"}"#
+        let decoded = try decoder.decode(AppState.self, from: Data(unknown.utf8))
+        #expect(decoded == original)
+    }
     @Test func recordingPreferenceRoundTripsAndMalformedValuePreservesSelection() throws {
         let value = AppState(charger: appCharger, closedInterval: .m5, recordHistory: false)
         #expect(try JSONDecoder().decode(AppState.self, from: JSONEncoder().encode(value)) == value)

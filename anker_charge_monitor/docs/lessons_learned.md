@@ -778,3 +778,9 @@ charger and live-panel check. A regression invokes old actions before starting
 the replacement refresh. A separate hosted native accessibility test verifies
 that the chart's textual equivalent includes its figures and distinguishes
 uncovered edges from interrupted intervals, including minimum-gated statistics.
+
+### 2026-12-10: Keep History range save failures separate from connection status
+
+A failed range preference write must leave the chosen in-memory range and the
+connection status intact, so session recovery stays available. Show the failure
+in History, and clear that warning when any full state save succeeds.

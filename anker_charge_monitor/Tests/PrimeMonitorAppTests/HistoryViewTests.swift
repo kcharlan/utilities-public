@@ -5,6 +5,15 @@ import PrimeMonitorCore
 @testable import PrimeMonitor
 
 @Suite @MainActor struct HistoryViewTests {
+    @Test func rememberRangeSavesOnlyDurableRanges() throws {
+        let rig = try ControllerRig(configured: false)
+        defer { try? FileManager.default.removeItem(at: rig.directory) }
+        HistoryView.rememberRange(.week, monitor: rig.controller)
+        HistoryView.rememberRange(.month(HistoryMonth(year: 2025, month: 1)), monitor: rig.controller)
+        #expect(rig.controller.appState.historyRange == .week)
+        let store = StateStore(fileURL: rig.directory.appending(path: "state.json", directoryHint: .notDirectory))
+        #expect(store.load().state.historyRange == .week)
+    }
     @Test func lastSeenLabelOmitsCurrentYear() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!

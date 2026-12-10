@@ -20,6 +20,7 @@ import PrimeMonitorCore
     }
     func show(_ selection: HistorySelection?) {
         if window == nil {
+            model.range = monitor.appState.historyRange.map(HistoryRange.init) ?? .day
             let hosting = NSHostingController(rootView: HistoryView(monitor: monitor, recorder: recorder, model: model))
             hosting.sizingOptions = []
             let window = NSWindow(contentViewController: hosting)

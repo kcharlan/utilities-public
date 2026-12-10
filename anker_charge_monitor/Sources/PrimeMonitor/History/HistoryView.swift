@@ -42,12 +42,13 @@ struct HistoryView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let warning = recorder.warning { InlineWarning(message: warning) }
+            if let problem = monitor.historyRangeProblem { InlineWarning(message: problem) }
             HStack {
                 Picker("Browse", selection: Binding(get: { model.mode }, set: { mode in Task { await model.changeFilters(mode: mode, now: model.now) } })) {
                     ForEach(HistoryMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.pickerStyle(.segmented).frame(width: 220)
                 Spacer()
-                Picker("Range", selection: Binding(get: { model.range }, set: { range in Task { await model.changeFilters(port: model.port, range: range, now: model.now) } })) {
+                Picker("Range", selection: Binding(get: { model.range }, set: { range in Self.rememberRange(range, monitor: monitor); Task { await model.changeFilters(port: model.port, range: range, now: model.now) } })) {
                     Text(model.label(for: .day)).tag(HistoryRange.day); Text(model.label(for: .week)).tag(HistoryRange.week)
                     Divider()
                     Text(model.label(for: .thisMonth)).tag(HistoryRange.thisMonth)
@@ -91,6 +92,9 @@ struct HistoryView: View {
                 case .merge: Alert(title: Text(item.title), primaryButton: .destructive(Text("Merge")) { if let action = Self.consumeConfirmation(item, monitor: monitor, model: model) { Task { _ = await action() } } }, secondaryButton: .cancel { model.cancelConfirmation(item) })
                 }
             }
+    }
+    @MainActor static func rememberRange(_ range: HistoryRange, monitor: MonitorController) {
+        if let preference = range.preference { monitor.setHistoryRange(preference) }
     }
     private var portPicker: some View {
         Picker("Port", selection: Binding(get: { model.port?.rawValue ?? "all" }, set: { value in Task { await model.changeFilters(port: PortID(rawValue: value), now: model.now) } })) {
