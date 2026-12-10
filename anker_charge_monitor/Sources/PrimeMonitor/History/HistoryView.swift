@@ -38,7 +38,7 @@ struct HistoryView: View {
     @State private var editorID = UUID()
     @FocusState private var nameFocused: Bool
     enum Editor: Equatable { case create, rename(UUID) }
-    private var interval: DateInterval { model.range.interval(ending: model.now) }
+    private var interval: DateInterval { model.window.span }
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             if let warning = recorder.warning { InlineWarning(message: warning) }
@@ -48,9 +48,13 @@ struct HistoryView: View {
                 }.pickerStyle(.segmented).frame(width: 220)
                 Spacer()
                 Picker("Range", selection: Binding(get: { model.range }, set: { range in Task { await model.changeFilters(port: model.port, range: range, now: model.now) } })) {
-                    Text("24 hours").tag(HistoryRange.day); Text("7 days").tag(HistoryRange.week)
-                    Text("30 days").tag(HistoryRange.curves); Text("90 days").tag(HistoryRange.summaries)
-                }.frame(width: 180)
+                    Text(model.label(for: .day)).tag(HistoryRange.day); Text(model.label(for: .week)).tag(HistoryRange.week)
+                    Divider()
+                    Text(model.label(for: .thisMonth)).tag(HistoryRange.thisMonth)
+                    ForEach(model.menuMonths, id: \.self) { month in Text(model.label(for: .month(month))).tag(HistoryRange.month(month)) }
+                    Divider()
+                    Text(model.label(for: .all)).tag(HistoryRange.all)
+                }.fixedSize()
             }
             if model.charger == nil { ContentUnavailableView("No charger selected.", systemImage: "powerplug") }
             else if !recorder.available { ContentUnavailableView("Charging history is unavailable.", systemImage: "externaldrive.badge.exclamationmark") }
@@ -113,8 +117,8 @@ struct HistoryView: View {
                     }
                 }
             }
-            RuleMark(x: .value("Now", interval.end)).foregroundStyle(.secondary)
-        }.chartXScale(domain: interval.start...interval.end)
+            if model.window.endsNow { RuleMark(x: .value("Now", interval.end)).foregroundStyle(.secondary) }
+        }.chartXScale(domain: interval.start...max(interval.end, interval.start.addingTimeInterval(1)))
             .chartYScale(domain: -0.5...5.5)
             .chartYAxis { AxisMarks(position: .leading, values: Array(0...5)) { value in
                 AxisGridLine(); AxisValueLabel { if let lane = value.as(Int.self), let port = HistoryTimeline.port(at: Double(lane)) { Text(port.label) } }

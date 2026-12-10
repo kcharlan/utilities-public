@@ -52,7 +52,7 @@ the bundle gate checks that nothing lands beside it. The target runs the builder
 under `tools/check_no_temp_leaks.sh --sweep-only`, which removes the build's
 empty per-user markers and fails if it leaves any Anker entry other than a
 directory in either temporary directory.
-The maintained captures include History's Ports, Devices, compact Devices, interrupted-curve,
+The maintained captures include History's Ports, Devices, compact Devices, month, interrupted-curve,
 unselected coverage and summary-only views in both appearances.
 Remove the directory once you have reviewed the images.
 Signing commands are synthetic only inside isolated release tests; these tests
@@ -292,14 +292,17 @@ Identity and observed
 disconnect limits described in [architecture](docs/architecture.md#identity-and-persistence)
 also apply to history. The app cannot identify an unreported replacement or infer
 charging during gaps. It keeps whole closed curves for up to 30 days, subject to
-a two-million-reading cap, and closed summaries for 90 days. Long open sessions
+a two-million-reading cap, and closed summaries for 400 days. Long open sessions
 are split to bound their stored readings. Device labels are local and shared across
 chargers; a matching identified device may reuse a previous manual assignment.
 
 Use the History button in the panel to browse the selected charger's sessions
-by port or named device over rolling 24-hour, 7-day, 30-day and 90-day ranges.
-Sessions overlapping a range appear in full in the list and totals; the timeline
-clips their marks to the visible range. The keyboard-selectable list and timeline
+by port or named device. The Range menu offers the last 24 hours, the last 7 days,
+the current month so far, earlier months with history, and all kept history. Rolling
+ranges and all kept history show every overlapping session. A month shows sessions
+that started in it, so monthly totals do not count a session twice. A session still
+running from the previous month appears under the rolling ranges, not the new month.
+The timeline clips marks to the visible range. The keyboard-selectable list and timeline
 share a selection. Create a name from a selected session, assign an existing name
 or None, and rename, merge or delete names from Devices. Merge and delete affect
 the shared names across chargers. Enter commits a name and Escape discards its draft.
@@ -308,7 +311,7 @@ Expand a port to see its current charging curve, estimated energy and recent
 sessions. The curve and charging bands describe observed time; interrupted
 readings are marked and do not contribute estimated energy. Choose an existing
 device name from the menu or open History to create one. An earlier-session row
-tries to open that session; if it is unavailable or outside the rolling ranges,
+tries to open that session; if it is unavailable or not in any range,
 the browser opens on its port. The port's History button opens that port's history.
 
 Estimated energy integrates reported power over observed intervals; interrupted

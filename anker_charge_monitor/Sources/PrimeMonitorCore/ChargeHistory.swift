@@ -3,7 +3,8 @@ import Foundation
 public enum HistoryPolicy {
     public static let splitGapFloor: TimeInterval = 600
     public static let readingRetention: TimeInterval = 30 * 86_400
-    public static let sessionRetention: TimeInterval = 90 * 86_400
+    public static let sessionRetention: TimeInterval = 400 * 86_400
+    public static let rangeMenuMonthLimit = 15
     public static let readingCap = 2_000_000
     public static let statsMinimumReadings = 5
     public static let statsMinimumSeconds: TimeInterval = 300

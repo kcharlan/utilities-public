@@ -1,5 +1,14 @@
 # Lessons learned
 
+## 2026-12-10: Retire history at range boundaries before waiting
+
+A month rollover or range change can update the chart domain while its old rows
+and an in-flight selection still belong to the previous range. Clear those rows
+and selection synchronously, then refresh. Read a refresh's earliest date, page,
+digest and device names together so queued writes cannot split their snapshot.
+A deep link still resolving at rollover needs a new request tied to its original
+authority; a later selection, close, charger change or dataset reset wins.
+
 ## 2026-12-02: Bind rendered history actions to their original context
 
 Native menu callbacks can outlive a selection and run after a new selection, a

@@ -15,13 +15,6 @@ struct HistoryConfirmationRequest: Identifiable {
     let action: HistoryDeviceConfirmation
     var title: String { action.title }
 }
-enum HistoryRange: CaseIterable {
-    case day, week, curves, summaries
-    var seconds: TimeInterval {
-        switch self { case .day: 86_400; case .week: 7 * 86_400; case .curves: HistoryPolicy.readingRetention; case .summaries: HistoryPolicy.sessionRetention }
-    }
-    func interval(ending now: Date) -> DateInterval { DateInterval(start: now.addingTimeInterval(-seconds), end: now) }
-}
 @MainActor @Observable final class HistoryBrowserModel {
     private let recorder: ChargeHistoryRecorder
     private let calendar: Calendar
@@ -29,6 +22,10 @@ enum HistoryRange: CaseIterable {
     private let beforeDeepLinkValidation: @MainActor () async -> Void
     private let makeCurveReader: @MainActor (ChargeHistoryRecorder) -> HistoryCurveReader
     var range: HistoryRange = .day
+    var earliest: Date?
+    var window: HistoryWindow { range.window(now: now, earliest: earliest, calendar: calendar) }
+    var menuMonths: [HistoryMonth] { HistoryRange.menuMonths(now: now, earliest: earliest, selected: range, calendar: calendar) }
+    func label(for range: HistoryRange) -> String { range.label(now: now, earliest: earliest, calendar: calendar, locale: .autoupdatingCurrent) }
     var selectedSession: UUID?
     var port: PortID?
     var focusNewDevice = false
@@ -51,6 +48,7 @@ enum HistoryRange: CaseIterable {
     var charger: String?
     var now = Date()
     private var request = UUID()
+    private var pendingRoute: (token: UUID, selection: HistorySelection, charger: String, dataset: Int)?
     private var refreshSerial = 0
     private var tickTask: Task<Void, Never>?
     private var tickPending = false
@@ -68,7 +66,10 @@ enum HistoryRange: CaseIterable {
     }
     func open(_ selection: HistorySelection?, charger: String?, now: Date) async {
         request = UUID(); let token = request, dataset = recorder.datasetGeneration
-        self.charger = charger; self.now = now; port = nil; mode = .ports; deviceFilter = .all; pageAnchors = [nil]; clearSelection(); cancelConfirmation(); sessions = []; digest = []; devices = []
+        pendingRoute = nil
+        if case .session = selection, let selection, let charger { pendingRoute = (token, selection, charger, dataset) }
+        defer { if pendingRoute?.token == token { pendingRoute = nil } }
+        self.charger = charger; self.now = now; port = nil; mode = .ports; deviceFilter = .all; pageAnchors = [nil]; clearSelection(); cancelConfirmation(); sessions = []; digest = []; devices = []; earliest = nil
         guard let charger else { return }
         switch selection {
         case .port(let requested): port = requested
@@ -76,16 +77,18 @@ enum HistoryRange: CaseIterable {
             do {
                 if let capture = try await recorder.read({ try $0.capture(session: id, charger: charger) }) {
                     guard token == request else { return }
-                    if !overlaps(capture, range: range, now: now) {
-                        guard let found = HistoryRange.allCases.first(where: { overlaps(capture, range: $0, now: now) }) else {
+                    let resolutionTime = self.now
+                    if capture.started > resolutionTime { port = fallback; await refresh(); return }
+                    if !overlaps(capture, range: range, now: resolutionTime) {
+                        guard let found = HistoryRange.deepLinkOrder(started: capture.started, now: resolutionTime, calendar: calendar).first(where: { overlaps(capture, range: $0, now: resolutionTime) }) else {
                             port = fallback; await refresh(); return
                         }
                         range = found
                     }
                     var cursor: HistoryCursor?
                     repeat {
-                        let bound = cursor, interval = range.interval(ending: now)
-                        let page = try await recorder.read { try $0.sessions(charger: charger, range: interval, before: bound) }
+                        let bound = cursor, interval = window
+                        let page = try await recorder.read { try $0.sessions(charger: charger, window: interval, before: bound) }
                         guard token == request else { return }
                         if page.contains(where: { $0.id == id }) {
                             sessions = page; await refresh(); await beforeDeepLinkSelection()
@@ -116,14 +119,14 @@ enum HistoryRange: CaseIterable {
     }
     private func validateDeepLink(id: UUID, charger: String, token: UUID, dataset: Int) async throws -> Bool {
         while token == request, self.charger == charger, dataset == recorder.datasetGeneration {
-            let time = now, interval = range.interval(ending: time), anchor = pageAnchors.last ?? nil
+            let time = now, interval = range.window(now: time, earliest: earliest, calendar: calendar), anchor = pageAnchors.last ?? nil
             let result = try await recorder.read { store in
-                (try store.sessions(charger: charger, range: interval, before: anchor), try store.capture(session: id, charger: charger))
+                (try store.sessions(charger: charger, window: interval, before: anchor), try store.capture(session: id, charger: charger))
             }
             await beforeDeepLinkValidation()
             guard token == request, self.charger == charger, dataset == recorder.datasetGeneration else { return false }
             if now != time { continue }
-            guard selectedSession == id, let resolved = result.1, result.0.contains(where: { $0.id == id }),
+            guard selectedSession == id, let resolved = result.1, resolved.started <= time, result.0.contains(where: { $0.id == id }),
                   overlaps(resolved, range: range, now: time) else { return false }
             sessions = result.0
             return true
@@ -143,11 +146,11 @@ enum HistoryRange: CaseIterable {
     private func page(before: HistoryCursor?) async -> Bool {
         guard let charger else { return false }
         request = UUID()
-        let token = request, interval = range.interval(ending: now), port = mode == .ports ? port : nil
+        let token = request, interval = window, port = mode == .ports ? port : nil
         let filter = mode == .devices ? deviceFilter : .all
         let device: UUID? = { if case .device(let id) = filter { return id }; return nil }()
         do {
-            let result = try await recorder.read { try $0.sessions(charger: charger, port: port, device: device, unassigned: filter == .unassigned, range: interval, before: before) }
+            let result = try await recorder.read { try $0.sessions(charger: charger, port: port, device: device, unassigned: filter == .unassigned, window: interval, before: before) }
             guard token == request, !result.isEmpty else { return false }
             request = UUID(); sessions = result; clearSelection()
             return true
@@ -157,22 +160,29 @@ enum HistoryRange: CaseIterable {
         guard let charger else { sessions = []; return }
         refreshSerial &+= 1
         let serial = refreshSerial
-        let token = request, interval = range.interval(ending: now), port = mode == .ports ? port : nil
+        let token = request, currentRange = range, time = now, calendar = calendar, port = mode == .ports ? port : nil
         let includeDigest = mode == .devices
         let filter = mode == .devices ? deviceFilter : .all
         let anchor = pageAnchors.last ?? nil
         let device: UUID? = { if case .device(let id) = filter { return id }; return nil }()
         do {
-            let page = try await recorder.read { try $0.sessions(charger: charger, port: port, device: device, unassigned: filter == .unassigned, range: interval, before: anchor) }
-            let groups = includeDigest ? try await recorder.read { try $0.deviceDigest(charger: charger, range: interval) } : []
-            let names = try await recorder.read { try $0.devices() }
+            let result = try await recorder.read { store in
+                let first = try store.earliestSessionStart(charger: charger)
+                let interval = currentRange.window(now: time, earliest: first, calendar: calendar)
+                let page = try store.sessions(charger: charger, port: port, device: device, unassigned: filter == .unassigned, window: interval, before: anchor)
+                let groups = includeDigest ? try store.deviceDigest(charger: charger, window: interval) : []
+                let names = try store.devices()
+                return (first, page, groups, names)
+            }
             guard token == request, serial == refreshSerial else { return }
-            sessions = page; digest = groups; devices = names
+            let (first, page, groups, names) = result
+            sessions = page; digest = groups; devices = names; earliest = first
             if let selectedSession, !page.contains(where: { $0.id == selectedSession }) { clearSelection() }
         } catch { if token == request, serial == refreshSerial { sessions = [] } }
     }
     func changeFilters(mode: HistoryMode? = nil, port: PortID? = nil, device: HistoryDeviceFilter? = nil, range: HistoryRange? = nil, now: Date) async {
         request = UUID(); self.now = now; pageAnchors = [nil]
+        if let range, range != self.range { sessions = []; digest = [] }
         if let mode { self.mode = mode }; self.port = port
         if let device { deviceFilter = device }; if let range { self.range = range }
         clearSelection(); await refresh()
@@ -189,6 +199,19 @@ enum HistoryRange: CaseIterable {
         focusRequest = nil; focusNewDevice = false; return true
     }
     func tick(_ now: Date) {
+        if range == .thisMonth && HistoryMonth(containing: self.now, calendar: calendar) != HistoryMonth(containing: now, calendar: calendar) {
+            let retry = pendingRoute.flatMap { $0.token == request ? $0 : nil }
+            request = UUID(); let token = request
+            pageAnchors = [nil]; sessions = []; digest = []; clearSelection()
+            if let retry {
+                pendingRoute = (token, retry.selection, retry.charger, retry.dataset)
+                Task { [weak self] in
+                    guard let self, self.request == token, self.charger == retry.charger,
+                          self.recorder.datasetGeneration == retry.dataset else { return }
+                    await self.open(retry.selection, charger: retry.charger, now: self.now)
+                }
+            }
+        }
         self.now = now
         if let capture, !overlaps(capture, range: range, now: now) { clearSelection() }
         tickPending = true
@@ -273,6 +296,11 @@ enum HistoryRange: CaseIterable {
             let current = try await recorder.read { try $0.capture(session: id, charger: charger) }
             guard token == detailRequest, capturedRequest == captureRequest, selectedSession == id else { return }
             guard let current else { clearSelection(); return }
+            switch range {
+            case .thisMonth, .month:
+                guard overlaps(current, range: range, now: now) else { clearSelection(); return }
+            default: break
+            }
             capture = current; focusNewDevice = focus; if focus { focusRequest = UUID() }; stats = current.closedStats ?? stats
             if current.ended != nil { pendingStats = nil }
             guard current.curveRetained else { preview = nil; return }
@@ -302,8 +330,7 @@ enum HistoryRange: CaseIterable {
         } catch { if token == detailRequest, capturedRequest == captureRequest { clearSelection() } }
     }
     private func overlaps(_ capture: HistoryCapture, range: HistoryRange, now: Date) -> Bool {
-        let interval = range.interval(ending: now)
-        return capture.started <= interval.end && capture.lastSample >= interval.start
+        return range.window(now: now, earliest: earliest, calendar: calendar).contains(started: capture.started, lastSample: capture.lastSample)
     }
 }
 

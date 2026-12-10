@@ -368,7 +368,7 @@ struct HistorySummary: Equatable, Sendable {
     let curveRetained: Bool; let device: HistoryDevice?
 }
 extension HistoryStore {
-    func sessions(charger: String, port: PortID? = nil, device: UUID? = nil, unassigned: Bool = false, range: DateInterval? = nil, before: HistoryCursor?, after: HistoryCursor? = nil, limit: Int = HistoryPolicy.windowPageSize, open: Bool? = nil) throws -> [HistorySummary] {
+    func sessions(charger: String, port: PortID? = nil, device: UUID? = nil, unassigned: Bool = false, window: HistoryWindow? = nil, before: HistoryCursor?, after: HistoryCursor? = nil, limit: Int = HistoryPolicy.windowPageSize, open: Bool? = nil) throws -> [HistorySummary] {
         guard limit > 0 && limit <= HistoryPolicy.windowPageSize, before == nil || after == nil else { throw HistoryStoreError.invalidDatabase }
         let source = open == true ? "sessions INDEXED BY session_closed" : "sessions"
         var sql = "SELECT id,port,started_at,last_sample,ended_at,reading_count,energy,leading_break OR trailing_break OR interval_gap,retained_count,label_id,(SELECT name FROM devices WHERE devices.id=sessions.label_id) FROM \(source) WHERE charger=?"
@@ -377,7 +377,7 @@ extension HistoryStore {
         if let port { sql += " AND port=?"; values.append(.text(port.rawValue)) }
         if let device { sql += " AND label_id=?"; values.append(.text(device.uuidString)) }
         if unassigned { guard device == nil else { throw HistoryStoreError.invalidDatabase }; sql += " AND label_id IS NULL" }
-        if let range { sql += " AND started_at<=? AND last_sample>=?"; values += [.number(range.end.timeIntervalSinceReferenceDate), .number(range.start.timeIntervalSinceReferenceDate)] }
+        if let window { let clause = Self.windowClause(window); sql += clause.0; values += clause.1 }
         if let before { sql += " AND (started_at<? OR (started_at=? AND id<?))"; values += [.number(before.started.timeIntervalSinceReferenceDate), .number(before.started.timeIntervalSinceReferenceDate), .text(before.id.uuidString)] }
         if let after { sql += " AND (started_at>? OR (started_at=? AND id>?))"; values += [.number(after.started.timeIntervalSinceReferenceDate), .number(after.started.timeIntervalSinceReferenceDate), .text(after.id.uuidString)] }
         sql += after == nil ? " ORDER BY started_at DESC,id DESC LIMIT ?" : " ORDER BY started_at ASC,id ASC LIMIT ?"; values.append(.integer(limit))
@@ -416,13 +416,13 @@ struct HistoryAggregate: Equatable, Sendable {
     let sessionCount: Int; let readingCount: Int; let energyCentiwattSeconds: Double; let hasGaps: Bool; let lastSeen: Date?
 }
 extension HistoryStore {
-    func aggregate(charger: String, port: PortID? = nil, device: UUID? = nil, unassigned: Bool = false, range: DateInterval? = nil) throws -> HistoryAggregate {
+    func aggregate(charger: String, port: PortID? = nil, device: UUID? = nil, unassigned: Bool = false, window: HistoryWindow? = nil) throws -> HistoryAggregate {
         var sql = "SELECT count(*),coalesce(sum(reading_count),0),coalesce(sum(energy),0),coalesce(max(leading_break OR trailing_break OR interval_gap),0),max(last_sample) FROM sessions WHERE charger=?"
         var values: [HistorySQLite.Value] = [.text(charger)]
         if let port { sql += " AND port=?"; values.append(.text(port.rawValue)) }
         if let device { sql += " AND label_id=?"; values.append(.text(device.uuidString)) }
         if unassigned { guard device == nil else { throw HistoryStoreError.invalidDatabase }; sql += " AND label_id IS NULL" }
-        if let range { sql += " AND started_at<=? AND last_sample>=?"; values += [.number(range.end.timeIntervalSinceReferenceDate), .number(range.start.timeIntervalSinceReferenceDate)] }
+        if let window { let clause = Self.windowClause(window); sql += clause.0; values += clause.1 }
         var result = HistoryAggregate(sessionCount: 0, readingCount: 0, energyCentiwattSeconds: 0, hasGaps: false, lastSeen: nil)
         try database.statement(sql, values) { row in
             result = HistoryAggregate(sessionCount: Int(sqlite3_column_int64(row, 0)), readingCount: Int(sqlite3_column_int64(row, 1)), energyCentiwattSeconds: sqlite3_column_double(row, 2), hasGaps: sqlite3_column_int(row, 3) != 0, lastSeen: sqlite3_column_type(row, 4) == SQLITE_NULL ? nil : Date(timeIntervalSinceReferenceDate: sqlite3_column_double(row, 4)))
@@ -492,20 +492,39 @@ extension HistoryStore {
 
 struct HistoryDeviceDigest: Equatable, Sendable { let device: HistoryDevice?; let aggregate: HistoryAggregate }
 extension HistoryStore {
-    func deviceDigest(charger: String, range: DateInterval) throws -> [HistoryDeviceDigest] {
+    func deviceDigest(charger: String, window: HistoryWindow) throws -> [HistoryDeviceDigest] {
+        let clause = Self.windowClause(window, prefix: "s.")
         var result: [HistoryDeviceDigest] = []
         try database.statement("""
             SELECT s.label_id,d.name,count(*),sum(s.reading_count),sum(s.energy),
                    max(s.leading_break OR s.trailing_break OR s.interval_gap),max(s.last_sample)
             FROM sessions s LEFT JOIN devices d ON d.id=s.label_id
-            WHERE s.charger=? AND s.started_at<=? AND s.last_sample>=?
+            WHERE s.charger=? \(clause.0)
             GROUP BY s.label_id,d.name,d.name_key ORDER BY d.name_key,s.label_id
-            """, [.text(charger), .number(range.end.timeIntervalSinceReferenceDate), .number(range.start.timeIntervalSinceReferenceDate)]) { row in
+            """, [.text(charger)] + clause.1) { row in
             let id = sqlite3_column_text(row, 0).flatMap { UUID(uuidString: String(cString: $0)) }
             let name = sqlite3_column_text(row, 1).map { String(cString: $0) }
             let device = id.flatMap { id in name.map { HistoryDevice(id: id, name: $0) } }
             let aggregate = HistoryAggregate(sessionCount: Int(sqlite3_column_int64(row, 2)), readingCount: Int(sqlite3_column_int64(row, 3)), energyCentiwattSeconds: sqlite3_column_double(row, 4), hasGaps: sqlite3_column_int(row, 5) != 0, lastSeen: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(row, 6)))
             result.append(HistoryDeviceDigest(device: device, aggregate: aggregate))
+        }
+        return result
+    }
+}
+
+extension HistoryStore {
+    private static func windowClause(_ window: HistoryWindow, prefix: String = "") -> (String, [HistorySQLite.Value]) {
+        switch window.membership {
+        case .overlapping:
+            return (" AND \(prefix)started_at<=? AND \(prefix)last_sample>=?", [.number(window.span.end.timeIntervalSinceReferenceDate), .number(window.span.start.timeIntervalSinceReferenceDate)])
+        case .startedWithin(let end):
+            return (" AND \(prefix)started_at>=? AND \(prefix)started_at<?", [.number(window.span.start.timeIntervalSinceReferenceDate), .number(end.timeIntervalSinceReferenceDate)])
+        }
+    }
+    func earliestSessionStart(charger: String) throws -> Date? {
+        var result: Date?
+        try database.statement("SELECT min(started_at) FROM sessions WHERE charger=?", [.text(charger)]) { row in
+            if sqlite3_column_type(row, 0) != SQLITE_NULL { result = Date(timeIntervalSinceReferenceDate: sqlite3_column_double(row, 0)) }
         }
         return result
     }

@@ -9,7 +9,7 @@ import PrimeMonitorCore
     static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10), ("done", .default)]
     static let appearances = [false, true]
     static let settingsPositions: [(String, CGFloat, Bool)] = [("top", 0, false), ("alerts", 0.30, false), ("devices", 0.47, false), ("profiles", 0.62, false), ("history", 0.85, false), ("history-warning", 0.85, true), ("bottom", 1, false)]
-    static let historyStates = ["ports", "devices", "devices-compact", "gap", "gap-overview", "summary"]
+    static let historyStates = ["ports", "devices", "devices-compact", "month", "gap", "gap-overview", "summary"]
     /// "details": invented faults, over-temperature, identity support 2 beside
     /// a resolved, a no-device and an unresolved port, and a catalog problem.
     /// "switches-off": invented switch states, C2 and the shared USB-A switch off,
@@ -127,7 +127,13 @@ import PrimeMonitorCore
                                      .append(id, HistoryReading(at: now.addingTimeInterval(-16_000), powerCenti: 300, gapLimit: 10_000, afterBreak: false)),
                                      .append(id, HistoryReading(at: now.addingTimeInterval(-8_000), powerCenti: 200, gapLimit: 10_000, afterBreak: false)),
                                      .append(id, HistoryReading(at: now, powerCenti: 100, gapLimit: 10_000, afterBreak: false))])
-                    _ = try store.createAndAssign(name: "Synthetic Device", session: id, at: now)
+                    let device = try store.createAndAssign(name: "Synthetic Device", session: id, at: now)
+                    if state == "month" {
+                        let extra = UUID()
+                        let point = HistoryReading(at: now.addingTimeInterval(-40 * 86_400), powerCenti: 600, gapLimit: 8_000, afterBreak: false)
+                        try store.apply([.open(extra, "synthetic-charger", .c3, UUID(), nil, 50, point, nil, nil, false), .close(extra, .unplugged)])
+                        try store.assign(session: extra, device: device.id, at: now)
+                    }
                     if state == "devices" || state == "devices-compact" {
                         let extra = UUID()
                         let reading = HistoryReading(at: now.addingTimeInterval(-50_000), powerCenti: 600, gapLimit: 8_000, afterBreak: false)
@@ -144,9 +150,10 @@ import PrimeMonitorCore
                 }
                 guard model.stats != nil, model.preview != nil || model.capture?.curveRetained == false else { fatalError("History capture did not finish") }
                 if state == "gap-overview" { model.clearSelection() }
+                if state == "month" { await model.changeFilters(mode: .devices, range: .month(HistoryMonth(containing: now.addingTimeInterval(-40 * 86_400), calendar: .current)), now: now) }
                 let hosting = NSHostingController(rootView: HistoryView(monitor: fixture.monitor, recorder: history, model: model))
                 hosting.sizingOptions = []
-                let size = state == "devices-compact" ? HistoryWindowController.minimumContentSize : NSSize(width: 880, height: 620)
+                let size = (state == "devices-compact" || state == "month") ? HistoryWindowController.minimumContentSize : NSSize(width: 880, height: 620)
                 try capture(hosting.view, size: size, dark: dark, to: home.appending(path: "history-\(state)-\(palette).png"))
                 await history.finish()
             }
