@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-09",
+ "checked": "2026-12-11",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -45,6 +45,309 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "Kanana-2-o-1.3b",
+   "lab": "Kakao",
+   "date": "2026-12-11",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Gemini Transcribe 1",
+   "lab": "Google",
+   "date": "2026-12-10",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent coverage",
+   "evidence": "Android Authority (https://www.androidauthority.com/google-gemini-transcribe-live-1-transcribe-1-3745377/) and ITmedia NEWS (https://www.itmedia.co.jp/news/article/2612/11/2000003953/) covered the two-model launch."
+  },
+  {
+   "model": "Gemini Transcribe Live 1",
+   "lab": "Google",
+   "date": "2026-12-10",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent coverage",
+   "evidence": "Android Authority (https://www.androidauthority.com/google-gemini-transcribe-live-1-transcribe-1-3745377/) and ITmedia NEWS (https://www.itmedia.co.jp/news/article/2612/11/2000003953/) covered the two-model launch."
+  },
+  {
+   "model": "Grafana Gavel-1 (private preview)",
+   "lab": "Grafana Labs",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Grafana Gavel-1 Flash",
+   "lab": "Grafana Labs",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "other",
+   "reason": "Variant: smaller downloadable model",
+   "of": {
+    "model": "Grafana Gavel-1 (private preview)",
+    "date": "2026-12-10"
+   },
+   "kind": "variant",
+   "label": "smaller downloadable model"
+  },
+  {
+   "model": "Grafana Gavel-1 Nano",
+   "lab": "Grafana Labs",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "other",
+   "reason": "Variant: smallest downloadable model",
+   "of": {
+    "model": "Grafana Gavel-1 (private preview)",
+    "date": "2026-12-10"
+   },
+   "kind": "variant",
+   "label": "smallest downloadable model"
+  },
+  {
+   "model": "Grafana O11y-1 Flash",
+   "lab": "Grafana Labs",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "coding",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "QVAC TranscribePsy2 family",
+   "lab": "Tether AI Research",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "ZAYA1.5-8B-Diffusion",
+   "lab": "Zyphra",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Ideogram 4.6 Dev (open weights)",
+   "lab": "Ideogram",
+   "date": "2026-12-09",
+   "level": 3,
+   "field": "image",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "Ideogram 4.6",
+    "date": "2026-11-19"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "LongCat-AudioDiT2 family",
+   "lab": "Meituan",
+   "date": "2026-12-09",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Atlas 1.6 Preview",
+   "lab": "Maximo AI",
+   "date": "2026-12-09",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Midjourney V9",
+   "lab": "Midjourney",
+   "date": "2026-12-09",
+   "level": 2,
+   "field": "image",
+   "reason": "Independent coverage",
+   "evidence": "IT Home (https://www.ithome.com/1/039/679.htm) and Design Compass (https://designcompass.org/en/2026/12/10/midjourney-v9-live-image-previews/) independently covered the rollout."
+  },
+  {
+   "model": "SkyAudio-V1",
+   "lab": "Skywork AI",
+   "date": "2026-12-09",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "SPECTER3 family",
+   "lab": "Ai2",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Familiar-1",
+   "lab": "Familiar",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "GEN-1.6 (early access)",
+   "lab": "Generalist",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Nanbeige4.3-3B",
+   "lab": "Nanbeige",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Nex N3-266B-Base",
+   "lab": "Nex AGI / Shanghai Innovation Institute",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Sage-Evolve-35B",
+   "lab": "Shanghai AI Lab",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "science",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "WeMM-Embedding-Omni family",
+   "lab": "Tencent",
+   "date": "2026-12-08",
+   "level": 3,
+   "field": "other",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "Ling-3.2-flash (open weights)",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "Ling-3.2-flash",
+    "date": "2026-11-05"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "Hence-mini family",
+   "lab": "Coline",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "coding",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Atlantic 1.0 family",
+   "lab": "Krummholz AI",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "SubQ Snap 1.3",
+   "lab": "Subquadratic",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "OpenThai 2.2.1",
+   "lab": "iApp Technology",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "general",
+   "reason": "Snapshot: fewer English words in Thai responses",
+   "of": {
+    "model": "OpenThai 2.2",
+    "date": "2026-12-06"
+   },
+   "kind": "snapshot",
+   "label": "fewer English words in Thai responses"
+  },
+  {
+   "model": "Search-ASR",
+   "lab": "Alibaba (Qwen)",
+   "date": "2026-12-06",
+   "level": 3,
+   "field": "audio",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "OpenThai 2.2",
+   "lab": "iApp Technology",
+   "date": "2026-12-06",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Chronos-3 family",
+   "lab": "Amazon",
+   "date": "2026-12-04",
+   "level": 3,
+   "field": "science",
+   "reason": "Specialist model outside the lab’s main line"
+  },
+  {
+   "model": "0GM-2.0",
+   "lab": "0G Labs",
+   "date": "2026-12-04",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "MiniCPM5-15B-A2.5B",
+   "lab": "OpenBMB",
+   "date": "2026-12-03",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "QVAC VisionPsy2 family",
+   "lab": "Tether AI Research",
+   "date": "2026-12-03",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Solar Mini 4.5 (public API)",
+   "lab": "Upstage",
+   "date": "2026-12-03",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: public API launch",
+   "of": {
+    "model": "Solar Mini 4.5 Preview",
+    "date": "2026-11-23"
+   },
+   "kind": "stage",
+   "label": "public API launch"
+  },
   {
    "model": "GENESIS 2.0 (announcement)",
    "lab": "WeRide",
@@ -7165,6 +7468,58 @@
   "WeRide": {
    "about": "Autonomous driving company founded in 2017 that develops robotaxis and driver assistance.",
    "source": "https://ir.weride.ai/news-releases/news-release-details/weride-unveils-genesis-20-advancing-world-models-reconstructing"
+  },
+  "Coline": {
+   "about": "Company that builds the Coline coding editor and the Hence code autocomplete models.",
+   "source": "https://coline.app/updates/hence-mini"
+  },
+  "Familiar": {
+   "about": "Research team that develops full-duplex conversational speech models.",
+   "source": "https://familiar.io/blog/introducing-familiar-1"
+  },
+  "Generalist": {
+   "about": "Robotics AI company that develops the GEN line of embodied foundation models.",
+   "source": "https://generalistai.com/blog/gen-1.6"
+  },
+  "Grafana Labs": {
+   "about": "Software company behind Grafana that builds observability tools and models.",
+   "source": "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/"
+  },
+  "Krummholz AI": {
+   "about": "AI lab that develops the Atlantic models for answering questions with evidence.",
+   "source": "https://krummholz.ai/field-notes/atlantic-1-0/"
+  },
+  "Maximo AI": {
+   "about": "AI company that develops and hosts the multimodal Atlas model family.",
+   "source": "https://maximoai.co/news/introducing-maximo-atlas-1-6"
+  },
+  "Midjourney": {
+   "about": "Independent research lab that develops the Midjourney image generation models.",
+   "source": "https://www.midjourney.com/"
+  },
+  "Nex AGI / Shanghai Innovation Institute": {
+   "about": "AI lab and Shanghai research institute that jointly developed the Nex N3 base model.",
+   "source": "https://github.com/sii-nex/Nex-N3-266B-Base"
+  },
+  "Skywork AI": {
+   "about": "Kunlun Tech’s AI research team develops Skywork multimodal and SkyAudio models.",
+   "source": "https://www.kunlun.com/research/en/index.html"
+  },
+  "Zyphra": {
+   "about": "San Francisco AI research company that builds the open ZAYA models.",
+   "source": "https://www.zyphra.com/our-work/zaya1.5-8b-diffusion"
+  },
+  "0G Labs": {
+   "about": "AI infrastructure company that builds long-context memory models in the 0GM line.",
+   "source": "https://0g.ai/blog/0gm-2-0-120m-token-memory"
+  },
+  "iApp Technology": {
+   "about": "Thai AI company that publishes the OpenThai language models.",
+   "source": "https://huggingface.co/iapp/OpenThai2.2-Qwen4-35b-a3b"
+  },
+  "Subquadratic": {
+   "about": "AI company that builds the SubQ Snap decision models and long-context language models.",
+   "source": "https://subq.ai/"
   }
  },
  "reasonText": {

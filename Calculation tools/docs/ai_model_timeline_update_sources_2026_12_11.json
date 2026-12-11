@@ -1,0 +1,447 @@
+{
+  "checked": "2026-12-11",
+  "latestRelease": "2026-12-11",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_09.json",
+  "preservedHistoricalRows": 783,
+  "additions": [
+    {
+      "model": "Kanana-2-o-1.3b",
+      "lab": "Kakao",
+      "date": "2026-12-11",
+      "tier": "open-weights",
+      "note": "Compact Korean and English model that reads text, images and audio and responds in text. The downloadable checkpoint supports streaming transcription and translation.",
+      "source": "https://huggingface.co/kakaocorp/kanana-2-o-1.3b/blob/5112669c1f031c13c2e648c23fdaaa6e33ad88e3/README.md"
+    },
+    {
+      "model": "Gemini Transcribe 1",
+      "lab": "Google",
+      "date": "2026-12-10",
+      "tier": "specialty",
+      "note": "Hosted batch transcription model for recordings up to eight hours, with word timestamps and speaker labeling. Google launched it in AI Studio and the Gemini API.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/"
+    },
+    {
+      "model": "Gemini Transcribe Live 1",
+      "lab": "Google",
+      "date": "2026-12-10",
+      "tier": "specialty",
+      "note": "Separate streaming speech-to-text model for live captions and voice agents. Available through Google AI Studio and the Gemini API.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-transcribe-1/"
+    },
+    {
+      "model": "Grafana Gavel-1 (private preview)",
+      "lab": "Grafana Labs",
+      "date": "2026-12-10",
+      "tier": "specialty",
+      "note": "Hosted decision model that checks agent sessions against evaluation criteria. Grafana began a private preview in Grafana Cloud.",
+      "source": "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/"
+    },
+    {
+      "model": "Grafana Gavel-1 Flash",
+      "lab": "Grafana Labs",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Smaller Gavel checkpoint for scoring AI agent sessions on the operator’s infrastructure.",
+      "source": "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/"
+    },
+    {
+      "model": "Grafana Gavel-1 Nano",
+      "lab": "Grafana Labs",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Smallest downloadable Gavel checkpoint, tuned to judge agent sessions with lower inference cost.",
+      "source": "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/"
+    },
+    {
+      "model": "Grafana O11y-1 Flash",
+      "lab": "Grafana Labs",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Apache-2.0 model tuned for observability tasks such as writing telemetry queries, building dashboards and investigating incidents.",
+      "source": "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/"
+    },
+    {
+      "model": "QVAC TranscribePsy2 family",
+      "lab": "Tether AI Research",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Two downloadable on-device speech recognizers. The 627M checkpoint covers 25 European languages and the 254M checkpoint covers eight.",
+      "source": "https://tether.io/news/tether-introduces-transcribepsy2-for-offline-speech-recognition-across-25-european-languages/"
+    },
+    {
+      "model": "ZAYA1.5-8B-Diffusion",
+      "lab": "Zyphra",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Apache-2.0 language checkpoint with 8.8B total and 1.3B active parameters. The same weights draft blocks of tokens by diffusion and verify them autoregressively.",
+      "source": "https://www.zyphra.com/our-work/zaya1.5-8b-diffusion"
+    },
+    {
+      "model": "Ideogram 4.6 Dev (open weights)",
+      "lab": "Ideogram",
+      "date": "2026-12-09",
+      "tier": "open-weights",
+      "note": "Gated 9.3B checkpoint for local image generation and editing up to 4096 × 4096 pixels. Access requires accepting Ideogram’s model license.",
+      "source": "https://ideogram.ai/models/4.6-dev/"
+    },
+    {
+      "model": "LongCat-AudioDiT2 family",
+      "lab": "Meituan",
+      "date": "2026-12-09",
+      "tier": "open-weights",
+      "note": "MIT-licensed diffusion speech synthesis family for Chinese and English. It includes a 2.5B block-autoregressive model and a 3.5B non-autoregressive model.",
+      "source": "https://github.com/meituan-longcat/LongCat-AudioDiT2"
+    },
+    {
+      "model": "Atlas 1.6 Preview",
+      "lab": "Maximo AI",
+      "date": "2026-12-09",
+      "tier": "specialty",
+      "note": "Hosted multimodal preview with a 1M-token context, native video input, tool calls and structured output. Maximo opened access via its API and products.",
+      "source": "https://maximoai.co/news/introducing-maximo-atlas-1-6"
+    },
+    {
+      "model": "Midjourney V9",
+      "lab": "Midjourney",
+      "date": "2026-12-09",
+      "tier": "specialty",
+      "note": "Hosted image model that became the default version, with support for longer prompts and a reasoning mode for more complex requests.",
+      "source": "https://docs.midjourney.com/hc/en-us/articles/32199405667853-Version"
+    },
+    {
+      "model": "SkyAudio-V1",
+      "lab": "Skywork AI",
+      "date": "2026-12-09",
+      "tier": "specialty",
+      "note": "Hosted audio model for understanding, generating and editing speech, music and environmental sounds within a single recording. The project links a demo and API.",
+      "source": "https://github.com/SkyworkAI/SkyAudio-V1"
+    },
+    {
+      "model": "SPECTER3 family",
+      "lab": "Ai2",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "Four scientific embedding models for retrieval across papers and patents. Ai2 released three single-vector sizes and a token-level late-interaction checkpoint.",
+      "source": "https://allenai.org/blog/specter3"
+    },
+    {
+      "model": "Familiar-1",
+      "lab": "Familiar",
+      "date": "2026-12-08",
+      "tier": "specialty",
+      "note": "27B full-duplex conversational model that listens while speaking and handles interruptions. Familiar introduced it with a hosted demo.",
+      "source": "https://familiar.io/blog/introducing-familiar-1"
+    },
+    {
+      "model": "GEN-1.6 (early access)",
+      "lab": "Generalist",
+      "date": "2026-12-08",
+      "tier": "specialty",
+      "note": "Embodied model for robot manipulation, with changes that shorten pretraining. Generalist gave early access to partners and opened an API waitlist.",
+      "source": "https://generalistai.com/blog/gen-1.6"
+    },
+    {
+      "model": "Nanbeige4.3-3B",
+      "lab": "Nanbeige",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "Compact language checkpoint for reasoning, coding and tool use. The lab published a complete verified weight upload.",
+      "source": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B/commit/8584464d69b60bc92ba00715ca50b332fc23c638"
+    },
+    {
+      "model": "Nex N3-266B-Base",
+      "lab": "Nex AGI / Shanghai Innovation Institute",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "Raw mixture-of-experts base model with about 265B total and 14B active parameters and a native 1M-token context. The release includes multiple pretraining checkpoints.",
+      "source": "https://github.com/sii-nex/Nex-N3-266B-Base"
+    },
+    {
+      "model": "Sage-Evolve-35B",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "35B scientific reasoning model for research tasks. The maker’s checkpoint history dates the final weight shard to December 8.",
+      "source": "https://huggingface.co/internlm/Sage-Evolve-35B/commit/c251aa663428cf9f02c81480bd97e911233890bd"
+    },
+    {
+      "model": "WeMM-Embedding-Omni family",
+      "lab": "Tencent",
+      "date": "2026-12-08",
+      "tier": "open-weights",
+      "note": "Five multimodal embedding models from 0.9B to 35B-A3B for text, images, documents, audio and video.",
+      "source": "https://github.com/Tencent/WeMM-Embedding"
+    },
+    {
+      "model": "Ling-3.2-flash (open weights)",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "inclusionAI published MIT-licensed downloadable weights for its existing native multimodal reasoning model.",
+      "source": "https://huggingface.co/inclusionAI/Ling-3.2-flash/commits/main"
+    },
+    {
+      "model": "Hence-mini family",
+      "lab": "Coline",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "Two Apache-2.0 code autocomplete models at 4B and 9B, distilled from Hence 1 for local use.",
+      "source": "https://coline.app/updates/hence-mini"
+    },
+    {
+      "model": "Atlantic 1.0 family",
+      "lab": "Krummholz AI",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "Apache-2.0 text and vision models in 27B and 4B sizes. The accompanying search kit supplies evidence the models can use to answer or abstain.",
+      "source": "https://krummholz.ai/field-notes/atlantic-1-0/"
+    },
+    {
+      "model": "SubQ Snap 1.3",
+      "lab": "Subquadratic",
+      "date": "2026-12-07",
+      "tier": "specialty",
+      "note": "Decision API checkpoint with better probability calibration and higher limits for images, questions and answer options.",
+      "source": "https://docs.subq.ai/using-the-api/release-notes/"
+    },
+    {
+      "model": "OpenThai 2.2.1",
+      "lab": "iApp Technology",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "Revised checkpoint that reduces stray English words inside Thai sentences.",
+      "source": "https://huggingface.co/iapp/OpenThai2.2-Qwen4-35b-a3b"
+    },
+    {
+      "model": "Search-ASR",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-06",
+      "tier": "open-weights",
+      "note": "Apache-2.0 speech recognition checkpoint that can use retrieved context to improve transcription of uncommon terms.",
+      "source": "https://huggingface.co/FunAudioLLM/Search-ASR/commit/6068ae842f664d6830b5cd1c79dcd9b5d906f491"
+    },
+    {
+      "model": "OpenThai 2.2",
+      "lab": "iApp Technology",
+      "date": "2026-12-06",
+      "tier": "open-weights",
+      "note": "Thai-focused adaptation of Qwen4-35B-A3B, with BF16 weights that reduce unintended script switching in Thai and English responses.",
+      "source": "https://huggingface.co/iapp/OpenThai2.2-Qwen4-35b-a3b"
+    },
+    {
+      "model": "Chronos-3 family",
+      "lab": "Amazon",
+      "date": "2026-12-04",
+      "tier": "open-weights",
+      "note": "Five downloadable time-series forecasting checkpoints from Tiny to Large. The launch describes a text-steering workflow in Amazon Bedrock.",
+      "source": "https://www.amazon.science/blog/introducing-chronos-3-steering-forecasts-with-natural-language"
+    },
+    {
+      "model": "0GM-2.0",
+      "lab": "0G Labs",
+      "date": "2026-12-04",
+      "tier": "specialty",
+      "note": "Hosted language model designed to recall details from long conversations across sessions, launched in 0G’s playground and API.",
+      "source": "https://0g.ai/blog/0gm-2-0-120m-token-memory"
+    },
+    {
+      "model": "MiniCPM5-15B-A2.5B",
+      "lab": "OpenBMB",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "Sparse language model with 15B total and 2.5B active parameters. OpenBMB released the final BF16 checkpoint and local deployment support.",
+      "source": "https://github.com/openbmb/MiniCPM"
+    },
+    {
+      "model": "QVAC VisionPsy2 family",
+      "lab": "Tether AI Research",
+      "date": "2026-12-03",
+      "tier": "open-weights",
+      "note": "Two compact vision-language checkpoints with 850M and 490M parameters for captioning, reading text in images and answering visual questions on-device.",
+      "source": "https://huggingface.co/blog/qvac/visionpsy2-blog"
+    },
+    {
+      "model": "Solar Mini 4.5 (public API)",
+      "lab": "Upstage",
+      "date": "2026-12-03",
+      "tier": "small",
+      "note": "Upstage opened general API access for the compact model previously offered in early access. The release is available through Upstage Console and OpenRouter.",
+      "source": "https://www.upstage.ai/blog/en/solar-mini-4-5"
+    }
+  ],
+  "corrections": [],
+  "dateEvidence": [
+    {
+      "models": [
+        "Ideogram 4.6 Dev (open weights)"
+      ],
+      "sourceURLs": [
+        "https://ideogram.ai/models/4.6-dev/",
+        "https://huggingface.co/ideogram-ai/Ideogram-4.6-dev"
+      ],
+      "result": "Ideogram dates the weight release December 9 and identifies it as the downloadable edition of the November hosted model."
+    },
+    {
+      "models": [
+        "Midjourney V9"
+      ],
+      "sourceURLs": [
+        "https://docs.midjourney.com/hc/en-us/articles/32199405667853-Version",
+        "https://designcompass.org/en/2026/12/10/midjourney-v9-live-image-previews/"
+      ],
+      "result": "The maker dates the default rollout December 9. December 10 coverage uses a different time zone."
+    },
+    {
+      "models": [
+        "LongCat-AudioDiT2 family"
+      ],
+      "sourceURLs": [
+        "https://github.com/meituan-longcat/LongCat-AudioDiT2/commits/main",
+        "https://huggingface.co/meituan-longcat/LongCat-AudioDiT2-NAR-3.5B/commits/main",
+        "https://arxiv.org/abs/2612.16022"
+      ],
+      "result": "The December 9 repositories establish checkpoint availability. The later technical report does not set the release date."
+    },
+    {
+      "models": [
+        "Sage-Evolve-35B",
+        "Nanbeige4.3-3B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/internlm/Sage-Evolve-35B/commit/c251aa663428cf9f02c81480bd97e911233890bd",
+        "https://huggingface.co/Nanbeige/Nanbeige4.3-3B/commit/8584464d69b60bc92ba00715ca50b332fc23c638"
+      ],
+      "result": "Use December 8 for the complete maker weight uploads."
+    },
+    {
+      "models": [
+        "WeMM-Embedding-Omni family"
+      ],
+      "sourceURLs": [
+        "https://github.com/Tencent/WeMM-Embedding",
+        "https://arxiv.org/abs/2612.15097"
+      ],
+      "result": "Tencent dates the family launch December 8 in its changelog. The technical report and individual checkpoint listings have later dates."
+    },
+    {
+      "models": [
+        "Ling-3.2-flash (open weights)",
+        "Solar Mini 4.5 (public API)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/Ling-3.2-flash/commits/main",
+        "https://www.upstage.ai/blog/en/solar-mini-4-5"
+      ],
+      "result": "The December 7 weight publication and December 3 public API launch broaden access to previously recorded models."
+    }
+  ],
+  "exclusions": [
+    {
+      "candidate": "Gemini Enterprise agent rollout and Gemini minis",
+      "reason": "Products and orchestration features built on existing models.",
+      "sources": [
+        "https://www.axios.com/2026/12/09/google-gemini-agent-openai-anthropic",
+        "https://www.androidcentral.com/apps-software/ai/googles-new-gemini-minis-can-work-alongside-your-team"
+      ]
+    },
+    {
+      "candidate": "Ideogram 4.6 Dev FP8, NF4 and ComfyUI builds",
+      "reason": "Quantized or repackaged forms of the same downloaded checkpoint.",
+      "sources": [
+        "https://ideogram.ai/models/4.6-dev/"
+      ]
+    },
+    {
+      "candidate": "Kanana-2-o-1.3b quantized and draft checkpoints",
+      "reason": "The quantized build and auxiliary speculative-decoding component ship with the main checkpoint.",
+      "sources": [
+        "https://huggingface.co/kakaocorp/kanana-2-o-1.3b/blob/5112669c1f031c13c2e648c23fdaaa6e33ad88e3/README.md"
+      ]
+    },
+    {
+      "candidate": "Grafana O11y-1 Flash FP8",
+      "reason": "Quantized edition of the listed model.",
+      "sources": [
+        "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/"
+      ]
+    },
+    {
+      "candidate": "DModel distributed-training report",
+      "reason": "A training framework report, separate from the earlier release of the model it trained.",
+      "sources": [
+        "https://github.com/sii-nex/Nex-N3-266B-Base"
+      ]
+    },
+    {
+      "candidate": "JoyAI-VL-Preview",
+      "reason": "The leaderboard entry does not establish a dated release from the maker.",
+      "sources": [
+        "https://artificialanalysis.ai/models/joyai-vl"
+      ]
+    },
+    {
+      "candidate": "Pearl TTS v2 Flash",
+      "reason": "The speech leaderboard gives a month without a dated first-party release.",
+      "sources": [
+        "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice"
+      ]
+    },
+    {
+      "candidate": "LingDT-Decision-Fast-1.0",
+      "reason": "The gateway supplied an endpoint, but the dated availability of the maker’s downloadable weights could not be confirmed.",
+      "sources": [
+        "https://freshweights.com/launch/lingdt-decision-fast-1-0-ant-digital-s-open-decision-model/",
+        "https://openrouter.ai/antdigital/lingdt-decision-fast-1.0:free"
+      ]
+    },
+    {
+      "candidate": "OpenAI GPT-5 family, o3 and o3-pro retirement",
+      "reason": "Retirement of existing endpoints rather than a release event.",
+      "sources": [
+        "https://platform.openai.com/docs/deprecations"
+      ]
+    },
+    {
+      "candidate": "SubQ Snap aliases and older endpoint retirement",
+      "reason": "Routing and retirement changes; the separately versioned 1.3 model is recorded.",
+      "sources": [
+        "https://docs.subq.ai/using-the-api/release-notes/"
+      ]
+    },
+    {
+      "candidate": "OpenThai 2.1 Bolt dated December 6",
+      "reason": "The listings considered were quantized artifacts. The evidence did not establish December 6 as the first release of the full Bolt checkpoints.",
+      "sources": [
+        "https://huggingface.co/iapp/OpenThai2.1-Nemotron-3.5-Bolt-74B-A9B-GGUF",
+        "https://huggingface.co/iapp/OpenThai2.1-Nemotron-3.5-Bolt-E4B-GGUF"
+      ]
+    },
+    {
+      "candidate": "0GM-2.0 downloadable weights",
+      "reason": "The launch describes a later checkpoint release without establishing that the weights became available.",
+      "sources": [
+        "https://0g.ai/blog/0gm-2-0-120m-token-memory"
+      ]
+    }
+  ],
+  "levelChanges": [],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month",
+      "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+      "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+      "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+      "https://artificialanalysis.ai/music/leaderboard/instrumental",
+      "https://openrouter.ai/rankings/image",
+      "https://openrouter.ai/rankings/video",
+      "https://openrouter.ai/rankings/speech",
+      "https://openrouter.ai/rankings/decisions",
+      "https://openrouter.ai/rankings/transcription",
+      "https://openrouter.ai/rankings/embeddings",
+      "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html",
+      "https://voicearena.com/"
+    ],
+    "result": "All makers in the top 25 scored current intelligence entries and all named authors with at least 1% of the latest complete week of OpenRouter text requests were already on the roster. The image and audio coverage checks supplied evidence for Midjourney V9 and Gemini Transcribe."
+  }
+}

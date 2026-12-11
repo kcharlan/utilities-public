@@ -37,6 +37,7 @@ const december02 = require('../docs/ai_model_timeline_update_sources_2026_12_02.
 const december04 = require('../docs/ai_model_timeline_update_sources_2026_12_04.json');
 const december06 = require('../docs/ai_model_timeline_update_sources_2026_12_06.json');
 const december09 = require('../docs/ai_model_timeline_update_sources_2026_12_09.json');
+const december11 = require('../docs/ai_model_timeline_update_sources_2026_12_11.json');
 
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
@@ -94,7 +95,7 @@ for (const width of [1440, 375]) {
       await page.getByRole('button', {name:'Everything', exact:true}).click();
       await expect(page.locator('#period-label')).toHaveText('November 2026');
       await page.getByRole('button', { name: 'Report', exact: true }).click();
-      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02, december06, december09]
+      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02, december06, december09, december11]
         .flatMap(update => update.additions).filter(row => row.date.startsWith('2026-11'));
       await expect(page.locator('#report tr.release')).toHaveCount(raw.filter(row => row.date.startsWith('2026-11')).length);
       for (const row of novemberRows) {
@@ -106,7 +107,7 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Next period' }).click();
       await expect(page.locator('#period-label')).toHaveText('December 2026');
-      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions]
+      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions, ...december11.additions]
         .map(row => december04.corrections.find(({before}) =>
           before.model === row.model && before.lab === row.lab && before.date === row.date)?.after ?? row)
         .filter(row => row.date.startsWith('2026-12'));
