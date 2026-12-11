@@ -1,5 +1,16 @@
 # Lessons learned
 
+## 2026-12-11: Paired loads need time between them
+
+Tripwire learns as noise only what differs between a check's two loads. Run one
+after the other, the loads sat about five seconds apart, so a countdown shown to
+the second always differed and was learned. Loading both at once often read the
+countdown in the same second: nothing was learned, the value was reported as a
+new line, and marking it seen saved it into the baseline, which reported it
+removed at the next check. Start the second load three seconds after the first.
+When making paired samples concurrent, check what the gap between them was
+doing before removing it.
+
 ## 2026-12-11: Check watched pages in parallel
 
 A notification cooldown must start when posting succeeds, including stale in-flight posts and retries. Recheck it after authorization and per-identifier serialization, using a monotonic clock.

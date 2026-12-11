@@ -25,7 +25,7 @@ struct SettingsView: View {
         IntervalFields(count: $count, unit: $unit).onChange(of: count) { error = nil }.onChange(of: unit) { error = nil }
         TextField("Failures before alert", text: $threshold).onChange(of: threshold) { error = nil }
         Stepper("Pages checked at once: \(checksAtOnce)", value: $checksAtOnce, in: SettingKey.checksAtOnceRange)
-        Text("Each check loads its page twice at the same time.").font(.caption).foregroundStyle(Theme.dim)
+        Text("Each check loads its page twice, 3 seconds apart.").font(.caption).foregroundStyle(Theme.dim)
         Picker("Appearance", selection: $appearance) { Text("Match system").tag(Appearance.system); Text("Light").tag(Appearance.light); Text("Dark").tag(Appearance.dark) }
         if let login = model.login {
           Toggle("Open at login", isOn: Binding(get: { login.enabled }, set: { setLoginEnabled($0) }))

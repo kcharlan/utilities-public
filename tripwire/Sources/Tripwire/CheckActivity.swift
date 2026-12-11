@@ -2,7 +2,7 @@ import Foundation
 import Observation
 import TripwireCore
 
-/// The part of a check that is running. Both loads of a page run at the same time.
+/// The part of a check that is running. The two loads of a page overlap, the second starting a few seconds after the first.
 enum CheckStage: Equatable, Sendable { case loading, comparing }
 
 /// The runner reports each stage of a check, then that it ended, however it ended.

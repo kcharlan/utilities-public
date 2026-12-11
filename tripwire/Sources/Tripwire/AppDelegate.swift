@@ -8,6 +8,7 @@ import WebKit
   private let makeLoader: () -> any PageLoading
   private let sources: [any SystemEventSource]?
   private let checkResumeDelay: Duration
+  private let secondLoadDelay: Duration
   private let memoryLevel: (() -> MemoryLevel)?
   private let beginActivity: () -> any NSObjectProtocol
   private let endActivity: (any NSObjectProtocol) -> Void
@@ -41,6 +42,7 @@ import WebKit
     presentConsoleWindow: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil); NSApp.activate() },
     eventSources: [any SystemEventSource]? = nil,
     checkResumeDelay: Duration = CheckScheduler.defaultResumeDelay,
+    secondLoadDelay: Duration = CheckRunner.defaultSecondLoadDelay,
     memoryLevel: (() -> MemoryLevel)? = nil,
     beginActivity: @escaping () -> any NSObjectProtocol = {
       ProcessInfo.processInfo.beginActivity(
@@ -66,6 +68,7 @@ import WebKit
     self.makeLoader = makeLoader
     sources = eventSources
     self.checkResumeDelay = checkResumeDelay
+    self.secondLoadDelay = secondLoadDelay
     self.memoryLevel = memoryLevel
     self.beginActivity = beginActivity
     self.endActivity = endActivity
@@ -79,7 +82,7 @@ import WebKit
       let effects = CheckEffectsGroup()
       let runner = CheckRunner(
         store: store, loader: makeLoader(), effects: effects, now: Date.init,
-        reportFailure: reportFailure)
+        reportFailure: reportFailure, secondLoadDelay: secondLoadDelay)
       let scheduler = CheckScheduler(
         store: store, runner: runner, reportFailure: reportFailure, resumeDelay: checkResumeDelay,
         memoryLevel: memoryLevel ?? { .normal })
