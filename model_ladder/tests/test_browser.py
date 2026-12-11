@@ -692,6 +692,71 @@ def test_axis_strings_follow_axis(open_page, ml, axis, header, value, unit, tick
     assert page.locator("#say .note").inner_text() == ("Values in these sentences are overall time per prompt, including time per point." if axis == "time" else "Values in these sentences are overall output tokens, including output tokens per point.")
 
 
+def test_axis_notice_precedes_borrowed_notice(open_page, ml):
+    payload = synthetic_payload(ml)
+    source = payload["sources"]["aicd"]
+    source["axes"] = [{**axis, "notice": "Invented axis notice."} if axis["key"] == "time" else axis
+                      for axis in source["axes"]]
+    page = open_page(payload)
+    page.click("#source-aicd")
+    page.select_option("#index-select", "category")
+    expect(page.locator("#axis-notice")).to_have_text("Invented axis notice.")
+    expect(page.locator("#cost-notice")).to_have_text("Overall time per prompt for Category.")
+    assert page.locator(".index-bar + #axis-notice + #cost-notice").count() == 1
+
+
+def test_seconds_axis_header_keeps_borrowed_index_phrase(open_page, ml):
+    payload = payload_for(ml, indexed_ladder_models())
+    source = payload["sources"]["aa"]
+    source["axes"] = [*source["axes"], {"key": "wait", "label": "Time to first answer",
+        "unit": "seconds", "per": "per response", "standalone": True, "tracked": False}]
+    page = open_page(payload)
+    page.select_option("#index-select", "finance")
+    expect(page.locator("header .sub")).to_have_text(
+        "Effort levels compared by the Finance and accounting index and cost per task.")
+    page.click("#axis-wait")
+    expect(page.locator("header .sub")).to_have_text(
+        "Effort levels compared by the Finance and accounting index and time to first answer.")
+
+
+def test_seconds_axis_is_standalone_and_untracked(open_page, ml):
+    payload = synthetic_payload(ml)
+    source = payload["sources"]["aicd"]
+    source["axes"].append({"key": "wait", "label": "Time to first answer", "unit": "seconds",
+                           "per": "per response", "standalone": True, "tracked": False,
+                           "notice": "Invented axis notice."})
+    for row, wait in zip(source["rows"], [8.12, 90, None, None, 22.04]):
+        row["axes"]["wait"] = wait
+    source["changes"] = {"from": "2026-11-01T00:00:00Z", "to": "2026-11-05T10:00:00Z",
+        "version": None, "added": [], "removed": [], "maxima": {}, "changed": [
+            {"id": "invented-one-high", "name": "Invented One (high)",
+             "scores": {"test": [60, 60], "category": [39, 40]}, "axes": {"wait": [2, 8]}, "extras": {}},
+            {"id": "invented-two-high", "name": "Invented Two (high)",
+             "scores": {"test": [45, 45], "category": [30, 30]}, "axes": {"wait": [2, 8]}, "extras": {}}]}
+    page = open_page(payload)
+    page.click("#source-aicd")
+    page.select_option("#index-select", "category")
+    page.click("#axis-wait")
+    expect(page.locator("#axis-notice")).to_have_text("Invented axis notice.")
+    assert page.locator("#cost-notice, td.borrowed, path.stair.borrowed").count() == 0
+    assert page.locator("#all-table th[data-k=cost]").inner_text().startswith("Time to first answer")
+    table = page.locator("#all-table").inner_text()
+    assert "8.1 s" in table and "1:30" in table and "No time" in table
+    page.locator("#changes summary").click()
+    assert page.locator("#changes li").count() == 1
+    assert "Invented One" in page.locator("#changes li").inner_text()
+    assert "time" not in page.locator("#changes li").inner_text().lower()
+    assert "time" not in page.locator("#changes h3").inner_text().lower()
+    expect(page.locator("#untracked-note")).to_have_text("Changes in time to first answer are not listed.")
+    page.locator("#all-table tr").filter(has_text="Invented One").first.locator("input[type=checkbox]").check()
+    page.click("#tab-compare")
+    assert "Time per point" in page.locator("#steps-table").inner_text()
+    assert "Least time per point" in page.locator("#findings").inner_text()
+    page.click("#axis-time")
+    expect(page.locator("#cost-notice")).to_be_visible()
+    assert page.locator("#axis-notice, #untracked-note").count() == 0
+
+
 @pytest.mark.parametrize("axis,label", [("time", "time per prompt"), ("tokens", "output tokens")])
 def test_missing_axis_empty_states(open_page, ml, axis, label):
     payload = synthetic_payload(ml)

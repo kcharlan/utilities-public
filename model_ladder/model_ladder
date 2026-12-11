@@ -1375,6 +1375,7 @@ function formatAxis(value, unit) {
   if (value === null || value === undefined) return "";
   if (unit === "money") return money(value);
   if (unit === "tokens") return value < 1000 ? Math.round(value) + " tokens" : Math.round(value / 1000) + "k tokens";
+  if (unit === "seconds" && Math.round(value * 10) / 10 < 60) return Math.round(value * 10) / 10 + " s";
   var seconds = Math.round(value), hours = Math.floor(seconds / 3600), minutes = Math.floor(seconds % 3600 / 60);
   return (hours ? hours + ":" + String(minutes).padStart(2, "0") : String(minutes)) + ":" + String(seconds % 60).padStart(2, "0");
 }
@@ -1458,8 +1459,9 @@ function findings(pareto, steps, mode, axis) {
     if (dearest === null || row.up.perPoint > dearest.up.perPoint) dearest = row;
   });
   if (cheapest) {
-    var least = {money: "Cheapest", time: "Least time per point", tokens: "Fewest output tokens per point"}[axis.unit];
-    var most = {money: "Most expensive", time: "Most time per point", tokens: "Most output tokens per point"}[axis.unit];
+    var unit = axis.unit === "seconds" ? "time" : axis.unit;
+    var least = {money: "Cheapest", time: "Least time per point", tokens: "Fewest output tokens per point"}[unit];
+    var most = {money: "Most expensive", time: "Most time per point", tokens: "Most output tokens per point"}[unit];
     out.push(least + " step on the frontier: " + cheapest.label + " to " + cheapest.up.to.label +
       ", " + formatAxis(cheapest.up.perPoint, axis.unit) + " per point.");
     if (dearest !== cheapest) {
@@ -1485,7 +1487,7 @@ function changesToShow(changes, mode, key, axis, extras) {
     if (item.scores[key][0] === null && item.scores[key][1] === null) return false;
     var scoreMoved = shownScore(item.scores[key][0]) !== shownScore(item.scores[key][1]);
     var pair = item.axes[axis.key] || [null, null];
-    var costMoved = formatAxis(pair[0], axis.unit) !== formatAxis(pair[1], axis.unit);
+    var costMoved = axis.tracked !== false && formatAxis(pair[0], axis.unit) !== formatAxis(pair[1], axis.unit);
     var extrasMoved = (extras || []).some(function (col) {
       var values = (item.extras || {})[col.path];
       return col.kind !== "date" && values && formatExtra(values[0], col.kind) !== formatExtra(values[1], col.kind);
@@ -1788,7 +1790,7 @@ APP_JS = r"""
     if (v === 0) return mode === "decimal" ? "0.0" : "0";
     return (v > 0 ? "+" : MINUS) + M.showPoints(v, mode);
   }
-  const QUANTITY = {money: "cost", time: "time", tokens: "output tokens"};
+  const QUANTITY = {money: "cost", time: "time", seconds: "time", tokens: "output tokens"};
   function signedAxis(v, axis) {
     if (v === null || v === undefined) return "";
     return (v > 0 ? "+" : v < 0 ? MINUS : "") + M.formatAxis(Math.abs(v), axis.unit);
@@ -1835,7 +1837,7 @@ APP_JS = r"""
     if (!step) {
       return ["points", "cost", "perPoint"].map((f, i) => html`<td class=${"step" + (i === 0 ? " b" : borrowed ? " borrowed" : "")} data-c=${base + f}></td>`);
     }
-    const note = step.note === "costs no more" && axis.unit !== "money" ? (axis.unit === "time" ? "takes no more time" : "uses no more output tokens") : step.note;
+    const note = step.note === "costs no more" && axis.unit !== "money" ? (axis.unit === "time" || axis.unit === "seconds" ? "takes no more time" : "uses no more output tokens") : step.note;
     const per = step.perPoint !== null ? M.formatAxis(step.perPoint, axis.unit) : (note || "");
     return [
       html`<td class="step b" data-c=${base + "points"}>${signedPoints(step.points, mode)}</td>`,
@@ -1976,9 +1978,11 @@ APP_JS = r"""
       const a = item.scores[index][0] === null ? "no score" : scoreText(item.scores[index][0], mode);
       const b = item.scores[index][1] === null ? "no score" : scoreText(item.scores[index][1], mode);
       parts.push(a === b ? "score " + a : "score " + a + " to " + b);
-      const pair = item.axes[axis.key] || [null, null], quantity = QUANTITY[axis.unit];
-      const ca = M.formatAxis(pair[0], axis.unit) || "no " + quantity, cb = M.formatAxis(pair[1], axis.unit) || "no " + quantity;
-      parts.push(ca === cb ? quantity + " " + ca : quantity + " " + ca + " to " + cb);
+      if (axis.tracked !== false) {
+        const pair = item.axes[axis.key] || [null, null], quantity = QUANTITY[axis.unit];
+        const ca = M.formatAxis(pair[0], axis.unit) || "no " + quantity, cb = M.formatAxis(pair[1], axis.unit) || "no " + quantity;
+        parts.push(ca === cb ? quantity + " " + ca : quantity + " " + ca + " to " + cb);
+      }
       SRC.extras.filter((col) => col.kind !== "date").forEach((col) => {
         const values = (item.extras || {})[col.path];
         if (!values) return;
@@ -1996,7 +2000,8 @@ APP_JS = r"""
         ${maximum ? html`<p class="ver">${SRC.indexes.find((i) => i.key === index).label} maximum changed from ${maximum[0]} to ${maximum[1]}. Scores are not comparable.</p>` : null}
         ${c.added.length ? html`<div data-changes="added"><h3>Added (${c.added.length})</h3><ul>${c.added.map((n, i) => html`<li key=${i}>${n}</li>`)}</ul></div>` : null}
         ${c.removed.length ? html`<div data-changes="removed"><h3>Removed (${c.removed.length})</h3><ul>${c.removed.map((n, i) => html`<li key=${i}>${n}</li>`)}</ul></div>` : null}
-        ${shown.length ? html`<div><h3>Score or ${QUANTITY[axis.unit]}${SRC.extras.length ? " or extras" : ""} changed (${shown.length})</h3><ul>${shown.map((item) => html`<li key=${item.id}>${item.name}: ${describe(item)}</li>`)}</ul></div>` : null}
+        ${shown.length ? html`<div><h3>Score${axis.tracked !== false ? " or " + QUANTITY[axis.unit] : ""}${SRC.extras.length ? " or extras" : ""} changed (${shown.length})</h3><ul>${shown.map((item) => html`<li key=${item.id}>${item.name}: ${describe(item)}</li>`)}</ul></div>` : null}
+        ${axis.tracked === false ? html`<p id="untracked-note" class="note">Changes in ${M.lowerFirst(axis.label)} are not listed.</p>` : null}
         ${empty ? html`<p class="note">Nothing changed that shows in ${mode === "whole" ? "whole points" : "decimals"}.</p>` : null}
       </div>
     </details>`;
@@ -2251,7 +2256,7 @@ APP_JS = r"""
 
       <section id="steps">
         <h2>Steps within each model</h2>
-        <p class="note">${axis.unit === "money" ? "What one step of effort costs or saves." : axis.unit === "time" ? "What one step of effort takes or saves in time." : "What one step of effort uses or saves in output tokens."} Steps always follow the effort order, however the table is sorted.</p>
+        <p class="note">${axis.unit === "money" ? "What one step of effort costs or saves." : axis.unit === "time" || axis.unit === "seconds" ? "What one step of effort takes or saves in time." : "What one step of effort uses or saves in output tokens."} Steps always follow the effort order, however the table is sorted.</p>
         ${steps.length ? html`<div class="box scroll"><table id="steps-table">
           <thead>${groupRow(4)}<tr>
             <${Th} ...${sp} k="family" label="Model" cls="l" />
@@ -2355,16 +2360,17 @@ APP_JS = r"""
     });
     const tab = (view, label) => html`<button role="tab" type="button" id=${"tab-" + view} aria-selected=${String(state.view === view)}
       onClick=${() => update({ view })}>${label}</button>`;
-    const view = viewFor(state.index, state.axis), borrowed = !!SRC.indexes.find((i) => i.key === state.index)?.borrowed;
+    const view = viewFor(state.index, state.axis);
     const indexInfo = SRC.indexes.find((i) => i.key === state.index);
     const axis = SRC.axes.find((a) => a.key === state.axis), indexLabel = indexInfo?.label || "", indexShort = indexInfo?.short || "";
+    const indexBorrowed = !!indexInfo?.borrowed, borrowed = indexBorrowed && !axis?.standalone;
     const props = { state, update, onSort, toggleKey, view, borrowed, indexLabel, indexShort, axis };
     const checks = Object.fromEntries(Object.entries(DATA.sources).map(([key, src]) =>
       [key, M.checkedText(src.last_checked, now, src.max_age_hours)]));
     const failed = (src) => src.error && Date.parse(src.last_attempt) > Date.parse(src.last_checked);
     return html`<div class="wrap">
       <header>
-        <div><h1>Model Ladder</h1><p class="sub">${SRC.key === "aa" ? "Effort levels compared by " + (borrowed ? "the " + indexLabel + " index" : indexLabel) + " and cost per task." : axis ? "Effort levels compared by " + SRC.label + " " + M.lowerFirst(indexLabel) + " and " + M.lowerFirst(axis.label) + "." : ""}</p></div>
+        <div><h1>Model Ladder</h1><p class="sub">${SRC.key === "aa" && axis ? "Effort levels compared by " + (indexBorrowed ? "the " + indexLabel + " index" : indexLabel) + " and " + M.lowerFirst(axis.label) + "." : axis ? "Effort levels compared by " + SRC.label + " " + M.lowerFirst(indexLabel) + " and " + M.lowerFirst(axis.label) + "." : ""}</p></div>
         <nav class="sources" aria-label="Data source">${Object.keys(DATA.sources).map((key) => {
           const src = DATA.sources[key], checked = checks[key];
           const text = !src.available ? (src.store_error ? "Snapshot unreadable" : "No data yet") : failed(src) ? "Fetch failed " + when(src.last_attempt) + "; showing " + when(src.fetched_at)
@@ -2388,6 +2394,7 @@ APP_JS = r"""
       <div class="index-bar"><label for="index-select">Scored by</label><select id="index-select" value=${state.index} onChange=${(e) => update({ index: e.currentTarget.value })}>
         ${SRC.indexes.filter((i, n) => n === 0 || i.count > 0).map((i) => html`<option key=${i.key} value=${i.key}>${i.label} (${i.count})</option>`)}
       </select>${SRC.axes.length > 1 ? html`<span>Plot against</span><span class="seg">${SRC.axes.map((a) => html`<button id=${"axis-" + a.key} type="button" aria-pressed=${String(axis.key === a.key)} onClick=${() => update({axis: a.key})}>${a.label}</button>`)}</span>` : null}</div>
+      ${axis.notice ? html`<p id="axis-notice" class="ver cost-notice">${axis.notice}</p>` : null}
       ${borrowed && SRC.borrowed_notice[axis.key] ? html`<p id="cost-notice" class="ver cost-notice">${SRC.borrowed_notice[axis.key].replaceAll("{index}", indexLabel)}</p>` : null}
       <div class="tabs" role="tablist">
         ${tab("all", "All models")}
