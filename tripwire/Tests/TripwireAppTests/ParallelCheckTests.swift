@@ -140,6 +140,7 @@ import TripwireCore
   scheduler.start()
   for _ in 0..<1000 where scheduler.checking.isEmpty { await Task.yield() }
   await scheduler.stopAndDrain()
+  scheduler.stateChanged = nil
   #expect(checks.started.isEmpty)
   #expect(scheduler.checking.isEmpty)
   try? FileManager.default.removeItem(at: checks.home)
@@ -273,5 +274,16 @@ import TripwireCore
   scheduler.setAvailable(true)
   await checks.waitForStarts(1)
   #expect(checks.started == [checks.pages[0].id])
+  await checks.finish(scheduler)
+}
+
+@MainActor @Test func firstMemoryReadIsReportedEvenWhenNormal() async throws {
+  let checks = try GatedChecks(pages: 1)
+  let scheduler = checks.scheduler(limit: { 4 })
+  var states: [MemoryState] = []
+  scheduler.memoryChanged = { states.append($0) }
+  scheduler.start()
+  await checks.waitForStarts(1)
+  #expect(states == [.normal])
   await checks.finish(scheduler)
 }

@@ -67,6 +67,31 @@ enum CheckStage: Equatable, Sendable { case loading, comparing }
 
 /// Sentences for check activity, shared by the header, rows, detail view and accessibility.
 enum ActivityCopy {
+  static func memoryChip(_ state: MemoryState) -> String? {
+    switch state {
+    case .normal: nil
+    case .slowed(let since): "One page at a time since \(since.formatted(date: Calendar.current.isDateInToday(since) ? .omitted : .abbreviated, time: .shortened))"
+    case .unreadable: "Memory check unavailable"
+    }
+  }
+  static func memoryHeadline(_ state: MemoryState, limit: Int) -> String? {
+    switch state {
+    case .normal: nil
+    case .slowed: "Memory is low, so Tripwire is checking one page at a time instead of \(limit)."
+    case .unreadable: "Tripwire can't read memory pressure on this Mac."
+    }
+  }
+  static func memoryDetail(_ state: MemoryState, limit: Int) -> String? {
+    switch state {
+    case .normal: nil
+    case .slowed: "It goes back to \(limit) when macOS reports normal memory. Quitting other apps frees memory."
+    case .unreadable: "It keeps checking \(limit) \(limit == 1 ? "page" : "pages") at once and won't slow down if memory runs low."
+    }
+  }
+  static let memoryNoticeTitle = "Tripwire is checking one page at a time"
+  static func memoryNoticeBody(limit: Int) -> String {
+    "Memory is low. Checks go back to \(limit) at once when it recovers."
+  }
   static func stagePhrase(_ stage: CheckStage) -> String {
     switch stage {
     case .loading: "loading twice"

@@ -39,6 +39,37 @@ struct CheckStatusLine: View {
   }
 }
 
+struct MemoryChip: View {
+  let model: PagesModel
+  @State private var showing = false
+  var body: some View {
+    Group {
+      if let text = ActivityCopy.memoryChip(model.memory),
+        let headline = ActivityCopy.memoryHeadline(model.memory, limit: model.checksAtOnce),
+        let detail = ActivityCopy.memoryDetail(model.memory, limit: model.checksAtOnce) {
+        let slowed = { if case .slowed = model.memory { true } else { false } }()
+        Button { showing.toggle() } label: {
+          Label { Text(text).foregroundStyle(slowed ? Theme.ink : Theme.dim) } icon: {
+            Image(systemName: "memorychip").foregroundStyle(slowed ? Theme.warning : Theme.dim)
+          }
+            .font(.caption)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(slowed ? Theme.warning.opacity(0.14) : .clear, in: Capsule())
+            .overlay { Capsule().stroke(slowed ? .clear : Theme.line) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(text). \(headline) \(detail)")
+        .popover(isPresented: $showing) {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(headline).foregroundStyle(Theme.ink)
+            Text(detail).foregroundStyle(Theme.dim)
+          }.font(.callout).frame(width: 320, alignment: .leading).padding(14)
+        }
+      }
+    }.onChange(of: model.memory) { if case .normal = model.memory { showing = false } }
+  }
+}
+
 /// The slim bar across the bottom of the main window.
 struct MainFooter: View {
   let model: PagesModel
@@ -48,6 +79,7 @@ struct MainFooter: View {
     HStack {
       Text(AppVersion.text())
       Spacer()
+      MemoryChip(model: model)
       Text(finished).lineLimit(1).truncationMode(.middle)
     }
     .font(.caption).foregroundStyle(Theme.dim)

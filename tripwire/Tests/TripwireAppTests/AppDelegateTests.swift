@@ -286,3 +286,27 @@ import WebKit
   await delegate.scheduler?.stopAndDrain()
   delegate.applicationWillTerminate(event)
 }
+
+@MainActor @Test func delegateShowsAndNotifiesMemoryStateFromTheScheduler() async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-memory-notice-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let paths = TripwirePaths(home: home)
+  let store = try Store.open(paths.database, mode: .readWrite)
+  _ = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date().addingTimeInterval(-30))
+  let service = MemoryNotificationService()
+  let delegate = AppDelegate(paths: paths, makeLoader: { NoLoad() }, notificationService: service, eventSources: [], memoryLevel: { .normal }, beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in Issue.record("Unexpected failure") })
+  let event = Notification(name: .init("test"))
+  delegate.applicationDidFinishLaunching(event)
+  for _ in 0..<2000 where !service.removals.contains(MemoryNotices.id) { await Task.yield() }
+  await delegate.model?.notifier?.drain()
+  #expect(service.removals.contains(MemoryNotices.id))
+  let state = MemoryState.slowed(since: Date())
+  delegate.scheduler?.memoryChanged?(state)
+  #expect(delegate.model?.memory == state)
+  await delegate.model?.notifier?.drain()
+  #expect(service.requests.map(\.identifier) == [MemoryNotices.id])
+  await delegate.scheduler?.stopAndDrain()
+  delegate.applicationWillTerminate(event)
+}

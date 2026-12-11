@@ -4,7 +4,7 @@ import SwiftUI
 import TripwireCore
 
 @main struct Snapshots {
-  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail"]
+  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
   @MainActor static func main() throws {
     umask(0o077)
     _ = NSApplication.shared
@@ -23,6 +23,14 @@ import TripwireCore
           model.pages.contains(where: { $0.name == "Failing" && $0.status == .couldntCheck }),
           model.pages.contains(where: { $0.name == "Refused" && $0.status == .refused }),
           model.pages.contains(where: { $0.name == "Text" && $0.mode == .textAppears }) else { fatalError("Synthetic scene fixtures are incomplete") }
+        if scene.hasPrefix("memory-") {
+          try SyntheticPages.startCheck(on: [], stage: .loading, in: model)
+          guard let fixture = model.pages.first(where: { $0.name == "Confirming" }) else { fatalError("Missing finished fixture") }
+          try model.store.deletePage(pageID: fixture.id)
+          try model.reload()
+          model.memory = scene == "memory-slowed" ? .slowed(since: Date()) : .unreadable
+          guard ActivityCopy.memoryChip(model.memory) != nil, model.activity.lastFinished != nil else { fatalError("Memory fixture is incomplete") }
+        }
         if scene == "empty" { for page in model.pages { try model.store.deletePage(pageID: page.id) }; try model.reload() }
         if scene == "quiet" {
           for page in model.pages where page.name != "Text" { try model.store.deletePage(pageID: page.id) }

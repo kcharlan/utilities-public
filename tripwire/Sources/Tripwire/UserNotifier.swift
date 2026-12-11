@@ -40,7 +40,9 @@ struct Notice {
   let category: String
   // A prior same-ID delivery may still exist, including from an earlier process.
   var removeObsoleteOnFailure = false
-  func request() -> UNNotificationRequest {
+  var bodyForPost: (@MainActor () -> String?)? = nil
+  var didPost: (@MainActor () -> Void)? = nil
+  func request(body: String) -> UNNotificationRequest {
     let content = UNMutableNotificationContent()
     content.title = title; content.body = body; content.categoryIdentifier = category; content.sound = .default
     if let pageID { content.threadIdentifier = "page-\(pageID)"; content.userInfo = ["pageID": pageID, "episode": episode] }
@@ -97,9 +99,15 @@ struct Notice {
       guard let self, self.generations[notice.id] == generation, self.isCurrent(notice) else { return }
       await self.requestAuthorization()
       guard self.generations[notice.id] == generation, self.isCurrent(notice) else { return }
+      let body: String
+      if let bodyForPost = notice.bodyForPost {
+        guard let prepared = bodyForPost() else { return }
+        body = prepared
+      } else { body = notice.body }
       guard self.authorizationError == nil else { self.retainFailure(notice, error: nil); return }
       do {
-        try await self.service.post(notice.request())
+        try await self.service.post(notice.request(body: body))
+        notice.didPost?()
         if self.generations[notice.id] == generation && self.isCurrent(notice) { self.failures[notice.id] = nil; self.postingErrors[notice.id] = nil }
         else { self.service.remove(identifiers: [notice.id]) }
       } catch {

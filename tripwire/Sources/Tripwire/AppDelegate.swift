@@ -32,6 +32,7 @@ import WebKit
   private(set) var scheduler: CheckScheduler?
   private(set) var effects: CheckEffectsGroup?
   private(set) var notificationEffects: NotificationEffects?
+  private(set) var memoryNotices: MemoryNotices?
   init(
     paths: TripwirePaths, makeLoader: @escaping () -> any PageLoading,
     dataStore: WKWebsiteDataStore? = nil, presentConsole: Bool = false, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, notificationService: (any NotificationService)? = nil,
@@ -96,11 +97,16 @@ import WebKit
         self.notificationEffects = notificationEffects
         notificationService.install(delegate: notifier)
         notifier.start()
+        memoryNotices = MemoryNotices(notifier: notifier, currentLimit: { [weak model] in model?.checksAtOnce ?? 1 })
       }
       scheduler.stateChanged = { [weak model] _, next, paused in
         model?.nextWake = next
         model?.checksPaused = paused
         model?.activity.refreshQueue()
+      }
+      scheduler.memoryChanged = { [weak self, weak model] state in
+        model?.memory = state
+        self?.memoryNotices?.changed(to: state, limit: model?.checksAtOnce ?? 1)
       }
       runner.activity = model.activity
       effects.add(model.activity)

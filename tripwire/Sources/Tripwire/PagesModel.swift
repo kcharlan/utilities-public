@@ -23,6 +23,7 @@ import TripwireCore
   let activity: CheckActivity
   var nextWake: Date?
   var checksPaused = false
+  var memory = MemoryState.normal
   var error: String?
   var showSettings = false
   var editing: PageRecord?
