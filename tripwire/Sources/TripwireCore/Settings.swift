@@ -25,7 +25,7 @@ extension SettingKey where Value == Double {
 }
 
 extension SettingKey where Value == Int {
-  /// How many pages are checked at the same time. Each check loads its page twice at once.
+  /// How many pages are checked at the same time. Each check loads its page twice, overlapping.
   public static var checksAtOnce: Self { Self(name: "checksAtOnce", defaultValue: 4) }
   public static var checksAtOnceRange: ClosedRange<Int> { 1...8 }
 }

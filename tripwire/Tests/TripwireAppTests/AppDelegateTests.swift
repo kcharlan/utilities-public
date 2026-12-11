@@ -101,7 +101,7 @@ import WebKit
   let sql = "INSERT INTO baselines(page_id,captured_at,capture) VALUES(\(later.id),0,'invalid synthetic JSON')"
   #expect(sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK)
   var quit = 0
-  let delegate = AppDelegate(paths: paths, makeLoader: { NoLoad() }, presentConsoleWindow: { _ in }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: { quit += 1 }, reportFailure: { _ in })
+  let delegate = AppDelegate(paths: paths, makeLoader: { NoLoad() }, presentConsoleWindow: { _ in }, eventSources: [], secondLoadDelay: .zero, beginActivity: { NSObject() }, endActivity: { _ in }, quit: { quit += 1 }, reportFailure: { _ in })
   delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
   defer { delegate.applicationWillTerminate(Notification(name: .init("test"))) }
   #expect(quit == 0)
@@ -164,7 +164,7 @@ import WebKit
   sqlite3_close(db)
   let loader = GatedDelegateLoader()
   var failures = 0
-  let delegate = AppDelegate(paths: paths, makeLoader: { loader }, presentConsoleWindow: { _ in }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in failures += 1 })
+  let delegate = AppDelegate(paths: paths, makeLoader: { loader }, presentConsoleWindow: { _ in }, eventSources: [], secondLoadDelay: .zero, beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in failures += 1 })
   delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
   for _ in 0..<2000 where loader.continuations.count < 2 { await Task.yield() }
   #expect(loader.entered)
@@ -253,7 +253,7 @@ import WebKit
   sqlite3_close(db)
   let loader = TwoPageGate()
   var failures = 0
-  let delegate = AppDelegate(paths: paths, makeLoader: { loader }, presentConsoleWindow: { _ in }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in failures += 1 })
+  let delegate = AppDelegate(paths: paths, makeLoader: { loader }, presentConsoleWindow: { _ in }, eventSources: [], secondLoadDelay: .zero, beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in failures += 1 })
   delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
   for _ in 0..<2000 where (loader.gates["failed"]?.count ?? 0) < 2 || (loader.gates["running"]?.count ?? 0) < 2 { await Task.yield() }
   #expect(loader.gates["failed"]?.count == 2)

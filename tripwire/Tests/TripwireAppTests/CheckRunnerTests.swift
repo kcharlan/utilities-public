@@ -260,3 +260,74 @@ import TripwireTestSupport
   }
   #expect(try store.page(page.id)?.openChange != nil)
 }
+/// Reads a seconds clock when a load starts, as a page with a countdown would show it.
+@MainActor private final class ClockLoader: PageLoading {
+  var second = 0
+  var started = 0
+  func load(_ url: URL) async -> LoadResult {
+    started += 1
+    return .loaded(
+      Capture.make(
+        status: 200, finalURL: url.absoluteString, rawText: "synthetic\n00:00:0\(second)", rawImages: []))
+  }
+}
+@MainActor @Test func runnerStaggersTheSecondLoadSoAClockIsLearnedAsNoise() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let time = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(
+    name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+    phrase: nil, intervalSeconds: nil, at: time)
+  let loader = ClockLoader()
+  let effects = Effects()
+  var pauses: [Duration] = []
+  var startedBeforePause: [Int] = []
+  let runner = CheckRunner(
+    store: store, loader: loader, effects: effects, now: { time },
+    reportFailure: { _ in Issue.record("Unexpected store error") },
+    secondLoadDelay: CheckRunner.defaultSecondLoadDelay,
+    pause: { duration in
+      pauses.append(duration)
+      for _ in 0..<2000 where loader.started < 1 { await Task.yield() }
+      startedBeforePause.append(loader.started)
+      loader.second += 3
+    })
+  #expect(CheckRunner.defaultSecondLoadDelay == .seconds(3))
+  #expect(await runner.check(page))
+  #expect(pauses == [.seconds(3)])
+  #expect(startedBeforePause == [1])
+  #expect(loader.started == 2)
+  #expect(effects.decisions.first?.newNoise.text == ["00:00:00", "00:00:03"])
+  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic", "00:00:03"])
+}
+@MainActor @Test func runnerCancelledWhileWaitingStartsNoSecondLoad() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let time = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(
+    name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+    phrase: nil, intervalSeconds: nil, at: time)
+  let loader = ClockLoader()
+  let effects = Effects()
+  var waiting = false
+  let runner = CheckRunner(
+    store: store, loader: loader, effects: effects, now: { time },
+    reportFailure: { _ in Issue.record("Unexpected store error") },
+    secondLoadDelay: .seconds(3),
+    pause: { _ in
+      waiting = true
+      try await Task.sleep(for: .seconds(30))
+    })
+  let task = Task { await runner.check(page) }
+  for _ in 0..<2000 where !waiting { await Task.yield() }
+  #expect(waiting)
+  task.cancel()
+  _ = await task.value
+  #expect(loader.started == 1)
+  #expect(try store.page(page.id)?.lastCheckAt == nil)
+  #expect(effects.decisions.isEmpty)
+}

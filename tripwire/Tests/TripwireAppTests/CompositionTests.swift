@@ -69,7 +69,7 @@ import UserNotifications
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
   let source = CompositionEvents()
-  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { CompositionLoader() }, eventSources: [source], checkResumeDelay: .zero, beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { CompositionLoader() }, eventSources: [source], checkResumeDelay: .zero, secondLoadDelay: .zero, beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
   let event = Notification(name: .init("synthetic"))
   delegate.applicationDidFinishLaunching(event)
   defer { delegate.applicationWillTerminate(event) }

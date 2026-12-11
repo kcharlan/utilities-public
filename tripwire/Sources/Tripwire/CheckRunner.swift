@@ -17,24 +17,43 @@ import TripwireCore
   private let effects: any CheckEffects
   private let now: () -> Date
   private let reportFailure: (String) -> Void
+  /// How long after the first load the app starts the second. A value that changes every second,
+  /// such as a countdown, then differs between the two loads and is learned as noise.
+  static let defaultSecondLoadDelay: Duration = .seconds(3)
+  private let secondLoadDelay: Duration
+  private let pause: @MainActor @Sendable (Duration) async throws -> Void
   /// Told each stage of a check and when it ends, however it ends.
   weak var activity: (any CheckActivityReporting)?
+  /// The delay defaults to none for tests; the app passes `defaultSecondLoadDelay`.
   init(
     store: Store, loader: any PageLoading, effects: any CheckEffects,
-    now: @escaping () -> Date, reportFailure: @escaping (String) -> Void
+    now: @escaping () -> Date, reportFailure: @escaping (String) -> Void,
+    secondLoadDelay: Duration = .zero,
+    pause: @escaping @MainActor @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
   ) {
+    self.secondLoadDelay = secondLoadDelay
+    self.pause = pause
     self.store = store
     self.loader = loader
     self.effects = effects
     self.now = now
     self.reportFailure = reportFailure
   }
-  /// Loads the address twice at the same time. The loads start in order, so the first result is
-  /// the load that started first.
+  /// Loads the address twice, overlapping, the second load starting `secondLoadDelay` after the
+  /// first. The first result is the load that started first. A check cancelled during the delay
+  /// starts no second load.
   private func loadTwice(_ url: URL) async -> (LoadResult, LoadResult) {
     let loader = loader
     let first = Task { await loader.load(url) }
-    let second = Task { await loader.load(url) }
+    let delay = secondLoadDelay
+    let pause = pause
+    let second = Task { () -> LoadResult in
+      if delay > .zero {
+        do { try await pause(delay) } catch { return .failed(.timeout) }
+        guard !Task.isCancelled else { return .failed(.timeout) }
+      }
+      return await loader.load(url)
+    }
     return await withTaskCancellationHandler {
       (await first.value, await second.value)
     } onCancel: {
