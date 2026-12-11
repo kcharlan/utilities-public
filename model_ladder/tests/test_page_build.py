@@ -44,6 +44,8 @@ def test_payload_keys_and_types(ml):
     assert payload["app"] == {"name": "Model Ladder", "version": ml.VERSION}
     assert payload["rung_order"] == list(ml.RUNG_ORDER)
     aa = payload["sources"]["aa"]
+    assert [axis["key"] for axis in aa["axes"]] == ["cost", "time"]
+    assert aa["default_axis"] == "cost"
     assert aa["fetched_at"] == snap["fetched_at"] and aa["last_checked"] == snap["last_checked"]
     assert aa["max_age_hours"] == 12 and aa["version"] == 5
     assert aa["rate_limit"] == RATE and aa["rows"] == ml.classify(snap["models"])
@@ -244,6 +246,20 @@ def test_build_page_keeps_last_real_change_visible(ml, tmp_path):
     seed(ml, ladder_models(), when=datetime(2026, 11, 3, tzinfo=timezone.utc))
     seed(ml, with_unused_field_change())
     assert len(ml.load_snapshots(ml.runtime_home())) == 3
+    out = tmp_path / "page.html"
+    ml.build_page(ml.runtime_home(), out)
+    changes = payload_of(out.read_text(encoding="utf-8"))["sources"]["aa"]["changes"]
+    assert changes["added"] == ["Gamma Test 1"]
+    assert changes["from"] == "2026-11-01T00:00:00+00:00"
+    assert changes["to"] == NOW.isoformat()
+
+
+def test_build_page_keeps_last_real_change_visible_when_first_answer_wait_moves(ml, tmp_path):
+    seed(ml, gamma_free(), when=datetime(2026, 11, 1, tzinfo=timezone.utc))
+    seed(ml, ladder_models(), when=datetime(2026, 11, 3, tzinfo=timezone.utc))
+    newest = ladder_models()
+    newest[0]["performance_v3"] = {"mean_time_to_first_answer_token_seconds": 3}
+    seed(ml, newest)
     out = tmp_path / "page.html"
     ml.build_page(ml.runtime_home(), out)
     changes = payload_of(out.read_text(encoding="utf-8"))["sources"]["aa"]["changes"]

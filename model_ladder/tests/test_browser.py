@@ -601,7 +601,7 @@ def test_aicd_unknown_maxima_and_version(open_page, ml):
     compare(page)
     expect(page.locator("#categories")).to_have_count(0)
     expect(page.locator(".category-bar")).to_have_count(0)
-    expect(page.locator("footer")).to_contain_text("1.3.0")
+    expect(page.locator("footer")).to_contain_text("1.4.0")
 
 
 def test_per_source_state(open_page, ml):
@@ -703,6 +703,66 @@ def test_axis_notice_precedes_borrowed_notice(open_page, ml):
     expect(page.locator("#axis-notice")).to_have_text("Invented axis notice.")
     expect(page.locator("#cost-notice")).to_have_text("Overall time per prompt for Category.")
     assert page.locator(".index-bar + #axis-notice + #cost-notice").count() == 1
+
+
+def test_first_answer_axis_on_artificial_analysis(open_page, ml):
+    models = indexed_ladder_models()
+    for row, wait in zip(models[:4], (2, 4, 8, 12)):
+        row["performance_v3"] = {"mean_time_to_first_answer_token_seconds": wait}
+    payload = payload_for(ml, models)
+    page = open_page(payload)
+    expect(page.locator("#axis-cost")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("header .sub")).to_have_text("Effort levels compared by Intelligence Index and cost per task.")
+    page.click("#axis-time")
+    expect(page.locator("header .sub")).to_have_text("Effort levels compared by Intelligence Index and time to first answer.")
+    expect(page.locator("#axis-notice")).to_have_text(ml.SOURCE_SPECS["aa"]["axes"][1]["notice"])
+    assert "No time" in page.locator("#all-table").inner_text()
+    page.select_option("#index-select", "finance")
+    expect(page.locator("header .sub")).to_have_text("Effort levels compared by the Finance and accounting index and time to first answer.")
+    assert page.locator("#cost-notice, td.borrowed, path.stair.borrowed").count() == 0
+    expect(page.locator("#axis-notice")).to_be_visible()
+    compare(page)
+    add(page, "alpha")
+    page.keyboard.press("Escape")
+    assert "+2 s" in texts(page, "#steps-table td[data-c='up.cost']")
+    assert "−2 s" in texts(page, "#steps-table td[data-c='down.cost']")
+    assert texts(page, "#start-ladder .rung .who strong") == [
+        "Alpha Test 1 Max", "Alpha Test 1 XHigh", "Alpha Test 1 High", "Alpha Test 1 Medium"]
+    fragment = page.evaluate("location.hash")
+    assert page.evaluate("JSON.parse(decodeURIComponent(location.hash.slice(1))).per.aa.axis") == "time"
+    fresh = open_page(payload, fragment=fragment)
+    expect(fresh.locator("#axis-time")).to_have_attribute("aria-pressed", "true")
+
+
+@pytest.mark.parametrize("wait", [5e-324, 1.7976931348623157e308])
+def test_first_answer_extremes_render_and_remain_interactive(open_page, ml, wait):
+    # Reject invalid tick bounds before the shared tick generator can loop forever.
+    guard = """(() => {
+      let core;
+      Object.defineProperty(window, 'ladderCore', {
+        configurable: true, get: () => core, set: value => {
+          const ticks = value.logTicks;
+          value.logTicks = (lo, hi) => {
+            if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo <= 0 || hi <= 0)
+              throw new Error('Invalid logarithmic tick bounds');
+            return ticks(lo, hi);
+          };
+          core = value;
+        }
+      });
+    })();"""
+    models = indexed_ladder_models()
+    models[0]["performance_v3"] = {"mean_time_to_first_answer_token_seconds": wait}
+    page = open_page(payload_for(ml, models), init_script=guard)
+    page.click("#axis-time", timeout=5000)
+    expect(page.locator("#axis-time")).to_have_attribute("aria-pressed", "true", timeout=5000)
+    chart = page.locator("svg[role=img]").first
+    expect(chart.locator("circle")).to_have_count(1, timeout=5000)
+    assert chart.evaluate("""svg => [...svg.querySelectorAll('[cx], [cy], [x1], [x2], [y1], [y2], path')]
+        .every(el => [...el.attributes].filter(a => ['cx', 'cy', 'x1', 'x2', 'y1', 'y2', 'd'].includes(a.name))
+          .every(a => !/NaN|Infinity/.test(a.value)))""")
+    page.click("#axis-cost", timeout=5000)
+    expect(page.locator("#axis-cost")).to_have_attribute("aria-pressed", "true", timeout=5000)
 
 
 def test_seconds_axis_header_keeps_borrowed_index_phrase(open_page, ml):

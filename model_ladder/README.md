@@ -19,10 +19,10 @@ are never combined. One command fetches current data and builds an offline page 
   header-sortable, the other tables sort by header), a whole-point Pareto ladder, what one step
   up or down costs, and plain sentences stating what the numbers show;
 - a status strip with the last check, snapshot date, index version, request quota
-  left, and a panel listing what changed. It compares the newest snapshot with the
-  most recent older one that differs in what the page shows (index version, an
-  added or removed model, any index score or cost), so a refetch that changes only fields
-  the page does not use leaves the last real change visible.
+  left, and a panel listing what changed. For Artificial Analysis, it compares the
+  newest snapshot with the most recent older one that differs in index version,
+  added or removed models, index scores or costs. The comparison excludes time to
+  first answer, so its displayed movements leave the last real change visible.
 
 The page states facts. The same data produces the same comparisons.
 
@@ -52,6 +52,23 @@ The API supplies cost per task for the Intelligence Index run only. Other indexe
 pair their scores with that borrowed cost; the page marks costs and frontiers accordingly.
 Models without a score in the selected index remain selected with an unscored chip.
 Individual unscored effort levels show `No score`, and a note lists the omitted levels.
+
+## Time to first answer
+
+Artificial Analysis supplies time to first answer from its speed benchmark. It is
+the average wait for the first answer token, including reasoning time, across its
+speed-test workloads over the past five days. It does not measure the duration of
+an index task. See its [performance benchmarking methodology](https://artificialanalysis.ai/methodology/performance-benchmarking).
+
+This is a second axis for Artificial Analysis. Cost per task remains the default.
+If rounding to tenths gives less than 60 seconds, the page shows seconds with
+up to one decimal. Otherwise, it rounds the original value to whole seconds
+and displays minutes and seconds. An hour field appears when the rounded
+duration reaches an hour.
+The same time applies to every index and is never marked as borrowed. Models
+without a recent measurement show no time and are left off the time frontier.
+Time movements are excluded from what changed because the rolling average can
+change frequently and obscure the last score or cost change.
 
 ## Setup
 
@@ -212,7 +229,7 @@ not update it; deploy again after changes.
 ## Sources
 
 - [Artificial Analysis](https://artificialanalysis.ai/) supplies index scores,
-  model creators and cost per task. A refresh follows pagination: currently a
+  model creators, cost per task and time to first answer. A refresh follows pagination: currently a
   full fetch makes four requests.
 - [AI Coding Daily](https://aicodingdaily.com/leaderboard) supplies total and
   category points, cost and time per prompt.
