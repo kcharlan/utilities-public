@@ -18,10 +18,12 @@ import TripwireCore
   var selection: Int64?
   var defaultInterval = 3600
   var failureThreshold = 3
+  var checksAtOnce = SettingKey.checksAtOnce.defaultValue
   var appearance: Appearance = .system
   let activity: CheckActivity
   var nextWake: Date?
   var checksPaused = false
+  var memory = MemoryState.normal
   var error: String?
   var showSettings = false
   var editing: PageRecord?
@@ -39,9 +41,10 @@ import TripwireCore
   func reload() throws {
     let snapshot = try store.transaction {
       (try store.pages(), try store.value(.defaultIntervalSeconds),
-       try store.value(.failuresBeforeAlert), try store.value(.appearance), try store.openChangeCount())
+       try store.value(.failuresBeforeAlert), try store.value(.appearance), try store.openChangeCount(), try store.value(.checksAtOnce))
     }
-    (pages, defaultInterval, failureThreshold, appearance, openChangeCount) = snapshot
+    (pages, defaultInterval, failureThreshold, appearance, openChangeCount) = (snapshot.0, snapshot.1, snapshot.2, snapshot.3, snapshot.4)
+    checksAtOnce = min(max(snapshot.5, SettingKey.checksAtOnceRange.lowerBound), SettingKey.checksAtOnceRange.upperBound)
     setBadge(openChangeCount == 0 ? nil : String(openChangeCount))
     hasSnapshot = true
     activity.refreshQueue()
@@ -102,12 +105,13 @@ import TripwireCore
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
     do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
   }
-  @discardableResult func saveSettings(interval: Int, threshold: Int, appearance: Appearance) -> Bool {
+  @discardableResult func saveSettings(interval: Int, threshold: Int, appearance: Appearance, checksAtOnce: Int) -> Bool {
     perform {
       try store.transaction {
         try store.setDefaultInterval(interval, at: now())
         try store.set(.failuresBeforeAlert, threshold)
         try store.set(.appearance, appearance)
+        try store.set(.checksAtOnce, min(max(checksAtOnce, SettingKey.checksAtOnceRange.lowerBound), SettingKey.checksAtOnceRange.upperBound))
       }
       appearanceChanged?(appearance)
     }

@@ -8,6 +8,7 @@ import WebKit
   private let makeLoader: () -> any PageLoading
   private let sources: [any SystemEventSource]?
   private let checkResumeDelay: Duration
+  private let memoryLevel: (() -> MemoryLevel)?
   private let beginActivity: () -> any NSObjectProtocol
   private let endActivity: (any NSObjectProtocol) -> Void
   private let quit: () -> Void
@@ -31,6 +32,7 @@ import WebKit
   private(set) var scheduler: CheckScheduler?
   private(set) var effects: CheckEffectsGroup?
   private(set) var notificationEffects: NotificationEffects?
+  private(set) var memoryNotices: MemoryNotices?
   init(
     paths: TripwirePaths, makeLoader: @escaping () -> any PageLoading,
     dataStore: WKWebsiteDataStore? = nil, presentConsole: Bool = false, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, notificationService: (any NotificationService)? = nil,
@@ -39,6 +41,7 @@ import WebKit
     presentConsoleWindow: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil); NSApp.activate() },
     eventSources: [any SystemEventSource]? = nil,
     checkResumeDelay: Duration = CheckScheduler.defaultResumeDelay,
+    memoryLevel: (() -> MemoryLevel)? = nil,
     beginActivity: @escaping () -> any NSObjectProtocol = {
       ProcessInfo.processInfo.beginActivity(
         options: .userInitiatedAllowingIdleSystemSleep, reason: "Check watched pages")
@@ -63,6 +66,7 @@ import WebKit
     self.makeLoader = makeLoader
     sources = eventSources
     self.checkResumeDelay = checkResumeDelay
+    self.memoryLevel = memoryLevel
     self.beginActivity = beginActivity
     self.endActivity = endActivity
     self.quit = quit
@@ -77,7 +81,8 @@ import WebKit
         store: store, loader: makeLoader(), effects: effects, now: Date.init,
         reportFailure: reportFailure)
       let scheduler = CheckScheduler(
-        store: store, runner: runner, reportFailure: reportFailure, resumeDelay: checkResumeDelay)
+        store: store, runner: runner, reportFailure: reportFailure, resumeDelay: checkResumeDelay,
+        memoryLevel: memoryLevel ?? { .normal })
       let model = try PagesModel(store: store, kick: { [weak scheduler] in scheduler?.kick() }, login: login, setBadge: setBadge, excluded: { [weak scheduler] date in scheduler?.effectiveBackoff(at: date) ?? [] })
       let console = MainWindowController(model: model, present: presentConsoleWindow)
       effects.add(model)
@@ -92,10 +97,16 @@ import WebKit
         self.notificationEffects = notificationEffects
         notificationService.install(delegate: notifier)
         notifier.start()
+        memoryNotices = MemoryNotices(notifier: notifier, currentLimit: { [weak model] in model?.checksAtOnce ?? 1 })
       }
       scheduler.stateChanged = { [weak model] _, next, paused in
         model?.nextWake = next
         model?.checksPaused = paused
+        model?.activity.refreshQueue()
+      }
+      scheduler.memoryChanged = { [weak self, weak model] state in
+        model?.memory = state
+        self?.memoryNotices?.changed(to: state, limit: model?.checksAtOnce ?? 1)
       }
       runner.activity = model.activity
       effects.add(model.activity)

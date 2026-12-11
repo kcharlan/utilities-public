@@ -34,7 +34,7 @@ enum LaunchCommand: Equatable {
     app.setActivationPolicy(.regular)
     ApplicationMenu.install()
     let dataStore = WKWebsiteDataStore.default()
-    let delegate = AppDelegate(paths: .live(), makeLoader: { PageLoader(dataStore: dataStore) }, dataStore: dataStore, presentConsole: true, login: LoginItem(), setBadge: { NSApp.dockTile.badgeLabel = $0 }, notificationService: NativeNotificationService())
+    let delegate = AppDelegate(paths: .live(), makeLoader: { PageLoader(dataStore: dataStore) }, dataStore: dataStore, presentConsole: true, login: LoginItem(), setBadge: { NSApp.dockTile.badgeLabel = $0 }, notificationService: NativeNotificationService(), memoryLevel: MemoryPressure.level)
     app.delegate = delegate
     withExtendedLifetime(delegate) { app.run() }
   }

@@ -41,7 +41,7 @@ import TripwireCore
   }
   /// A check in progress on `checked`, a page confirming a difference seen just now, and a
   /// finished check for the footer. Timed from the real clock so the countdown reads true.
-  static func startCheck(on name: String, stage: CheckStage, in model: PagesModel) throws {
+  static func startCheck(on names: [String], stage: CheckStage, in model: PagesModel) throws {
     let store = model.store
     let now = Date()
     func capture(_ page: PageRecord, _ text: String) -> Capture {
@@ -58,8 +58,10 @@ import TripwireCore
     guard after.pendingSince != nil else { fatalError("Confirming fixture is not pending") }
     try model.reload()
     model.activity.checkFinished(before: before, after: after, decision: decision)
-    guard let checked = model.pages.first(where: { $0.name == name }) else { fatalError("Missing fixture \(name)") }
-    model.activity.checkStage(stage, page: checked)
+    for name in names {
+      guard let checked = model.pages.first(where: { $0.name == name }) else { fatalError("Missing fixture \(name)") }
+      model.activity.checkStage(stage, page: checked)
+    }
   }
 }
 

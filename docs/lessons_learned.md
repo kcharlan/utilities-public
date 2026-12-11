@@ -1,5 +1,13 @@
 # Lessons learned
 
+## 2026-12-11: Check watched pages in parallel
+
+A notification cooldown must start when posting succeeds, including stale in-flight posts and retries. Recheck it after authorization and per-identifier serialization, using a monotonic clock.
+
+Synchronous observers can change scheduler eligibility during a read. Recheck cancellation and suspension before launching work.
+
+Eight synthetic pages reported visible frames, active animation frames, and fired intersection observers after a delay. An earlier read exposed a brief hidden state, so tests must wait before reading visibility. A task group could not compile under the actor isolation constraints, so bounded task handles and explicit cancellation and draining replaced it. The standalone snapshot harness inherited umask 022 and Store rejected its fixture database. Set the snapshot process umask to 077 and retain a regression that runs under 022. A page becoming due between the due query and next-wake query needs an immediate timer wake, covered by advancing the clock inside the next-wake query.
+
 ## 2026-12-11: Bound logarithmic chart padding
 
 Padding finite positive values can underflow to zero or overflow to infinity.

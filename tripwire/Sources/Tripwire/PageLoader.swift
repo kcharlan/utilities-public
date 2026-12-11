@@ -3,18 +3,42 @@ import Foundation
 import TripwireCore
 import WebKit
 
-@MainActor protocol PageLoading { func load(_ url: URL) async -> LoadResult }
+@MainActor protocol PageLoading: Sendable { func load(_ url: URL) async -> LoadResult }
 struct LoaderTiming: Sendable {
   var navigationTimeout: Duration = .seconds(30)
   var tick: Duration = .seconds(1)
   var stableTicks = 3
   var settleLimit: Duration = .seconds(40)
 }
-@MainActor final class PageLoader: NSObject, PageLoading, WKNavigationDelegate {
+@MainActor final class PageLoader: PageLoading {
+  typealias Evaluate = (WKWebView, String, @escaping @MainActor @Sendable (Any?, Error?) -> Void) -> Void
   private let dataStore: WKWebsiteDataStore
   private let timing: LoaderTiming
-  private let evaluate:
-    (WKWebView, String, @escaping @MainActor @Sendable (Any?, Error?) -> Void) -> Void
+  private let evaluate: Evaluate
+  init(
+    dataStore: WKWebsiteDataStore, timing: LoaderTiming = LoaderTiming(),
+    evaluate: @escaping Evaluate = { view, script, callback in
+      view.evaluateJavaScript(script, completionHandler: callback)
+    }
+  ) {
+    self.dataStore = dataStore
+    self.timing = timing
+    self.evaluate = evaluate
+  }
+  func makeConfiguration() -> WKWebViewConfiguration {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = dataStore
+    return configuration
+  }
+  /// Each call is its own load with its own window, so calls may overlap.
+  func load(_ url: URL) async -> LoadResult {
+    await PageLoad(configuration: makeConfiguration(), timing: timing, evaluate: evaluate).load(url)
+  }
+}
+@MainActor private final class PageLoad: NSObject, WKNavigationDelegate {
+  private let configuration: WKWebViewConfiguration
+  private let timing: LoaderTiming
+  private let evaluate: PageLoader.Evaluate
   private var window: NSWindow?
   private var view: WKWebView?
   private var completion: CheckedContinuation<LoadResult, Never>?
@@ -32,21 +56,11 @@ struct LoaderTiming: Sendable {
   private var capturing = false
   private var finishedNavigation = false
   init(
-    dataStore: WKWebsiteDataStore, timing: LoaderTiming = LoaderTiming(),
-    evaluate:
-      @escaping (WKWebView, String, @escaping @MainActor @Sendable (Any?, Error?) -> Void) -> Void =
-      { view, script, callback in
-        view.evaluateJavaScript(script, completionHandler: callback)
-      }
+    configuration: WKWebViewConfiguration, timing: LoaderTiming, evaluate: @escaping PageLoader.Evaluate
   ) {
-    self.dataStore = dataStore
+    self.configuration = configuration
     self.timing = timing
     self.evaluate = evaluate
-  }
-  func makeConfiguration() -> WKWebViewConfiguration {
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = dataStore
-    return configuration
   }
   func load(_ url: URL) async -> LoadResult {
     guard completion == nil else { return .failed(.network("A load is already in progress")) }
@@ -68,7 +82,7 @@ struct LoaderTiming: Sendable {
         window.isExcludedFromWindowsMenu = true
         window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
         let view = WKWebView(
-          frame: NSRect(x: 0, y: 0, width: 1280, height: 1600), configuration: makeConfiguration())
+          frame: NSRect(x: 0, y: 0, width: 1280, height: 1600), configuration: configuration)
         view.navigationDelegate = self
         window.contentView = view
         self.window = window

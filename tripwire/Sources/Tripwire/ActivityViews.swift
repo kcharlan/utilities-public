@@ -28,14 +28,45 @@ struct CheckStatusLine: View {
   let now: Date
   var text: String {
     ActivityCopy.statusLine(
-      current: model.activity.current, nextWake: model.nextWake,
+      checks: model.activity.checks, queued: model.activity.queued, nextWake: model.nextWake,
       hasScheduledPages: model.pages.contains { !$0.paused }, now: now, paused: model.checksPaused)
   }
   var body: some View {
     HStack(spacing: 6) {
-      if model.activity.current != nil { ActivityRing(label: text).accessibilityHidden(true) }
+      if !model.activity.checks.isEmpty { ActivityRing(label: text).accessibilityHidden(true) }
       Text(text).font(.callout).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
     }.accessibilityElement(children: .combine).accessibilityLabel(text)
+  }
+}
+
+struct MemoryChip: View {
+  let model: PagesModel
+  @State private var showing = false
+  var body: some View {
+    Group {
+      if let text = ActivityCopy.memoryChip(model.memory),
+        let headline = ActivityCopy.memoryHeadline(model.memory, limit: model.checksAtOnce),
+        let detail = ActivityCopy.memoryDetail(model.memory, limit: model.checksAtOnce) {
+        let slowed = { if case .slowed = model.memory { true } else { false } }()
+        Button { showing.toggle() } label: {
+          Label { Text(text).foregroundStyle(slowed ? Theme.ink : Theme.dim) } icon: {
+            Image(systemName: "memorychip").foregroundStyle(slowed ? Theme.warning : Theme.dim)
+          }
+            .font(.caption)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(slowed ? Theme.warning.opacity(0.14) : .clear, in: Capsule())
+            .overlay { Capsule().stroke(slowed ? .clear : Theme.line) }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("\(text). \(headline) \(detail)")
+        .popover(isPresented: $showing) {
+          VStack(alignment: .leading, spacing: 8) {
+            Text(headline).foregroundStyle(Theme.ink)
+            Text(detail).foregroundStyle(Theme.dim)
+          }.font(.callout).frame(width: 320, alignment: .leading).padding(14)
+        }
+      }
+    }.onChange(of: model.memory) { if case .normal = model.memory { showing = false } }
   }
 }
 
@@ -48,6 +79,7 @@ struct MainFooter: View {
     HStack {
       Text(AppVersion.text())
       Spacer()
+      MemoryChip(model: model)
       Text(finished).lineLimit(1).truncationMode(.middle)
     }
     .font(.caption).foregroundStyle(Theme.dim)
@@ -68,10 +100,10 @@ struct PageStatusText: View {
   var body: some View {
     let status = idleText ?? Copy.statusSentence(for: page, relativeTime: relativeTime)
     VStack(alignment: alignment, spacing: 2) {
-      if let current = model.activity.current, current.pageID == page.id {
+      if let stage = model.activity.stage(for: page.id) {
         HStack(spacing: 6) {
-          ActivityRing(label: ActivityCopy.checkingSentence(current.stage)).accessibilityHidden(true)
-          Text(ActivityCopy.checkingSentence(current.stage))
+          ActivityRing(label: ActivityCopy.checkingSentence(stage)).accessibilityHidden(true)
+          Text(ActivityCopy.checkingSentence(stage))
         }.accessibilityElement(children: .combine)
         Text(ActivityCopy.lastResult(status)).font(.caption).foregroundStyle(Theme.dim)
       } else if let confirming = ActivityCopy.confirming(page, now: now) {

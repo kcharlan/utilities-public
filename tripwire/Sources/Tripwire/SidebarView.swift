@@ -81,7 +81,7 @@ struct SidebarView: View {
   var rows: [PageRecord] { model.pages }
   func accessibilityLabel(for page: PageRecord) -> String {
     let base = ActivityCopy.accessibilityLabel(for: page, activity: model.activity, now: Date())
-    if let current = model.activity.current, current.pageID != page.id, current.nextPageID == page.id { return "\(base), checked next" }
+    if model.activity.nextPageID == page.id && !model.activity.isChecking(page.id) { return "\(base), checked next" }
     return base
   }
   func background(for page: PageRecord) -> Color {
@@ -125,7 +125,7 @@ private struct SidebarRow: View {
             Text(page.name).foregroundStyle(page.paused ? Theme.dim : Theme.ink).lineLimit(1)
             Text(page.url.host() ?? "").font(.caption).foregroundStyle(Theme.dim).lineLimit(1)
           }.frame(maxWidth: .infinity, alignment: .leading)
-          if !showActions, let current = model.activity.current, current.nextPageID == page.id, current.pageID != page.id {
+          if !showActions, model.activity.nextPageID == page.id && !model.activity.isChecking(page.id) {
             Text("next").font(.caption2).foregroundStyle(Theme.dim).padding(.horizontal, 5).padding(.vertical, 1).overlay(Capsule().stroke(Theme.line)).accessibilityHidden(true)
           }
         }.contentShape(Rectangle())

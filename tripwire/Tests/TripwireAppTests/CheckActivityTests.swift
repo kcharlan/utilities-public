@@ -54,16 +54,16 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 
 // MARK: Runner seam
 
-@MainActor @Test func runnerReportsStagesInOrderAndSkipsSecondLoadAfterAFailure() async throws {
+@MainActor @Test func runnerReportsStagesInOrder() async throws {
   try await withStore { _, store in
     let loadedPage = try add(store, "Loaded")
     let failedPage = try add(store, "Failed")
     for (page, results, expected) in [
       (
         loadedPage, [LoadResult.loaded(capture("synthetic")), .loaded(capture("synthetic"))],
-        ["firstLoad", "secondLoad", "comparing", "finished", "ended"]
+        ["loading", "comparing", "finished", "ended"]
       ),
-      (failedPage, [.failed(.timeout)], ["firstLoad", "comparing", "finished", "ended"]),
+      (failedPage, [.failed(.timeout), .failed(.timeout)], ["loading", "comparing", "finished", "ended"]),
     ] {
       let recorder = Recorder()
       let runner = CheckRunner(
@@ -86,16 +86,17 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let activity = CheckActivity(store: store, now: { start })
     let loader = Loader([.loaded(capture("synthetic")), .loaded(capture("synthetic"))])
     var seen: [CheckActivity.Current] = []
-    loader.onLoad = { if let current = activity.current { seen.append(current) } }
+    var queues: [(Int, Int64?)] = []
+    loader.onLoad = { if let current = activity.checks.first { seen.append(current); queues.append((activity.queued, activity.nextPageID)) } }
     let runner = CheckRunner(
       store: store, loader: loader, effects: activity, now: { start },
       reportFailure: { _ in Issue.record("Unexpected store error") })
     runner.activity = activity
     #expect(await runner.check(first))
-    #expect(seen.map(\.stage) == [.firstLoad, .secondLoad])
+    #expect(seen.map(\.stage) == [.loading, .loading])
     #expect(seen.allSatisfy { $0.pageID == first.id && $0.name == "First" })
-    #expect(seen.allSatisfy { $0.queued == 2 && $0.nextPageID == second.id })
-    #expect(activity.current == nil)
+    #expect(queues.allSatisfy { $0.0 == 2 && $0.1 == second.id })
+    #expect(activity.checks.isEmpty)
     #expect(activity.lastFinished == CheckActivity.Finished(name: "First", result: "started watching", at: start))
   }
 }
@@ -105,9 +106,9 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let page = try add(writer, "Synthetic")
     let reader = try Store.open(paths.database, mode: .readOnly)
     let activity = CheckActivity(store: reader, now: { start })
-    let loader = Loader([.failed(.timeout)])
+    let loader = Loader([.failed(.timeout), .failed(.timeout)])
     var during: CheckActivity.Current?
-    loader.onLoad = { during = activity.current }
+    loader.onLoad = { during = activity.checks.first }
     var failures = 0
     let runner = CheckRunner(
       store: reader, loader: loader, effects: activity, now: { start },
@@ -115,8 +116,8 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     runner.activity = activity
     #expect(await !runner.check(page))
     #expect(failures == 1)
-    #expect(during?.stage == .firstLoad)
-    #expect(activity.current == nil)
+    #expect(during?.stage == .loading)
+    #expect(activity.checks.isEmpty)
     #expect(activity.lastFinished == nil)
   }
 }
@@ -133,7 +134,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     runner.activity = activity
     #expect(await runner.check(page))
     #expect(try store.page(page.id)?.baseline == nil)
-    #expect(activity.current == nil)
+    #expect(activity.checks.isEmpty)
     #expect(activity.lastFinished == nil)
   }
 }
@@ -147,17 +148,17 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     try store.setPaused(true, pageID: paused.id, at: start)
     let activity = CheckActivity(store: store, now: { start })
     activity.checkStage(.comparing, page: checked)
-    #expect(activity.current?.queued == 1)
-    #expect(activity.current?.nextPageID == due.id)
+    #expect(activity.queued == 1)
+    #expect(activity.nextPageID == due.id)
     try store.setPaused(true, pageID: due.id, at: start)
     activity.refreshQueue()
-    #expect(activity.current?.queued == 0)
-    #expect(activity.current?.nextPageID == later.id)
-    #expect(activity.current?.stage == .comparing)
+    #expect(activity.queued == 0)
+    #expect(activity.nextPageID == later.id)
+    #expect(activity.checks.first?.stage == .comparing)
     activity.checkEnded(page: due)
-    #expect(activity.current != nil, "Another page ending leaves the current check alone")
+    #expect(!activity.checks.isEmpty, "Another page ending leaves the current check alone")
     activity.checkEnded(page: checked)
-    #expect(activity.current == nil)
+    #expect(activity.checks.isEmpty)
   }
 }
 
@@ -166,8 +167,8 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
   let activity = CheckActivity(queue: { _, _ in throw Unreadable() })
   var page = PageRecordFixture.page
   page.name = "Synthetic"
-  activity.checkStage(.firstLoad, page: page)
-  #expect(activity.current == CheckActivity.Current(pageID: page.id, name: "Synthetic", stage: .firstLoad, queued: 0, nextPageID: nil))
+  activity.checkStage(.loading, page: page)
+  #expect(activity.checks.first == CheckActivity.Current(pageID: page.id, name: "Synthetic", stage: .loading))
 }
 
 // MARK: Presentation
@@ -212,21 +213,20 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 @Test func statusLineNamesTheStageAndQueue() {
   func line(_ stage: CheckStage, _ queued: Int) -> String {
     ActivityCopy.statusLine(
-      current: CheckActivity.Current(pageID: 1, name: "Synthetic", stage: stage, queued: queued, nextPageID: nil),
+      checks: [CheckActivity.Current(pageID: 1, name: "Synthetic", stage: stage)], queued: queued,
       nextWake: nil, hasScheduledPages: true, now: start, paused: false)
   }
-  #expect(line(.firstLoad, 0) == "Checking Synthetic, first load of 2")
-  #expect(line(.secondLoad, 1) == "Checking Synthetic, second load of 2, then 1 more page")
+  #expect(line(.loading, 0) == "Checking Synthetic, loading twice")
+  #expect(line(.loading, 1) == "Checking Synthetic, loading twice, then 1 more page")
   #expect(line(.comparing, 3) == "Checking Synthetic, comparing, then 3 more pages")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: start, hasScheduledPages: false, now: start, paused: false) == "Nothing scheduled")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: nil, hasScheduledPages: true, now: start, paused: false) == "Nothing scheduled")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: start.addingTimeInterval(-1), hasScheduledPages: true, now: start, paused: false) == "Check due")
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: start.addingTimeInterval(7200), hasScheduledPages: true, now: start, paused: false) == "Next check in 2 hours")
+  #expect(ActivityCopy.statusLine(checks: [], queued: 0, nextWake: start, hasScheduledPages: false, now: start, paused: false) == "Nothing scheduled")
+  #expect(ActivityCopy.statusLine(checks: [], queued: 0, nextWake: nil, hasScheduledPages: true, now: start, paused: false) == "Nothing scheduled")
+  #expect(ActivityCopy.statusLine(checks: [], queued: 0, nextWake: start.addingTimeInterval(-1), hasScheduledPages: true, now: start, paused: false) == "Check due")
+  #expect(ActivityCopy.statusLine(checks: [], queued: 0, nextWake: start.addingTimeInterval(7200), hasScheduledPages: true, now: start, paused: false) == "Next check in 2 hours")
 }
 
 @Test func checkingSentencesNameEachStage() {
-  #expect(ActivityCopy.checkingSentence(.firstLoad) == "Checking now. Loading the page.")
-  #expect(ActivityCopy.checkingSentence(.secondLoad) == "Checking now. Reading the page a second time to rule out noise.")
+  #expect(ActivityCopy.checkingSentence(.loading) == "Checking now. Loading the page twice to rule out noise.")
   #expect(ActivityCopy.checkingSentence(.comparing) == "Checking now. Comparing with what you last saw.")
   #expect(ActivityCopy.lastResult("No change. Checked just now") == "Last result: No change. Checked just now")
 }
@@ -261,11 +261,11 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
   confirming.pendingSince = start
   confirming.nextCheckAt = start.addingTimeInterval(45)
   let activity = CheckActivity(queue: { _, _ in (0, nil) })
-  activity.checkStage(.secondLoad, page: checked)
+  activity.checkStage(.loading, page: checked)
   let base = PagePresentation(checked).accessibilityLabel
   #expect(
     ActivityCopy.accessibilityLabel(for: checked, activity: activity, now: start)
-      == "\(base), Checking now. Reading the page a second time to rule out noise.")
+      == "\(base), Checking now. Loading the page twice to rule out noise.")
   #expect(
     ActivityCopy.accessibilityLabel(for: confirming, activity: activity, now: start)
       == "\(PagePresentation(confirming).accessibilityLabel), Looks different. Confirming in 45 seconds.")
@@ -278,7 +278,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 }
 
 @Test func versionTextReadsTripwiresBundleAndFallsBackToTheRelease() throws {
-  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.4 (5)")
+  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.5 (6)")
   #expect(AppVersion.text(bundle: .main) == "Tripwire \(TripwireRelease.version) (\(TripwireRelease.build))")
   try withScratchDirectory { directory in
     func bundle(_ name: String, identifier: String) throws -> Bundle {
@@ -295,7 +295,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let tripwire = try bundle("Synthetic", identifier: TripwireRelease.bundleIdentifier)
     let other = try bundle("Other", identifier: "com.example.other")
     #expect(AppVersion.text(bundle: tripwire) == "Tripwire 9.8.7 (65)")
-    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.4 (5)")
+    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.5 (6)")
   }
 }
 
@@ -363,10 +363,10 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 }
 
 @Test func statusLineReportsPausedChecksUnlessOneIsRunning() {
-  #expect(ActivityCopy.statusLine(current: nil, nextWake: start, hasScheduledPages: true, now: start, paused: true) == ActivityCopy.pausedLine)
+  #expect(ActivityCopy.statusLine(checks: [], queued: 0, nextWake: start, hasScheduledPages: true, now: start, paused: true) == ActivityCopy.pausedLine)
   #expect(ActivityCopy.pausedLine == "Paused while the screen is off or locked")
-  let current = CheckActivity.Current(pageID: 1, name: "Synthetic", stage: .firstLoad, queued: 0, nextPageID: nil)
-  #expect(ActivityCopy.statusLine(current: current, nextWake: nil, hasScheduledPages: true, now: start, paused: true) == "Checking Synthetic, first load of 2")
+  let current = CheckActivity.Current(pageID: 1, name: "Synthetic", stage: .loading)
+  #expect(ActivityCopy.statusLine(checks: [current], queued: 0, nextWake: nil, hasScheduledPages: true, now: start, paused: true) == "Checking Synthetic, loading twice")
 }
 
 @MainActor @Test func activityExcludesSchedulerBackoffAndTracksReorderDuringCheck() async throws {
@@ -383,21 +383,47 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
       entered = true
       await withCheckedContinuation { finish = $0 }
       return true
-    })
+    }, limit: { 1 })
     let activity = CheckActivity(store: store, now: { start }, excluded: { scheduler.effectiveBackoff(at: $0) })
     scheduler.start()
     for _ in 0..<1000 where !entered { await Task.yield() }
     #expect(entered)
-    activity.checkStage(.firstLoad, page: current)
-    #expect(activity.current?.queued == 2)
-    #expect(activity.current?.nextPageID == first.id)
+    activity.checkStage(.loading, page: current)
+    #expect(activity.queued == 2)
+    #expect(activity.nextPageID == first.id)
     try store.movePage(pageID: second.id, toIndex: 0)
     activity.refreshQueue()
-    #expect(activity.current?.queued == 2)
-    #expect(activity.current?.nextPageID == second.id)
+    #expect(activity.queued == 2)
+    #expect(activity.nextPageID == second.id)
     #expect(scheduler.effectiveBackoff(at: start.addingTimeInterval(300)).isEmpty)
     scheduler.stop()
     finish?.resume()
     await scheduler.stopAndDrain()
   }
+}
+
+@MainActor @Test func activityTracksSeveralChecksAndNamesTheNextWaitingPage() async throws {
+  try await withStore { _, store in
+    let pages = try ["One", "Two", "Three", "Four"].map { try add(store, $0) }
+    let activity = CheckActivity(store: store, now: { start })
+    activity.checkStage(.loading, page: pages[0])
+    activity.checkStage(.comparing, page: pages[1])
+    #expect(activity.checks.map(\.pageID) == Array(pages.prefix(2)).map(\.id))
+    #expect(activity.queued == 2)
+    #expect(activity.nextPageID == pages[2].id)
+    activity.checkEnded(page: pages[0])
+    #expect(activity.checks.map(\.pageID) == [pages[1].id])
+    #expect(activity.queued == 3)
+    #expect(activity.nextPageID == pages[0].id)
+  }
+}
+
+@Test func statusLineCountsPagesWhenSeveralAreChecked() {
+  let checks = (1...3).map { CheckActivity.Current(pageID: Int64($0), name: "Synthetic", stage: .loading) }
+  func line(_ count: Int, _ queued: Int) -> String {
+    ActivityCopy.statusLine(checks: Array(checks.prefix(count)), queued: queued, nextWake: nil, hasScheduledPages: true, now: start, paused: false)
+  }
+  #expect(line(2, 0) == "Checking 2 pages")
+  #expect(line(3, 1) == "Checking 3 pages, then 1 more page")
+  #expect(line(3, 2) == "Checking 3 pages, then 2 more pages")
 }

@@ -23,3 +23,9 @@ extension SettingKey where Value == Double {
   /// The main window's sidebar width in points, clamped by the window when restored.
   public static var sidebarWidth: Self { Self(name: "sidebarWidth", defaultValue: 210) }
 }
+
+extension SettingKey where Value == Int {
+  /// How many pages are checked at the same time. Each check loads its page twice at once.
+  public static var checksAtOnce: Self { Self(name: "checksAtOnce", defaultValue: 4) }
+  public static var checksAtOnceRange: ClosedRange<Int> { 1...8 }
+}
