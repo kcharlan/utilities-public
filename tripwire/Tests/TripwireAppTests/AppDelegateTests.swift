@@ -74,10 +74,10 @@ import WebKit
   console.show()
   #expect(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false))
   #expect(consolePresentations == 2)
-  model.saveSettings(interval: 3600, threshold: 3, appearance: .dark)
+  model.saveSettings(interval: 3600, threshold: 3, appearance: .dark, checksAtOnce: SettingKey.checksAtOnce.defaultValue)
   #expect(console.window?.appearance?.name == .darkAqua)
   #expect(openBrowser.window.appearance?.name == .darkAqua)
-  model.saveSettings(interval: 3600, threshold: 3, appearance: .system)
+  model.saveSettings(interval: 3600, threshold: 3, appearance: .system, checksAtOnce: SettingKey.checksAtOnce.defaultValue)
   #expect(console.window?.appearance == nil)
   #expect(openBrowser.window.appearance == nil)
   console.window?.close()
@@ -114,7 +114,7 @@ import WebKit
   model.error = nil
   delegate.showSettings(nil)
   #expect(!model.showSettings)
-  #expect(!SettingsView(model: model).commit(interval: 120, threshold: 5, appearance: .dark))
+  #expect(!SettingsView(model: model).commit(interval: 120, threshold: 5, appearance: .dark, checksAtOnce: SettingKey.checksAtOnce.defaultValue))
   #expect(try store.value(.defaultIntervalSeconds) == 3600)
   var cleared = false
   model.clearSignIn = { cleared = true }
@@ -129,7 +129,7 @@ import WebKit
   #expect(delegate.model?.error == nil)
   delegate.showSettings(nil)
   #expect(model.showSettings)
-  #expect(SettingsView(model: model).commit(interval: 120, threshold: 5, appearance: .dark))
+  #expect(SettingsView(model: model).commit(interval: 120, threshold: 5, appearance: .dark, checksAtOnce: SettingKey.checksAtOnce.defaultValue))
   #expect(try store.value(.defaultIntervalSeconds) == 120)
   delegate.console?.window?.close()
 }
@@ -137,9 +137,10 @@ import WebKit
 @MainActor private final class GatedDelegateLoader: PageLoading {
   var entered = false
   var continuations: [CheckedContinuation<Void, Never>] = []
+  var open = false
   func load(_ url: URL) async -> LoadResult {
     entered = true
-    await withCheckedContinuation { continuations.append($0) }
+    if !open { await withCheckedContinuation { continuations.append($0) } }
     return .failed(.timeout)
   }
 }
@@ -151,6 +152,7 @@ import WebKit
   defer { try? FileManager.default.removeItem(at: home) }
   let paths = TripwirePaths(home: home)
   let store = try Store.open(paths.database, mode: .readWrite)
+  try store.set(.checksAtOnce, 1)
   let now = Date().addingTimeInterval(-30)
   let url = try #require(URL(string: "https://example.invalid"))
   let blocked = try store.addPage(name: "Blocked", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
@@ -167,11 +169,13 @@ import WebKit
   for _ in 0..<2000 where loader.continuations.count < 2 { await Task.yield() }
   #expect(loader.entered)
   #expect(failures == 1)
-  let activity = try #require(delegate.model?.activity.current)
-  #expect(activity.pageID == current.id)
+  let activity = try #require(delegate.model?.activity)
+  #expect(activity.checks.map(\.pageID) == [current.id])
   #expect(activity.queued == 1)
   #expect(activity.nextPageID == next.id)
   delegate.scheduler?.stop()
+  #expect(loader.continuations.count == 2)
+  loader.open = true
   for continuation in loader.continuations { continuation.resume() }
   await delegate.scheduler?.stopAndDrain()
   delegate.applicationWillTerminate(Notification(name: .init("test")))
@@ -211,4 +215,57 @@ import WebKit
   #expect(!delegate.validateMenuItem(down))
   delegate.moveUp(nil)
   #expect(model.pages.map(\.id) == [second.id, first.id])
+}
+
+@MainActor private final class TwoPageGate: PageLoading {
+  var open = false
+  var gates: [String: [CheckedContinuation<Void, Never>]] = [:]
+  var released: Set<String> = []
+  func load(_ url: URL) async -> LoadResult {
+    let key = url.lastPathComponent
+    if !open && !released.contains(key) { await withCheckedContinuation { gates[key, default: []].append($0) } }
+    return .failed(.timeout)
+  }
+  func release(_ key: String) {
+    released.insert(key)
+    let pending = gates.removeValue(forKey: key) ?? []
+    for gate in pending { gate.resume() }
+  }
+  func releaseAll() {
+    open = true
+    for key in Array(gates.keys) { release(key) }
+  }
+}
+
+@MainActor @Test func delegateRefreshesQueueAfterConcurrentRunnerFailure() async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-delegate-parallel-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let paths = TripwirePaths(home: home)
+  let store = try Store.open(paths.database, mode: .readWrite)
+  let now = Date().addingTimeInterval(-30)
+  let failed = try store.addPage(name: "Failed", url: #require(URL(string: "https://example.invalid/failed")), mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let running = try store.addPage(name: "Running", url: #require(URL(string: "https://example.invalid/running")), mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  var db: OpaquePointer?
+  #expect(sqlite3_open(paths.database.path, &db) == SQLITE_OK)
+  #expect(sqlite3_exec(db, "CREATE TRIGGER synthetic_failure BEFORE UPDATE ON pages WHEN OLD.id = \(failed.id) BEGIN SELECT RAISE(FAIL, 'synthetic failure'); END", nil, nil, nil) == SQLITE_OK)
+  sqlite3_close(db)
+  let loader = TwoPageGate()
+  var failures = 0
+  let delegate = AppDelegate(paths: paths, makeLoader: { loader }, presentConsoleWindow: { _ in }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in failures += 1 })
+  delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
+  for _ in 0..<2000 where (loader.gates["failed"]?.count ?? 0) < 2 || (loader.gates["running"]?.count ?? 0) < 2 { await Task.yield() }
+  #expect(loader.gates["failed"]?.count == 2)
+  #expect(loader.gates["running"]?.count == 2)
+  loader.release("failed")
+  for _ in 0..<2000 where failures == 0 { await Task.yield() }
+  #expect(failures == 1)
+  #expect(delegate.model?.activity.checks.map(\.pageID) == [running.id])
+  #expect(delegate.model?.activity.queued == 0)
+  #expect(delegate.model?.activity.nextPageID == nil)
+  delegate.scheduler?.stop()
+  loader.releaseAll()
+  await delegate.scheduler?.stopAndDrain()
+  delegate.applicationWillTerminate(Notification(name: .init("test")))
 }

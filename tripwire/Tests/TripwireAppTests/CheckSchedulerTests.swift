@@ -323,7 +323,7 @@ import TripwireCore
   finish?.resume()
   await task.value
   #expect(drained)
-  #expect(scheduler.checking == nil)
+  #expect(scheduler.checking.isEmpty)
 }
 
 @MainActor @Test func clearingSignInWaitsForLoadAndResumesAfterFailure() async throws {
@@ -425,7 +425,7 @@ import TripwireCore
       reportFailure: { _ in Issue.record("Unexpected error") }, due: due, next: { _ in nil },
       wait: { [weak self] date in await self?.wait(date) }, check: check, resumeDelay: resumeDelay)
     scheduler.stateChanged = { [weak self] page, next, paused in
-      self?.states.append(State(page: page?.id, next: next, paused: paused))
+      self?.states.append(State(page: page.first?.id, next: next, paused: paused))
     }
     return scheduler
   }
@@ -536,7 +536,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   await settle()
   #expect(calls == 1)
   #expect(fixture.waits.isEmpty)
-  #expect(scheduler.checking == nil)
+  #expect(scheduler.checking.isEmpty)
   #expect(!fixture.states[drained...].contains { $0.page != nil })
   #expect(fixture.states.last == SuspendFixture.State(page: nil, next: nil, paused: true))
   scheduler.start()

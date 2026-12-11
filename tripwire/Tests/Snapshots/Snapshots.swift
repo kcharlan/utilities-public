@@ -31,10 +31,10 @@ import TripwireCore
         if scene.hasPrefix("checking") {
           // Fewer cards so the checked and confirming rows fit above the fold.
           if scene == "checking" { for page in model.pages where ["Synthetic change", "Synthetic pause"].contains(page.name) { try model.store.deletePage(pageID: page.id) }; try model.reload() }
-          let name = scene == "checking" ? "Text" : "Refused"
-          try SyntheticPages.startCheck(on: name, stage: scene == "checking" ? .loading : .comparing, in: model)
-          if scene == "checking-detail" { model.selection = model.pages.first(where: { $0.name == name })?.id }
-          guard let current = model.activity.current, current.name == name, current.queued > 0, let next = current.nextPageID, next != current.pageID,
+          let names = scene == "checking" ? ["Text", "Refused"] : ["Refused"]
+          try SyntheticPages.startCheck(on: names, stage: scene == "checking" ? .loading : .comparing, in: model)
+          if scene == "checking-detail" { model.selection = model.pages.first(where: { $0.name == "Refused" })?.id }
+          guard model.activity.checks.map(\.name) == names, model.activity.queued > 0, let next = model.activity.nextPageID, !model.activity.isChecking(next),
             model.pages.contains(where: { ActivityCopy.confirming($0, now: Date()) != nil }), model.activity.lastFinished != nil else { fatalError("Check activity fixture is incomplete") }
         }
         if ["changed", "failing", "refused", "text"].contains(scene) {
@@ -58,7 +58,7 @@ import TripwireCore
         if scene == "editor" { root = AnyView(PageEditorView(model: model, page: nil, initialError: "Enter a full HTTP or HTTPS address without a username or password.")) }
         else if scene == "settings" { root = AnyView(SettingsView(model: model)) }
         else { root = AnyView(MainView(model: model)) }
-        let size = scene == "editor" ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 500) : NSSize(width: 1060, height: 700)
+        let size = scene == "editor" ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 540) : NSSize(width: 1060, height: 700)
         let path = home.appendingPathComponent("\(scene)-\(dark ? "dark" : "light").png")
         backgrounds.append(try render(root, size: size, dark: dark, path: path))
       }

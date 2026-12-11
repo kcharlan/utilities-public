@@ -17,18 +17,16 @@ enum CheckStage: Equatable, Sendable { case loading, comparing }
     var pageID: Int64
     var name: String
     var stage: CheckStage
-    /// Other pages due now, after this one.
-    var queued: Int
-    /// The page scheduled to be checked after this one, if any.
-    var nextPageID: Int64?
   }
   struct Finished: Equatable {
     var name: String
     var result: String
     var at: Date
   }
-  typealias Queue = (_ excluding: Int64, _ now: Date) throws -> (queued: Int, next: Int64?)
-  private(set) var current: Current?
+  typealias Queue = (_ excluding: Set<Int64>, _ now: Date) throws -> (queued: Int, next: Int64?)
+  private(set) var checks: [Current] = []
+  private(set) var queued = 0
+  private(set) var nextPageID: Int64?
   private(set) var lastFinished: Finished?
   private let queue: Queue
   private let now: () -> Date
@@ -38,34 +36,33 @@ enum CheckStage: Equatable, Sendable { case loading, comparing }
   }
   convenience init(store: Store, now: @escaping () -> Date = Date.init, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) {
     self.init(
-      queue: { id, date in
-        let exclusions = excluded(date).union([id])
+      queue: { ids, date in
+        let exclusions = excluded(date).union(ids)
         let due = try store.dueOrder(at: date, excluding: exclusions)
         return (due.count, try due.first ?? store.nextFuturePageID(at: date, excluding: exclusions))
       }, now: now)
   }
   func checkStage(_ stage: CheckStage, page: PageRecord) {
-    var next = Current(pageID: page.id, name: page.name, stage: stage, queued: 0, nextPageID: nil)
-    if let (queued, nextID) = try? queue(page.id, now()) {
-      next.queued = queued
-      next.nextPageID = nextID
-    }
-    current = next
+    let current = Current(pageID: page.id, name: page.name, stage: stage)
+    if let index = checks.firstIndex(where: { $0.pageID == page.id }) { checks[index] = current }
+    else { checks.append(current) }
+    refreshQueue()
   }
-  /// Recounts the queue after requests made while a check runs, such as Check all now.
+  /// Recounts the queue after requests made while checks run.
   func refreshQueue() {
-    guard var current, let (queued, nextID) = try? queue(current.pageID, now()) else { return }
-    current.queued = queued
-    current.nextPageID = nextID
-    self.current = current
+    guard !checks.isEmpty else { queued = 0; nextPageID = nil; return }
+    guard let (count, next) = try? queue(Set(checks.map(\.pageID)), now()) else { return }
+    queued = count; nextPageID = next
   }
   func checkEnded(page: PageRecord) {
-    if current?.pageID == page.id { current = nil }
+    checks.removeAll { $0.pageID == page.id }
+    refreshQueue()
   }
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
     lastFinished = Finished(name: after.name, result: Copy.checkResult(decision.outcome), at: now())
   }
-  func isChecking(_ pageID: Int64) -> Bool { current?.pageID == pageID }
+  func isChecking(_ pageID: Int64) -> Bool { checks.contains { $0.pageID == pageID } }
+  func stage(for pageID: Int64) -> CheckStage? { checks.first { $0.pageID == pageID }?.stage }
 }
 
 /// Sentences for check activity, shared by the header, rows, detail view and accessibility.
@@ -98,13 +95,11 @@ enum ActivityCopy {
   }
   /// The always-visible status line.
   static func statusLine(
-    current: CheckActivity.Current?, nextWake: Date?, hasScheduledPages: Bool, now: Date, paused: Bool
+    checks: [CheckActivity.Current], queued: Int, nextWake: Date?, hasScheduledPages: Bool, now: Date, paused: Bool
   ) -> String {
-    if let current {
-      var line = "Checking \(current.name), \(stagePhrase(current.stage))"
-      if current.queued > 0 {
-        line += ", then \(current.queued) more \(current.queued == 1 ? "page" : "pages")"
-      }
+    if !checks.isEmpty {
+      var line = checks.count == 1 ? "Checking \(checks[0].name), \(stagePhrase(checks[0].stage))" : "Checking \(checks.count) pages"
+      if queued > 0 { line += ", then \(queued) more \(queued == 1 ? "page" : "pages")" }
       return line
     }
     if paused { return pausedLine }
@@ -130,8 +125,8 @@ enum ActivityCopy {
     for page: PageRecord, activity: CheckActivity, now: Date
   ) -> String {
     let base = PagePresentation(page).accessibilityLabel
-    if let current = activity.current, current.pageID == page.id {
-      return "\(base), \(checkingSentence(current.stage))"
+    if let stage = activity.stage(for: page.id) {
+      return "\(base), \(checkingSentence(stage))"
     }
     if let confirming = confirming(page, now: now) { return "\(base), \(confirming)" }
     return base

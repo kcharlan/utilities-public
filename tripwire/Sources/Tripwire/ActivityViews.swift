@@ -28,12 +28,12 @@ struct CheckStatusLine: View {
   let now: Date
   var text: String {
     ActivityCopy.statusLine(
-      current: model.activity.current, nextWake: model.nextWake,
+      checks: model.activity.checks, queued: model.activity.queued, nextWake: model.nextWake,
       hasScheduledPages: model.pages.contains { !$0.paused }, now: now, paused: model.checksPaused)
   }
   var body: some View {
     HStack(spacing: 6) {
-      if model.activity.current != nil { ActivityRing(label: text).accessibilityHidden(true) }
+      if !model.activity.checks.isEmpty { ActivityRing(label: text).accessibilityHidden(true) }
       Text(text).font(.callout).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
     }.accessibilityElement(children: .combine).accessibilityLabel(text)
   }
@@ -68,10 +68,10 @@ struct PageStatusText: View {
   var body: some View {
     let status = idleText ?? Copy.statusSentence(for: page, relativeTime: relativeTime)
     VStack(alignment: alignment, spacing: 2) {
-      if let current = model.activity.current, current.pageID == page.id {
+      if let stage = model.activity.stage(for: page.id) {
         HStack(spacing: 6) {
-          ActivityRing(label: ActivityCopy.checkingSentence(current.stage)).accessibilityHidden(true)
-          Text(ActivityCopy.checkingSentence(current.stage))
+          ActivityRing(label: ActivityCopy.checkingSentence(stage)).accessibilityHidden(true)
+          Text(ActivityCopy.checkingSentence(stage))
         }.accessibilityElement(children: .combine)
         Text(ActivityCopy.lastResult(status)).font(.caption).foregroundStyle(Theme.dim)
       } else if let confirming = ActivityCopy.confirming(page, now: now) {

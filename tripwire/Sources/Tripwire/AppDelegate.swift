@@ -96,6 +96,7 @@ import WebKit
       scheduler.stateChanged = { [weak model] _, next, paused in
         model?.nextWake = next
         model?.checksPaused = paused
+        model?.activity.refreshQueue()
       }
       runner.activity = model.activity
       effects.add(model.activity)
