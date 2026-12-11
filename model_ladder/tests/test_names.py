@@ -57,8 +57,22 @@ def test_classify_row_shape(ml):
         "id": "id-s1", "name": "Alpha Test 1 (High, Tag)", "maker": "Example Lab", "family": "Alpha Test 1",
         "family_key": '["Example Lab", "Alpha Test 1"]', "rung": "high", "tags": ["Tag"],
         "scores": {key: 50 if key == "intelligence" else None for key, *_ in ml.INDEXES},
-        "cost": 2.5, "axes": {"cost": 2.5}, "extras": {}, "total_cost": 9.0, "release_date": "2026-02-03", "problem": None,
+        "cost": 2.5, "axes": {"cost": 2.5, "time": None}, "extras": {}, "total_cost": 9.0, "release_date": "2026-02-03", "problem": None,
     }
+
+
+def test_first_answer_wait_is_read_or_none(ml):
+    assert ml.classify([model("Invented", 1, wait=2.5)])[0]["axes"]["time"] == 2.5
+    for value in (0, -1, None, "3", True, float("nan"), float("inf"), 10**400):
+        item = model("Invented", 1)
+        item["performance_v3"] = {"mean_time_to_first_answer_token_seconds": value}
+        assert ml.classify([item])[0]["axes"]["time"] is None
+    for block in ({}, None, []):
+        item = model("Invented", 1)
+        item["performance_v3"] = block
+        assert ml.classify([item])[0]["axes"]["time"] is None
+    del item["performance_v3"]
+    assert ml.classify([item])[0]["axes"]["time"] is None
 
 
 def test_cost_zero_and_null_are_none(ml):

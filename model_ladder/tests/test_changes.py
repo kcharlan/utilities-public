@@ -14,6 +14,17 @@ def test_diff_none_without_previous(ml):
     assert ml.diff_rows(None, snap([])) is None
 
 
+def test_first_answer_wait_alone_is_not_a_change(ml):
+    assert ml.diff_rows(snap([model("Invented", 5, 1, wait=2)]),
+                        snap([model("Invented", 5, 1, wait=3)]))["changed"] == []
+
+
+def test_first_answer_wait_is_left_out_of_reported_axes(ml):
+    diff = ml.diff_rows(snap([model("Invented", 5, 1, wait=2)]),
+                        snap([model("Invented", 5, 2, wait=3)]))
+    assert diff["changed"][0]["axes"] == {"cost": [1, 2]}
+
+
 def test_diff_added_removed_changed(ml):
     old = snap([model("Alpha Test 1 (high)", 50.04, 1.5), model("Beta Test 2", 30, 2.0),
                 model("Gamma Test 3", 20, 1.0)])

@@ -1,5 +1,11 @@
 # Lessons learned
 
+## 2026-12-11: Bound logarithmic chart padding
+
+Padding finite positive values can underflow to zero or overflow to infinity.
+Clamp the padded bounds before logarithms and tick generation, and exercise both
+floating-point extremes with a guard that contains a stalled tick loop.
+
 ## 2026-12-09: Fix the date range for dense chart hit tests
 
 A wider all-history range changed the overlap of release dots on phones.

@@ -3,7 +3,7 @@ import io
 import json
 import subprocess
 import urllib.error
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -60,6 +60,22 @@ class Opener:
         if isinstance(item, Exception):
             raise item
         return item
+
+
+def test_first_answer_wait_never_fails_the_fetch(ml, tmp_path):
+    blocks = [{"mean_time_to_first_answer_token_seconds": value}
+              for value in (0, -1, None, "3", True, float("nan"), float("inf"), 10**400)]
+    blocks += [{}, None, []]
+    for i, block in enumerate(blocks + ["missing"]):
+        item = model("Invented", 1)
+        if block == "missing":
+            del item["performance_v3"]
+        else:
+            item["performance_v3"] = block
+        result = ml.fetch_all(SECRET, open_url=Opener([Response(page([item]))]))
+        assert len(result["models"]) == 1
+        path = ml.save_snapshot(tmp_path / str(i), result, datetime.now(timezone.utc))
+        assert ml.classify(ml.read_snapshot(path)["models"])[0]["axes"]["time"] is None
 
 
 def http_error(code, headers=None):

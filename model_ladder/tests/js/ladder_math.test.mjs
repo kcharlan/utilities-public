@@ -27,9 +27,13 @@ const m = loadMath();
 const ORDER = ["max", "xhigh", "high", "medium", "low", "minimal", "non-reasoning"];
 const MAKER = "Example Lab";
 const AA_AXIS = {key: "cost", label: "Cost per task", unit: "money", per: "per task"};
+const WAIT_AXIS = {key: "wait", label: "Time to first answer", unit: "seconds", per: "per response", standalone: true, tracked: false, notice: "Invented axis notice."};
 const AXIS_FORMAT_CASES = [
   [null, "money", ""], [1.25, "money", "$1.25"],
   [59.6, "time", "1:00"], [3599.6, "time", "1:00:00"],
+  [null, "seconds", ""], [undefined, "seconds", ""], [0, "seconds", "0 s"],
+  [0.94, "seconds", "0.9 s"], [8.12, "seconds", "8.1 s"], [22.04, "seconds", "22 s"],
+  [59.94, "seconds", "59.9 s"], [59.96, "seconds", "1:00"], [241.84, "seconds", "4:02"],
   [999, "tokens", "999 tokens"], [1499, "tokens", "1k tokens"],
 ];
 
@@ -41,6 +45,14 @@ test("axis formatting, labels and checked freshness", () => {
   assert.deepEqual(m.checkedText("2026-01-01T23:30:00Z", now, 12), {text: "Last checked less than an hour ago", stale: false});
   assert.deepEqual(m.checkedText("2026-01-01T00:00:00Z", now, 12), {text: "Last checked 24 hours ago", stale: true});
   assert.deepEqual(m.checkedText("invalid", now, 12), {text: "Check time unknown", stale: true});
+});
+
+test("untracked axis changes do not count as movement", () => {
+  const changes = {changed: [
+    {id: "wait-only", scores: {test: [40, 40]}, axes: {wait: [1, 3]}, extras: {}},
+    {id: "score", scores: {test: [40, 41]}, axes: {wait: [1, 3]}, extras: {}},
+  ]};
+  assert.deepEqual(m.changesToShow(changes, "whole", "test", WAIT_AXIS).map(r => r.id), ["score"]);
 });
 
 test("rows use the selected axis and retain missing values", () => {
@@ -71,12 +83,17 @@ test("findings use each axis unit and its extremes wording", () => {
   for (const [axis, least, most, unit] of [
     [AA_AXIS, "Cheapest", "Most expensive", "$"],
     [{key: "time", label: "Time per prompt", unit: "time", per: "per prompt"}, "Least time per point", "Most time per point", ":"],
+    [WAIT_AXIS, "Least time per point", "Most time per point", " s per point"],
     [{key: "tokens", label: "Output tokens", unit: "tokens", per: "per prompt"}, "Fewest output tokens per point", "Most output tokens per point", "tokens"],
   ]) {
     const text = m.findings(pareto, steps, "whole", axis).join("\n");
     assert.ok(text.includes(least));
     assert.ok(text.includes(most));
     assert.ok(text.includes(unit));
+    if (axis === WAIT_AXIS) {
+      assert.ok(text.includes("Least time per point step on the frontier: Beta Test 1 Medium to Beta Test 1 High, 0.1 s per point."));
+      assert.ok(text.includes("Most time per point step on the frontier: Alpha Test 1 High to Alpha Test 1 Max, 3 s per point."));
+    }
   }
 });
 
@@ -133,7 +150,7 @@ test("starting ladder places frontier, dominated and unpriced starts", () => {
 });
 
 test("step sentences cover every copy rule for money and time", () => {
-  for (const [axis, x, per] of [[AA_AXIS, "$2.00", "$1.00"], [{label: "Time per prompt", unit: "time"}, "0:02", "0:01"]]) {
+  for (const [axis, x, per] of [[AA_AXIS, "$2.00", "$1.00"], [{label: "Time per prompt", unit: "time"}, "0:02", "0:01"], [WAIT_AXIS, "2 s", "1 s"]]) {
     const a = axis.label[0].toLowerCase() + axis.label.slice(1);
     for (const [step, direction, expected] of [
       [{points: 0, cost: 0}, "up", `Same score and ${a}`],

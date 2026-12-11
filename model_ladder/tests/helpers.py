@@ -22,7 +22,7 @@ def fake_source(key, rows, **fields) -> dict:
     return source
 
 
-def model(name, index=None, cost=None, maker="Example Lab", slug=None, release="2026-01-01", total=None, scores=None, *, model_id=None) -> dict:
+def model(name, index=None, cost=None, maker="Example Lab", slug=None, release="2026-01-01", total=None, scores=None, *, model_id=None, wait=None) -> dict:
     slug = slug or re.sub(r"[^a-z0-9]", "-", name.lower())
     return {
         "slug": slug,
@@ -42,7 +42,7 @@ def model(name, index=None, cost=None, maker="Example Lab", slug=None, release="
         },
         "pricing": {},
         "performance": {},
-        "performance_v3": {},
+        "performance_v3": {} if wait is None else {"mean_time_to_first_answer_token_seconds": wait},
     }
 
 
