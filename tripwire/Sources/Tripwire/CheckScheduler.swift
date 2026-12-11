@@ -28,6 +28,12 @@ import TripwireCore
   private var running = false
   private var resumeTask: Task<Void, Never>?
   private let limit: () -> Int
+  private let memoryLevel: () -> MemoryLevel
+  private let memoryRecheck: TimeInterval
+  static let defaultMemoryRecheck: TimeInterval = 60
+  private(set) var memory = MemoryState.normal
+  var memoryChanged: ((MemoryState) -> Void)?
+  private var memoryReported = false
   private var tasks: [Int64: Task<Void, Never>] = [:]
   private(set) var checking: [PageRecord] = []
   private(set) var nextWake: Date?
@@ -38,8 +44,11 @@ import TripwireCore
     reportFailure: @escaping (String) -> Void,
     due: DueQuery? = nil, next: NextQuery? = nil, wait: ((Date?) async -> Void)? = nil,
     check: ((PageRecord) async -> Bool)? = nil, resumeDelay: Duration = CheckScheduler.defaultResumeDelay,
-    limit: (() -> Int)? = nil
+    limit: (() -> Int)? = nil, memoryLevel: @escaping () -> MemoryLevel = { .normal },
+    memoryRecheck: TimeInterval = CheckScheduler.defaultMemoryRecheck
   ) {
+    self.memoryLevel = memoryLevel
+    self.memoryRecheck = memoryRecheck
     self.limit = limit ?? { (try? store.value(.checksAtOnce)) ?? SettingKey.checksAtOnce.defaultValue }
     self.due = due ?? { try store.nextDuePage(at: $0, excluding: $1) }
     self.next = next ?? { try store.nextCheckDate(excluding: $0) }
@@ -112,7 +121,29 @@ import TripwireCore
   private func publish() { stateChanged?(checking, nextWake, suspended) }
   private var slots: Int {
     let range = SettingKey.checksAtOnceRange
-    return min(max(limit(), range.lowerBound), range.upperBound)
+    let configured = min(max(limit(), range.lowerBound), range.upperBound)
+    let level = memoryLevel()
+    noteMemory(level, configured: configured)
+    return level == .elevated ? 1 : configured
+  }
+  private func noteMemory(_ level: MemoryLevel, configured: Int) {
+    let next: MemoryState
+    switch level {
+    case .unreadable: next = .unreadable
+    case .elevated where configured > 1:
+      if case .slowed = memory { return }
+      next = .slowed(since: now())
+    default: next = .normal
+    }
+    guard next != memory || !memoryReported else { return }
+    memoryReported = true
+    memory = next
+    memoryChanged?(next)
+  }
+  private func recheck(_ date: Date?) -> Date? {
+    guard memory != .normal else { return date }
+    let soon = now().addingTimeInterval(memoryRecheck)
+    return min(date ?? soon, soon)
   }
   private var unavailable: Set<Int64> { Set(backedOff.keys).union(checking.map(\.id)) }
   private func finished(_ page: PageRecord, success: Bool) {
@@ -132,8 +163,10 @@ import TripwireCore
       }
       backedOff = backedOff.filter { $0.value > now() }
       do {
-        while !Task.isCancelled, !suspended, checking.count < slots,
-          let page = try due(now(), unavailable), !checking.contains(where: { $0.id == page.id }) {
+        while !Task.isCancelled, !suspended {
+          let availableSlots = slots
+          guard !Task.isCancelled, !suspended, checking.count < availableSlots,
+            let page = try due(now(), unavailable), !checking.contains(where: { $0.id == page.id }) else { break }
           checking.append(page); nextWake = nil
           tasks[page.id] = Task { [weak self] in
             guard let self else { return }
@@ -149,19 +182,22 @@ import TripwireCore
           let date = try next(Set(backedOff.keys))
           nextWake = [date, backedOff.values.min()].compactMap { $0 }.min()
           publish()
-          await waitUntil(nextWake, idle: true)
+          await waitUntil(recheck(nextWake), idle: true)
         } else {
           var wake: Date?
-          if checking.count < slots {
+          let availableSlots = slots
+          guard !Task.isCancelled else { break }
+          if suspended { continue }
+          if checking.count < availableSlots {
             wake = [try next(unavailable), backedOff.values.min()].compactMap { $0 }.min()
           }
-          await waitUntil(wake, idle: false)
+          await waitUntil(recheck(wake), idle: false)
         }
       } catch {
         reportFailure(error.localizedDescription)
         let retry = now().addingTimeInterval(backoff)
         if checking.isEmpty { nextWake = retry; publish() }
-        await waitUntil(retry, idle: checking.isEmpty)
+        await waitUntil(recheck(retry), idle: checking.isEmpty)
       }
     }
     let draining = Array(tasks.values)

@@ -34,7 +34,7 @@ import TripwireCore
     pages.append(page)
     return page
   }
-  func scheduler(limit: @escaping () -> Int) -> CheckScheduler {
+  func scheduler(limit: @escaping () -> Int, memory: @escaping () -> MemoryLevel = { .normal }, recheck: TimeInterval = CheckScheduler.defaultMemoryRecheck, resumeDelay: Duration = CheckScheduler.defaultResumeDelay) -> CheckScheduler {
     let time = time
     let runner = CheckRunner(
       store: store, loader: IdleLoader(), effects: IdleEffects(), now: { time },
@@ -55,7 +55,7 @@ import TripwireCore
         active -= 1
         try? store.setPaused(true, pageID: page.id, at: time)
         return true
-      }, limit: limit)
+      }, resumeDelay: resumeDelay, limit: limit, memoryLevel: memory, memoryRecheck: recheck)
   }
   func release(_ id: Int64) { gates.removeValue(forKey: id)?.resume() }
   func waitForStarts(_ count: Int) async {
@@ -175,4 +175,103 @@ import TripwireCore
   for gate in gates.values { gate.resume() }
   await scheduler.stopAndDrain()
   try? FileManager.default.removeItem(at: checks.home)
+}
+
+@MainActor @Test func memoryPressureRunsOneCheckAtATimeUntilItClears() async throws {
+  let checks = try GatedChecks(pages: 4)
+  let ids = checks.pages.map(\.id)
+  var level = MemoryLevel.elevated
+  let scheduler = checks.scheduler(limit: { 4 }, memory: { level })
+  var states: [MemoryState] = []
+  scheduler.memoryChanged = { states.append($0) }
+  scheduler.start()
+  await checks.waitForStarts(1)
+  #expect(checks.started == [ids[0]])
+  #expect(scheduler.memory == .slowed(since: checks.time))
+  checks.release(ids[0])
+  await checks.waitForStarts(2)
+  #expect(checks.started == [ids[0], ids[1]])
+  #expect(checks.maximum == 1)
+  level = .normal
+  checks.release(ids[1])
+  await checks.waitForStarts(4)
+  #expect(checks.started == ids)
+  #expect(checks.maximum == 2)
+  #expect(states == [.slowed(since: checks.time), .normal])
+  await checks.finish(scheduler)
+}
+
+@MainActor @Test func memoryPressureArrivingMidRoundStopsFurtherStarts() async throws {
+  let checks = try GatedChecks(pages: 4)
+  let ids = checks.pages.map(\.id)
+  var level = MemoryLevel.normal
+  let scheduler = checks.scheduler(limit: { 2 }, memory: { level })
+  scheduler.start()
+  await checks.waitForStarts(2)
+  level = .elevated
+  checks.release(ids[0])
+  for _ in 0..<2000 where checks.active != 1 { await Task.yield() }
+  for _ in 0..<50 { await Task.yield() }
+  #expect(checks.started == [ids[0], ids[1]])
+  checks.release(ids[1])
+  await checks.waitForStarts(3)
+  #expect(checks.started == [ids[0], ids[1], ids[2]])
+  await checks.finish(scheduler)
+}
+
+@MainActor @Test func unreadableMemoryLevelKeepsTheLimitAndIsRecorded() async throws {
+  let checks = try GatedChecks(pages: 3)
+  let scheduler = checks.scheduler(limit: { 3 }, memory: { .unreadable })
+  scheduler.start()
+  await checks.waitForStarts(3)
+  #expect(checks.maximum == 3)
+  #expect(scheduler.memory == .unreadable)
+  await checks.finish(scheduler)
+}
+
+@MainActor @Test func pressureIsNotRecordedAsSlowingWhenTheLimitIsOne() async throws {
+  let checks = try GatedChecks(pages: 2)
+  let scheduler = checks.scheduler(limit: { 1 }, memory: { .elevated })
+  scheduler.start()
+  await checks.waitForStarts(1)
+  #expect(scheduler.memory == .normal)
+  await checks.finish(scheduler)
+}
+
+@MainActor @Test func memoryIsReadAgainWhileNotNormal() async throws {
+  let checks = try GatedChecks(pages: 1)
+  var reads = 0
+  let scheduler = checks.scheduler(limit: { 4 }, memory: { reads += 1; return .elevated }, recheck: 0.05)
+  scheduler.start()
+  await checks.waitForStarts(1)
+  let initial = reads
+  try await Task.sleep(for: .milliseconds(500))
+  #expect(reads > initial)
+  await checks.finish(scheduler)
+}
+
+@MainActor @Test func memoryObserverCanSuspendBeforeTheFirstCheck() async throws {
+  let checks = try GatedChecks(pages: 1)
+  var reads = 0
+  let scheduler = checks.scheduler(limit: { 4 }, memory: { reads += 1; return .elevated }, resumeDelay: .zero)
+  var armed = false
+  scheduler.waitArmed = { armed = true }
+  scheduler.memoryChanged = { _ in scheduler.setAvailable(false) }
+  scheduler.start()
+  for _ in 0..<2000 where !armed { await Task.yield() }
+  #expect(armed)
+  #expect(checks.started.isEmpty)
+  #expect(scheduler.checking.isEmpty)
+  let heldReads = reads
+  scheduler.kick()
+  armed = false
+  for _ in 0..<2000 where !armed { await Task.yield() }
+  #expect(armed)
+  #expect(reads == heldReads)
+  #expect(checks.started.isEmpty)
+  scheduler.memoryChanged = nil
+  scheduler.setAvailable(true)
+  await checks.waitForStarts(1)
+  #expect(checks.started == [checks.pages[0].id])
+  await checks.finish(scheduler)
 }
