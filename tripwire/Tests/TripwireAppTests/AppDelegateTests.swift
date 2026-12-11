@@ -136,10 +136,10 @@ import WebKit
 
 @MainActor private final class GatedDelegateLoader: PageLoading {
   var entered = false
-  var continuation: CheckedContinuation<Void, Never>?
+  var continuations: [CheckedContinuation<Void, Never>] = []
   func load(_ url: URL) async -> LoadResult {
     entered = true
-    await withCheckedContinuation { continuation = $0 }
+    await withCheckedContinuation { continuations.append($0) }
     return .failed(.timeout)
   }
 }
@@ -164,7 +164,7 @@ import WebKit
   var failures = 0
   let delegate = AppDelegate(paths: paths, makeLoader: { loader }, presentConsoleWindow: { _ in }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: { Issue.record("Unexpected quit") }, reportFailure: { _ in failures += 1 })
   delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
-  for _ in 0..<2000 where !loader.entered { await Task.yield() }
+  for _ in 0..<2000 where loader.continuations.count < 2 { await Task.yield() }
   #expect(loader.entered)
   #expect(failures == 1)
   let activity = try #require(delegate.model?.activity.current)
@@ -172,7 +172,7 @@ import WebKit
   #expect(activity.queued == 1)
   #expect(activity.nextPageID == next.id)
   delegate.scheduler?.stop()
-  loader.continuation?.resume()
+  for continuation in loader.continuations { continuation.resume() }
   await delegate.scheduler?.stopAndDrain()
   delegate.applicationWillTerminate(Notification(name: .init("test")))
 }

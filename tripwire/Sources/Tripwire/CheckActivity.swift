@@ -2,8 +2,8 @@ import Foundation
 import Observation
 import TripwireCore
 
-/// The part of a check that is running. A check whose first load fails skips the second.
-enum CheckStage: Equatable, Sendable { case firstLoad, secondLoad, comparing }
+/// The part of a check that is running. Both loads of a page run at the same time.
+enum CheckStage: Equatable, Sendable { case loading, comparing }
 
 /// The runner reports each stage of a check, then that it ended, however it ended.
 @MainActor protocol CheckActivityReporting: AnyObject {
@@ -72,15 +72,13 @@ enum CheckStage: Equatable, Sendable { case firstLoad, secondLoad, comparing }
 enum ActivityCopy {
   static func stagePhrase(_ stage: CheckStage) -> String {
     switch stage {
-    case .firstLoad: "first load of 2"
-    case .secondLoad: "second load of 2"
+    case .loading: "loading twice"
     case .comparing: "comparing"
     }
   }
   static func stageSentence(_ stage: CheckStage) -> String {
     switch stage {
-    case .firstLoad: "Loading the page."
-    case .secondLoad: "Reading the page a second time to rule out noise."
+    case .loading: "Loading the page twice to rule out noise."
     case .comparing: "Comparing with what you last saw."
     }
   }

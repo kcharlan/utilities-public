@@ -29,6 +29,19 @@ import TripwireCore
     self.now = now
     self.reportFailure = reportFailure
   }
+  /// Loads the address twice at the same time. The loads start in order, so the first result is
+  /// the load that started first.
+  private func loadTwice(_ url: URL) async -> (LoadResult, LoadResult) {
+    let loader = loader
+    let first = Task { await loader.load(url) }
+    let second = Task { await loader.load(url) }
+    return await withTaskCancellationHandler {
+      (await first.value, await second.value)
+    } onCancel: {
+      first.cancel()
+      second.cancel()
+    }
+  }
   func check(_ page: PageRecord) async -> Bool {
     defer { activity?.checkEnded(page: page) }
     do {
@@ -36,16 +49,8 @@ import TripwireCore
       let snapshot = page.snapshot(
         noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true))
       let beganAt = now()
-      activity?.checkStage(.firstLoad, page: page)
-      let first = await loader.load(page.url)
-      guard !Task.isCancelled else { return true }
-      let second: LoadResult?
-      if case .loaded = first {
-        activity?.checkStage(.secondLoad, page: page)
-        second = await loader.load(page.url)
-      } else {
-        second = nil
-      }
+      activity?.checkStage(.loading, page: page)
+      let (first, second) = await loadTwice(page.url)
       guard !Task.isCancelled else { return true }
       activity?.checkStage(.comparing, page: page)
       let threshold = try store.value(.failuresBeforeAlert)

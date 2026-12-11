@@ -7,7 +7,7 @@ chmod 700 "$scratch"
 trap 'code=$?; if [ "$code" != 0 ]; then tail -20 "$scratch"/*.log 2>/dev/null || true; fi; rm -r -- "${scratch:?}" || { [ "$code" -ne 0 ] || code=1; }; exit "$code"' EXIT
 cd "$root"
 export TRIPWIRE_HARNESS_ROOT="$scratch"
-make snapshots > "$scratch/snapshots.log" 2>&1
+(umask 022; make snapshots) > "$scratch/snapshots.log" 2>&1
 grep -E '\.png |^Validated|^Snapshot executable|^Private snapshots' "$scratch/snapshots.log"
 binary=$(sed -n 's/^Snapshot executable: //p' "$scratch/snapshots.log")
 [ -x "$binary" ]

@@ -77,7 +77,27 @@ final class FixtureServer: @unchecked Sendable {
       let status: String
       let type: String
       let body: String
+      var extra = ""
+      self.lock.lock()
+      let serial = self.served.count
+      self.lock.unlock()
       switch path {
+      case "/concurrent":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><div id="vis"></div><div id="raf"></div><div style="height:3000px"></div>\
+          <img id="fade" width="80" height="80" src="/fade.svg" style="opacity:0;transition:opacity .2s">\
+          <img loading="lazy" width="80" height="80" src="/lazy.svg"><div id="io"></div>\
+          <script>const $=id=>document.getElementById(id);let frames=0;const f=()=>{frames++;requestAnimationFrame(f)};requestAnimationFrame(f);\
+          setTimeout(()=>{$('raf').innerText='raf:'+(frames>=20?'active':'starved');$('vis').innerText='visibility:'+document.visibilityState},1000);\
+          new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting)){$('io').innerText='io:fired';$('fade').style.opacity=1}}).observe($('fade'));</script></body>
+          """
+      case "/token":
+        status = "200 OK"
+        type = "text/html"
+        extra = "Cache-Control: max-age=3600\r\n"
+        body = "<!doctype html><body><p>synthetic token \(serial)</p></body>"
       case "/shell":
         status = "200 OK"
         type = "text/html"
@@ -134,7 +154,7 @@ final class FixtureServer: @unchecked Sendable {
           <!doctype html><body><div id="visibility"></div><img width="60" height="60" src="/visible.svg"><img width="40" height="60" src="/small.svg"><img style="opacity:0" width="60" height="60" src="/transparent.svg"><div style="opacity:0"><img width="60" height="60" src="/parent-hidden.svg"></div><div style="visibility:hidden"><img style="visibility:visible" width="60" height="60" src="/override.svg"></div><div style="height:2500px"></div><div id="lazy"></div><script>document.getElementById('visibility').innerText='visibility:'+document.visibilityState; window.onscroll=()=>document.getElementById('lazy').innerText='synthetic lazy';</script></body>
           """
       case "/visible.svg", "/small.svg", "/transparent.svg", "/parent-hidden.svg", "/override.svg",
-        "/framed.svg":
+        "/framed.svg", "/fade.svg", "/lazy.svg":
         status = "200 OK"
         type = "image/svg+xml"
         body =
@@ -182,7 +202,7 @@ final class FixtureServer: @unchecked Sendable {
       }
       let bytes = Data(body.utf8)
       let head =
-        "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\nContent-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 \(status)\r\nContent-Type: \(type)\r\n\(extra)Content-Length: \(bytes.count)\r\nConnection: close\r\n\r\n"
       connection.send(
         content: Data(head.utf8) + bytes, completion: .contentProcessed { _ in connection.cancel() }
       )
@@ -350,6 +370,29 @@ final class FixtureServer: @unchecked Sendable {
   guard case .loaded(let afterCancellation) = await loader.load(url("/final")),
     afterCancellation.textLines.contains("synthetic final")
   else { throw NSError(domain: "stale cancellation", code: 1) }
+  // Simultaneous loads: every hidden window renders, and paired loads get separate responses.
+  let concurrentLoader = PageLoader(
+    dataStore: dataStore,
+    timing: LoaderTiming(
+      navigationTimeout: .seconds(5), tick: .milliseconds(300), stableTicks: 3,
+      settleLimit: .seconds(8)))
+  let simultaneous = (0..<8).map { _ in Task { await concurrentLoader.load(url("/concurrent")) } }
+  for task in simultaneous {
+    let result = await task.value
+    guard case .loaded(let capture) = result,
+      capture.textLines.sorted() == ["io:fired", "raf:active", "visibility:visible"],
+      Set(capture.imageURLs)
+        == Set([url("/fade.svg").absoluteString, url("/lazy.svg").absoluteString])
+    else { throw NSError(domain: "concurrent render: \(result)", code: 1) }
+  }
+  let pair = (0..<2).map { _ in Task { await concurrentLoader.load(url("/token")) } }
+  var tokens: Set<String> = []
+  for task in pair {
+    guard case .loaded(let capture) = await task.value, let token = capture.textLines.first
+    else { throw NSError(domain: "paired load", code: 1) }
+    tokens.insert(token)
+  }
+  guard tokens.count == 2 else { throw NSError(domain: "paired loads shared a response", code: 1) }
   print("Synthetic loader checks passed")
 }
 let app = NSApplication.shared

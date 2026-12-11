@@ -22,7 +22,21 @@ import TripwireTestSupport
     decisions.append(decision)
   }
 }
-@MainActor @Test func runnerAppliesAndSkipsSecondFailure() async throws {
+@MainActor private final class OverlapLoader: PageLoading {
+  var started = 0
+  var waiting: [CheckedContinuation<Void, Never>] = []
+  var finished: [Int] = []
+  var released = false
+  func load(_ url: URL) async -> LoadResult {
+    started += 1
+    let index = started
+    if !released { await withCheckedContinuation { waiting.append($0) } }
+    finished.append(index)
+    return .loaded(
+      Capture.make(status: 200, finalURL: url.absoluteString, rawText: "synthetic \(index)", rawImages: []))
+  }
+}
+@MainActor @Test func runnerStartsBothLoadsBeforeEitherFinishes() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
@@ -31,14 +45,45 @@ import TripwireTestSupport
   let page = try store.addPage(
     name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
     phrase: nil, intervalSeconds: nil, at: time)
-  let loader = ScriptedLoader([.failed(.network("synthetic"))])
+  let loader = OverlapLoader()
+  let runner = CheckRunner(
+    store: store, loader: loader, effects: Effects(), now: { time },
+    reportFailure: { _ in Issue.record("Unexpected store error") })
+  let task = Task { await runner.check(page) }
+  for _ in 0..<2000 where loader.waiting.count < 2 { await Task.yield() }
+  #expect(loader.started == 2)
+  guard loader.waiting.count == 2 else {
+    task.cancel()
+    loader.released = true
+    for continuation in loader.waiting { continuation.resume() }
+    _ = await task.value
+    return
+  }
+  loader.waiting[1].resume()
+  for _ in 0..<2000 where !loader.finished.contains(2) { await Task.yield() }
+  #expect(loader.finished == [2])
+  loader.waiting[0].resume()
+  #expect(await task.value)
+  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic 2"])
+}
+@MainActor @Test func runnerLoadsTwiceAndRecordsAFailure() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let time = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(
+    name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
+    phrase: nil, intervalSeconds: nil, at: time)
+  let loader = ScriptedLoader([.failed(.network("synthetic")), .failed(.timeout)])
   let effects = Effects()
   let runner = CheckRunner(
     store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
   #expect(await runner.check(page))
-  #expect(loader.calls == 1)
+  #expect(loader.calls == 2)
   #expect(try store.page(page.id)?.consecutiveFailures == 1)
+  #expect(try store.page(page.id)?.failureKind == .network)
   #expect(effects.decisions.count == 1)
 }
 @MainActor @Test func runnerDiscardsEditedPage() async throws {
@@ -63,10 +108,15 @@ import TripwireTestSupport
   #expect(effects.decisions.isEmpty)
 }
 @MainActor private final class CancellableLoader: PageLoading {
-  var started = false
+  var started = 0
+  var cancelled = 0
   func load(_ url: URL) async -> LoadResult {
-    started = true
-    try? await Task.sleep(for: .seconds(30))
+    started += 1
+    do {
+      try await Task.sleep(for: .seconds(2))
+    } catch {
+      if Task.isCancelled { cancelled += 1 }
+    }
     return .failed(.timeout)
   }
 }
@@ -85,9 +135,18 @@ import TripwireTestSupport
     store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
   let task = Task { await runner.check(page) }
-  for _ in 0..<100 where !loader.started { await Task.yield() }
-  #expect(loader.started)
+  let clock = ContinuousClock()
+  let startDeadline = clock.now + .seconds(1)
+  while loader.started < 2 && clock.now < startDeadline {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(loader.started == 2)
   task.cancel()
+  let cancellationDeadline = clock.now + .seconds(1)
+  while loader.cancelled < 2 && clock.now < cancellationDeadline {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  #expect(loader.cancelled == 2)
   _ = await task.value
   #expect(try store.page(page.id)?.lastCheckAt == nil)
   #expect(effects.decisions.isEmpty)
@@ -151,7 +210,7 @@ import TripwireTestSupport
     name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
     phrase: nil, intervalSeconds: nil, at: time)
   let reader = try Store.open(paths.database, mode: .readOnly)
-  let loader = ScriptedLoader([.failed(.timeout)])
+  let loader = ScriptedLoader([.failed(.timeout), .failed(.timeout)])
   let effects = Effects()
   var failures: [String] = []
   let runner = CheckRunner(
