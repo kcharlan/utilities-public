@@ -77,7 +77,9 @@ Define the deployment form before building its installer or audit:
 | Maintained source tree | An explicit inventory of maintained files; updates preserve local-only configuration and runtime state. |
 | Generated static artifact | A declared source/data inventory and build recipe; verify the built runtime inventory and installed bytes independently of source tests. |
 
-Add each new direct copy or home project to [`tools/deployment_copies.json`](../tools/deployment_copies.json). Direct copies and maintained source trees retain the tracked-copy rules above.
+Add script copies and home projects to [`tools/deployment_copies.json`](../tools/deployment_copies.json).
+[Calculator pages](#calculator-page-direct-copy-deployments) use dedicated installers and
+the fleet audit's `copy_mappings` instead. Direct copies and maintained source trees retain the tracked-copy rules above.
 Generated artifacts use their explicitly admitted inputs and runtime inventory;
 Market Atlas follows the installer-only exception in rule 3. All forms preserve
 local state.
@@ -173,32 +175,35 @@ successful deployment result. Save any backup needed longer elsewhere.
 
 ## Calculator page direct-copy deployments
 
-Two standalone pages under `Calculation tools/` are direct copies into
-`<WEBROOT>/calculators/`, served by the existing Docker webserver:
+The existing Docker webserver serves these standalone pages copied from
+`Calculation tools/` to `<WEBROOT>/calculators/`.
 
 | Source | Installer | Installed URL | Backup namespace |
 | --- | --- | --- | --- |
 | `ai-model-timeline.html` | `tools/deploy_ai_model_timeline.mjs` | `http://127.0.0.1:7711/calculators/ai-model-timeline.html` | `ai-model-timeline` |
+| `annuity-studio.html` | `tools/deploy_annuity_studio.mjs` | [Annuity Studio](http://127.0.0.1:7711/calculators/annuity-studio.html) | `annuity-studio` |
 | `drawdown.html` | `tools/deploy_drawdown.mjs` | `http://127.0.0.1:7711/calculators/drawdown.html` | `drawdown` |
 
-Both entry scripts call the shared `tools/calculator_page_deployment.mjs`.
+Each entry script calls the shared `tools/calculator_page_deployment.mjs`.
 `UTILITIES_WEBROOT_DIR` defaults to `~/webroot`; no proxy or container restart
 is needed. Repository updates do not update these installed copies; deploy
 from merged `main`.
 
-After validating the page with its project's full suite, stage its source so
-that the index contains the reviewed bytes. From the repository root, for
-example for drawdown:
+Run the page's full suite and check that the reviewed source matches the Git
+index. From the repository root, use the installer and filename in the same
+row. For example, to validate, install and check Annuity Studio, run each
+command in order and check its result before continuing.
 
 ```sh
-node tools/deploy_drawdown.mjs --dry-run
-node tools/deploy_drawdown.mjs
+node tools/deploy_annuity_studio.mjs --dry-run
+node tools/deploy_annuity_studio.mjs
 zsh tools/check_local_deployments.zsh
+curl -fsS http://127.0.0.1:7711/calculators/annuity-studio.html | cmp - "Calculation tools/annuity-studio.html"
 ```
 
-Both installers and the audit honor `UTILITIES_WEBROOT_DIR`. The installers also
+The installers and the audit honor `UTILITIES_WEBROOT_DIR`. The installers also
 accept `--webroot "<WEBROOT>"` and `--repo "<REPOSITORY>"`. Each requires a
-regular stage-zero tracked HTML source with working bytes equal to the index.
+regular stage-zero tracked HTML source (Git mode `100644`) with working bytes equal to the index.
 It refuses symlinked destinations, user-created directory links and repository
 webroots, while accepting macOS's standard `/var` and `/tmp` aliases.
 Dry-run performs validation without creating directories or backups. When the
@@ -219,10 +224,19 @@ preserved. Drawdown backups made by hand before this installer existed use the
 same `drawdown/copy-*` layout.
 
 The fleet audit checks index membership, source and destination regular-file
-types, installed bytes and complete permission modes. It does not update the
-page or reload services. After live deployment, separately compare the HTTP
-response bytes with the reviewed source and exercise the page in a browser.
-Run the isolated installer lifecycle tests with:
+types, installed bytes and complete permission modes. Before first installation
+or if the page is removed, the audit reports `calculators/annuity-studio.html is missing`
+for Annuity Studio and exits 1. It does not update the page or reload services.
+After installation, expect `cmp` to exit 0 silently. Open the installed URL in
+a browser and exercise the page. For Annuity Studio, use a fresh profile to
+change the example payment and verify that the results and schedule update.
+
+Rolling back the HTML does not restore browser data. Before switching to the
+installed page or an older version, export the library and any unsaved drafts.
+Follow [Move or restore scenarios](../Calculation%20tools/annuity-studio/README.md#move-or-restore-scenarios)
+to recover them in a compatible version.
+
+Run the isolated installer lifecycle tests from the repository root.
 
 ```sh
 node --test tools/tests/deploy_calculator_pages.test.mjs

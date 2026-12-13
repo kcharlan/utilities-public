@@ -4,6 +4,8 @@ Use [Annuity Studio](../annuity-studio.html) to compare annuity quotes in USD. F
 
 **Keep your data private.** Saved quotes, birthdates, notes and exports can contain sensitive information in plain text. Use a trusted browser profile. Pages sharing an origin can access the same browser storage, even under different paths. Local files may also share storage. Keep backups and reports outside the checkout and away from shared folders. Follow [Move or restore scenarios](#move-or-restore-scenarios) before changing browser, profile, file location or web address.
 
+The [local installation guide](../../docs/local_deployment_sync.md#calculator-page-direct-copy-deployments) covers the dry run, installation, audit, browser checks and page rollback. Open the [installed page](http://127.0.0.1:7711/calculators/annuity-studio.html) after installation. Page backups contain only the HTML. Use JSON backups for your scenarios.
+
 ## Try a quote
 
 1. Start in **Calculator** with **Fixed term**. Choose **Solve for** to find annual internal rate of return (IRR), purchase price, payment amount or term. Enter the other three values. Results update as you type. Correct any validation message before saving or exporting. **Reset example** restores the starting example and can discard edits.

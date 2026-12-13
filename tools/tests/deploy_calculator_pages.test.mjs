@@ -83,6 +83,7 @@ test('backup retention warns, preserves payloads and names the path on injected 
 // Each single-page calculator installer shares one lifecycle; run it against every page.
 const pages = [
   {script: 'tools/deploy_ai_model_timeline.mjs', filename: 'ai-model-timeline.html', backups: 'ai-model-timeline'},
+  {script: 'tools/deploy_annuity_studio.mjs', filename: 'annuity-studio.html', backups: 'annuity-studio'},
   {script: 'tools/deploy_drawdown.mjs', filename: 'drawdown.html', backups: 'drawdown'},
 ];
 
@@ -202,7 +203,7 @@ for (const page of pages) {
   });
 }
 
-test('drawdown and timeline installers keep separate backup namespaces', t => {
+test('calculator page installers keep separate backup namespaces', t => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'synthetic-calculator-deploy-'));
   t.after(() => fs.rmSync(base, {recursive: true, force: true}));
   const repo = path.join(base, 'synthetic repo'), home = path.join(base, 'synthetic home');

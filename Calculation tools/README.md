@@ -12,6 +12,8 @@ Calculations run in the browser. Drawdown, early loan termination, lump sum and 
 
 Open [annuity-studio.html](annuity-studio.html) to solve a fixed term or compare single and joint life quotes at assumed ages. Inspect dated payments, tax estimates and break-even points. Save offers for comparison, print reports or export CSV. Follow the [JSON transfer guide](annuity-studio/README.md#move-or-restore-scenarios) to move your library and drafts safely.
 
+For the [installed Annuity Studio page](http://127.0.0.1:7711/calculators/annuity-studio.html), see the [installer, audit and rollback procedure](../docs/local_deployment_sync.md#calculator-page-direct-copy-deployments).
+
 ### `backtest/` — Market Atlas
 
 Compares fixed-real, fixed-percent, Guyton–Klinger, configurable barbell and Josh Tbill full refill withdrawal strategies across historical windows, with a choice of Damodaran or FRED DTB3 T-bill series. Window, Sweep and Lifestyle views include pinned comparisons, spending floors, frontier exploration and CSV export. Ordinary numerical defaults are synthetic examples.
