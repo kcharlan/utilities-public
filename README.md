@@ -25,7 +25,7 @@ The [complete project catalog](docs/projects.md) groups applications, utilities,
 - [AI tools and observability](docs/projects.md#ai-tools-and-observability)
 - [Development and data tools](docs/projects.md#development-and-data-tools)
 - [macOS and system utilities](docs/projects.md#macos-and-system-utilities)
-- [Finance and calculators](docs/projects.md#finance-and-calculators)
+- [Finance and calculators](docs/projects.md#finance-and-calculators) · [Annuity Studio](Calculation%20tools/annuity-studio/README.md)
 - [Documents and media](docs/projects.md#documents-and-media)
 - [Games and visualizations](docs/projects.md#games-and-visualizations)
 - [Infrastructure and reference material](docs/projects.md#infrastructure-and-reference-material)

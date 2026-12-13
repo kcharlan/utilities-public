@@ -65,6 +65,7 @@ The [Calculation Tools guide](../Calculation%20tools/README.md) documents the st
 | Project | Delivery | Purpose and scope |
 | --- | --- | --- |
 | [Actual Budget helpers](../docker/actual-data/README.md) | Docker scripts | Runs a local Actual Budget server. The scripts mount their directory as data storage: use a private operational copy, never the public checkout. |
+| [Annuity Studio](../Calculation%20tools/annuity-studio/README.md) | Static page | Compares fixed-term and life annuity offers, projects dated payments and transfers saved scenarios via JSON. |
 | [div_conv](../div_conv/README.md) | CLI | Converts supported brokerage activity CSVs to cooked CSV and QIF using private local account and security mappings. |
 | [Drawdown](../Calculation%20tools/README.md#drawdownhtml) | Static page | Projects monthly cash flow and principal, supports timed scenario adjustments, and maps longevity across starting-principal and income combinations. |
 | [Early Loan Termination Calculator](../Calculation%20tools/README.md#early_loan_termination_calculatorhtml) | Static page | Compares the present value of vendor financing at different payoff months with paying the vendor price upfront. |

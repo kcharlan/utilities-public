@@ -1,12 +1,16 @@
 # Calculation Tools
 
-Four financial calculators are self-contained HTML files with no build step or server component. Open those files directly in a modern browser or serve them with a static host. The independently maintained [Market Atlas](backtest/README.md) app lives in `backtest/` and uses external local historical data and a static packaging step. Its data-bearing builds are local runtime artifacts.
+The standalone financial calculators are self-contained HTML files with no build step or server component. Open those files directly in a modern browser or serve them with a static host. The independently maintained [Market Atlas](backtest/README.md) app lives in `backtest/` and uses external local historical data and a static packaging step. Its data-bearing builds are local runtime artifacts.
 
 The standalone [`ai-model-timeline.html`](#ai-model-timelinehtml) visualization also lives here.
 
-Calculations run entirely in the browser, and scenario inputs remain in page memory. The four HTML calculators do not save browser preferences; Market Atlas saves only its appearance preference. Reloading restores the built-in scenario defaults.
+Calculations run in the browser. Drawdown, early loan termination, lump sum and money sense keep scenarios and preferences in memory only. Market Atlas saves its appearance preference. Annuity Studio can save quotes and appearance in browser storage. Back up its library before moving the file or switching browsers.
 
 ## Calculators
+
+### [Annuity Studio](annuity-studio/README.md)
+
+Open [annuity-studio.html](annuity-studio.html) to solve a fixed term or compare single and joint life quotes at assumed ages. Inspect dated payments, tax estimates and break-even points. Save offers for comparison, print reports or export CSV. Follow the [JSON transfer guide](annuity-studio/README.md#move-or-restore-scenarios) to move your library and drafts safely.
 
 ### `backtest/` — Market Atlas
 
@@ -111,13 +115,15 @@ Open it directly or use the installed [AI model timeline](http://127.0.0.1:7711/
 ## Usage
 
 1. Open the desired `.html` file in Chrome or Edge 123+, Firefox 120+, or Safari 17.5+. Older versions do not render `drawdown.html` correctly.
-2. Enter a scenario.
+2. Enter a scenario. Annuity Studio recalculates as you type. Use **Save** or **Update** to retain changes where storage is available. Only Chromium is tested here. Other browsers may handle local files, storage and locks differently.
 3. Click **Calculate** where provided. `drawdown.html` also recalculates shortly after an input changes.
 4. Use the page's export controls if you need CSV data or, for the early-loan calculator, a PNG chart.
 
-Run the dependency-free Node regression suite with `node --test tests/*.test.js`. It covers drawdown dates, protected-reserve settlement, funded-month counting, summary-projection parity, sales and income-ledger changes, adjustments, yearly aggregation and targets, year marks, waterline bands, contour and needs searches, and axes, and CSV schema and precision, plus the AI model timeline's data records, update manifests, range/URL-state logic, label placement and published analysis. A theme-token guard checks contrast, styling without color literals, absence of browser storage, and the single-script structure. No package installation is required for that suite.
+Run the dependency-free Node regression suite with `node --test tests/*.test.js`. It covers drawdown dates, protected-reserve settlement, funded-month counting, summary-projection parity, sales and income-ledger changes, adjustments, yearly aggregation and targets, year marks, waterline bands, contour and needs searches, and axes, and CSV schema and precision, plus the AI model timeline's data records, update manifests, range/URL-state logic, label placement and published analysis. Annuity Studio checks cover periodic and dated solves, validation, rounding and exact payment boundaries. A drawdown theme-token guard checks contrast, styling without color literals, absence of browser storage, and the single-script structure. No package installation is required for that suite.
 
-The Playwright suite covers the drawdown editor, yearly target workflow, validation and stale-export recovery, CSV download, theme modes and print styling, responsive layout, chart interaction, the waterline map (rendering, hover, pinning, keyboard probing, its inactive and no-horizon states, and phone fit), keyboard editing, and focus recovery, as well as the Chart.js-backed financing calculator, lump-sum IRR, the money-sense debt and savings modes, each calculator's default downloads, offline `file://` loading of the pages with embedded assets, and the AI model timeline (desktop and phone widths, over HTTP and `file://`) in Chromium:
+Annuity Studio browser tests exercise contract types, tax phases, targets, comparison, storage failures, multiple tabs, appearance, print, CSV and JSON transfer from a local file to both file and HTTP destinations.
+
+The Playwright suite also covers the drawdown editor, yearly target workflow, validation and stale-export recovery, CSV download, theme modes and print styling, responsive layout, chart interaction, the waterline map (rendering, hover, pinning, keyboard probing, its inactive and no-horizon states, and phone fit), keyboard editing, and focus recovery, as well as the Chart.js-backed financing calculator, lump-sum IRR, the money-sense debt and savings modes, each calculator's default downloads, offline `file://` loading of the pages with embedded assets, and the AI model timeline (desktop and phone widths, over HTTP and `file://`) in Chromium:
 
 ```sh
 npm ci
