@@ -33,3 +33,8 @@
 - **Derive calendar coverage from the dataset dates.** The December refresh extended the month bins from 35 to 36. Check the first and last month, inclusive span, and contiguous bins against the raw dates so a valid new month does not break the test.
 - **Use all relevant update manifests for monthly report checks.** A new cycle can add rows to the same month and correct earlier rows. Verify both cycles and apply corrections before checking each row's source link.
 - **Overlapping marks can still be selectable.** New dates change chart spacing and can put a main mark entirely beneath other marks on a phone. Test the tooltip from real clicks in the full view and check the circle's direct hit after filtering to the release.
+
+## Annuity Studio
+
+- **Seed storage only on the target document.** A context init script can run on the initial `about:blank` page, where accessing local storage throws. Install error guards before creating tabs and limit file-fixture seeding to `file:` so setup errors stay visible.
+- **Check both ends of a synthetic age sweep.** The first eligible age is the first birthday strictly after payments start. Recompute that age as well as the target return when changing dates, since both determine the chart marker position.

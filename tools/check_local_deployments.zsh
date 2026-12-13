@@ -128,6 +128,7 @@ compare_bytes() {
 
 copy_mappings=(
   'Calculation tools/ai-model-timeline.html|calculators/ai-model-timeline.html'
+  'Calculation tools/annuity-studio.html|calculators/annuity-studio.html'
   'Calculation tools/drawdown.html|calculators/drawdown.html'
 )
 

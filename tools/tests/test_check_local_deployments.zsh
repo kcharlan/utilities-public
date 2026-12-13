@@ -374,7 +374,7 @@ new_fixture() {
   ln -s "$FIXTURE_NODE" "$FIXTURE_ROOT/node bin/node"
   "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/static-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
   local calculator_page
-  for calculator_page in ai-model-timeline.html drawdown.html; do
+  for calculator_page in ai-model-timeline.html annuity-studio.html drawdown.html; do
     write_synthetic_file "$FIXTURE_REPO/Calculation tools/$calculator_page" "invented $calculator_page"
     cp -p -- "$FIXTURE_REPO/Calculation tools/$calculator_page" "$FIXTURE_HOME/invented web root/calculators/$calculator_page"
   done
@@ -1676,6 +1676,7 @@ test_calculator_page_deployment() {
   assert_contains "$AUDIT_STDERR" "$page source is pending deletion"
 }
 queue_case test_calculator_page_deployment ai-model-timeline.html
+queue_case test_calculator_page_deployment annuity-studio.html
 queue_case test_calculator_page_deployment drawdown.html
 
 test_native_colophon_deployment() {
