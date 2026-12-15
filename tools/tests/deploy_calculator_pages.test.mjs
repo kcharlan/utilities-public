@@ -157,6 +157,60 @@ for (const page of pages) {
     assert.equal(fs.statSync(saved).mode & 0o777, 0o600);
   });
 
+  function stageLargePage(f, small) {
+    const text = small.toString('utf8') + '<!--' + 'é'.repeat(700_000) + 'A-->';
+    const large = Buffer.from(text, 'utf8');
+    assert.ok(text.length < 1024 * 1024);
+    assert.ok(large.length > 1024 * 1024);
+    fs.writeFileSync(f.source, large);
+    f.git('add', relative);
+    return large;
+  }
+
+  function runWithoutBackups(f, expectedStatus, ...args) {
+    const result = f.run(...args);
+    assert.equal(result.status, expectedStatus, result.stderr);
+    assert.equal(fs.existsSync(path.join(f.home, '.utilities-deploy-backups')), false);
+    return result;
+  }
+
+  test(`${page.filename}: validates, installs and preserves a matching large indexed page`, t => {
+    const f = fixture(t);
+    const small = fs.readFileSync(f.source);
+    const large = stageLargePage(f, small);
+    runWithoutBackups(f, 0, '--dry-run');
+    assert.equal(fs.existsSync(f.target), false);
+    runWithoutBackups(f, 0);
+    assert.deepEqual(fs.readFileSync(f.target), large);
+    const installed = fs.statSync(f.target);
+    assert.equal(installed.mode & 0o7777, 0o644);
+    const unchanged = runWithoutBackups(f, 0);
+    assert.match(unchanged.stdout, /already matches source/);
+    assert.deepEqual(fs.readFileSync(f.target), large);
+    const repeated = fs.statSync(f.target);
+    assert.equal(repeated.mode, installed.mode);
+    assert.equal(repeated.ino, installed.ino);
+  });
+
+  for (const variant of ['equal-length', 'shortened']) {
+    test(`${page.filename}: rejects ${variant} unstaged edits to a large indexed page`, t => {
+      const f = fixture(t);
+      const small = fs.readFileSync(f.source);
+      runWithoutBackups(f, 0);
+      const installed = fs.readFileSync(f.target);
+      const mode = fs.statSync(f.target).mode;
+      const large = stageLargePage(f, small);
+      const sameLength = variant === 'equal-length';
+      fs.writeFileSync(f.source, sameLength ? large.toString('utf8').replace(/A-->$/, 'B-->') : small);
+      for (const args of [['--dry-run'], []]) {
+        const result = runWithoutBackups(f, 1, ...args);
+        if (sameLength) assert.match(result.stderr, /working bytes differ from the Git index/);
+        assert.deepEqual(fs.readFileSync(f.target), installed);
+        assert.equal(fs.statSync(f.target).mode, mode);
+      }
+    });
+  }
+
   test(`${page.filename}: rejects unindexed or unstaged source without replacing installed bytes`, t => {
     const f = fixture(t); assert.equal(f.run().status, 0);
     fs.writeFileSync(f.source, 'invented unstaged change');

@@ -34,7 +34,7 @@ function deployPage({filename, label, backupName, script}) {
     throw new Error(`${label} must be a tracked stage-zero regular HTML file`);
   }
   const bytes = fs.readFileSync(source);
-  if (!bytes.equals(execFileSync('git', ['-C', repo, 'show', ':' + relative]))) {
+  if (!bytes.equals(execFileSync('git', ['-C', repo, 'show', ':' + relative], {maxBuffer: Math.max(1024 * 1024, bytes.length + 1)}))) {
     throw new Error(`${label} working bytes differ from the Git index; validate and stage the source first`);
   }
   const target = path.join(webroot, 'calculators', filename);
