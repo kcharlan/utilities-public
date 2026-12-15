@@ -18,6 +18,8 @@ For the [installed Annuity Studio page](http://127.0.0.1:7711/calculators/annuit
 
 Open [pocket-gauge.html](pocket-gauge.html) to compare flashlight dimensions, grip, weight, output and rated runtime. Preview a PNG or [move one comparison](pocket-gauge/README.md#move-one-comparison) to another copy. A shared link cannot restore the whole library.
 
+For the [installed Pocket Gauge page](http://127.0.0.1:7711/calculators/pocket-gauge.html), see the [installation, verification and rollback procedure](../docs/local_deployment_sync.md#calculator-page-direct-copy-deployments).
+
 ### `backtest/` — Market Atlas
 
 Compares fixed-real, fixed-percent, Guyton–Klinger, configurable barbell and Josh Tbill full refill withdrawal strategies across historical windows, with a choice of Damodaran or FRED DTB3 T-bill series. Window, Sweep and Lifestyle views include pinned comparisons, spending floors, frontier exploration and CSV export. Ordinary numerical defaults are synthetic examples.
