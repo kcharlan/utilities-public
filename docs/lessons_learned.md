@@ -3115,3 +3115,13 @@ Track attempted publications and compare their live bytes and mode with the
 backup before restoring them. A failed rename can leave the original file
 intact. If a recovery write fails, continue restoring the other files and
 report the failed paths with the retained backup.
+
+## 2026-12-15 — Size calculator index reads by byte length
+
+Node's default 1 MiB output limit caused `git show` to fail with `ENOBUFS`
+before the calculator installer could compare a matching Pocket Gauge page.
+Size the read from the working buffer's byte length, with one byte of headroom
+and a 1 MiB minimum. Each wrapper's tests stage multibyte HTML that crosses
+the limit in bytes alone. They check installation and unchanged repeats,
+require the mismatch diagnostic for a one-byte edit, and verify that a
+shortened working copy also leaves the installed page and backups untouched.
