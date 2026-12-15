@@ -2,7 +2,8 @@
   "name": "calculation-tools-tests",
   "private": true,
   "scripts": {
-    "test": "node --test tests/*.test.js && playwright test",
+    "test": "node --test tests/*.test.js && npm run test:pocket-gauge && playwright test",
+    "test:pocket-gauge": "node --test --test-concurrency=1 tests/pocket-gauge/*.test.cjs",
     "test:browser": "playwright test"
   },
   "devDependencies": {

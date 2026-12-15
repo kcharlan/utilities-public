@@ -182,6 +182,7 @@ The existing Docker webserver serves these standalone pages copied from
 | --- | --- | --- | --- |
 | `ai-model-timeline.html` | `tools/deploy_ai_model_timeline.mjs` | `http://127.0.0.1:7711/calculators/ai-model-timeline.html` | `ai-model-timeline` |
 | `annuity-studio.html` | `tools/deploy_annuity_studio.mjs` | [Annuity Studio](http://127.0.0.1:7711/calculators/annuity-studio.html) | `annuity-studio` |
+| `pocket-gauge.html` ([Pocket Gauge guide](../Calculation%20tools/pocket-gauge/README.md)) | `tools/deploy_pocket_gauge.mjs` | [Pocket Gauge](http://127.0.0.1:7711/calculators/pocket-gauge.html) | `pocket-gauge` |
 | `drawdown.html` | `tools/deploy_drawdown.mjs` | `http://127.0.0.1:7711/calculators/drawdown.html` | `drawdown` |
 
 Each entry script calls the shared `tools/calculator_page_deployment.mjs`.
@@ -231,7 +232,9 @@ After installation, expect `cmp` to exit 0 silently. Open the installed URL in
 a browser and exercise the page. For Annuity Studio, use a fresh profile to
 change the example payment and verify that the results and schedule update.
 
-Rolling back the HTML does not restore browser data. Before switching to the
+Rolling back the HTML does not restore browser data. For Pocket Gauge, keep the
+original file and browser profile. You can [move one comparison](../Calculation%20tools/pocket-gauge/README.md#move-one-comparison) at a time.
+For Annuity Studio, before switching to the
 installed page or an older version, export the library and any unsaved drafts.
 Follow [Move or restore scenarios](../Calculation%20tools/annuity-studio/README.md#move-or-restore-scenarios)
 to recover them in a compatible version.

@@ -71,4 +71,6 @@ The embedded [decimal.js and MIT notice](vendor/VERSIONS.md) support precise cal
 
 ## Tests
 
-From `Calculation tools`, run `node --test tests/*.test.js` with Node alone. For Chromium follow [Usage](../README.md#usage) to install dependencies and the browser. Run `npx playwright test --list` to check discovery and `npm test` for both suites. Chromium tests cover offline file use and JSON transfer to fresh file and local HTTP contexts. Other browsers may differ in storage, locking and local file behavior.
+From `Calculation tools`, run `node --test tests/*.test.js` with Node alone. See [Calculation Tools usage](../README.md#usage) for browser prerequisites, private output directories, test discovery and the full run across Node, installed Chrome and Playwright Chromium.
+
+Annuity Studio’s Chromium tests cover offline file use and JSON transfer to fresh file and local HTTP contexts. Other browsers may differ in storage, locking and local file behavior.

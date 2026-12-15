@@ -77,6 +77,7 @@ The [Calculation Tools guide](../Calculation%20tools/README.md) documents the st
 | [Money Sense Calculators](../Calculation%20tools/README.md#money_sense_calculatorshtml) | Static page | Provides debt-payoff and savings-growth calculations with monthly tables and CSV exports. |
 | [Moneydance Backup Rotation](../moneydance%20backup%20rotation/README.md) | Shell CLI | Prunes configured backups by retention day, with dry-run support and private runtime configuration. |
 | [Moneydance JSON → CSV](../md-json/README.md) | Python CLI | Converts exports to flat CSV, resolving account hierarchies and split transactions. |
+| [Pocket Gauge](../Calculation%20tools/pocket-gauge/README.md) | Static page | Compares flashlight dimensions, grip, weight and rated performance, with local groups and shareable comparisons. |
 | [Tax2](../tax2/README.md) | CLI → offline page | Builds a private calculator from validated tax rules, with independent state allocations and QIF, Markdown, and CSV downloads. |
 
 ## Documents and media

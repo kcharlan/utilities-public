@@ -1,10 +1,10 @@
 # Calculation Tools
 
-The standalone financial calculators are self-contained HTML files with no build step or server component. Open those files directly in a modern browser or serve them with a static host. The independently maintained [Market Atlas](backtest/README.md) app lives in `backtest/` and uses external local historical data and a static packaging step. Its data-bearing builds are local runtime artifacts.
+The standalone financial calculators and Pocket Gauge flashlight comparison tool are self-contained HTML files with no build step or server component. Open those files directly in a modern browser or serve them with a static host. The independently maintained [Market Atlas](backtest/README.md) app lives in `backtest/` and uses external local historical data and a static packaging step. Its data-bearing builds are local runtime artifacts.
 
 The standalone [`ai-model-timeline.html`](#ai-model-timelinehtml) visualization also lives here.
 
-Calculations run in the browser. Drawdown, early loan termination, lump sum and money sense keep scenarios and preferences in memory only. Market Atlas saves its appearance preference. Annuity Studio can save quotes and appearance in browser storage. Back up its library before moving the file or switching browsers.
+Calculations run in the browser. Drawdown, early loan termination, lump sum and money sense keep scenarios and preferences in memory only. Market Atlas saves its appearance preference. Annuity Studio can save quotes and appearance in browser storage. Back up its library before moving the file or switching browsers. Pocket Gauge saves the workspace, named groups, grip, table views and preferences separately in browser storage. Keep the original file and profile when moving comparisons.
 
 ## Calculators
 
@@ -13,6 +13,12 @@ Calculations run in the browser. Drawdown, early loan termination, lump sum and 
 Open [annuity-studio.html](annuity-studio.html) to solve a fixed term or compare single and joint life quotes at assumed ages. Inspect dated payments, tax estimates and break-even points. Save offers for comparison, print reports or export CSV. Follow the [JSON transfer guide](annuity-studio/README.md#move-or-restore-scenarios) to move your library and drafts safely.
 
 For the [installed Annuity Studio page](http://127.0.0.1:7711/calculators/annuity-studio.html), see the [installer, audit and rollback procedure](../docs/local_deployment_sync.md#calculator-page-direct-copy-deployments).
+
+### [Pocket Gauge](pocket-gauge/README.md)
+
+Open [pocket-gauge.html](pocket-gauge.html) to compare flashlight dimensions, grip, weight, output and rated runtime. Preview a PNG or [move one comparison](pocket-gauge/README.md#move-one-comparison) to another copy. A shared link cannot restore the whole library.
+
+For the [installed Pocket Gauge page](http://127.0.0.1:7711/calculators/pocket-gauge.html), see the [installation, verification and rollback procedure](../docs/local_deployment_sync.md#calculator-page-direct-copy-deployments).
 
 ### `backtest/` — Market Atlas
 
@@ -116,7 +122,7 @@ Open it directly or use the installed [AI model timeline](http://127.0.0.1:7711/
 
 ## Usage
 
-1. Open the desired `.html` file in Chrome or Edge 123+, Firefox 120+, or Safari 17.5+. Older versions do not render `drawdown.html` correctly.
+1. Open the desired `.html` file in Chrome or Edge 123+, Firefox 120+, or Safari 17.5+. Older versions do not render `drawdown.html` correctly. For Pocket Gauge, use a browser with WebGL for 3D views. Start with the [first comparison](pocket-gauge/README.md#compare-two-lights).
 2. Enter a scenario. Annuity Studio recalculates as you type. Use **Save** or **Update** to retain changes where storage is available. Only Chromium is tested here. Other browsers may handle local files, storage and locks differently.
 3. Click **Calculate** where provided. `drawdown.html` also recalculates shortly after an input changes.
 4. Use the page's export controls if you need CSV data or, for the early-loan calculator, a PNG chart.
@@ -125,14 +131,34 @@ Run the dependency-free Node regression suite with `node --test tests/*.test.js`
 
 Annuity Studio browser tests exercise contract types, tax phases, targets, comparison, storage failures, multiple tabs, appearance, print, CSV and JSON transfer from a local file to both file and HTTP destinations.
 
-The Playwright suite also covers the drawdown editor, yearly target workflow, validation and stale-export recovery, CSV download, theme modes and print styling, responsive layout, chart interaction, the waterline map (rendering, hover, pinning, keyboard probing, its inactive and no-horizon states, and phone fit), keyboard editing, and focus recovery, as well as the Chart.js-backed financing calculator, lump-sum IRR, the money-sense debt and savings modes, each calculator's default downloads, offline `file://` loading of the pages with embedded assets, and the AI model timeline (desktop and phone widths, over HTTP and `file://`) in Chromium:
+The Playwright suite also covers the drawdown editor, yearly target workflow, validation and stale-export recovery, CSV download, theme modes and print styling, responsive layout, chart interaction, the waterline map (rendering, hover, pinning, keyboard probing, its inactive and no-horizon states, and phone fit), keyboard editing, and focus recovery, as well as the Chart.js-backed financing calculator, lump-sum IRR, the money-sense debt and savings modes, each calculator's default downloads, offline `file://` loading of the pages with embedded assets, and the AI model timeline (desktop and phone widths, over HTTP and `file://`) in Chromium. Pocket Gauge checks embedded fonts, offline loading and transfer from a local file to HTTP with separate storage.
+
+### Test from a checkout
+
+Run these commands from `Calculation tools` in zsh with Node.js, npm and Google Chrome installed. The Pocket Gauge CJS suite uses the installed Chrome channel. Playwright specs use managed Chromium and start a local server on port 4174. Leave the port free and run one browser command at a time.
 
 ```sh
 npm ci
 npx playwright install chromium
-npm run test:browser
+unset ASTRA_CAPTURES
+npm run test:pocket-gauge
 ```
 
-Run both full automated suites with `npm test`. To inspect the browser suite before running it, use `npx playwright test --list`. The lump-sum and money-sense coverage is narrower than drawdown's, so still check those pages in a browser when changing them; verify their default scenarios, representative edge cases such as zero interest, and download controls.
+The Pocket Gauge command runs its Node tests and Chrome checks serially. Playwright discovery lists only the configured browser specs. It excludes the CJS suite and the dependency-free Node tests. The full run includes all three suites. Market Atlas has its own separate checks.
+
+Use a fresh private output directory for each run. The example lists browser specs and runs the full suite. For discovery alone omit the last npm command. For browser specs alone replace both commands after the trap with `npm run test:browser -- --output "$out/browser"`.
+
+```sh
+(
+  set -e
+  unset ASTRA_CAPTURES
+  out=$(mktemp -d) || exit 1
+  trap 'rm -r -- "$out"' EXIT
+  npx playwright test --list --output "$out/list"
+  npm test -- --output "$out/full"
+)
+```
+
+The lump-sum and money-sense coverage is narrower than drawdown's, so still check those pages in a browser when changing them; verify their default scenarios, representative edge cases such as zero interest, and download controls.
 
 These tools provide planning estimates, not financial, tax, or investment advice.

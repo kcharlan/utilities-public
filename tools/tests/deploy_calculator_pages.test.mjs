@@ -84,6 +84,7 @@ test('backup retention warns, preserves payloads and names the path on injected 
 const pages = [
   {script: 'tools/deploy_ai_model_timeline.mjs', filename: 'ai-model-timeline.html', backups: 'ai-model-timeline'},
   {script: 'tools/deploy_annuity_studio.mjs', filename: 'annuity-studio.html', backups: 'annuity-studio'},
+  {script: 'tools/deploy_pocket_gauge.mjs', filename: 'pocket-gauge.html', backups: 'pocket-gauge'},
   {script: 'tools/deploy_drawdown.mjs', filename: 'drawdown.html', backups: 'drawdown'},
 ];
 
