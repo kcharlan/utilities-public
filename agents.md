@@ -55,6 +55,7 @@ This applies the global test rule (full suite, every category) to a monorepo:
 ## Validation Matrix
 Project-specific validation commands, applied with the Testing Scope above. A command listed here does not authorize omitting another test category belonging to that project. For affected projects not listed below, run every test category the project's README and local documentation describe.
 
+- Calculation Tools standalone pages follow [area Usage](Calculation%20tools/README.md#usage) for prerequisites, private output, discovery and the full Node, Chrome and Playwright Chromium suites.
 - Any uv-managed launcher (`jtree`, `editdb`, `tax2`, `routerview`, `storage_monitor`, etc.):
   - After editing a launcher's header or bootstrap region, run the fleet drift guard: `uv run --no-python-downloads --script tools/check_uv_headers.py`.
   - When an agent runs a uv launcher directly (e.g. `./tax2/tax2`), prefix it with `UV_PYTHON_DOWNLOADS=never` so uv never silently downloads a Python.
