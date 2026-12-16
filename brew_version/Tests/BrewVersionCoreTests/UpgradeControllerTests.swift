@@ -439,6 +439,27 @@ extension UpgradeControllerTests {
         #expect(log.fields("upgrade.step")["exit"] == .int(0))
         #expect(log.fields("upgrade.step")["ms"] == nil)
     }
+    @Test func upgradeAlertCompactsCaskButLogRetainsVerifiedVersion() async throws {
+        let fixture = WatchFixture(); defer { fixture.clean() }
+        let listing = Listing(name: PackageName("synthetic-cask")!, kind: .cask, version: "2.0,42")
+        let id = PackageID(kind: .cask, name: listing.name)
+        var state = AppState.initial
+        state.watched = [baseline(listing, installed: InstalledVersion(version: "1.0,41", source: .caskroom))]
+        try fixture.store.save(state)
+        let upgrader = SyntheticUpgrader(), notifier = SyntheticUpgradeNotifier(), log = FieldRecorder()
+        let file = URL(fileURLWithPath: "/synthetic-cask.json")
+        upgrader.observations[id] = .init(observation: .verified(version: "1.0,41"), caskfile: file)
+        upgrader.postObservation = .init(observation: .verified(version: listing.version), caskfile: file)
+        let controller = WatchController(transport: StubTransport([:]), installed: nil, store: fixture.store,
+                                         notifier: notifier, log: log, upgrader: upgrader)
+        await controller.recoverTerminalHandoffs()
+        await controller.upgrade(.all)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(3))
+        while notifier.results.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(notifier.results.first?.0 == "Upgraded synthetic-cask to 2.0.")
+        #expect(log.fields("upgrade.end")["summary"] == .string("Upgraded synthetic-cask to 2.0,42."))
+        #expect(log.fields("version.compacted")["raw"] == .string(listing.version))
+    }
     @Test func failedUpgradeNotificationUsesSound() async throws {
         let fixture = WatchFixture(); defer { fixture.clean() }
         let listing = Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2")

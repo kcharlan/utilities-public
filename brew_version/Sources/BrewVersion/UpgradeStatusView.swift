@@ -14,14 +14,6 @@ import BrewVersionCore
     return recoveryOutputAction(recovery, show: show)
 }
 
-// Format a copy so upgrade evidence and event logs keep the verified version.
-@MainActor private func displayedOutcome(_ run: UpgradeRun, target: UpgradeTarget) -> UpgradeOutcome? {
-    let outcome = run.outcomes[target.id]
-    guard case .upgraded(let version) = outcome, case .verified(let before) = target.baseline else { return outcome }
-    let display = VersionPresentation(version: version, kind: target.id.kind, previous: before)
-    return .upgraded(to: display.available)
-}
-
 @MainActor func upgradeStripText(_ run: UpgradeRun) -> String {
     switch run.phase {
     case .preparing: return "Checking with brew…"
@@ -37,7 +29,7 @@ import BrewVersionCore
         }
         return "Running in Terminal. Close the Terminal window to stop."
     case .finished:
-        return UpgradeSummary.format(run.targets.map { ($0.id.name, displayedOutcome(run, target: $0) ?? .notAttempted) }, problem: run.problem)
+        return run.displayedSummary
     }
 }
 
@@ -48,7 +40,7 @@ import BrewVersionCore
 @MainActor func upgradeRowText(_ run: UpgradeRun, index: Int) -> String? {
     guard run.targets.indices.contains(index) else { return nil }
     let id = run.targets[index].id
-    if let outcome = displayedOutcome(run, target: run.targets[index]), outcome != .notAttempted { return outcome.rowText }
+    if let outcome = run.displayedOutcome(for: run.targets[index]), outcome != .notAttempted { return outcome.rowText }
     if run.phase == .finished { return run.outcomes[id]?.rowText }
     if run.phase == .inTerminal, let step = run.steps[id] {
         if !step.started, let diagnostic = step.diagnostic { return UpgradeOutcome.failed(diagnostic).rowText }

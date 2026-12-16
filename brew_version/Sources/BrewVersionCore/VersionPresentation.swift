@@ -59,6 +59,20 @@ public struct VersionPresentation {
     }
 }
 
+extension UpgradeRun {
+    // Format a copy so upgrade evidence and event logs keep the verified version.
+    public func displayedOutcome(for target: UpgradeTarget) -> UpgradeOutcome? {
+        let outcome = outcomes[target.id]
+        guard case .upgraded(let version) = outcome, case .verified(let before) = target.baseline else { return outcome }
+        let display = VersionPresentation(version: version, kind: target.id.kind, previous: before)
+        return .upgraded(to: display.available)
+    }
+
+    public var displayedSummary: String {
+        UpgradeSummary.format(targets.map { ($0.id.name, displayedOutcome(for: $0) ?? .notAttempted) }, problem: problem)
+    }
+}
+
 /// Session-local diagnostics, fed only from watched and installed packages.
 struct VersionDiagnostics {
     private var formats: [PackageName: Set<String>] = [:]

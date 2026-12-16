@@ -386,7 +386,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             let generation = panelGeneration
             Task { [weak self] in
                 guard let self, self.upgradeRun?.id == run.id, !self.panelVisible, self.panelGeneration == generation else { return }
-                await self.notifier.postUpgradeResult(summary, sound: sound)
+                await self.notifier.postUpgradeResult(run.displayedSummary, sound: sound)
             }
         }
     }
