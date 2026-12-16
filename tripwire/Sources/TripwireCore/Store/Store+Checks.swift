@@ -9,22 +9,34 @@ extension Store {
     var confirmation = ConfirmationState()
     var boundary: Date?
     var remaining = 2
+
+    mutating func honorDeliveryOverride() {
+      if learning?.overrides.keys.contains(where: NoiseLearning.delivery) == true {
+        if lineRules == nil { lineRules = LineRuleState() }
+        lineRules?.stopDelivery()
+      }
+    }
   }
   func observation(_ id: Int64) throws -> Observation {
     guard let json = try query("SELECT payload FROM observations WHERE page_id=?", [.int(id)], { $0.text(0) }).first
     else { return Observation() }
-    guard let state = try? StoreJSON.decode(Observation.self, from: json), state.lineRules?.valid != false
+    guard var state = try? StoreJSON.decode(Observation.self, from: json), state.lineRules?.valid != false
     else { throw StoreError.invalidData("Invalid observation data") }
     guard state.version == 1 else { throw StoreError.invalidData("Unsupported observation version") }
+    state.honorDeliveryOverride()
     return state
   }
   func saveObservation(_ id: Int64, _ state: Observation) throws {
+    var state = state
+    state.honorDeliveryOverride()
     try run("INSERT OR REPLACE INTO observations(page_id,payload) VALUES(?,?)",
       [.int(id), .text(try StoreJSON.encode(state))])
   }
-  func discardEvidence(_ id: Int64) throws {
+  func discardEvidence(_ id: Int64, resetDelivery: Bool = false, reason: String = "Waiting for the next verified check.") throws {
     var state = try observation(id)
     state.learning?.interrupt()
+    if resetDelivery { state.lineRules?.delivery = nil }
+    else { state.lineRules?.delivery?.suspend(reason) }
     state.confirmation = ConfirmationState()
     try saveObservation(id, state)
   }
@@ -46,7 +58,8 @@ extension Store {
             "UPDATE pages SET automatic_noise_location_key=? WHERE id=?",
             [.text(landing), .int(pageID)])
         }
-        if let variation = decision.disputed {
+        if decision.disputed != nil {
+          let variation = decision.newNoise
           let updates = learning.observe(variation, rows: try noise(pageID: pageID))
           for item in updates.retire {
             try run("DELETE FROM noise WHERE page_id=? AND source='auto' AND kind=? AND value=?",
@@ -132,6 +145,13 @@ extension Store {
         try run(
           "UPDATE pages SET consecutive_failures=0,failure_kind=NULL,failure_detail=NULL,failure_episode_id=NULL,failure_acknowledged=0,failure_notified=0 WHERE id=?",
           [.int(pageID)])
+      }
+      switch decision.outcome {
+      case .baselineCaptured(let saved), .rebased(let saved, _), .refusalContinues(let saved), .unchanged(.some(let saved)):
+        if state.lineRules?.delivery?.matches(saved, options: p.options) == false {
+          state.lineRules?.delivery = nil
+        }
+      default: break
       }
       if let url = decision.observedURL { state.observedURL = url }
       if let boundary = state.boundary, now < boundary {

@@ -1,5 +1,30 @@
 # Lessons learned
 
+## 2026-12-16: Verify Tripwire delivery controls before suppressing a change
+
+A historical disagreement cannot distinguish a rotating header from an item
+with the same wording. Bracket the control and check its offsets in the
+unchanged body text. Count duplicates before ignoring any lines. Flush
+WebKit’s deferred style serialization before removing a temporary style
+attribute, or an empty attribute can survive the check.
+
+On activation, remove only verified header additions from the evidence
+accompanying independent removals. After a gap, leave unverified additions
+intact so confirmation starts over when the evidence changes. Recover an
+older watch’s opt-out before any write can erase the last exact protection.
+
+A redirect still fails the check. Discard the old control when both loads
+prove the new landing and suspend it when proof is missing. Count punctuation
+after a delivery label as a conflict even in a frame, while keeping the
+accepted destination grammar strict. Exercise two watches with identical
+text across a restart to catch evidence leaking between watches.
+
+Check a proven control move before required-text and instability failures.
+Otherwise the old slot can resume filtering when the original path returns
+and hide a stable replacement. Match ARIA exclusions and nested controls
+by role token, even with whitespace or fallback roles. Require an unambiguous
+role before accepting a control or landmark.
+
 ## 2026-12-16: Restore every matching count when editing a Tripwire rule
 
 Hiding a replacement only in the displayed difference lets Mark as seen

@@ -236,6 +236,13 @@ private enum EffectsError: Error { case failed }
   let card = try #require(page.openChange)
   for _ in 0..<2000 where service.pending == nil { await Task.yield() }
   let post = try #require(service.pending)
+  let noticeBefore = try store.noticeHeads().map(\.id)
+  #expect(model.perform(pageIDs: [page.id]) {
+    try store.setDeliveryLearning(false, pageID: page.id, expectedRevision: page.revision, at: now)
+  })
+  page = try #require(try store.page(page.id))
+  #expect(page.openChange == card && page.lineRules.deliveryStopped == true)
+  #expect(try store.noticeHeads().map(\.id) == noticeBefore)
   let stale = decision("Unrelated")
   let draft = SimilarLinesDraft(page: page, noise: [], source: .card(key: key, id: card.id, revision: card.revision))
   let view = SimilarLinesView(model: model, draft: draft)

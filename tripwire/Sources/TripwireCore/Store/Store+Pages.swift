@@ -122,7 +122,7 @@ extension Store {
       try run(
         "UPDATE pages SET paused=?, revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=? WHERE id=?",
         [.bool(paused), paused ? .null : .date(now), .int(pageID)])
-      try discardEvidence(pageID)
+      try discardEvidence(pageID, reason: paused ? "The watch is paused." : "Waiting for a new check.")
       try event(pageID, at: now, text: paused ? "Paused" : "Resumed")
     }
   }
@@ -242,13 +242,13 @@ extension Store {
     }
   }
   func discardSessionEvidence(_ id: Int64, at now: Date) throws {
-    try invalidateNoise(id, at: now)
+    try invalidateNoise(id, at: now, resetDelivery: true)
     try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(id)])
     try run("UPDATE pages SET automatic_noise_location_key=NULL,explicit_request=0 WHERE id=?", [.int(id)])
   }
   public func requestCheckAfterSignIn(pageID: Int64, at now: Date) throws {
     try transaction {
-      try discardEvidence(pageID)
+      try discardEvidence(pageID, resetDelivery: true)
       try run(
         "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=? WHERE id=? AND paused=0",
         [.date(now), .int(pageID)])
@@ -311,6 +311,11 @@ extension Store {
         throw StoreError.invalidData("Invalid open change")
       }
       try saveBaseline(pageID, capture: capture, at: card.capturedAt ?? card.updatedAt)
+      if let slot = p.lineRules.delivery, !slot.matches(capture, options: p.options) {
+        var state = try observation(pageID)
+        state.lineRules?.delivery = nil
+        try saveObservation(pageID, state)
+      }
       try invalidateCardEvidence(pageID, at: now)
       _ = try closeChange(pageID, at: now, resolution: "seen")
       try event(pageID, at: now, text: "Marked as seen")
@@ -438,7 +443,29 @@ extension Store {
       guard let current = try page(pageID), current.revision == expectedRevision,
             let index = state.lineRules?.manual.firstIndex(where: { $0.id == ruleID })
       else { throw StoreError.invalidData("The rule changed. Review the latest page.") }
-      state.lineRules?.manual.remove(at: index)
+      if state.lineRules?.manual.remove(at: index).template.field == .delivery {
+        state.lineRules?.stopDelivery()
+      }
+      try saveObservation(pageID, state)
+      try invalidateNoise(pageID, at: now)
+    }
+  }
+
+  public func setDeliveryLearning(_ allowed: Bool, pageID: Int64, expectedRevision: Int, at now: Date) throws {
+    try transaction {
+      guard let page = try page(pageID), page.revision == expectedRevision else {
+        throw StoreError.invalidData("The watch changed. Review the latest page.")
+      }
+      var state = try observation(pageID)
+      var rules = page.lineRules
+      if allowed {
+        rules.deliveryStopped = nil
+        rules.delivery = nil
+        if let learning = state.learning {
+          state.learning?.overrides = learning.overrides.filter { !NoiseLearning.delivery($0.key) }
+        }
+      } else { rules.stopDelivery() }
+      state.lineRules = rules
       try saveObservation(pageID, state)
       try invalidateNoise(pageID, at: now)
     }
@@ -447,11 +474,15 @@ extension Store {
   public func clearAutoNoise(pageID: Int64, at now: Date) throws {
     try transaction {
       try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
+      var state = try observation(pageID)
+      if state.lineRules == nil { state.lineRules = LineRuleState() }
+      state.lineRules?.stopDelivery()
+      try saveObservation(pageID, state)
       try invalidateNoise(pageID, at: now)
     }
   }
-  func invalidateNoise(_ pageID: Int64, at now: Date) throws {
-    try discardEvidence(pageID)
+  func invalidateNoise(_ pageID: Int64, at now: Date, resetDelivery: Bool = false) throws {
+    try discardEvidence(pageID, resetDelivery: resetDelivery)
     try run(
       "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=1 THEN NULL ELSE ? END WHERE id=?",
       [.date(now), .int(pageID)])
@@ -462,6 +493,7 @@ extension Store {
       try invalidateNoise(pageID, at: now)
       var state = try observation(pageID)
       state.learning = nil
+      state.lineRules?.delivery = nil
       try saveObservation(pageID, state)
       try run("DELETE FROM baselines WHERE page_id=?", [.int(pageID)])
       try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])

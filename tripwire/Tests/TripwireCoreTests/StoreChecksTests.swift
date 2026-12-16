@@ -1025,6 +1025,174 @@ func splitBaselineNeverSeedsUnprovenCopies(value: String, images: Bool) throws {
   }
 }
 
+@Test(arguments: [0, 2])
+func deliveryActivationKeepsIndependentProofAndRetryBudget(remaining: Int) throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let start = Date(timeIntervalSince1970: 1000)
+    func run(header: Bool) throws -> PageRecord {
+      var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+                                  mode: .any, phrase: nil, intervalSeconds: nil, at: start)
+      for (i, name) in ["One", "Two", "Three"].enumerated() {
+        let now = try #require(page.nextCheckAt)
+        let body = i == 0 ? ["Independent"] : ["Changed"]
+        let capture = header ? deliverySample(name, body: body)
+          : Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: body[0], rawImages: [])
+        let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+          first: .loaded(capture), second: .loaded(capture), beganAt: now, failuresBeforeAlert: 3)
+        page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+        if i == 0 {
+          var state = try store.observation(page.id)
+          state.remaining = remaining
+          try store.saveObservation(page.id, state)
+          try store.requestCheck(pageID: page.id, at: now.addingTimeInterval(1))
+          page = try #require(try store.page(page.id))
+        } else if i == 1 {
+          #expect(page.pendingSince == now && decision.outcome == .pending)
+          #expect(page.nextCheckAt == (remaining == 0 ? try store.observation(page.id).boundary : now.addingTimeInterval(60)))
+        } else {
+          #expect(page.openChange?.difference.removedLines == ["Independent"])
+          #expect(page.openChange?.difference.addedLines == ["Changed"])
+          #expect(page.pendingSince == nil)
+          if header {
+            #expect(page.lineRules.delivery?.activation == .rotation)
+            #expect(page.openChange?.capture?.deliveryLines == page.baseline?.deliveryLines)
+          }
+        }
+      }
+      return page
+    }
+    let control = try run(header: false), learned = try run(header: true)
+    #expect(control.openChange?.detectedAt == learned.openChange?.detectedAt)
+    #expect(control.nextCheckAt == learned.nextCheckAt)
+    #expect(try store.observation(control.id).remaining == store.observation(learned.id).remaining)
+    #expect(try store.page(control.id)?.lineRules.delivery == nil)
+  }
+}
+
+@Test func deliveryLearningStaysWithOneWatchAcrossReopening() throws {
+  try withScratchDirectory { home in
+    let path = TripwirePaths(home: home).database
+    var store = try Store.open(path, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    func add(_ name: String) throws -> Int64 {
+      try store.addPage(name: name, url: #require(URL(string: "https://example.invalid")),
+                        mode: .any, phrase: nil, intervalSeconds: nil, at: now).id
+    }
+    let trained = try add("Synthetic trained"), control = try add("Synthetic control")
+    func visit(_ id: Int64, _ value: String) throws -> PageRecord {
+      let page = try #require(try store.page(id))
+      let result = LoadResult.loaded(deliverySample(value))
+      let check = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: result, second: result, beganAt: now, failuresBeforeAlert: 3)
+      return try #require(try store.apply(check, to: id, expectedRevision: page.revision, at: now))
+    }
+    for value in ["One", "Two", "Three"] {
+      _ = try visit(trained, value)
+      _ = try visit(control, "One")
+      now.addTimeInterval(61)
+    }
+    for pass in 0...1 {
+      store = try Store.open(path, mode: .readWrite)
+      let learned = try visit(trained, "Four"), ordinary = try visit(control, "Four")
+      #expect(learned.lineRules.delivery?.filtering == true && learned.openChange == nil && learned.pendingSince == nil)
+      #expect(ordinary.lineRules.delivery?.filtering == false)
+      #expect(learned.baseline?.textLines == ordinary.baseline?.textLines)
+      if pass == 0 {
+        #expect(ordinary.pendingSince == now && ordinary.openChange == nil)
+      } else {
+        #expect(ordinary.openChange?.difference.addedLines == deliverySample("Four").textLines)
+        #expect(ordinary.openChange?.difference.removedLines == deliverySample("One").textLines)
+        #expect(try store.openChangePageIDs() == [control])
+      }
+      now.addTimeInterval(61)
+    }
+  }
+}
+
+@Test func deliveryLifecycleAndLegacyVetoSurviveReopening() throws {
+  try withScratchDirectory { home in
+    let path = TripwirePaths(home: home).database
+    var store = try Store.open(path, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+                                mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    func reload() throws { page = try #require(try store.page(page.id)) }
+    func visit(_ name: String?) throws {
+      now.addTimeInterval(61)
+      let load: LoadResult = name.map { .loaded(deliverySample($0)) } ?? .failed(.timeout)
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+      page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+    }
+    for value in ["One", "Two", "Three"] { try visit(value) }
+    store = try Store.open(path, mode: .readWrite)
+    try reload()
+    #expect(page.lineRules.delivery?.filtering == true)
+    try visit(nil)
+    #expect(page.lineRules.delivery?.checks == 0 && page.lineRules.delivery?.suspension != nil)
+    try visit("Four")
+    #expect(page.lineRules.delivery?.filtering == true && page.openChange == nil)
+    try store.setPaused(true, pageID: page.id, at: now)
+    try reload()
+    #expect(page.lineRules.delivery?.checks == 0 && page.lineRules.delivery?.filtering == false)
+    try store.setPaused(false, pageID: page.id, at: now)
+    try reload()
+    try visit("Four")
+    #expect(page.lineRules.delivery?.filtering == true)
+    try store.sessionBoundary(at: now)
+    try reload()
+    #expect(page.lineRules.delivery == nil)
+    try visit("Four")
+    #expect(page.pendingSince == now && page.lineRules.delivery == nil)
+    try visit("Four")
+    let card = try #require(page.openChange)
+    let key = try #require(card.difference.addedLines.first)
+    var state = try store.observation(page.id)
+    let item = NoiseLearning.Item(kind: "text", value: key)
+    state.learning?.protect(item, at: now)
+    state.lineRules = nil
+    let legacy = try StoreJSON.encode(state)
+    try store.run("UPDATE observations SET payload=? WHERE page_id=?", [.text(legacy), .int(page.id)])
+    let reader = try Store.open(path, mode: .readOnly)
+    #expect(try reader.page(page.id)?.lineRules.deliveryStopped == true)
+    #expect(try store.query("SELECT payload FROM observations", []) { $0.text(0) }.first == legacy)
+    // Ignore removes the old protection in the first write after migration.
+    try store.ignore(value: key, kind: .text, pageID: page.id, changeID: card.id, revision: card.revision, at: now)
+    store = try Store.open(path, mode: .readWrite)
+    try reload()
+    #expect(page.lineRules.deliveryStopped == true)
+    #expect(try store.observation(page.id).learning?.overrides[item] == nil)
+    try store.stopIgnoring(value: key, kind: .text, pageID: page.id, at: now)
+    try reload()
+    #expect(try store.observation(page.id).learning?.overrides[item] == now)
+    try store.setDeliveryLearning(true, pageID: page.id, expectedRevision: page.revision, at: now)
+    try reload()
+    #expect(page.lineRules.deliveryStopped == nil && page.lineRules.delivery == nil)
+    #expect(try store.observation(page.id).learning?.overrides[item] == nil)
+    #expect(throws: StoreError.self) {
+      try store.setDeliveryLearning(false, pageID: page.id, expectedRevision: page.revision - 1, at: now)
+    }
+    let current = try #require(page.openChange)
+    let removed = try #require(current.difference.removedLines.first)
+    let source = LineRuleSource.card(key: removed, id: current.id, revision: current.revision)
+    let template = try #require(LineTemplate.delivery(removed))
+    let preview = try LineRulePreview(page: page, noise: store.noise(pageID: page.id), source: source, template: template)
+    try store.ignoreSimilar(pageID: page.id, expectedRevision: page.revision,
+      source: source, template: template, preview: preview, at: now)
+    try reload()
+    try store.stopIgnoringSimilar(pageID: page.id, expectedRevision: page.revision,
+      ruleID: #require(page.lineRules.manual.first).id, at: now)
+    try reload()
+    #expect(page.lineRules.deliveryStopped == true)
+    try store.setDeliveryLearning(true, pageID: page.id, expectedRevision: page.revision, at: now)
+    try store.clearAutoNoise(pageID: page.id, at: now)
+    try store.resetBaseline(pageID: page.id, at: now)
+    try reload()
+    #expect(page.lineRules.deliveryStopped == true && page.baseline == nil)
+  }
+}
+
 @Test func probationAndOverridesHaveIndependentCaps() {
   var learning = NoiseLearning()
   let now = Date(timeIntervalSince1970: 1000)

@@ -82,6 +82,11 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case "/delivery", "/delivery-frame":
+        status = "200 OK"
+        type = "text/html"
+        let frame = path == "/delivery-frame" ? "<iframe srcdoc='Deliver to: Synthetic'></iframe>" : ""
+        body = "<!doctype html><nav><button>Deliver to Synthetic " + String(repeating: "0", count: 5) + "</button></nav><main>Intro</main>" + frame
       case "/lazy-row":
         status = "200 OK"
         type = "text/html"
@@ -415,6 +420,77 @@ final class FixtureServer: @unchecked Sendable {
   }
   let preview = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400),
     configuration: loader.makeConfiguration())
+  let destination = "Deliver to Synthetic " + String(repeating: "0", count: 5)
+  let route = url("/delivery")
+  async let firstVisit = loader.load(route)
+  async let secondVisit = loader.load(route)
+  guard case .loaded(let firstDelivery) = await firstVisit,
+        case .loaded(let secondDelivery) = await secondVisit,
+        firstDelivery.hasDeliveryProof, secondDelivery.hasDeliveryProof,
+        firstDelivery.textLines == [destination, "Intro"], firstDelivery == secondDelivery else {
+    throw NSError(domain: "concurrent delivery captures", code: 1)
+  }
+  let conflict = try await read("/delivery-frame", .init())
+  guard conflict.textLines == [destination, "Intro", "Deliver to: Synthetic"], !conflict.hasDeliveryProof else {
+    throw NSError(domain: "malformed delivery label in frame", code: 1)
+  }
+  let checked = try await preview.evaluateJavaScript("""
+    (() => {
+      const label = '\(destination)';
+      let n = 0;
+      const check = (html, expected, fail = false) => {
+        n++;
+        document.body.innerHTML = html;
+        const button = document.querySelector('button');
+        if (fail) button.append = function(node) { this.appendChild(node); throw Error('synthetic'); };
+        const before = document.body.innerHTML, text = document.body.innerText;
+        const result = \(RegionRules(exclude: [".gap"]).script("return capture();", search: true));
+        if (!!result.delivery !== expected || result.documents?.[0] === undefined ||
+            document.body.innerHTML !== before || document.body.innerText !== text)
+          throw Error('Delivery fixture ' + n + ' proof ' + !!result.delivery + ' error ' + result.regionError +
+            ' html ' + (document.body.innerHTML === before) + ' text ' + (document.body.innerText === text) +
+            ' style ' + document.querySelector('.gap')?.getAttribute('style'));
+        return true;
+      };
+      const button = '<button>' + label + '</button>';
+      return check('<nav>' + button + '</nav>', true) &&
+        check('<header><a href="#">Other<br>' + label + '</a></header>', true) &&
+        check('<div role="banner"><span role="button">' + label + '</span></div>', true) &&
+        check('<header>Prefix ' + button + '</header><main>' + label + '</main>', false) &&
+        check('<nav>' + button + '</nav>', false, true) &&
+        check('<main><nav>' + button + '</nav></main>', false) &&
+        check('<div role="main "><nav>' + button + '</nav></div>', false) &&
+        check('<nav><div role="list group">' + button + '</div></nav>', false) &&
+        check('<nav><span role="link group">' + button + '</span></nav>', false) &&
+        check('<nav><button>' + label + '<span role=" button "></span></button></nav>', false) &&
+        check('<nav><button role="link button">' + label + '</button></nav>', false) &&
+        check('<nav role="navigation group">' + button + '</nav>', false) &&
+        check('<div role="navigation banner">' + button + '</div>', false) &&
+        check('<nav><button>' + label + '<span class="gap">Other</span></button></nav>', false) &&
+        check('<nav><button style="overflow:hidden;width:10px;white-space:nowrap">' + label + '</button></nav>', false) &&
+        check('<nav><span role="link">' + button + '</span></nav>', false) &&
+        check('<nav>' + button + button + '</nav>', false) &&
+        check('<nav>' + button + '<button>Deliver to: Synthetic</button></nav>', false) &&
+        check('<nav>' + '<div>'.repeat(32) + button + '</div>'.repeat(32) + '</nav>', false);
+    })()
+    """)
+  guard checked as? Bool == true else { throw NSError(domain: "delivery origin and restoration", code: 1) }
+  let limit = try await preview.evaluateJavaScript("""
+    (() => {
+      document.body.innerHTML = '<nav><button>\(destination)</button></nav><main>x</main>';
+      const read = () => \(RegionRules().script("return capture();"));
+      const {delivery, ...base} = read();
+      if (!delivery) return false;
+      const available = 16 * 1024 * 1024 - new TextEncoder().encode(JSON.stringify(base)).length;
+      const main = document.querySelector('main');
+      main.textContent = 'x'.repeat(available + 1);
+      const full = read();
+      if (!full.documents || full.delivery) return false;
+      main.append('x');
+      return read().overflow === true;
+    })()
+    """)
+  guard limit as? Bool == true else { throw NSError(domain: "optional delivery hint at capture limit", code: 1) }
   let previewResult = try await preview.evaluateJavaScript("""
     document.body.innerHTML = '<main>Before <span class="slot" style="color:red">Promo</span> After</main>';
     const target = document.querySelector('.slot');

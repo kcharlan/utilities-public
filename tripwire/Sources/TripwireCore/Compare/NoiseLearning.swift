@@ -10,6 +10,10 @@ struct NoiseLearning: Codable {
       (lhs.kind, lhs.value) < (rhs.kind, rhs.value)
     }
   }
+  static func delivery(_ item: Item) -> Bool {
+    item.kind == "text" && LineTemplate.delivery(item.value) != nil
+  }
+
   var probation: Set<Item> = []
   var agreedOnce: Set<Item> = []
   var overrides: [Item: Date] = [:]

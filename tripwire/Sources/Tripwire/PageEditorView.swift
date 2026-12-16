@@ -59,7 +59,7 @@ struct PageEditorView: View {
         }
       }.formStyle(.grouped)
       if page != nil {
-        Text("Changing the address, watch or advanced options resets the baseline and closes any open change.").font(.callout)
+        Text("Changing the address, watch or advanced options resets the baseline, closes any open change, removes similar-line rules and restarts automatic learning.").font(.callout)
       }
       if let error { Text(error).foregroundStyle(Theme.warning) }
       HStack {

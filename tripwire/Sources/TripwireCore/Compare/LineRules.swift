@@ -99,8 +99,11 @@ public struct LineRule: Codable, Equatable, Sendable, Identifiable {
 public struct LineRuleState: Codable, Equatable, Sendable {
   public static let limit = 32
   public var manual: [LineRule] = []
+  public internal(set) var delivery: DeliveryLearning?
+  public internal(set) var deliveryStopped: Bool?
 
   var valid: Bool {
+    guard delivery?.valid != false, deliveryStopped != true || delivery == nil else { return false }
     var seen: [String: Set<LineTemplate>] = [:]
     return manual.count <= Self.limit && Set(manual.map(\.id)).count == manual.count &&
       manual.allSatisfy { rule in

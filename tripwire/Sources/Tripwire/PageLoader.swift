@@ -334,7 +334,7 @@ struct LoaderTiming: Sendable {
         .loaded(
           Capture.make(status: self.status ?? 0, finalURL: url, documents: documents,
             rawImages: images, policy: self.policy, searchSegments: object["segments"] as? [String],
-            reason: self.settleExpired ? self.settleReason : nil)))
+            deliveryHint: DeliveryHint(object["delivery"]), reason: self.settleExpired ? self.settleReason : nil)))
     }
   }
   private var settleReason: String { waitingOnImage ? "image did not load" : "page did not settle" }

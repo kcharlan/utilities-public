@@ -84,7 +84,7 @@ struct SimilarLinesView: View {
     VStack(alignment: .leading, spacing: 14) {
       Text("Ignore similar lines on \(draft.page.name)").font(.title2.bold())
       ScrollView {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 8) {
           Text("Only at the accepted destination").font(.headline)
           Text(draft.page.baseline?.finalURL ?? "").textSelection(.enabled)
           Text("Any matching complete line anywhere on the included page will be hidden, including future copies and meaningful state changes.")
@@ -115,7 +115,7 @@ struct SimilarLinesView: View {
             matches("Exact ignores", preview.ignoredMatches.filter { $0.source == .user }.map(\.value))
             matches("Automatic history", preview.ignoredMatches.filter { $0.source == .auto }.map(\.value))
             matches("Other rules covering these examples", preview.overlaps.map(\.source.key))
-            Text("Exact ignores and other rules remain in effect if you remove this rule.")
+            Text("Exact ignores and overlapping rules stay in effect after removal.")
           case .failure(let error): Text(error.localizedDescription).foregroundStyle(.secondary)
           }
         }.frame(maxWidth: .infinity, alignment: .leading)

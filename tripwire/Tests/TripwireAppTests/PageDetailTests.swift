@@ -3,6 +3,20 @@ import Testing
 @testable import TripwireCore
 @testable import Tripwire
 
+@MainActor @Test func deliveryStatusDistinguishesProgressFromSuspensionAndVeto() {
+  var rules = LineRuleState()
+  var slot = DeliveryLearning(landing: "web://example.invalid", label: "Deliver to ", path: "Synthetic", accepted: nil)
+  rules.delivery = slot
+  #expect(DeliveryControls.status(rules).contains("Learning"))
+  slot.activation = .splits
+  slot.suspend("Synthetic pause")
+  rules.delivery = slot
+  #expect(DeliveryControls.status(rules).contains("two pairs"))
+  #expect(DeliveryControls.status(rules).contains("Synthetic pause"))
+  rules.stopDelivery()
+  #expect(DeliveryControls.status(rules).contains("Stopped"))
+}
+
 @Test func similarLineUndoCountsOverlapFoundOnlyInAutomaticHistory() throws {
   let now = Date(timeIntervalSince1970: 1000)
   let url = try #require(URL(string: "https://example.invalid"))

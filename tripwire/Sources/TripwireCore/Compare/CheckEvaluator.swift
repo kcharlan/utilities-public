@@ -79,7 +79,9 @@ public enum CheckEvaluator {
     failuresBeforeAlert: Int
   ) -> CheckDecision {
     var rules = page.lineRules
+    rules.delivery?.lastCheckFiltered = false
     func fail(_ kind: FailureKind, _ detail: String = "") -> CheckDecision {
+      rules.delivery?.suspend("The check failed.")
       var state = ConfirmationState()
       state.phraseRetry = page.confirmation.phraseRetry
       return CheckDecision(
@@ -105,6 +107,8 @@ public enum CheckEvaluator {
     let baselineKey = page.baseline?.locationKey(options: page.options)
     var disputed: Noise?
     func success(_ outcome: CheckOutcome, _ newNoise: Noise = Noise(), _ evidence: ConfirmationState = .init()) -> CheckDecision {
+      if case .rebased = outcome { rules.delivery = nil }
+      if rawSecond.status != 200 || rawSecond.quality != .complete { rules.delivery?.suspend("The response is unavailable.") }
       var state = evidence
       let split = disputed.map { $0 != Noise() } ?? false
       if split {
@@ -124,6 +128,13 @@ public enum CheckEvaluator {
     }
     let b = Comparison.restoringOmittedImages(from: a, into: rawSecond)
     let baseline = page.baseline
+    var pair = DeliveryLearning.verifiedPair(a, b, options: page.options)
+    // Proven moves take precedence over failure and cannot seed another slot on this check.
+    if let slot = rules.delivery, let (left, _) = pair,
+       slot.landing != landing || slot.label != left.label || slot.path != left.path {
+      rules.delivery = nil
+      pair = nil
+    }
     if let baselineKey, landing != baselineKey && landing != page.addressKey {
       return fail(.redirected, b.finalURL)
     }
@@ -217,7 +228,11 @@ public enum CheckEvaluator {
       }
     }
     // Keep the raw instability guard above independent of every template.
-    let resolved = manualKeys()
+    var previous = page.confirmation
+    var resolved = manualKeys()
+    let automatic = rules.resolveDelivery(page, pair, b, landing: landing, manual: resolved,
+                                          previous: &previous, at: beganAt)
+    resolved.formUnion(automatic)
     if !resolved.isEmpty {
       selected.text.formUnion(resolved)
       firstLines = a.comparisonLines(excluding: selected.text)
@@ -276,7 +291,7 @@ public enum CheckEvaluator {
     let accepted = Comparison.acceptedReference(baseline, for: b)
     let crossing = baseline.isRefusal && !b.isRefusal && page.openCapture?.isRefusal != false
     let base = crossing ? accepted : page.openCapture ?? baseline
-    var proof = Confirmation(page.confirmation, current: b, beganAt: beganAt, crossing: crossing, options: page.options)
+    var proof = Confirmation(previous, current: b, beganAt: beganAt, crossing: crossing, options: page.options)
     let projection: Capture
     var d = Difference()
     if page.mode == .any {

@@ -3,6 +3,136 @@ import Testing
 
 @testable import TripwireCore
 
+func deliverySample(_ name: String, body: [String] = [], status: Int = 200,
+                    url: String = "https://example.invalid", hint: Bool = true,
+                    label: String = "Deliver to", path: String = "button:1:", policy: CapturePolicy = .init()) -> Capture {
+  let line = label + " Synthetic" + name + " " + String(repeating: "0", count: 5)
+  return .make(status: status, finalURL: url, documents: [([line] + body).joined(separator: "\n")],
+    rawImages: [], policy: policy, deliveryHint: hint ? .init(line: line, index: 0, path: ["nav:1:nav", path]) : nil)
+}
+
+@Test func deliveryWindowAndEligibility() throws {
+  let now = Date(timeIntervalSince1970: 1000)
+  let base = deliverySample("One")
+  var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+  func check(_ a: Capture, _ b: Capture? = nil) -> CheckDecision {
+    CheckEvaluator.evaluate(page, first: .loaded(a), second: .loaded(b ?? a), beganAt: now, failuresBeforeAlert: 3)
+  }
+  let other = deliverySample("Two")
+  #expect(check(other).lineRules.delivery == nil)
+  page.lineRules = check(base).lineRules
+  #expect(page.lineRules.delivery?.checks == 1)
+  page.lineRules = check(base, other).lineRules
+  for _ in 0..<5 { page.lineRules = check(base).lineRules }
+  page.lineRules = check(base, other).lineRules
+  #expect(page.lineRules.delivery?.checks == 6 && page.lineRules.delivery?.activation == nil)
+  let active = check(other, base)
+  #expect(active.lineRules.delivery?.activation == .splits)
+  #expect(active.newNoise.text.count == 2 && !active.retrySplit && active.disputed == Noise())
+  page.lineRules = active.lineRules
+  // A proven move invalidates the anchor even though the check still fails as redirected.
+  let moved = deliverySample("Two", url: "https://elsewhere.invalid")
+  let unverified = deliverySample("Two", url: moved.finalURL, hint: false)
+  let redirect = check(moved)
+  #expect(redirect.outcome == .failed(kind: .redirected, detail: moved.finalURL))
+  #expect(redirect.lineRules.delivery == nil)
+  let uncertain = check(moved, unverified)
+  #expect(uncertain.outcome == redirect.outcome)
+  #expect(uncertain.lineRules.delivery?.activation == .splits)
+  #expect(uncertain.lineRules.delivery?.filtering == false && uncertain.lineRules.delivery?.checks == 0)
+  for sample in [deliverySample("Two", hint: false), deliverySample("Two", status: 403),
+                 Capture.make(status: 200, finalURL: base.finalURL, rawText: "Body", rawImages: [], quality: .incomplete)] {
+    let result = check(sample)
+    #expect(result.lineRules.delivery?.checks == 0)
+    #expect(result.lineRules.delivery?.activation == .splits && result.lineRules.delivery?.filtering == false)
+  }
+  #expect(check(deliverySample("Two", label: "Delivering to")).lineRules.delivery == nil)
+  #expect(check(deliverySample("Two", path: "button:2:")).lineRules.delivery == nil)
+  page.openChange = Difference()
+  #expect(check(other).lineRules.delivery?.filtering == false)
+  page.openCapture = other
+  #expect(check(other).lineRules.delivery?.filtering == false)
+  page.openCapture = base
+  page.openChange?.removedLines = base.textLines
+  #expect(check(other).lineRules.delivery?.filtering == false)
+  page.openChange = nil
+  page.openCapture = nil
+  page.lineRules.manual = [LineRule(id: UUID(), landing: base.locationKey,
+    source: .card(key: base.textLines[0], id: 1, revision: 1),
+    template: try #require(LineTemplate.delivery(base.textLines[0])))]
+  #expect(check(other).lineRules.delivery?.filtering == false)
+  page.lineRules = active.lineRules
+  page.baseline = other
+  #expect(check(other).lineRules.delivery == nil)
+  page.baseline = base
+  page.options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: "Required"))
+  #expect(check(other).outcome == .failed(kind: .unstable, detail: "required text missing"))
+  page.options = .init()
+  page.mode = .textAppears
+  page.phrase = "SyntheticTwo"
+  page.lineRules = .init()
+  #expect(check(other).lineRules.delivery == nil)
+}
+
+@Test func deliveryMovePrecedesFailedGuards() throws {
+  let body = ["Required", "First", "Second", "Third"]
+  let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: "Required"))
+  let policy = CapturePolicy(options: options)
+  let base = deliverySample("One", body: body, policy: policy)
+  for missing in [true, false] {
+    var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+    page.options = options
+    var now = Date(timeIntervalSince1970: 1000)
+    func check(_ a: Capture, _ b: Capture? = nil) -> CheckOutcome {
+      now.addTimeInterval(61)
+      let result = CheckEvaluator.evaluate(page, first: .loaded(a), second: .loaded(b ?? a),
+                                           beganAt: now, failuresBeforeAlert: 3)
+      page.lineRules = result.lineRules
+      page.confirmation = result.confirmation.stamped(at: now)
+      return result.outcome
+    }
+    for name in ["One", "Two", "Three"] { _ = check(deliverySample(name, body: body, policy: policy)) }
+    #expect(page.lineRules.delivery?.filtering == true)
+    if missing {
+      let moved = deliverySample("One", path: "button:2:", policy: policy)
+      #expect(check(moved) == .failed(kind: .unstable, detail: "required text missing"))
+    } else {
+      let first = deliverySample("One", body: body, label: "Delivering to", policy: policy)
+      let second = deliverySample("One", body: ["Required"], label: "Delivering to", policy: policy)
+      #expect(check(first, second) == .failed(kind: .unstable, detail: ""))
+    }
+    #expect(page.lineRules.delivery == nil)
+    let replacement = deliverySample("Four", body: body, policy: policy)
+    #expect(check(replacement) == .pending)
+    guard case .changed(_, let difference) = check(replacement) else {
+      Issue.record("Stable replacement did not confirm after a proven control change")
+      continue
+    }
+    #expect(difference.addedLines == [replacement.textLines[0]])
+    #expect(difference.removedLines == [base.textLines[0]])
+  }
+}
+
+@Test func deliveryCannotMoveTheInstabilityGuard() {
+  let now = Date(timeIntervalSince1970: 1000)
+  for count in [2, 3] {
+    let body = (0..<count).map { "Item \($0)" }
+    let base = deliverySample("One", body: body)
+    var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+    func compare(_ a: Capture, _ b: Capture) -> CheckDecision {
+      CheckEvaluator.evaluate(page, first: .loaded(a), second: .loaded(b), beganAt: now, failuresBeforeAlert: 3)
+    }
+    for name in ["One", "Two", "Three"] {
+      let sample = deliverySample(name, body: body)
+      page.lineRules = compare(sample, sample).lineRules
+    }
+    #expect(page.lineRules.delivery?.filtering == true)
+    let result = compare(base, deliverySample("Two"))
+    if count == 3 { #expect(result.outcome == .failed(kind: .unstable, detail: "")) }
+    else { #expect(result.outcome == .unchanged(rebaseline: nil)) }
+  }
+}
+
 @Test func errorBeforeReadable() {
   func capture(_ status: Int) -> Capture {
     Capture.make(status: status, finalURL: "https://example.invalid/", rawText: "Error", rawImages: [])

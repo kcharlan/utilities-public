@@ -23,6 +23,14 @@ public struct ConfirmationState: Codable, Equatable, Sendable {
   var companions: Set<Unit>?
   var candidates: [Candidate] = []
   var oldest: Date? { candidates.compactMap(\.since).min() }
+  mutating func removeHiddenText(_ hidden: (String) -> Bool) {
+    func matches(_ unit: Unit) -> Bool {
+      if case .text(let key, _, _) = unit { return hidden(key) }
+      return false
+    }
+    candidates.removeAll { matches($0.unit) }
+    companions = companions?.filter { !matches($0) }
+  }
   public init() {}
   func stamped(at completion: Date) -> Self {
     var copy = self
