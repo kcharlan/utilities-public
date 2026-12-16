@@ -357,7 +357,7 @@ import TripwireTestSupport
     #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["a"])
   }
 }
-@Test func automaticNoiseCapUsesKindValueAndInsertionOrder() throws {
+@Test func automaticNoiseCapUsesAgeThenKindAndValue() throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
     let now = Date(timeIntervalSince1970: 1000)
@@ -366,6 +366,11 @@ import TripwireTestSupport
       phrase: nil, intervalSeconds: nil, at: now)
     let c = Capture.make(
       status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
+    let learned = Noise(text: ["a", "z"], images: ["image"])
+    // History now takes two consecutive disagreements to promote.
+    let split = CheckDecision(disputed: learned, outcome: .baselineCaptured(c),
+      observedLandingKey: c.locationKey, newNoise: learned, postFailureAlert: false, postRecoveryNotice: false)
+    _ = try store.apply(split, to: page.id, expectedRevision: 0, at: now)
     try store.transaction {
       for i in 0..<4999 {
         try store.run(
@@ -379,12 +384,9 @@ import TripwireTestSupport
         "UPDATE pages SET automatic_noise_location_key=? WHERE id=?",
         [.text(c.locationKey), .int(page.id)])
     }
-    let learned = Noise(text: ["a", "z"], images: ["image"])
-    _ = try store.apply(
-      CheckDecision(
-        outcome: .baselineCaptured(c), observedLandingKey: c.locationKey, newNoise: learned,
-        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
-      at: now)
+    // Seed legacy rows only after probation so two agreements cannot retire them.
+    #expect(try store.noise(pageID: page.id).filter { $0.source == .auto }.count == 4999)
+    _ = try store.apply(split, to: page.id, expectedRevision: 0, at: now)
     let rows = try store.noise(pageID: page.id)
     #expect(rows.filter { $0.source == .auto }.count == 5000)
     #expect(rows.contains { $0.value == "z" && $0.source == .auto })
@@ -433,8 +435,8 @@ import TripwireTestSupport
     let movedPage = try #require(try store.page(page.id))
     #expect(movedPage.pendingSince == later && movedPage.pendingLocationKey == b.locationKey)
     #expect(movedPage.automaticNoiseLocationKey == b.locationKey)
-    #expect(
-      Set(try store.noise(pageID: page.id).map(\.value)) == ["manual", "rotate-a", "rotate-b"])
+    #expect(try store.noise(pageID: page.id).map(\.value) == ["manual"])
+    #expect(try store.observation(page.id).learning?.probation.count == 2)
     let confirmed = CheckEvaluator.evaluate(
       try snapshot(), first: .loaded(a), second: .loaded(b), beganAt: later.addingTimeInterval(60),
       failuresBeforeAlert: 3)
@@ -445,6 +447,7 @@ import TripwireTestSupport
     _ = try store.apply(
       confirmed, to: page.id, expectedRevision: 0, at: later.addingTimeInterval(60))
     #expect(try store.page(page.id)?.openChange != nil)
+    #expect(Set(try store.noise(pageID: page.id).map(\.value)) == ["manual", "rotate-a", "rotate-b"])
   }
 }
 @Test func ignoreDoesNotUseAutomaticNoiseFromAnotherLanding() throws {
@@ -490,7 +493,7 @@ import TripwireTestSupport
       status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
     _ = try store.apply(
       CheckDecision(
-        outcome: .baselineCaptured(c), observedLandingKey: c.locationKey,
+        disputed: Noise(text: ["rotating"]), outcome: .baselineCaptured(c), observedLandingKey: c.locationKey,
         newNoise: Noise(text: ["rotating"]), postFailureAlert: false, postRecoveryNotice: false),
       to: page.id, expectedRevision: 0, at: now)
     // The old expectations counted from the last check and encoded drifting slots.
@@ -793,5 +796,133 @@ func intermittentSlotPreservesIndependentEvidence(excluded: Bool, edit: Bool) th
       #expect((rotated.openChange?.difference.removedLines ?? []) == (edit ? ["Sponsor"] : []))
       #expect((rotated.openChange?.difference.addedLines ?? []) == additions)
     }
+  }
+}
+
+@Test(arguments: ["A", "B", "C"], [false, true])
+func splitBaselineNeverSeedsUnprovenCopies(value: String, images: Bool) throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let id = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now).id
+    func visit(_ left: String, _ right: String) throws -> PageRecord {
+      now.addTimeInterval(61)
+      let s = try Store.open(database, mode: .readWriteExisting)
+      let p = try #require(try s.page(id))
+      func load(_ symbols: String) -> LoadResult {
+        if symbols == "!" { return .failed(.timeout) }
+        return .loaded(.make(status: 200, finalURL: p.url.absoluteString,
+          rawText: images ? "Home" : "Home\n" + symbols.map(String.init).joined(separator: "\n"),
+          rawImages: images ? symbols.map { "https://example.invalid/\($0)" } : []))
+      }
+      let rows = try s.noise(pageID: id)
+      let result = CheckEvaluator.evaluate(p.snapshot(noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true)),
+        first: load(left), second: load(right), beganAt: now, failuresBeforeAlert: 3)
+      return try #require(try s.apply(result, to: id, expectedRevision: p.revision, at: now))
+    }
+    let first = try visit("A", "B")
+    #expect(first.baseline?.textLines == ["Home"] && first.baseline?.imageURLs == [])
+    #expect(first.pendingSince == now)
+    #expect(try store.noise(pageID: id).isEmpty)
+    #expect(try visit("B", "A").pendingSince == nil)
+    #expect(try store.noise(pageID: id).count == 2)
+    _ = try visit("!", "!")
+    now.addTimeInterval(90_000)
+    #expect(try visit("", "").openChange == nil)
+    #expect(try store.noise(pageID: id).count == 2)
+    #expect(try visit(value, value).openChange == nil)
+    #expect(try store.noise(pageID: id).isEmpty)
+    let card = try #require(try visit(value, value).openChange)
+    #expect(card.difference.addedImages.count + card.difference.addedLines.count == 1)
+    try store.markSeen(pageID: id, changeID: card.id, revision: card.revision, at: now)
+    try store.sessionBoundary(at: now)
+    // One sample must still contain the accepted value. A/B both prove C absent.
+    for _ in 0..<2 { _ = try visit(value, value == "A" ? "B" : "A") }
+    #expect(try visit(value, value).openChange == nil)
+    #expect(try visit("", "").openChange == nil)
+    let removal = try #require(try visit("", "").openChange)
+    #expect(removal.difference.removedImages.count + removal.difference.removedLines.count == 1)
+    let kind: NoiseKind = images ? .image : .text
+    let key = images ? "https://example.invalid/A" : "A"
+    for _ in 0..<2 { _ = try visit("A", "B") }
+    #expect(try store.page(id)?.openChange?.id == removal.id)
+    try store.stopIgnoring(value: key, kind: kind, pageID: id, at: now)
+    try store.clearAutoNoise(pageID: id, at: now)
+    try store.sessionBoundary(at: now)
+    for _ in 0..<2 { _ = try visit("A", "B") }
+    #expect(try store.noise(pageID: id).map(\.value) == [images ? "https://example.invalid/B" : "B"])
+    try store.resetBaseline(pageID: id, at: now)
+    for _ in 0..<2 { _ = try visit("A", "B") }
+    #expect(try store.noise(pageID: id).count == 2)
+  }
+}
+
+@Test func probationAndOverridesHaveIndependentCaps() {
+  var learning = NoiseLearning()
+  let now = Date(timeIntervalSince1970: 1000)
+  let keys = (0...CheckEvaluator.automaticNoiseLimit).map { String($0) }
+  for key in keys.reversed() { learning.protect(.init(kind: "text", value: key), at: now) }
+  let variation = Noise(images: Set(keys))
+  #expect(learning.observe(variation, rows: []).promote.isEmpty)
+  #expect(learning.overrides.count == CheckEvaluator.automaticNoiseLimit)
+  #expect(learning.probation.count == CheckEvaluator.automaticNoiseLimit)
+  #expect(learning.overrides[.init(kind: "text", value: "0")] == nil)
+  #expect(!learning.probation.contains(.init(kind: "image", value: "0")))
+  learning.interrupt()
+  #expect(learning.observe(variation, rows: []).promote.isEmpty)
+  #expect(learning.observe(variation, rows: []).promote.count == CheckEvaluator.automaticNoiseLimit)
+}
+
+@Test func ignoringOneCountdownRemovalKeepsTheOtherOnTheCard() throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    let store = try Store.open(db, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let id = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now).id
+    let first = "Ends in 01:00", second = "Ends in 02:00"
+    func visit(_ lines: [String]) throws -> PageRecord {
+      now.addTimeInterval(61)
+      let s = try Store.open(db, mode: .readWriteExisting)
+      let page = try #require(try s.page(id))
+      let rows = try s.noise(pageID: id)
+      let observation = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString,
+        rawText: (["Home"] + lines).joined(separator: "\n"), rawImages: []))
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(rows: rows),
+        userNoise: Noise(rows: rows, userOnly: true)), first: observation, second: observation,
+        beganAt: now, failuresBeforeAlert: 3)
+      return try #require(try s.apply(decision, to: id, expectedRevision: page.revision, at: now))
+    }
+    _ = try visit([first, second])
+    _ = try visit([])
+    let card = try #require(try visit([]).openChange)
+    #expect(Set(card.difference.removedLines) == [first, second])
+    try store.ignore(value: first, kind: .text, pageID: id, changeID: card.id, revision: card.revision, at: now)
+    let remaining = try #require(try store.page(id)?.openChange)
+    #expect(remaining.difference.removedLines == [second])
+    #expect(try visit([first]).openChange?.difference.removedLines == [second])
+    #expect(try visit(["Ends in 02:30"]).openChange?.id == card.id)
+    #expect(try visit(["Ends in 02:20"]).openChange == nil)
+    _ = try visit([])
+    let again = try #require(try visit([]).openChange)
+    #expect(again.difference.removedLines == [second])
+    #expect(again.capture?.textLines == ["Home", first])
+    // Start fresh keeps manual ignores. An ignored copy cannot establish an
+    // unignored copy even though the two readings have the same timer key.
+    try store.resetBaseline(pageID: id, at: now)
+    let reset = try #require(try store.page(id))
+    let rows = try store.noise(pageID: id)
+    func sample(_ line: String) -> LoadResult {
+      .loaded(.make(status: 200, finalURL: reset.url.absoluteString, rawText: "Home\n" + line, rawImages: []))
+    }
+    let decision = CheckEvaluator.evaluate(reset.snapshot(noise: Noise(rows: rows),
+      userNoise: Noise(rows: rows, userOnly: true)), first: sample(first), second: sample(second),
+      beganAt: now, failuresBeforeAlert: 3)
+    guard case .baselineCaptured(let fresh) = decision.outcome else {
+      Issue.record("Expected fresh baseline"); return
+    }
+    #expect(fresh.textLines == ["Home"])
   }
 }

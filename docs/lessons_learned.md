@@ -1,5 +1,21 @@
 # Lessons learned
 
+## 2026-12-16: Keep Tripwire pair variation separate from accepted counts
+
+One mismatched load could permanently hide the next real addition. At first
+capture accept only the common occurrences. Thereafter keep the previous
+count within the interval supported by the pair. Preserve the larger image
+inventory for simple omissions. Test a third value as well as each disputed
+value after reopening the store. A countdown beside a quantity needs its
+own identity before clipping, while search, display and pair diagnostics
+still need the original digits.
+
+Filter manual ignores before grouping countdowns. Two different readings
+can share a comparison identity, so hiding that identity can close a card
+whose other removal is still unacknowledged. Keep ignored baseline copies
+separate even when starting fresh. In the readiness hash, allow a colon
+after a label while rejecting clock fragments preceded by a digit and colon.
+
 ## 2026-12-16: Filter Tripwire regions before sampling
 
 A recurring ad can disappear long enough to confirm a removal. Filtering

@@ -231,13 +231,14 @@ struct LoaderTiming: Sendable {
         const s = JSON.stringify(value);
         for (let i = 0; i < s.length; ++i) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
       }
-      if (segments) add(segments);
+      \(Countdown.settlingScript)
+      if (segments) add(segments.map(settledText));
       for (const {d, root, text, images} of documents) {
         const view = d.defaultView, box = root.getBoundingClientRect();
         if (!state.frames.has(d)) state.frames.set(d, ++state.next);
         const layout = root === d.body ? d.documentElement : root;
         add([state.frames.get(d), d.URL, layout.scrollHeight, layout.scrollWidth,
-             view.frameElement?.getBoundingClientRect(), box.width, box.height, text]);
+             view.frameElement?.getBoundingClientRect(), box.width, box.height, settledText(text)]);
         images: for (const e of images) {
           const source = e.currentSrc || e.getAttribute('src') || e.getAttribute('srcset');
           if (!source || view.getComputedStyle(e).visibility !== 'visible') continue;

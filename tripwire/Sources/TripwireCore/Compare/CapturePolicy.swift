@@ -24,3 +24,28 @@ public struct CapturePolicy: Equatable, Sendable {
     })
   }
 }
+
+/// These patterns run in both ICU and JavaScriptCore. Keep the captured prefix verbatim.
+public enum Countdown {
+  private static let clock = #"(?:[0-9]+:)?[0-5][0-9]:[0-5][0-9](?![\p{L}\p{N}_]|:[0-9])"#
+  private static let unit = #"[0-9]+ *(?:hours?|hr|h|minutes?|min|m|seconds?|sec|s)(?![\p{L}\p{N}_])"#
+  private static let prefix = #"((?<![\p{L}\p{N}_])(?:ends in|time left|remaining|countdown)(?: *: *| +))"#
+  private static let pattern = prefix + "(?:" + clock + "|" + unit + "(?: +" + unit + ")*)"
+  private static let regex = try! NSRegularExpression(pattern: pattern, options: .caseInsensitive)
+
+  static func normalized(_ line: String) -> String {
+    let range = NSRange(line.startIndex..., in: line)
+    return regex.stringByReplacingMatches(in: line, range: range, withTemplate: "$1⟨timer⟩")
+  }
+
+  public static var settlingScript: String {
+    #"""
+    function settledText(value) {
+      return value.split(/\r\n|[\r\n\v\f\u0085\u2028\u2029]/u).map(line =>
+        line.trim().replace(/\s+/gu, " ").replace(/\#(pattern)/giu, "$1⟨timer⟩")
+          .replace(/(?<![\p{L}\p{N}_])(?<![0-9]:)\#(clock)/gu, "⟨clock⟩")
+      ).join("\n");
+    }
+    """#
+  }
+}

@@ -341,7 +341,8 @@ extension Store {
     }
     return Capture.projected(status: capture.status, finalURL: capture.finalURL,
       identities: kind == .text ? restored(capture.identities, reference.identities) : capture.identities,
-      images: kind == .image ? restored(capture.imageURLs, reference.imageURLs) : capture.imageURLs)
+      images: kind == .image ? restored(capture.imageURLs, reference.imageURLs) : capture.imageURLs,
+      sources: [reference, capture])
   }
   public func ignore(value: String, kind: NoiseKind, pageID: Int64, changeID: Int64,
                      revision: Int, at now: Date) throws {
@@ -353,6 +354,9 @@ extension Store {
       try run(
         "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,?,?,'user',?) ON CONFLICT(page_id,kind,value) DO UPDATE SET source='user',added_at=excluded.added_at",
         [.int(pageID), .text(kind.rawValue), .text(value), .date(now)])
+      var state = try observation(pageID)
+      state.learning?.overrides.removeValue(forKey: .init(kind: kind.rawValue, value: value))
+      try saveObservation(pageID, state)
       try invalidateCardEvidence(pageID, at: now)
       let reference = Comparison.acceptedReference(baseline, for: capture)
       let projection = restoring(value, kind: kind, in: capture, from: reference)
@@ -370,10 +374,16 @@ extension Store {
   }
   public func stopIgnoring(value: String, kind: NoiseKind, pageID: Int64, at now: Date) throws {
     try transaction {
-      if try run(
+      var state = try observation(pageID)
+      var learning = state.learning ?? NoiseLearning()
+      let item = NoiseLearning.Item(kind: kind.rawValue, value: value)
+      let deleted = try run(
         "DELETE FROM noise WHERE page_id=? AND kind=? AND value=?",
-        [.int(pageID), .text(kind.rawValue), .text(value)]) > 0
-      {
+        [.int(pageID), .text(kind.rawValue), .text(value)])
+      if deleted > 0 || learning.probation.contains(item) {
+        learning.protect(item, at: now)
+        state.learning = learning
+        try saveObservation(pageID, state)
         // Older cards can still carry the hidden occurrence in their capture.
         if let p = try page(pageID), p.mode == .any, let card = p.openChange,
           !card.difference.mayDisplay(value, kind: kind), let capture = card.capture,
@@ -391,9 +401,8 @@ extension Store {
   }
   public func clearAutoNoise(pageID: Int64, at now: Date) throws {
     try transaction {
-      if try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)]) > 0 {
-        try invalidateNoise(pageID, at: now)
-      }
+      try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
+      try invalidateNoise(pageID, at: now)
     }
   }
   func invalidateNoise(_ pageID: Int64, at now: Date) throws {
@@ -406,6 +415,9 @@ extension Store {
     try transaction {
       guard try page(pageID) != nil else { return }
       try invalidateNoise(pageID, at: now)
+      var state = try observation(pageID)
+      state.learning = nil
+      try saveObservation(pageID, state)
       try run("DELETE FROM baselines WHERE page_id=?", [.int(pageID)])
       try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
       try run("UPDATE pages SET automatic_noise_location_key=NULL WHERE id=?", [.int(pageID)])

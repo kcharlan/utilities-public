@@ -164,7 +164,12 @@ import Testing
   let page = PageSnapshot(addressKey: first.locationKey, mode: .any, baseline: baseline)
   let learned = CheckEvaluator.evaluate(
     page, first: .loaded(first), second: .loaded(second), beganAt: .now, failuresBeforeAlert: 3)
-  #expect(learned.outcome == .rebased(second, .returnedToAddress))
+  // Only text seen in both samples seeds a new landing.
+  guard case .rebased(let accepted, .returnedToAddress) = learned.outcome else {
+    Issue.record("Expected rebase"); return
+  }
+  #expect(accepted.textLines == ["a", "b", "c", "d"])
+  #expect(learned.diagnosticSample == second)
   #expect(learned.newNoise.text == ["rotating", "replacement"])
   let unstable = c("/", "other\nnew\ncontent\nelse")
   let rejected = CheckEvaluator.evaluate(
@@ -279,6 +284,17 @@ private let omissionSome = ["a"]
   let full = omissionCapture(omissionAll)
   let short = omissionCapture(omissionSome)
   let page = PageSnapshot(addressKey: full.locationKey, mode: .any)
+  for (left, right, accepted) in [(["a","a"], ["a"], ["a","a"]),
+                                 (["a","a","b"], ["a","c"], ["a"])] {
+    for (a, b) in [(left, right), (right, left)] {
+      let decision = CheckEvaluator.evaluate(page, first: .loaded(omissionCapture(a)),
+        second: .loaded(omissionCapture(b)), beganAt: Date(timeIntervalSince1970: 0), failuresBeforeAlert: 3)
+      guard case .baselineCaptured(let result) = decision.outcome else {
+        Issue.record("Expected baseline"); continue
+      }
+      #expect(result.imageURLs == omissionCapture(accepted).imageURLs)
+    }
+  }
   for (first, second) in [(short, full), (full, short)] {
     let decision = CheckEvaluator.evaluate(
       page, first: .loaded(first), second: .loaded(second), beganAt: .now, failuresBeforeAlert: 3)
@@ -286,7 +302,7 @@ private let omissionSome = ["a"]
       Issue.record("expected baseline")
       continue
     }
-    #expect(Set(captured.imageURLs) == Set(full.imageURLs))
+    #expect(captured.imageURLs.sorted() == full.imageURLs.sorted())
     #expect(decision.newNoise.images.isEmpty)
   }
 }
@@ -376,4 +392,71 @@ func phraseEligibilityRequiresBothLoads(reverse: Bool) throws {
   page.options = .init()
   page.baseline = present
   #expect(unstable(capture(""), absent))
+}
+
+@Test func timerAndQuantity() throws {
+  let start = Date(timeIntervalSince1970: 1000)
+  for padding in ["", String(repeating: "X", count: 510)] {
+    func sample(_ clock: String, _ quantity: Int) -> Capture {
+      .make(status: 200, finalURL: "https://example.invalid/", rawText:
+        "Ends in \(clock) \(padding) Qty \(quantity)", rawImages: [])
+    }
+    let base = sample("00:59", 2)
+    var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+    func pair(_ a: String, _ b: String, _ count: Int, _ offset: Double) -> CheckDecision {
+      CheckEvaluator.evaluate(page, first: .loaded(sample(a, count)), second: .loaded(sample(b, count)),
+        beganAt: start.addingTimeInterval(offset), failuresBeforeAlert: 3)
+    }
+    #expect(pair("3 min", "3 min", 2, 0).outcome == .unchanged(rebaseline: nil))
+    let first = pair("00:55", "00:52", 1, 0)
+    #expect(first.outcome == .pending)
+    page.confirmation = first.confirmation.stamped(at: start)
+    guard case .changed(let c, let d) = pair("02:00", "01:57", 1, 61).outcome else {
+      Issue.record("Quantity must confirm across a reset"); continue
+    }
+    #expect(d.addedLines == sample("01:57", 1).textLines)
+    #expect(c.identities == sample("01:57", 1).identities)
+    page.baseline = c
+    #expect(pair("01:30", "01:20", 1, 130).outcome == .unchanged(rebaseline: nil))
+  }
+}
+
+@Test func timerGuardUsesNormalizedIdentitiesAndRawDiagnostics() {
+  func sample(_ tick: Int, omitting: Int) -> Capture {
+    .make(status: 200, finalURL: "https://example.invalid",
+      rawText: (omitting..<4).map { "Row \($0) Ends in \(tick) seconds" }.joined(separator: "\n"), rawImages: [])
+  }
+  let base = sample(9, omitting: 0)
+  let p = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+  func check(_ absent: Int) -> CheckDecision {
+    CheckEvaluator.evaluate(p, first: .loaded(sample(8, omitting: 0)), second: .loaded(sample(7, omitting: absent)),
+      beganAt: Date(timeIntervalSince1970: 1), failuresBeforeAlert: 3)
+  }
+  #expect(check(0).newNoise.text.count == 8)
+  #expect(check(0).disputed == Noise())
+  #expect(check(2).outcome == .unchanged(rebaseline: nil))
+  #expect(check(2).retrySplit)
+  #expect(check(3).outcome == .failed(kind: .unstable, detail: ""))
+}
+
+@Test func onlyDisputedCopiesLoseContinuity() {
+  let now = Date(timeIntervalSince1970: 1000)
+  func load(_ count: Int) -> Capture {
+    .make(status: 200, finalURL: "https://example.invalid", rawText:
+      "Home" + String(repeating: "\nA", count: count), rawImages: [])
+  }
+  var page = PageSnapshot(addressKey: load(0).locationKey, mode: .any, baseline: load(0))
+  func check(_ a: Int, _ b: Int, _ seconds: Double) -> CheckDecision {
+    CheckEvaluator.evaluate(page, first: .loaded(load(a)), second: .loaded(load(b)),
+      beganAt: now.addingTimeInterval(seconds), failuresBeforeAlert: 3)
+  }
+  page.confirmation = check(2, 2, 0).confirmation.stamped(at: now)
+  guard case .changed(let c, let d) = check(1, 2, 60).outcome else {
+    Issue.record("First copy lost"); return
+  }
+  #expect(d.addedLines == ["A"])
+  page.openCapture = c
+  page.openChange = d
+  page.confirmation = check(1, 2, 60).confirmation.stamped(at: now.addingTimeInterval(60))
+  #expect(check(2, 2, 120).outcome == .pending)
 }

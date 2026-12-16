@@ -57,6 +57,9 @@ public enum CheckOutcome: Equatable, Sendable {
 }
 public struct CheckDecision: Equatable, Sendable {
   public var confirmation = ConfirmationState()
+  public var diagnosticSample: Capture?
+  var disputed: Noise?
+  var retrySplit = false
   public var observedURL: String?
   public var outcome: CheckOutcome
   public var observedLandingKey: String?
@@ -97,9 +100,18 @@ public enum CheckEvaluator {
     }
     let landing = rawSecond.locationKey(options: page.options)
     let baselineKey = page.baseline?.locationKey(options: page.options)
+    var disputed: Noise?
     func success(_ outcome: CheckOutcome, _ newNoise: Noise = Noise(), _ evidence: ConfirmationState = .init()) -> CheckDecision {
-      CheckDecision(
-        confirmation: evidence, observedURL: rawSecond.finalURL, outcome: outcome, observedLandingKey: landing, newNoise: newNoise,
+      var state = evidence
+      let split = disputed.map { $0 != Noise() } ?? false
+      if split {
+        state.split = true
+        state.landing = landing
+      }
+      return CheckDecision(
+        confirmation: state, diagnosticSample: rawSecond, disputed: disputed,
+        retrySplit: split && !(page.confirmation.split == true && page.confirmation.landing == landing),
+        observedURL: rawSecond.finalURL, outcome: outcome, observedLandingKey: landing, newNoise: newNoise,
         postFailureAlert: false,
         postRecoveryNotice: page.consecutiveFailures > 0
           && (page.failureNotified || page.failureAcknowledged))
@@ -153,17 +165,21 @@ public enum CheckEvaluator {
         $0.isRefusal == b.isRefusal && baselineKey == landing
           && !($0.isRefusal && ($0.status != b.status || $0.textLines.isEmpty))
       } ?? false
-    var selected = page.selectedNoise(for: landing)
+    var selected = page.userNoise
     selected.text = Comparison.expanding(selected.text, in: [a, b, baseline, page.openCapture].compactMap { $0 })
+    let firstLines = a.comparisonLines(excluding: selected.text)
+    let secondLines = b.comparisonLines(excluding: selected.text)
+    let (extra, missing) = Comparison.differences(firstLines, secondLines, excluding: [])
+    let split = Set(extra + missing)
     let reference: Set<String>
     if let baseline, comparable {
-      reference = Set(baseline.identities).subtracting(selected.text)
+      reference = Set(baseline.comparisonLines(excluding: selected.text))
     } else {
-      reference = Set(a.identities).union(b.identities).subtracting(selected.text)
+      reference = Set(firstLines).union(secondLines)
     }
-    let variation = Comparison.noise(between: a, and: rawSecond).subtracting(selected)
+    let variation = Comparison.noise(between: a, and: rawSecond)
     if reference.count >= noiseGuardMinimumLines
-      && reference.intersection(variation.text).count * 2 > reference.count
+      && reference.intersection(split).count * 2 > reference.count
     {
       if b.isRefusal { return statusOnly() }
       if page.mode == .any { return fail(.unstable) }
@@ -188,11 +204,20 @@ public enum CheckEvaluator {
       }
     }
     let learned = page.mode == .any ? variation : Noise()
-    guard let baseline else { return success(.baselineCaptured(b), learned) }
+    let mixed = !variation.images.isEmpty
+    if page.mode == .any {
+      let additions = Comparison.originals(extra, from: [b], excluding: selected.text)
+      let removals = Comparison.originals(missing, from: [a], excluding: selected.text)
+      disputed = Noise(text: Set(additions + removals), images: variation.images.subtracting(selected.images))
+    }
+    func initial() -> Capture {
+      page.mode == .any ? Comparison.initial(a, b, mixed: mixed, ignoring: selected.text) : b
+    }
+    guard let baseline else { return success(.baselineCaptured(initial()), learned) }
     if b.isRefusal {
       if baseline.status != b.status || baselineKey != landing {
         guard page.openChange == nil else { return fail(.unstable, protectedCard) }
-        return success(.refusalContinues(b), learned)
+        return success(.refusalContinues(initial()), learned)
       }
       // A verified empty body establishes absence. Only an unknown body needs adoption.
       if baseline.unverifiedEmptyRefusal {
@@ -200,7 +225,7 @@ public enum CheckEvaluator {
         if b.textLines.isEmpty && b.imageURLs.isEmpty {
           return success(.unchanged(rebaseline: b), learned)
         }
-        return success(.rebased(b, .refusalText), learned)
+        return success(.rebased(initial(), .refusalText), learned)
       }
     }
     var rebase: RebaseReason?
@@ -213,7 +238,7 @@ public enum CheckEvaluator {
     }
     if let rebase {
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
-      return success(.rebased(b, rebase), learned)
+      return success(.rebased(initial(), rebase), learned)
     }
     if page.mode != .any, baseline.match(phrase) == nil {
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
@@ -234,12 +259,17 @@ public enum CheckEvaluator {
     let projection: Capture
     var d = Difference()
     if page.mode == .any {
-      let ignored = selected.union(learned)
+      let prior = base.comparisonLines(excluding: selected.text)
+      let current = Comparison.agreed(firstLines, secondLines, prior: prior)
+      let inventory = mixed ? Comparison.agreed(a.imageURLs, b.imageURLs, prior: base.imageURLs) : b.imageURLs
       let status = base.status != b.status && proof.accept(.status(base.status, b.status))
         ? b.status : base.status
-      let lines = proof.project(base.identities, b.identities, excluding: ignored.text, images: false)
-      let images = proof.project(base.imageURLs, b.imageURLs, excluding: ignored.images, images: true)
-      projection = Capture.projected(status: status, finalURL: b.finalURL, identities: lines, images: images)
+      let lines = proof.project(prior, current, excluding: [], images: false)
+      let images = proof.project(base.imageURLs, inventory, excluding: selected.images, images: true)
+      let visible = Comparison.originals(lines, from: [base, b], excluding: selected.text)
+      let hidden = selected.text.isEmpty ? [] : accepted.identities.filter(selected.text.contains)
+      projection = Capture.projected(status: status, finalURL: b.finalURL,
+        identities: visible + hidden, images: images, sources: [base, b, accepted])
       d = Comparison.difference(from: accepted, to: projection, noise: page.userNoise)
     } else {
       let was = page.openChange?.phrase.map { $0 == .appeared } ?? Comparison.contains(base, phrase: phrase)

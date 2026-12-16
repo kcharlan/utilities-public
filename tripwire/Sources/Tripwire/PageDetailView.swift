@@ -48,7 +48,17 @@ struct PageDetailView: View {
       let noise = (try? model.store.noise(pageID: page.id)) ?? []
       DisclosureGroup("Ignored lines (\(noise.count))", isExpanded: $showIgnored) {
         ForEach(Array(noise.enumerated()), id: \.offset) { _, row in
-          HStack { Text(row.kind == .text ? Capture.preview(row.value) : row.value); Spacer(); Button("Stop ignoring") { model.perform { try model.store.stopIgnoring(value: row.value, kind: row.kind, pageID: page.id, at: Date()) } } }
+          HStack {
+            VStack(alignment: .leading) {
+              Text(row.kind == .text ? Capture.preview(row.value) : row.value)
+              Text(row.source == .auto ? "Automatic history · Paired loads differed. Matching loads still count." : "Manual · You ignored this value.")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Stop ignoring") {
+              model.perform { try model.store.stopIgnoring(value: row.value, kind: row.kind, pageID: page.id, at: Date()) }
+            }
+          }
         }
         if noise.contains(where: { $0.source == .auto }) { Button("Stop ignoring all automatic ones") { model.perform { try model.store.clearAutoNoise(pageID: page.id, at: Date()) } } }
       }

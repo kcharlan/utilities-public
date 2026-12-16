@@ -2,6 +2,7 @@ import Foundation
 
 extension Store {
   struct Observation: Codable {
+    var learning: NoiseLearning?
     var observedURL: String?
     var version = 1
     var confirmation = ConfirmationState()
@@ -21,6 +22,7 @@ extension Store {
   }
   func discardEvidence(_ id: Int64) throws {
     var state = try observation(id)
+    state.learning?.interrupt()
     state.confirmation = ConfirmationState()
     try saveObservation(id, state)
   }
@@ -31,26 +33,33 @@ extension Store {
       guard let p = try page(pageID), !p.paused, p.revision == expectedRevision else { return nil }
       let interval = try p.intervalSeconds ?? value(.defaultIntervalSeconds)
       var next = try nextBoundary(intervalSeconds: interval, after: now)
+      var state = try observation(pageID)
+      var learning = state.learning ?? NoiseLearning()
       if let landing = decision.observedLandingKey {
         if landing != p.automaticNoiseLocationKey {
+          learning.interrupt()
           try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
           try run(
             "UPDATE pages SET automatic_noise_location_key=? WHERE id=?",
             [.text(landing), .int(pageID)])
         }
-        for (kind, values) in [
-          ("image", decision.newNoise.images), ("text", decision.newNoise.text),
-        ] {
-          for value in values.sorted() {
+        if let variation = decision.disputed {
+          let updates = learning.observe(variation, rows: try noise(pageID: pageID))
+          for item in updates.retire {
+            try run("DELETE FROM noise WHERE page_id=? AND source='auto' AND kind=? AND value=?",
+              [.int(pageID), .text(item.kind), .text(item.value)])
+          }
+          for item in updates.promote.sorted() {
             try run(
               "INSERT OR IGNORE INTO noise(page_id,kind,value,source,added_at) VALUES(?,?,?,'auto',?)",
-              [.int(pageID), .text(kind), .text(value), .date(now)])
+              [.int(pageID), .text(item.kind), .text(item.value), .date(now)])
           }
-        }
+        } else { learning.interrupt() }
         try run(
-          "DELETE FROM noise WHERE rowid IN (SELECT rowid FROM noise WHERE page_id=? AND source='auto' ORDER BY added_at DESC,rowid DESC LIMIT -1 OFFSET ?)",
+          "DELETE FROM noise WHERE rowid IN (SELECT rowid FROM noise WHERE page_id=? AND source='auto' ORDER BY added_at DESC,kind DESC,value DESC LIMIT -1 OFFSET ?)",
           [.int(pageID), .integer(CheckEvaluator.automaticNoiseLimit)])
-      }
+      } else { learning.interrupt() }
+      state.learning = learning
       switch decision.outcome {
       case .baselineCaptured(let c):
         try saveBaseline(pageID, capture: c, at: now)
@@ -121,7 +130,6 @@ extension Store {
           "UPDATE pages SET consecutive_failures=0,failure_kind=NULL,failure_detail=NULL,failure_episode_id=NULL,failure_acknowledged=0,failure_notified=0 WHERE id=?",
           [.int(pageID)])
       }
-      var state = try observation(pageID)
       if let url = decision.observedURL { state.observedURL = url }
       if let boundary = state.boundary, now < boundary {
         let requested = try query("SELECT explicit_request FROM pages WHERE id=?", [.int(pageID)]) {
@@ -138,7 +146,7 @@ extension Store {
       switch decision.outcome {
       case .pending: since = state.confirmation.oldest ?? now
       case .awaitingConfirmation: since = state.confirmation.oldest ?? p.pendingSince
-      default: since = state.confirmation.oldest
+      default: since = state.confirmation.oldest ?? (decision.retrySplit ? now : nil)
       }
       if let since {
         let floor = since.addingTimeInterval(CheckEvaluator.confirmationDelay)

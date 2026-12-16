@@ -42,13 +42,35 @@ public struct Capture: Codable, Equatable, Sendable {
   // Only the single-document convenience constructor can assert this provenance.
   var singleDocument: Bool?
   var digests: [Int: String]?
+  // Raw identities still drive display, exact ignores and diagnostic pair variation.
+  var timerKeys: [String: String]?
+  var comparisonLines: [String] { comparisonLines(excluding: []) }
+
+  // Manual ignores name raw occurrences. Several distinct values can share a timer key.
+  func comparisonLines(excluding ignored: Set<String>) -> [String] {
+    identities.compactMap { key in
+      guard !ignored.contains(key) else { return nil }
+      if let timer = timerKeys?[key] { return timer }
+      return key.count < Self.maxLineLength ? Self.timerKey(key) ?? key : key
+    }
+  }
+  static let timerPrefix = String(repeating: "#", count: maxLineLength + 1)
+  static func timerKey(_ line: String) -> String? {
+    guard line.utf8.contains(where: { (48...57).contains($0) }) else { return nil }
+    let normalized = Countdown.normalized(line)
+    guard line != normalized else { return nil }
+    // Longer than any raw preview+digest, so literal page text cannot forge a timer key.
+    return timerPrefix +
+      Data(SHA256.hash(data: Data(normalized.precomposedStringWithCanonicalMapping.utf8))).base64EncodedString()
+  }
+
   var identities: [String] {
     guard let digests else { return textLines }
     return textLines.enumerated().map { $1 + (digests[$0] ?? "") }
   }
   public static func preview(_ key: String) -> String { String(key.prefix(maxLineLength)) }
 
-  static func projected(status: Int, finalURL: String, identities: [String], images: [String]) -> Capture {
+  static func projected(status: Int, finalURL: String, identities: [String], images: [String], sources: [Capture] = []) -> Capture {
     var digests: [Int: String] = [:]
     var lines: [String] = []
     for (index, key) in identities.enumerated() {
@@ -56,8 +78,13 @@ public struct Capture: Codable, Equatable, Sendable {
       lines.append(preview)
       if preview != key { digests[index] = String(key.dropFirst(maxLineLength)) }
     }
+    let retained = Set(identities)
+    var timers: [String: String] = [:]
+    for source in sources {
+      for (key, timer) in source.timerKeys ?? [:] where retained.contains(key) { timers[key] = timer }
+    }
     return Capture(status: status, finalURL: finalURL, textLines: lines, imageURLs: images,
-      digests: digests.isEmpty ? nil : digests)
+      digests: digests.isEmpty ? nil : digests, timerKeys: timers.isEmpty ? nil : timers)
   }
 
   var hasUnknownPreviews: Bool {
@@ -86,7 +113,13 @@ public struct Capture: Codable, Equatable, Sendable {
       }
     }
     for i in textLines.indices where known[i] == nil {
-      if let key = b[textLines[i]]?.popLast() { known[i] = String(key.dropFirst(Self.maxLineLength)) }
+      if let key = b[textLines[i]]?.popLast() {
+        known[i] = String(key.dropFirst(Self.maxLineLength))
+        if let timer = second.timerKeys?[key] {
+          if copy.timerKeys == nil { copy.timerKeys = [:] }
+          copy.timerKeys?[key] = timer
+        }
+      }
     }
     copy.digests = known.isEmpty ? nil : known
     return copy
@@ -130,6 +163,7 @@ public struct Capture: Codable, Equatable, Sendable {
     var issue = reason
     var lines: [String] = []
     var digests: [Int: String] = [:]
+    var timers: [String: String] = [:]
     outer: for document in documents {
       for raw in document.split(whereSeparator: \.isNewline) {
         let line = collapseWhitespace(String(raw))
@@ -139,7 +173,9 @@ public struct Capture: Codable, Equatable, Sendable {
         if preview.count == maxLineLength {
           // Include exact-limit lines to distinguish them from ambiguous legacy previews.
           let bytes = Data(line.precomposedStringWithCanonicalMapping.utf8)
-          digests[lines.count] = Data(SHA256.hash(data: bytes)).base64EncodedString()
+          let digest = Data(SHA256.hash(data: bytes)).base64EncodedString()
+          digests[lines.count] = digest
+          timers[preview + digest] = timerKey(line)
         }
         lines.append(preview)
       }
@@ -159,7 +195,7 @@ public struct Capture: Codable, Equatable, Sendable {
     }
     return Capture(status: status, finalURL: finalURL, textLines: lines, imageURLs: images,
       incompleteReason: issue, matches: matches, singleDocument: nil,
-      digests: digests.isEmpty ? nil : digests, recordedQuality: issue == nil ? quality : .incomplete)
+      digests: digests.isEmpty ? nil : digests, timerKeys: timers.isEmpty ? nil : timers, recordedQuality: issue == nil ? quality : .incomplete)
   }
 }
 func collapseWhitespace(_ s: String) -> String {

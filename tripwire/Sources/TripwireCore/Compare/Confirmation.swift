@@ -13,6 +13,7 @@ public struct ConfirmationState: Codable, Equatable, Sendable {
     var unit: Unit
     var since: Date?
   }
+  var split: Bool?
   var phraseRetry: Bool?
   var landing: String?
   var root = "document"

@@ -111,8 +111,12 @@ public enum Comparison {
     -> Difference
   {
     var d = Difference()
-    let (added, removed) = differences(baseline.identities, current.identities,
-      excluding: expanding(noise.text, in: [baseline, current]))
+    let ignored = expanding(noise.text, in: [baseline, current])
+    let before = baseline.comparisonLines(excluding: ignored)
+    let after = current.comparisonLines(excluding: ignored)
+    let (plus, minus) = differences(before, after, excluding: [])
+    let added = originals(plus, from: [current], excluding: ignored)
+    let removed = originals(minus, from: [baseline], excluding: ignored)
     d.addedLines = added.map(Capture.preview)
     d.removedLines = removed.map(Capture.preview)
     (d.addedImages, d.removedImages) = differences(
@@ -138,5 +142,50 @@ public enum Comparison {
       for key in capture.identities where ignored.contains(Capture.preview(key)) { result.insert(key) }
     }
     return result
+  }
+}
+
+extension Comparison {
+  /// Map normalized occurrences back to the original full identities, retaining display text.
+  static func originals(_ keys: [String], from captures: [Capture], excluding ignored: Set<String> = []) -> [String] {
+    guard keys.contains(where: { $0.hasPrefix(Capture.timerPrefix) })
+    else { return keys }
+    var raw: [String: [String]] = [:]
+    for capture in captures.reversed() {
+      for (identity, key) in zip(capture.identities, capture.comparisonLines) where identity != key && !ignored.contains(identity) {
+        raw[key, default: []].append(identity)
+      }
+    }
+    return keys.map { raw[$0]?.popLast() ?? $0 }
+  }
+
+  /// Every count between the two observations is uncertain. Keep the previous
+  /// count within that interval, accepting only deltas both loads establish.
+  static func agreed(_ first: [String], _ second: [String], prior: [String]) -> [String] {
+    if first == second { return second }
+    let a = counts(first), b = counts(second), old = counts(prior)
+    var left = b
+    for key in Set(a.keys).union(b.keys) {
+      let x = a[key, default: 0], y = b[key, default: 0]
+      left[key] = max(min(x, y), min(max(x, y), old[key, default: 0]))
+    }
+    return (second + prior).filter { key in
+      guard left[key, default: 0] > 0 else { return false }
+      left[key, default: 0] -= 1
+      return true
+    }
+  }
+
+  static func initial(_ first: Capture, _ second: Capture, mixed: Bool, ignoring ignored: Set<String>) -> Capture {
+    let visible = second.comparisonLines(excluding: ignored)
+    let keys = agreed(first.comparisonLines(excluding: ignored), visible, prior: [])
+    let images = mixed ? agreed(first.imageURLs, second.imageURLs, prior: []) : second.imageURLs
+    if ignored.isEmpty && keys == visible && images == second.imageURLs { return second }
+    // At a fresh baseline there is no previous hidden count. Retain only
+    // ignored copies that agree by raw identity, independently of visible timers.
+    let hidden = ignored.isEmpty ? [] : agreed(first.identities.filter(ignored.contains),
+      second.identities.filter(ignored.contains), prior: [])
+    return Capture.projected(status: second.status, finalURL: second.finalURL,
+      identities: originals(keys, from: [second], excluding: ignored) + hidden, images: images, sources: [second])
   }
 }

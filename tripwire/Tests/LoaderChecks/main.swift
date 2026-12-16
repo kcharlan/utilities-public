@@ -156,10 +156,11 @@ final class FixtureServer: @unchecked Sendable {
           }};
           </script></body>
           """
-      case "/ticker", "/broken", "/pending", "/hidden", "/huge":
+      case "/countdown", "/ticker", "/broken", "/pending", "/hidden", "/huge":
         status = "200 OK"
         type = "text/html"
         let action = [
+          "/countdown": "let i=0; setInterval(()=>{const s=String(++i%60).padStart(2,'0');label.textContent='Ends in '+i+' sec Qty 4 / Clock:12:'+s+' Updated:01:02:'+s},30)",
           "/ticker": "let i=0;setInterval(()=>label.textContent='Edition '+(++i),30)",
           "/broken": "photo.src='/favicon.ico'",
           "/pending": "setTimeout(()=>photo.src='/hang',25)",
@@ -440,6 +441,10 @@ final class FixtureServer: @unchecked Sendable {
   guard confirmed.openChange?.difference.addedLines == ["Available"] else {
     throw NSError(domain: "missing edit alongside trailing slot", code: 1)
   }
+  let timer = try await read("/countdown", .init(), phrase: "sec Qty 4")
+  guard timer.textLines.first?.hasPrefix("Ends in ") == true,
+        Comparison.contains(timer, phrase: "sec Qty 4")
+  else { throw NSError(domain: "timer settling or raw search", code: 1) }
   let baseline = try await read("/slot?mode=filled", slot)
   let gap = try await read("/slot?mode=gap", slot, phrase: "Start End")
   guard baseline.textLines == ["Start End"], baseline.imageURLs.isEmpty,

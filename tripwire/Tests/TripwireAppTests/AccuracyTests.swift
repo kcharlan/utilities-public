@@ -50,7 +50,7 @@ private struct Scenario: Sendable, CustomStringConvertible {
     Scenario("slotLateImage", "g ag/b cg/d eg/f"),
     Scenario("slotPhrase", "- A A", mode: .textAppears),
     Scenario("timerSplit", "9 8/7 6/5 4/3"), Scenario("timerVisits", "9 8 7 6"),
-    Scenario("timerStable", "9 8 8 7 7")
+    Scenario("timerStable", "9 8 8 7 7"), Scenario("timerAndQuantity", "9 8/7 6/5 4/3")
   ].flatMap { original in
     var edited = original
     edited.outside = true
@@ -58,7 +58,7 @@ private struct Scenario: Sendable, CustomStringConvertible {
   }
 }
 
-// Keep 51 independent SQLite setups from queuing at once on the app's main actor.
+// Keep independent SQLite setups from queuing at once on the app's main actor.
 @MainActor @Test(.serialized, arguments: Scenario.evidence + Scenario.paired + Scenario.noisy)
 private func accuracyScript(_ scenario: Scenario) async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-accuracy-\(UUID())")
@@ -96,10 +96,13 @@ private func accuracyScript(_ scenario: Scenario) async throws {
         for symbol in symbols where symbol != "-" {
           if symbol == "~" { lines = [] }
           else if symbol.isLowercase { images.append("https://example.invalid/\(symbol)") }
-          else if symbol.isNumber { lines.append("Time remaining: 00:00:0\(symbol)") }
+          else if symbol.isNumber {
+            let quantity = scenario.description == "timerAndQuantity" ? " Qty \(index > 0 && scenario.outside ? 1 : 2)" : ""
+            lines.append("Time remaining: 00:00:0\(symbol)\(quantity)")
+          }
           else { lines.append(String(symbol)) }
         }
-        if scenario.outside && index > 0 { lines.append(scenario.mode == .any ? "Stock" : "A") }
+        if scenario.outside && scenario.description != "timerAndQuantity" && index > 0 { lines.append(scenario.mode == .any ? "Stock" : "A") }
         return .loaded(.make(status: 200, finalURL: url.absoluteString,
           documents: [lines.joined(separator: "\n")], rawImages: images,
           policy: .init(options: page.options, phrase: page.phrase),
@@ -122,6 +125,11 @@ private func accuracyScript(_ scenario: Scenario) async throws {
       let result = visit == "seen" ? visit : String(describing: recorder.decisions.last!.outcome).prefix(while: { $0 != "(" }).description
       print("TRACE|\(scenario.description)\(scenario.outside ? "+edit" : "")|\(index)|\(Int(time.timeIntervalSince(origin)))|\(visit)|\(result)|\(card)|\(service.requests.count - previous)|\(page.openChange?.episode ?? "-")")
     }
+  }
+  if scenario.description == "timerAndQuantity" {
+    let changed = "Time remaining: 00:00:05 Qty 1:Time remaining: 00:00:09 Qty 2"
+    #expect(cards == (scenario.outside ? ["-", "-", changed, changed] : ["-", "-", "-", "-"]))
+    #expect(service.requests.count == (scenario.outside ? 1 : 0))
   }
   if let expected = scenario.expected {
     #expect(cards == expected)

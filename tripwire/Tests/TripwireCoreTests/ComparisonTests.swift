@@ -1,3 +1,4 @@
+import JavaScriptCore
 import Testing
 
 @testable import TripwireCore
@@ -111,4 +112,44 @@ private func imageURL(_ name: String) -> String { "https://example.invalid/\(nam
   #expect(projection.match("first second") == nil)
   let reopened = try StoreJSON.decode(Capture.self, from: StoreJSON.encode(projection))
   #expect(reopened.match("first second") == nil)
+}
+
+@Test func timerGrammarMatchesJavaScriptAndKeepsRawSearch() throws {
+  let js = try #require(JSContext())
+  js.evaluateScript(Countdown.settlingScript)
+  let settle = try #require(js.objectForKeyedSubscript("settledText"))
+  for label in ["Ends in ", "TIME LEFT: ", "remaining:", "Countdown : "] {
+    for duration in ["01:59", "123:45:56", "1 hr 23 min 4 sec", "5 seconds", "3H 2m 1s",
+                     "1 hour 2 minutes 3 seconds", "3 hours 1 minute 1 second"] {
+      let line = "Qty 4 " + label + duration + " price 23.50"
+      let expected = "Qty 4 " + label + "⟨timer⟩ price 23.50"
+      #expect(Countdown.normalized(line) == expected)
+      #expect(settle.call(withArguments: [line])?.toString() == expected)
+      let c = Capture.make(status: 200, finalURL: "https://example.invalid", rawText: line, rawImages: [])
+      #expect(Comparison.contains(c, phrase: duration))
+      #expect(!Comparison.contains(c, phrase: "⟨timer⟩"))
+    }
+  }
+  for line in ["Ends in 60:00", "Remaining 12:60", "remaining 2 miles", "Ends in 12:10:99",
+               "Ends in 2030-01-02", "Remaining stock 2 min", "Duration 23 seconds",
+               "Pretime left 2 hr", "Remaining 2.5 hours", "Countdown expired"] {
+    #expect(Countdown.normalized(line) == line)
+    #expect(settle.call(withArguments: [line])?.toString() == line)
+  }
+  #expect(settle.call(withArguments: ["Show at 14:00"])?.toString() == "Show at ⟨clock⟩")
+  for (text, expected) in [("Clock:12:34", "Clock:⟨clock⟩"), ("Updated:01:02:03", "Updated:⟨clock⟩"),
+                           ("Broken:1:2:12:34", "Broken:1:2:12:34"), ("11:12:13:14", "11:12:13:14")] {
+    #expect(Countdown.normalized(text) == text)
+    #expect(settle.call(withArguments: [text])?.toString() == expected)
+  }
+  for prefix in ["", String(repeating: "Z", count: 501) + " "] {
+    func c(_ text: String) -> Capture {
+      .make(status: 200, finalURL: "https://example.invalid", rawText: prefix + text, rawImages: [])
+    }
+    for (a,b) in [("Show at 14:00", "Show at 15:00"), ("Duration 2 min", "Duration 3 min"),
+                  ("Ends in 00:01", "Expired"), ("Ends in 1 min price 5", "Ends in 2 min price 6"),
+                  ("Ends in 3 sec 2030-01-01", "Ends in 2 sec 2030-01-02")] {
+      #expect(!Comparison.difference(from: c(a), to: c(b), noise: Noise()).isEmpty)
+    }
+  }
 }

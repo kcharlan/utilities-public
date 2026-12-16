@@ -48,8 +48,9 @@ import TripwireTestSupport
     name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
     phrase: nil, intervalSeconds: nil, at: time)
   let loader = OverlapLoader()
+  let effects = Effects()
   let runner = CheckRunner(
-    store: store, loader: loader, effects: Effects(), now: { time },
+    store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
   let task = Task { await runner.check(page) }
   for _ in 0..<2000 where loader.waiting.count < 2 { await Task.yield() }
@@ -66,7 +67,9 @@ import TripwireTestSupport
   #expect(loader.finished == [2])
   loader.waiting[0].resume()
   #expect(await task.value)
-  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic 2"])
+  // Completion order must not change sample order. Neither disputed line is accepted.
+  #expect(effects.decisions.last?.diagnosticSample?.textLines == ["synthetic 2"])
+  #expect(try store.page(page.id)?.baseline?.textLines == [])
 }
 @MainActor @Test func runnerLoadsTwiceAndRecordsAFailure() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
@@ -308,7 +311,9 @@ import TripwireTestSupport
   #expect(startedBeforePause == [1])
   #expect(loader.started == 2)
   #expect(effects.decisions.first?.newNoise.text == ["00:00:00", "00:00:03"])
-  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic", "00:00:03"])
+  #expect(effects.decisions.first?.diagnosticSample?.textLines == ["synthetic", "00:00:03"])
+  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic"])
+  #expect(try store.noise(pageID: page.id).isEmpty)
 }
 @MainActor @Test func runnerCancelledWhileWaitingStartsNoSecondLoad() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
