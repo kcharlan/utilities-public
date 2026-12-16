@@ -1,0 +1,127 @@
+main.victory {
+  padding: 0;
+  overflow-y: auto;
+  background:
+    linear-gradient(
+      90deg,
+      #030919ef 0%,
+      #071023da 35%,
+      #080e20ac 48%,
+      transparent 71%
+    ),
+    url(cover.png) center/cover;
+}
+.victory section {
+  width: 55vw;
+  max-width: none;
+  margin-block: auto;
+  padding: 4vh 2vw;
+  text-align: center;
+  font-size: min(1.9vw, 3.1vh);
+  text-shadow: 0 2px 7px #030819;
+}
+.victory .honors {
+  position: relative;
+  width: min(31vw, 47vh);
+  margin: 0 auto 1.6vh;
+  filter: drop-shadow(0 0 1.6vh #ffad3155);
+}
+.honors svg {
+  display: block;
+  stroke: none;
+}
+.honors .crest {
+  position: absolute;
+  inset: 35% 25%;
+  width: 50%;
+  fill: #ffdc89;
+}
+.victory .chapters {
+  color: #ffdd94;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  font-size: 0.88em;
+}
+.victory h2 {
+  margin: 1vh 0 2vh;
+  font-size: min(7.3vw, 12vh);
+  background: linear-gradient(#fff9da 17%, #ffda82 55%, #f5912b 95%);
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+  filter: drop-shadow(0 3px 5px #060a14);
+}
+.victory p {
+  margin: 0 auto;
+  max-width: 23em;
+  line-height: 1.32;
+  text-wrap: balance;
+}
+.victory .final-rank {
+  margin: 3vh auto 1.2vh;
+  color: #ffda89;
+  text-transform: uppercase;
+  font: 1.17em Title;
+  letter-spacing: 0.06em;
+}
+.final-rank span {
+  margin-left: 0.7em;
+  padding-left: 0.8em;
+  border-left: 1px solid #ffda8988;
+  color: #fff6e3;
+}
+.victory .details {
+  margin: 0;
+  flex-direction: row;
+  justify-content: center;
+  font-size: 0.85em;
+}
+.victory .bonus {
+  background: #061224bd;
+}
+.victory nav {
+  margin: 3.4vh auto 0;
+}
+.victory nav button {
+  font-size: 1.15em;
+}
+@media (max-aspect-ratio: 11/10) {
+  main.victory {
+    background:
+      linear-gradient(transparent, #031025df 39%, #030919 93%),
+      url(cover.png) 72% top / auto 57% no-repeat;
+  }
+  .victory section {
+    width: 100%;
+    padding: 15vh 4vw 4vh;
+    font-size: min(4vw, 2.6vh);
+  }
+  .victory .honors {
+    width: min(59vw, 37vh);
+  }
+  .victory h2 {
+    font-size: min(13vw, 10vh);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  main.victory {
+    animation: daybreak 1.1s ease-out;
+  }
+  .victory .honors {
+    animation: award 1s cubic-bezier(0.16, 0.8, 0.22, 1) both;
+  }
+}
+@keyframes daybreak {
+  from {
+    filter: brightness(0.2);
+  }
+  40% {
+    filter: brightness(1.38);
+  }
+}
+@keyframes award {
+  from {
+    opacity: 0;
+    transform: scale(1.6);
+  }
+}

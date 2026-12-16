@@ -104,6 +104,7 @@ The [Calculation Tools guide](../Calculation%20tools/README.md) documents the st
 | [Multibody Gravity Lab](../web_games/multibody_sim/README.md) | Static page | N-body gravity sandbox and screensaver with collision merges, trails, predictions, and JSON save/load. |
 | [Office Picnic](../web_games/office_picnic/README.md) | Static browser game | One-input paper-airplane flight through five city districts, with three difficulty tiers, pickups, medals and best-time records. |
 | [Rock Paper Scissors Simulator](../web_games/rps_screen/README.md) | Static page | Particle simulation with selectable skin packs, elastic collisions, a configurable saving-throw reversal and same-type pass-through, a round-win handicap, and automatic round restarts. |
+| [The Last Legionary](../web_games/the_last_legionary/README.md) | Static browser game | Alternate between offline 3D duels and starfighter flights in a branching campaign or practice any encounter in Training. |
 
 ## Infrastructure and reference material
 
