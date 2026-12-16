@@ -1,5 +1,13 @@
 enum Schema {
-    static let currentVersion = 2
+    static let currentVersion = 3
+    static let version3 = [
+        "ALTER TABLE pages ADD COLUMN explicit_request INTEGER NOT NULL DEFAULT 0",
+        "ALTER TABLE changes ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",
+        "CREATE TABLE watch_options (page_id INTEGER PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE, payload TEXT NOT NULL)",
+        "CREATE TABLE observations (page_id INTEGER PRIMARY KEY REFERENCES pages(id) ON DELETE CASCADE, payload TEXT NOT NULL)",
+        "CREATE TABLE delivery (page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE, channel TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(page_id,channel))",
+        "UPDATE pages SET pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=0 THEN 0 ELSE NULL END WHERE pending_since IS NOT NULL"
+    ]
     static let version2 = [
         "ALTER TABLE pages ADD COLUMN position INTEGER NOT NULL DEFAULT 0",
         "UPDATE pages SET position=id",

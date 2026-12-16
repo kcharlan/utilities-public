@@ -20,6 +20,25 @@ public struct Difference: Codable, Equatable, Sendable {
   public var removedLines: [String] = []
   public var addedImages: [String] = []
   public var removedImages: [String] = []
+  /// Missing keys on legacy cards are safe only for untruncated values.
+  public var lineKeys: [String]?
+  public var imageKeys: [String]?
+  private func displayed(_ kind: NoiseKind) -> [String] {
+    kind == .image ? addedImages + removedImages : addedLines + removedLines
+  }
+  /// Missing identities cannot authorize Ignore, but the preview may still be visible.
+  func mayDisplay(_ value: String, kind: NoiseKind) -> Bool {
+    zip(keys(kind), displayed(kind)).contains { key, preview in
+      key.isEmpty ? value.hasPrefix(preview) : key == value
+    }
+  }
+  public func keys(_ kind: NoiseKind) -> [String] {
+    let values = displayed(kind)
+    if let exact = kind == .image ? imageKeys : lineKeys {
+      return exact.count == values.count ? exact : Array(repeating: "", count: values.count)
+    }
+    return values.map { kind == .image || $0.count < Capture.maxLineLength ? $0 : "" }
+  }
   public var statusBefore: Int?
   public var statusAfter: Int?
   public var phrase: PhraseFlip?
@@ -54,10 +73,10 @@ public struct Difference: Codable, Equatable, Sendable {
   }
 }
 public enum Comparison {
-  private static func counts(_ values: [String]) -> [String: Int] {
+  static func counts(_ values: [String]) -> [String: Int] {
     values.reduce(into: [:]) { $0[$1, default: 0] += 1 }
   }
-  private static func differences(_ a: [String], _ b: [String], excluding: Set<String>) -> (
+  static func differences(_ a: [String], _ b: [String], excluding: Set<String>) -> (
     [String], [String]
   ) {
     let ac = counts(a)
@@ -96,6 +115,8 @@ public enum Comparison {
       baseline.textLines, current.textLines, excluding: noise.text)
     (d.addedImages, d.removedImages) = differences(
       baseline.imageURLs, current.imageURLs, excluding: noise.images)
+    if !d.addedLines.isEmpty || !d.removedLines.isEmpty { d.lineKeys = d.addedLines + d.removedLines }
+    if !d.addedImages.isEmpty || !d.removedImages.isEmpty { d.imageKeys = d.addedImages + d.removedImages }
     if baseline.status != current.status {
       d.statusBefore = baseline.status
       d.statusAfter = current.status

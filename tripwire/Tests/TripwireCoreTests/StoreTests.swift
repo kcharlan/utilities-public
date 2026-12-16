@@ -101,7 +101,7 @@ import TripwireTestSupport
 @Test func schemaAndAllSettingsDefaults() throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
-    #expect(store.schemaVersion == 2)
+    #expect(store.schemaVersion == 3)
     #expect(try store.value(.defaultIntervalSeconds) == 3600)
     #expect(try store.value(.failuresBeforeAlert) == 3)
     #expect(try store.value(.appearance) == .system)
@@ -143,7 +143,7 @@ private func makeVersion1(_ url: URL) throws {
     let paths = TripwirePaths(home: home)
     try makeVersion1(paths.database)
     let store = try Store.open(paths.database, mode: .readWrite)
-    #expect(store.schemaVersion == 2)
+    #expect(store.schemaVersion == 3)
     #expect(try store.query("SELECT position FROM pages ORDER BY id") { $0.int(0) } == [3, 7])
     let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
     let old = try Store.open(backup, mode: .readOnly)
@@ -289,7 +289,7 @@ private func makeVersion1(_ url: URL) throws {
     let alias = paths.appSupport.appending(path: "TRIPWIRE.SQLITE")
     guard FileManager.default.fileExists(atPath: alias.path) else { return }
     let store = try Store.open(alias, mode: .readWrite)
-    #expect(store.schemaVersion == 2)
+    #expect(store.schemaVersion == 3)
     let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
     let snapshot = try Store.open(backup, mode: .readOnly)
     #expect(snapshot.schemaVersion == 1)
@@ -328,7 +328,7 @@ private func makeVersion1(_ url: URL) throws {
     #expect(try Data(contentsOf: backup) == prior)
     #expect(try Store.open(paths.database, mode: .readOnly).schemaVersion == 1)
     #expect(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path).filter { $0.contains(".partial-") }.isEmpty)
-    #expect(try Store.open(paths.database, mode: .readWrite).schemaVersion == 2)
+    #expect(try Store.open(paths.database, mode: .readWrite).schemaVersion == 3)
   }
 }
 
@@ -353,7 +353,7 @@ private func makeVersion1(_ url: URL) throws {
     }
     #expect((try FileManager.default.attributesOfItem(atPath: backup.path)[.posixPermissions] as? NSNumber)?.intValue == 0o600)
     #expect(try FileManager.default.contentsOfDirectory(atPath: paths.appSupport.path).filter { $0.contains(".partial-") }.isEmpty)
-    #expect(try Store.open(paths.database, mode: .readWrite).schemaVersion == 2)
+    #expect(try Store.open(paths.database, mode: .readWrite).schemaVersion == 3)
     #expect(try Store.open(backup, mode: .readOnly).schemaVersion == 1)
   }
 }
@@ -364,24 +364,39 @@ private final class OpenErrors: @unchecked Sendable {
   func add(_ error: Error) { lock.lock(); defer { lock.unlock() }; errors.append(String(describing: error)) }
 }
 
-@Test func concurrentMigrationBacksUpCommittedWALAndCanRestore() throws {
+@Test(arguments: [1, 2]) func concurrentMigrationBacksUpCommittedWALAndCanRestore(version: Int) throws {
   try withScratchDirectory { home in
     let paths = TripwirePaths(home: home)
     try makeVersion1(paths.database)
     var writer: OpaquePointer?
     guard sqlite3_open(paths.database.path, &writer) == SQLITE_OK, let writer else { throw StoreError.invalidData("fixture writer") }
-    for sql in ["PRAGMA journal_mode=WAL", "PRAGMA wal_autocheckpoint=0", "INSERT INTO settings VALUES('synthetic-setting','42')", "INSERT INTO events(page_id,at,text) VALUES(3,1,'synthetic event')", "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(3,'text','synthetic noise','user',1)"] {
+    let upgrade = version == 2 ? Schema.version2 + [
+      "PRAGMA user_version=2", "UPDATE pages SET position=-id",
+      "INSERT INTO cadences VALUES(3600,123)"
+    ] : []
+    for sql in upgrade + ["UPDATE pages SET pending_since=1,pending_location_key='old',next_check_at=9999999999 WHERE id=3", "PRAGMA journal_mode=WAL", "PRAGMA wal_autocheckpoint=0", "INSERT INTO settings VALUES('synthetic-setting','42')", "INSERT INTO events(page_id,at,text) VALUES(3,1,'synthetic event')", "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(3,'text','synthetic noise','user',1)"] {
       guard sqlite3_exec(writer, sql, nil, nil, nil) == SQLITE_OK else { throw StoreError.invalidData(String(cString: sqlite3_errmsg(writer))) }
+    }
+    let base = Capture.make(status: 200, finalURL: "https://example.invalid/a", rawText: "base", rawImages: [])
+    let card = Capture.make(status: 200, finalURL: base.finalURL, rawText: "changed", rawImages: [])
+    let difference = Comparison.difference(from: base, to: card, noise: Noise())
+    let episode = UUID()
+    for statement in [
+      "INSERT INTO baselines VALUES(3,1,'\(try StoreJSON.encode(base))')",
+      "INSERT INTO changes(page_id,detected_at,updated_at,capture,captured_at,difference) VALUES(3,2,2,'\(try StoreJSON.encode(card))',2,'\(try StoreJSON.encode(difference))')",
+      "UPDATE pages SET consecutive_failures=3,failure_kind='timeout',failure_episode_id='\(episode.uuidString)' WHERE id=7"
+    ] {
+      try #require(sqlite3_exec(writer, statement, nil, nil, nil) == SQLITE_OK)
     }
     let errors = OpenErrors()
     DispatchQueue.concurrentPerform(iterations: 4) { _ in
       do { _ = try Store.open(paths.database, mode: .readWrite) } catch { errors.add(error) }
     }
     #expect(errors.errors.isEmpty)
-    let backup = paths.appSupport.appending(path: "tripwire-schema1-backup.sqlite")
+    let backup = paths.appSupport.appending(path: "tripwire-schema\(version)-backup.sqlite")
     do {
       let snapshot = try Store.open(backup, mode: .readOnly)
-      #expect(snapshot.schemaVersion == 1)
+      #expect(snapshot.schemaVersion == version)
       #expect(try snapshot.query("SELECT value FROM settings WHERE key='synthetic-setting'") { $0.text(0) } == ["42"])
       #expect(try snapshot.query("SELECT text FROM events") { $0.text(0) } == ["synthetic event"])
       #expect(try snapshot.query("SELECT value FROM noise") { $0.text(0) } == ["synthetic noise"])
@@ -398,9 +413,22 @@ private final class OpenErrors: @unchecked Sendable {
     }
     try FileManager.default.copyItem(at: backup, to: paths.database)
     let current = try Store.open(recovery.appending(path: "tripwire.sqlite"), mode: .readOnly)
-    #expect(current.schemaVersion == 2)
+    #expect(current.schemaVersion == 3)
+    #expect(try current.pages().map(\.id) == (version == 2 ? [7, 3] : [3, 7]))
+    #expect(try current.page(3)?.pendingSince == nil)
+    #expect(try current.page(3)?.baseline == base)
+    #expect(try current.page(3)?.openChange?.capture == card)
+    #expect(try current.page(3)?.openChange?.difference == difference)
+    #expect(try current.page(3)?.openChange?.revision == 0)
+    #expect(try current.page(7)?.failureEpisodeID == episode)
+    #expect(try current.noise(pageID: 3).first?.source == .user)
+    #expect(try current.dueOrder(at: Date(timeIntervalSince1970: 1)) == [3])
+    #expect(throws: (any Error).self) { try Store.open(backup, mode: .readWrite) }
+    if version == 2 {
+      #expect(try current.query("SELECT anchor_at FROM cadences") { $0.int(0) } == [123])
+    }
     let restored = try Store.open(paths.database, mode: .readOnly)
-    #expect(restored.schemaVersion == 1)
+    #expect(restored.schemaVersion == version)
     #expect(try restored.query("SELECT text FROM events") { $0.text(0) } == ["synthetic event"])
     #expect(FileManager.default.fileExists(atPath: recovery.appending(path: "tripwire.sqlite").path))
     #expect(FileManager.default.fileExists(atPath: backup.path))

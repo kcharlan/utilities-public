@@ -6,6 +6,7 @@ struct DifferenceRow: Identifiable {
   let label: String
   let value: String
   let kind: NoiseKind?
+  let key: String?
 }
 extension Difference {
   var rows: [DifferenceRow] {
@@ -16,7 +17,11 @@ extension Difference {
     values += removedImages.map { ("Image removed", $0, .image) }
     if let before = statusBefore, let after = statusAfter { values.append(("Status", "\(before) → \(after)", nil)) }
     if let phrase, let watchedText { values.append(("Text", "“\(watchedText)” \(phrase == .appeared ? "appeared" : "disappeared")", nil)) }
-    return values.enumerated().map { DifferenceRow(id: $0.offset, label: $0.element.0, value: $0.element.1, kind: $0.element.2) }
+    let identities = keys(.text) + keys(.image)
+    return values.enumerated().map { index, row in
+      let key = identities.indices.contains(index) ? identities[index] : nil
+      return DifferenceRow(id: index, label: row.0, value: row.1, kind: row.2, key: key)
+    }
   }
 }
 struct DifferenceList: View {
@@ -63,7 +68,7 @@ struct OverviewView: View {
           if model.activity.isChecking(page.id) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
           if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
           if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
-          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page.id) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }; Button("Details") { model.selection = page.id } }
+          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }; Button("Details") { model.selection = page.id } }
         }.cardStyle(rail: Theme.flag)
       }
       ForEach(warnings) { page in

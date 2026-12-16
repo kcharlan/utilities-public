@@ -2,6 +2,10 @@ import Foundation
 
 public struct OpenChange: Equatable, Sendable {
   public var id: Int64
+  public var revision = 0
+  public var capture: Capture?
+  public var capturedAt: Date?
+  public var episode: String { "\(id):\(revision)" }
   public var detectedAt: Date
   public var updatedAt: Date
   public var difference: Difference
@@ -33,6 +37,7 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
   public var baseline: Capture?
   public var baselineAt: Date?
   public var openChange: OpenChange?
+  public var confirmation = ConfirmationState()
   public var status: PageStatus {
     if paused { return .paused }
     if openChange != nil { return .changed }
@@ -41,12 +46,15 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
     return baseline.isRefusal ? .refused : .watching
   }
   public func snapshot(noise: Noise, userNoise: Noise) -> PageSnapshot {
-    PageSnapshot(
+    var snapshot = PageSnapshot(
       addressKey: PageAddress.locationKey(url), mode: mode, phrase: phrase, baseline: baseline,
       noise: noise, userNoise: userNoise, automaticNoiseLocationKey: automaticNoiseLocationKey,
       openChange: openChange?.difference, pendingSince: pendingSince,
       pendingLocationKey: pendingLocationKey, consecutiveFailures: consecutiveFailures,
       failureAcknowledged: failureAcknowledged, failureNotified: failureNotified)
+    snapshot.confirmation = confirmation
+    snapshot.openCapture = openChange?.capture
+    return snapshot
   }
 }
 public struct NoiseRecord: Equatable, Sendable {

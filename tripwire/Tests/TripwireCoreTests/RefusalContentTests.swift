@@ -100,8 +100,7 @@ private func evaluate(
   var page = PageSnapshot(addressKey: baseline.locationKey, mode: .any, baseline: baseline)
   #expect(evaluate(page, baseline, baseline).outcome == .unchanged(rebaseline: nil))
   #expect(evaluate(page, current, current, at: now).outcome == .pending)
-  page.pendingSince = now
-  page.pendingLocationKey = current.locationKey
+  page.confirmation = evaluate(page, current, current, at: now).confirmation.stamped(at: now)
   let d = Comparison.difference(from: baseline, to: current, noise: Noise())
   #expect(!d.isEmpty)
   #expect(evaluate(page, current, current, at: now.addingTimeInterval(60)).outcome == .changed(current, d))
@@ -114,8 +113,7 @@ private func evaluate(
   var page = PageSnapshot(
     addressKey: baseline.locationKey, mode: .textDisappears, phrase: "phrase", baseline: baseline)
   #expect(evaluate(page, current, current, at: now).outcome == .pending)
-  page.pendingSince = now
-  page.pendingLocationKey = current.locationKey
+  page.confirmation = evaluate(page, current, current, at: now).confirmation.stamped(at: now)
   guard case .changed(let capture, let d) = evaluate(
     page, current, current, at: now.addingTimeInterval(60)
   ).outcome else {
@@ -185,4 +183,48 @@ private func evaluate(
     (.rebased(capture, .returnedToAddress), "started watching"), (.reverted, "changed back"),
   ]
   for (outcome, result) in cases { #expect(Copy.checkResult(outcome) == result) }
+}
+
+@Test(arguments: [true, false])
+func recoveryProjectsOnlyRepeatedContentAndConfirmsRefusalReturn(seen: Bool) throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    @discardableResult func visit(_ text: String, _ status: Int = 403) throws -> PageRecord {
+      now.addTimeInterval(60)
+      let reopened = try Store.open(database, mode: .readWriteExisting)
+      let p = try #require(try reopened.page(page.id))
+      let c = refusal(text, status: status)
+      let decision = evaluate(p.snapshot(noise: Noise(), userNoise: Noise()), c, c, at: now)
+      return try #require(try reopened.apply(decision, to: p.id, expectedRevision: p.revision, at: now))
+    }
+    try visit("blocked")
+    try visit("changed refusal")
+    let first = try visit("changed refusal")
+    #expect(first.openChange?.difference.addedLines == ["changed refusal"])
+    #expect(try visit("blocked\nA", 201).openChange == first.openChange)
+    #expect(try visit("blocked\nA", 200).openChange == first.openChange)
+    let recovered = try visit("blocked\nB", 200)
+    #expect(recovered.openChange?.difference.addedLines == ["blocked"])
+    #expect(recovered.openChange?.capture?.textLines == ["blocked"])
+    #expect(recovered.openChange?.difference.removedLines == [])
+    if seen {
+      try store.markAllSeen(at: now)
+      let accepted = try #require(try store.page(page.id))
+      #expect(accepted.baseline == recovered.openChange?.capture)
+      #expect(accepted.pendingSince == nil && accepted.confirmation == ConfirmationState())
+    } else {
+      let updated = try visit("blocked\nB", 200)
+      #expect(updated.openChange?.difference.addedLines == ["blocked", "B"])
+      #expect(try visit("blocked").openChange == updated.openChange)
+      #expect(try visit("blocked\nB", 200).pendingSince == nil)
+      #expect(try visit("blocked", 429).failureKind == .unstable)
+      #expect(try visit("other").openChange == updated.openChange)
+      #expect(try visit("blocked").openChange == updated.openChange)
+      #expect(try visit("blocked").openChange == nil)
+    }
+  }
 }

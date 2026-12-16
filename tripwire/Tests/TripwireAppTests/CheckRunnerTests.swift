@@ -5,7 +5,7 @@ import TripwireTestSupport
 @testable import Tripwire
 @testable import TripwireCore
 
-@MainActor private final class ScriptedLoader: PageLoading {
+@MainActor final class ScriptedLoader: PageLoading {
   var results: [LoadResult]
   var calls = 0
   var onLoad: (() -> Void)?
@@ -16,7 +16,7 @@ import TripwireTestSupport
     return results.removeFirst()
   }
 }
-@MainActor private final class Effects: CheckEffects {
+@MainActor final class Effects: CheckEffects {
   var decisions: [CheckDecision] = []
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
     decisions.append(decision)
@@ -187,7 +187,7 @@ import TripwireTestSupport
       if signIn {
         try? store.requestCheckAfterSignIn(pageID: page.id, at: time)
       } else {
-        try? store.ignore(value: "synthetic", kind: .text, pageID: page.id, at: time)
+        try? store.ignore(value: "synthetic", kind: .text, pageID: page.id, changeID: page.openChange!.id, revision: page.openChange!.revision, at: time)
       }
     }
     let effects = Effects()
@@ -236,7 +236,7 @@ import TripwireTestSupport
     status: 200, finalURL: url.absoluteString, rawText: "newer", rawImages: [])
   let loader = ScriptedLoader([
     .loaded(base), .loaded(base), .loaded(changed), .loaded(changed), .loaded(changed),
-    .loaded(changed), .loaded(newer), .loaded(newer),
+    .loaded(changed), .loaded(newer), .loaded(newer), .loaded(newer), .loaded(newer),
   ])
   let effects = Effects()
   let runner = CheckRunner(
@@ -253,6 +253,10 @@ import TripwireTestSupport
     return
   }
   try store.requestCheckAfterSignIn(pageID: page.id, at: time)
+  #expect(await runner.check(try #require(try store.page(page.id))))
+  #expect(effects.decisions.last?.outcome == .pending)
+  #expect(try store.page(page.id)?.openChange?.capture == changed)
+  time.addTimeInterval(60)
   #expect(await runner.check(try #require(try store.page(page.id))))
   guard case .changeUpdated = effects.decisions.last?.outcome else {
     Issue.record("Expected existing change update")

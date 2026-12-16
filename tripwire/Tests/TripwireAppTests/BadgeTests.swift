@@ -21,7 +21,7 @@ import TripwireCore
   let model = try PagesModel(store: store, kick: {}, setBadge: { labels.append($0) })
   #expect(model.openChangeCount == 1)
   #expect(labels.last! == "1")
-  model.seen(page.id)
+  model.seen(page)
   #expect(model.openChangeCount == 0)
   #expect(labels.last! == nil)
 }

@@ -64,8 +64,10 @@ public final class Store {
     // Inject only the two durability operations for deterministic failure tests.
     static func open(_ url: URL, mode: Mode, busyTimeout: Duration = .seconds(5), sync: @escaping @Sendable (Int32, Bool) -> Int32) throws -> Store {
         let name = url.lastPathComponent.lowercased()
-        if mode != .readOnly && (name == "tripwire-schema1-backup.sqlite" ||
-            (name.hasPrefix("tripwire-schema1-backup-db-") && name.hasSuffix(".sqlite"))) {
+        if mode != .readOnly && (1..<Schema.currentVersion).contains(where: { version in
+            let prefix = "tripwire-schema\(version)-backup"
+            return name == prefix + ".sqlite" || (name.hasPrefix(prefix + "-db-") && name.hasSuffix(".sqlite"))
+        }) {
             throw StoreError.invalidData("Schema backup files cannot be opened for writing")
         }
         let timeoutMilliseconds = Int32(clamping: max(0, busyTimeout.components.seconds) * 1_000
@@ -190,17 +192,18 @@ public final class Store {
             if version > Schema.currentVersion { throw StoreError.unsupportedSchemaVersion(version) }
             try clearBackupStaging()
             if version == Schema.currentVersion { return }
-            if version == 1 { try backupVersion1() }
+            if version > 0 { try backup(version) }
             if version < 1 { for statement in Schema.version1 { try exec(statement) } }
             if version < 2 { for statement in Schema.version2 { try exec(statement) } }
+            if version < 3 { for statement in Schema.version3 { try exec(statement) } }
             try exec("PRAGMA user_version = \(Schema.currentVersion)")
         }
     }
 
     private static func backupStem(for basename: String) -> String {
-        if basename == "tripwire.sqlite" { return "tripwire-schema1-backup" }
+        if basename == "tripwire.sqlite" { return "" }
         let digest = SHA256.hash(data: Data(basename.utf8))
-        return "tripwire-schema1-backup-db-" + digest.map { String(format: "%02x", $0) }.joined()
+        return "-db-" + digest.map { String(format: "%02x", $0) }.joined()
     }
 
     private static func actualBasename(_ url: URL) throws -> String {
@@ -212,11 +215,17 @@ public final class Store {
         }
         return name
     }
-    private var stagingPrefix: String { backupStem + ".partial-" }
+    private func stem(_ version: Int) -> String { "tripwire-schema\(version)-backup" + backupStem }
 
     private func backupStaging() throws -> [URL] {
-        try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix(stagingPrefix) && UUID(uuidString: String($0.lastPathComponent.dropFirst(stagingPrefix.count))) != nil && (try? TripwirePaths.validate($0, directory: true, required: true)) != nil }
+        let prefixes = (1..<Schema.currentVersion).map { stem($0) + ".partial-" }
+        return try FileManager.default.contentsOfDirectory(at: url.deletingLastPathComponent(), includingPropertiesForKeys: nil)
+            .filter { path in
+                let name = path.lastPathComponent
+                guard let prefix = prefixes.first(where: { name.hasPrefix($0) }) else { return false }
+                return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil &&
+                    (try? TripwirePaths.validate(path, directory: true, required: true)) != nil
+            }
     }
 
     private func hasBackupStaging() throws -> Bool { try !backupStaging().isEmpty }
@@ -229,13 +238,13 @@ public final class Store {
         }
     }
 
-    private func backupVersion1() throws {
+    private func backup(_ version: Int) throws {
         let directory = url.deletingLastPathComponent()
-        let staging = directory.appending(path: stagingPrefix + UUID().uuidString)
+        let staging = directory.appending(path: stem(version) + ".partial-" + UUID().uuidString)
         guard mkdir(staging.path, 0o700) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { try? FileManager.default.removeItem(at: staging) }
         let copy = staging.appending(path: "copy.sqlite")
-        let final = directory.appending(path: backupStem + ".sqlite")
+        let final = directory.appending(path: stem(version) + ".sqlite")
         let count = try query("SELECT COUNT(*) FROM pages") { $0.int(0) }.first
         do {
             let source = try Self.helperStore(url)
@@ -245,7 +254,7 @@ public final class Store {
         try TripwirePaths.validate(copy, required: true)
         do {
             let snapshot = try Self.helperStore(copy)
-            guard try snapshot.userVersion() == 1,
+            guard try snapshot.userVersion() == version,
                   try snapshot.query("PRAGMA quick_check", [], { $0.text(0) }) == ["ok"],
                   try snapshot.query("SELECT COUNT(*) FROM pages", [], { $0.int(0) }).first == count
             else { throw StoreError.invalidData("Schema backup verification failed") }

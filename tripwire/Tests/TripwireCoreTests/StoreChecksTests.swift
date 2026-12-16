@@ -44,7 +44,7 @@ import TripwireTestSupport
         outcome: .changed(current, d), observedLandingKey: current.locationKey, newNoise: Noise(),
         postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
       at: now)
-    try store.ignore(value: "new", kind: .text, pageID: page.id, at: now)
+    try store.ignore(value: "new", kind: .text, pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now)
     #expect(try store.page(page.id)?.openChange?.difference.addedLines.isEmpty == true)
     #expect(try store.noise(pageID: page.id).first?.source == .user)
   }
@@ -131,7 +131,7 @@ import TripwireTestSupport
     #expect(try store.page(page.id)?.revision == 3)
   }
 }
-@Test func seenPromotesLatestCaptureAndCascadeDeletes() throws {
+@Test func seenPromotesOnlyConfirmedCaptureAndCascadeDeletes() throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
     let now = Date(timeIntervalSince1970: 1000)
@@ -160,9 +160,9 @@ import TripwireTestSupport
         outcome: .stillChanged(latest), observedLandingKey: latest.locationKey, newNoise: Noise(),
         postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
       at: now.addingTimeInterval(5))
-    try store.markSeen(pageID: page.id, at: now.addingTimeInterval(6))
-    #expect(try store.page(page.id)?.baseline == latest)
-    #expect(try store.page(page.id)?.baselineAt == now.addingTimeInterval(5))
+    try store.markSeen(pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now.addingTimeInterval(6))
+    #expect(try store.page(page.id)?.baseline == first)
+    #expect(try store.page(page.id)?.baselineAt == now)
     #expect(try store.page(page.id)?.openChange == nil)
     try store.deletePage(pageID: page.id)
     #expect(try store.events(pageID: page.id).isEmpty)
@@ -352,7 +352,7 @@ import TripwireTestSupport
         outcome: .changed(current, d), observedLandingKey: current.locationKey, newNoise: Noise(),
         postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
       at: now)
-    try store.ignore(value: "a\u{0000}b", kind: .text, pageID: page.id, at: now)
+    try store.ignore(value: "a\u{0000}b", kind: .text, pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now)
     #expect(try store.noise(pageID: page.id).map(\.value) == ["a\u{0000}b"])
     #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["a"])
   }
@@ -475,7 +475,7 @@ import TripwireTestSupport
     try store.run(
       "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','retained','auto',?)",
       [.int(page.id), .date(now)])
-    try store.ignore(value: "new", kind: .text, pageID: page.id, at: now)
+    try store.ignore(value: "new", kind: .text, pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now)
     #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["retained"])
   }
 }
@@ -559,9 +559,159 @@ import TripwireTestSupport
     result = CheckEvaluator.evaluate(
       p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(updated),
       second: .loaded(updated), beganAt: now.addingTimeInterval(61), failuresBeforeAlert: 3)
+    #expect(result.outcome == .pending)
+    p = try #require(try store.apply(
+      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(61)))
+    #expect(p.openChange?.capture == current)
+    result = CheckEvaluator.evaluate(
+      p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(updated),
+      second: .loaded(updated), beganAt: now.addingTimeInterval(121), failuresBeforeAlert: 3)
     if case .changeUpdated = result.outcome {} else { Issue.record("expected open change update") }
     _ = try store.apply(
-      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(61))
+      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(121))
     #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["newer"])
+  }
+}
+
+@Test func confirmationTimingSurvivesRestartAndRespectsBudget() throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    func check(_ text: String, start: TimeInterval, duration: TimeInterval = 0) throws -> PageRecord {
+      let reopened = try Store.open(database, mode: .readWriteExisting)
+      let p = try #require(try reopened.page(page.id))
+      let load = LoadResult.loaded(.make(status: 200, finalURL: p.url.absoluteString,
+        rawText: "Heading\n" + text, rawImages: []))
+      let decision = CheckEvaluator.evaluate(p.snapshot(noise: Noise(), userNoise: Noise()),
+        first: load, second: load, beganAt: now.addingTimeInterval(start), failuresBeforeAlert: 3)
+      return try #require(try reopened.apply(decision, to: p.id, expectedRevision: p.revision,
+        at: now.addingTimeInterval(start + duration)))
+    }
+    _ = try check("", start: 0)
+    let initial = try check("A", start: 3600, duration: 70)
+    #expect(initial.pendingSince == now.addingTimeInterval(3670))
+    let early = try check("A", start: 3700)
+    #expect(early.nextCheckAt == now.addingTimeInterval(3730) && early.openChange == nil)
+    #expect(try check("B", start: 3730).nextCheckAt == now.addingTimeInterval(3790))
+    let exhausted = try check("C", start: 3790)
+    #expect(exhausted.nextCheckAt == now.addingTimeInterval(7200))
+    try store.setDefaultInterval(1800, at: now.addingTimeInterval(3800))
+    #expect(try store.page(page.id)?.nextCheckAt == exhausted.nextCheckAt)
+    try store.requestCheck(pageID: page.id, at: now.addingTimeInterval(3800))
+    try store.requestCheckAll(at: now.addingTimeInterval(3801))
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(3850))
+    let manual = try check("D", start: 3850)
+    #expect(manual.nextCheckAt == now.addingTimeInterval(5650))
+    let rollover = try check("E", start: 5650)
+    #expect(rollover.nextCheckAt == now.addingTimeInterval(5710))
+    #expect(try check("E", start: 5710).openChange?.difference.addedLines == ["E"])
+  }
+}
+
+@Test func missingAndCorruptOpenCapturesAreInvalid() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: Date(timeIntervalSince1970: 1000))
+    try store.run("INSERT INTO changes(page_id,detected_at,updated_at,difference) VALUES(?,1,1,?)",
+      [.int(page.id), .text(try StoreJSON.encode(Difference()))])
+    for payload in [SQLValue.null, .text("corrupt")] {
+      try store.run("UPDATE changes SET capture=?", [payload])
+      #expect(throws: StoreError.invalidData("Invalid open change")) { try store.page(page.id) }
+    }
+  }
+}
+
+@Test(arguments: [false, true])
+func stopIgnoringRequiresFreshProofBeforeAcceptingHiddenChanges(removal: Bool) throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    func visit(_ lines: String) throws -> PageRecord {
+      now.addTimeInterval(60)
+      let reopened = try Store.open(database, mode: .readWriteExisting)
+      let p = try #require(try reopened.page(page.id))
+      let load = LoadResult.loaded(.make(status: 200, finalURL: p.url.absoluteString,
+        rawText: "Heading\n" + lines, rawImages: []))
+      let rows = try reopened.noise(pageID: p.id)
+      let decision = CheckEvaluator.evaluate(
+        p.snapshot(noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true)),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+      return try #require(try reopened.apply(decision, to: p.id, expectedRevision: p.revision, at: now))
+    }
+    _ = try visit(removal ? "A" : "")
+    let changed = removal ? "B" : "A\nB"
+    _ = try visit(changed)
+    let first = try #require(try visit(changed).openChange)
+    try store.ignore(value: "A", kind: .text, pageID: page.id, changeID: first.id,
+      revision: first.revision, at: now)
+    let ignored = try #require(try store.page(page.id)?.openChange)
+    #expect(ignored.difference.addedLines == ["B"])
+    #expect(ignored.capture?.textLines.contains("A") == removal)
+    // Also exercise a legacy card which still contains the ignored delta.
+    if removal {
+      try store.run("UPDATE changes SET capture=? WHERE id=?",
+        [.text(try StoreJSON.encode(first.capture)), .int(first.id)])
+    }
+    try store.stopIgnoring(value: "A", kind: .text, pageID: page.id, at: now)
+    let pending = try visit(changed)
+    #expect(pending.pendingSince == now)
+    #expect(pending.openChange?.capture?.textLines.contains("A") == removal)
+    let confirmed = try #require(try visit(changed).openChange)
+    #expect(confirmed.id == first.id && confirmed.revision == first.revision + 2)
+    #expect(confirmed.difference.addedLines.sorted() == first.difference.addedLines.sorted())
+    #expect(confirmed.difference.removedLines == first.difference.removedLines)
+    try store.markSeen(pageID: page.id, changeID: confirmed.id, revision: confirmed.revision, at: now)
+    #expect(try store.page(page.id)?.baseline == confirmed.capture)
+    #expect(try store.page(page.id)?.baseline?.textLines.contains("A") == !removal)
+    #expect(try store.page(page.id)?.openChange == nil)
+  }
+}
+
+@Test func ignoreRejectsLegacyAmbiguityStaleRevisionAndClosedCardWithoutWriting() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let clipped = String(repeating: "X", count: Capture.maxLineLength)
+    let base = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: "Heading", rawImages: [])
+    let capture = Capture.make(status: 200, finalURL: page.url.absoluteString,
+      rawText: "Heading\nA\n\(clipped)", rawImages: [])
+    try store.saveBaseline(page.id, capture: base, at: now)
+    var legacy = Difference()
+    legacy.addedLines = ["A", clipped]
+    try store.run("INSERT INTO changes(page_id,detected_at,updated_at,capture,difference) VALUES(?,1,1,?,?)",
+      [.int(page.id), .text(try StoreJSON.encode(capture)), .text(try StoreJSON.encode(legacy))])
+    let card = try #require(try store.page(page.id)?.openChange)
+    func rejected(_ value: String, revision: Int) throws {
+      let before = try store.page(page.id)
+      let writes = try store.query("SELECT total_changes()") { $0.int(0) }
+      #expect(throws: StoreError.self) {
+        try store.ignore(value: value, kind: .text, pageID: page.id, changeID: card.id,
+          revision: revision, at: now)
+      }
+      #expect(try store.query("SELECT total_changes()") { $0.int(0) } == writes)
+      #expect(try store.page(page.id) == before)
+      #expect(try store.noise(pageID: page.id).isEmpty)
+    }
+    try rejected(clipped, revision: card.revision)
+    // A visible legacy preview cannot authorize Ignore, but must survive Stop ignoring.
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text',?,'auto',?)",
+      [.int(page.id), .text(clipped), .date(now)])
+    try store.stopIgnoring(value: clipped, kind: .text, pageID: page.id, at: now)
+    #expect(try store.noise(pageID: page.id).isEmpty)
+    #expect(try store.page(page.id)?.openChange == card)
+    try store.run("UPDATE changes SET revision=revision+1 WHERE id=?", [.int(card.id)])
+    try rejected("A", revision: card.revision)
+    try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision + 1, at: now)
+    #expect(try store.page(page.id)?.baseline == capture)
+    try rejected("A", revision: card.revision + 1)
   }
 }

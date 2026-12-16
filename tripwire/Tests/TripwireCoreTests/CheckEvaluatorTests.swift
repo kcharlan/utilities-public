@@ -10,8 +10,9 @@ import Testing
     status: 200, finalURL: "https://example.invalid/", rawText: "new", rawImages: [])
   let now = Date(timeIntervalSince1970: 1000)
   var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
-  page.pendingSince = now
-  page.pendingLocationKey = base.locationKey
+  let pending = CheckEvaluator.evaluate(page, first: .loaded(current), second: .loaded(current),
+    beganAt: now, failuresBeforeAlert: 3)
+  page.confirmation = pending.confirmation.stamped(at: now)
   #expect(
     CheckEvaluator.evaluate(
       page, first: .loaded(current), second: .loaded(current), beganAt: now.addingTimeInterval(59),
@@ -24,7 +25,7 @@ import Testing
   } else {
     Issue.record("expected confirmed change")
   }
-  page.pendingLocationKey = "other"
+  page.confirmation.landing = "other"
   #expect(
     CheckEvaluator.evaluate(
       page, first: .loaded(current), second: .loaded(current), beganAt: now.addingTimeInterval(60),
@@ -179,9 +180,16 @@ import Testing
   page.baseline = old
   let d = Comparison.difference(from: old, to: changed, noise: Noise())
   page.openChange = d
+  page.openCapture = changed
+  let reversal = evaluate(.loaded(old), .loaded(old))
+  #expect(reversal.outcome == .pending)
+  page.confirmation = reversal.confirmation.stamped(at: now.addingTimeInterval(-60))
   #expect(evaluate(.loaded(old), .loaded(old)).outcome == .reverted)
   #expect(evaluate(.loaded(changed), .loaded(changed)).outcome == .stillChanged(changed))
   let newer = c("/", 200, "newer")
+  let update = evaluate(.loaded(newer), .loaded(newer))
+  #expect(update.outcome == .pending)
+  page.confirmation = update.confirmation.stamped(at: now.addingTimeInterval(-60))
   #expect(
     evaluate(.loaded(newer), .loaded(newer)).outcome
       == .changeUpdated(newer, Comparison.difference(from: old, to: newer, noise: Noise())))
@@ -191,10 +199,10 @@ import Testing
   page.failureNotified = true
   #expect(!evaluate(.failed(.timeout), nil).postFailureAlert)
   page.openChange = nil
+  page.openCapture = nil
   page.mode = .textDisappears
   page.phrase = "old"
-  page.pendingSince = now.addingTimeInterval(-60)
-  page.pendingLocationKey = old.locationKey
+  page.confirmation = evaluate(.loaded(changed), .loaded(changed)).confirmation.stamped(at: now.addingTimeInterval(-60))
   let flip = evaluate(.loaded(changed), .loaded(changed))
   if case .changed(_, let difference) = flip.outcome {
     #expect(difference.phrase == .disappeared && difference.watchedText == "old")
@@ -232,8 +240,7 @@ private let omissionSome = ["a"]
       page, first: .loaded(first), second: .loaded(second), beganAt: now, failuresBeforeAlert: 3)
     #expect(initial.outcome == .pending)
     #expect(initial.newNoise.images.isEmpty)
-    page.pendingSince = now.addingTimeInterval(-CheckEvaluator.confirmationDelay - 1)
-    page.pendingLocationKey = short.locationKey
+    page.confirmation = initial.confirmation.stamped(at: now.addingTimeInterval(-CheckEvaluator.confirmationDelay - 1))
     let confirmed = CheckEvaluator.evaluate(
       page, first: .loaded(first), second: .loaded(second), beganAt: now, failuresBeforeAlert: 3)
     guard case .changed(_, let difference) = confirmed.outcome else {
@@ -262,4 +269,35 @@ private let omissionSome = ["a"]
     #expect(Set(captured.imageURLs) == Set(full.imageURLs))
     #expect(decision.newNoise.images.isEmpty)
   }
+}
+
+@Test(arguments: [false, true])
+func confirmedAdditionStillAccompaniesPendingRemoval(images: Bool) throws {
+  func capture(_ symbols: String) -> Capture {
+    Capture.make(status: 200, finalURL: "https://example.invalid",
+      rawText: images ? "Heading" : "Heading\n" + symbols.map(String.init).joined(separator: "\n"),
+      rawImages: images ? symbols.map { "https://example.invalid/\($0)" } : [])
+  }
+  let base = capture("X")
+  var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+  var now = Date(timeIntervalSince1970: 1000)
+  func visit(_ symbols: String) throws -> CheckOutcome {
+    now.addTimeInterval(60)
+    let load = LoadResult.loaded(capture(symbols))
+    let decision = CheckEvaluator.evaluate(page, first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+    let saved = try StoreJSON.encode(decision.confirmation.stamped(at: now))
+    page.confirmation = try StoreJSON.decode(ConfirmationState.self, from: saved)
+    if case .changed(let projection, let difference) = decision.outcome {
+      page.openCapture = projection
+      page.openChange = difference
+    }
+    return decision.outcome
+  }
+  #expect(try visit("AX") == .pending)
+  _ = try visit("A")
+  #expect(page.openCapture == capture("XA"))
+  // The last observation added A even though that addition is no longer pending.
+  #expect(try visit("") == .pending)
+  #expect(try visit("") == .changeUpdated(capture(""), Comparison.difference(
+    from: base, to: capture(""), noise: Noise())))
 }

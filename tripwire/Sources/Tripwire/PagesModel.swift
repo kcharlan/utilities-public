@@ -89,7 +89,22 @@ import TripwireCore
   func pause(_ page: PageRecord) { perform { try store.setPaused(!page.paused, pageID: page.id, at: now()) } }
   func check(_ id: Int64) { perform { try store.requestCheck(pageID: id, at: now()) } }
   func checkAll() { perform { try store.requestCheckAll(at: now()) } }
-  func seen(_ id: Int64) { perform(pageIDs: [id]) { try store.markSeen(pageID: id, at: now()) } }
+  func seen(_ page: PageRecord) {
+    guard let card = page.openChange else { return }
+    if !perform(pageIDs: [page.id], {
+      try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision, at: now())
+    }) { selection = page.id; try? reload() }
+  }
+  func ignore(_ row: DifferenceRow, on page: PageRecord) {
+    guard let card = page.openChange, let kind = row.kind else { return }
+    if !perform(pageIDs: [page.id], {
+      guard let key = row.key, !key.isEmpty else {
+        throw StoreError.invalidData("The original value is ambiguous. Review the latest page.")
+      }
+      try store.ignore(value: key, kind: kind, pageID: page.id,
+                       changeID: card.id, revision: card.revision, at: now())
+    }) { selection = page.id; try? reload() }
+  }
   func seenAll() {
     do { let ids = try store.openChangePageIDs(); perform(pageIDs: ids) { try store.markAllSeen(at: now()) } }
     catch { self.error = error.localizedDescription }

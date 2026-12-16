@@ -29,7 +29,7 @@ struct PageDetailView: View {
       if let change = page.openChange {
         Text("What changed since you last looked").font(.headline)
         DifferenceList(difference: change.difference) { row in
-          if let kind = row.kind { model.perform(pageIDs: [page.id]) { try model.store.ignore(value: row.value, kind: kind, pageID: page.id, at: Date()) } }
+          model.ignore(row, on: page)
         }
       }
       Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
@@ -54,7 +54,7 @@ struct PageDetailView: View {
       Button("Delete page", role: .destructive) { target.confirm() }
     }
   }
-  func seen() { model.seen(page.id) }
+  func seen() { model.seen(page) }
   func acknowledge() { model.acknowledge(page.id) }
   var modeDescription: String {
     switch page.mode {

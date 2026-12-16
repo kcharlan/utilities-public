@@ -82,6 +82,13 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case "/near-limit":
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body>" + (1..<Capture.maxLines).map { i in
+          "<div>synthetic \(i)</div>" + (i == Capture.maxLines / 2
+            ? "<img width='60' height='60' src='/visible.svg'>" : "")
+        }.joined() + "</body>"
       case "/concurrent":
         status = "200 OK"
         type = "text/html"
@@ -216,6 +223,49 @@ final class FixtureServer: @unchecked Sendable {
     return unexpected
   }
 }
+@MainActor func mainCPU() throws -> Int64 {
+  var info = thread_basic_info()
+  var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+  let port = mach_thread_self()
+  defer { mach_port_deallocate(mach_task_self_, port) }
+  let capacity = Int(count)
+  let result = withUnsafeMutablePointer(to: &info) {
+    $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+      thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+    }
+  }
+  guard result == KERN_SUCCESS else { throw NSError(domain: "thread_info", code: Int(result)) }
+  return [info.user_time, info.system_time].reduce(Int64(0)) {
+    $0 + Int64($1.seconds) * 1_000_000 + Int64($1.microseconds)
+  }
+}
+
+@MainActor func benchmark(_ url: URL, checks: Int) async throws {
+  let loader = PageLoader(dataStore: .nonPersistent())
+  let start = ContinuousClock.now
+  let initialCPU = try mainCPU()
+  let tasks = (0..<(checks * 2)).map { i in
+    Task {
+      if i % 2 == 1 { try await Task.sleep(for: .seconds(3)) }
+      return await loader.load(url)
+    }
+  }
+  var missing = 0
+  for task in tasks {
+    guard case .loaded(let page) = try await task.value else {
+      missing += Capture.maxLines
+      continue
+    }
+    missing += Capture.maxLines - 1 - Set(page.textLines).count
+    if !page.imageURLs.contains(where: { $0.hasSuffix("/visible.svg") }) { missing += 1 }
+  }
+  let cpu = try mainCPU() - initialCPU
+  let elapsed = ContinuousClock.now - start
+  var usage = rusage()
+  guard getrusage(RUSAGE_SELF, &usage) == 0 else { throw NSError(domain: "getrusage", code: 1) }
+  print("BENCH checks=\(checks) wall=\(elapsed) rssBytes=\(usage.ru_maxrss) mainUs=\(cpu) missing=\(missing)")
+}
+
 @MainActor func run() async throws {
   let server = try FixtureServer()
   defer {
@@ -236,6 +286,9 @@ final class FixtureServer: @unchecked Sendable {
   let port = try await server.start()
   server.setCrossOriginPort(try await crossServer.start())
   func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
+  if let argument = CommandLine.arguments.dropFirst().first, let checks = Int(argument), [1, 4].contains(checks) {
+    return try await benchmark(url("/near-limit"), checks: checks)
+  }
   let timing = LoaderTiming(
     navigationTimeout: .seconds(3), tick: .milliseconds(100), stableTicks: 2,
     settleLimit: .seconds(3))

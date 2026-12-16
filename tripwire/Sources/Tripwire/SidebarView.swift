@@ -159,7 +159,7 @@ struct PageActions: View {
   var body: some View {
     Button("Open page") { model.open(page) }
     if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }
-    if page.openChange != nil { Button("Mark as seen") { model.seen(page.id) } }
+    if page.openChange != nil { Button("Mark as seen") { model.seen(page) } }
     Button(page.paused ? "Resume" : "Pause") { model.pause(page) }
     Button("Edit…") { model.editing = page }
     Divider()

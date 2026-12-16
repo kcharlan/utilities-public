@@ -138,7 +138,8 @@ struct Notice {
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound, .list] }
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
     let info = response.notification.request.content.userInfo
-    guard let pageID = info["pageID"] as? Int64, let episode = info["episode"] as? String else { return }
+    guard let pageID = info["pageID"] as? Int64 else { return }
+    let episode = info["episode"] as? String ?? ""
     let id = response.notification.request.identifier, action = response.actionIdentifier
     await MainActor.run { self.respond?(pageID, episode, id, action) }
   }

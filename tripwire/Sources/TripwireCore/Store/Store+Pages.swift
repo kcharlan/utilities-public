@@ -21,13 +21,19 @@ extension Store {
       let baseline = try query(
         "SELECT captured_at,capture FROM baselines WHERE page_id=?", [.int(id)]
       ) { (try StoreJSON.decode(Capture.self, from: $0.text(1)), $0.date(0)) }.first
+      let modern = try userVersion() >= 3
+      let observation = modern ? try observation(id) : Observation()
       let change = try query(
-        "SELECT id,detected_at,updated_at,difference FROM changes WHERE page_id=? AND closed_at IS NULL",
+        "SELECT id,detected_at,updated_at,difference,capture,\(modern ? "revision" : "0"),captured_at FROM changes WHERE page_id=? AND closed_at IS NULL",
         [.int(id)]
       ) {
-        OpenChange(
-          id: Int64($0.int(0)), detectedAt: $0.date(1), updatedAt: $0.date(2),
-          difference: try StoreJSON.decode(Difference.self, from: $0.text(3)))
+        guard let encoded = $0.optionalText(4),
+          let capture = try? StoreJSON.decode(Capture.self, from: encoded),
+          let difference = try? StoreJSON.decode(Difference.self, from: $0.text(3))
+        else { throw StoreError.invalidData("Invalid open change") }
+        return OpenChange(
+          id: Int64($0.int(0)), revision: $0.int(5), capture: capture, capturedAt: $0.optionalDate(6), detectedAt: $0.date(1), updatedAt: $0.date(2),
+          difference: difference)
       }.first
       return PageRecord(
         id: Int64(r.int(0)), name: r.text(1), url: url, mode: mode, phrase: r.optionalText(4),
@@ -39,7 +45,7 @@ extension Store {
         failureDetail: r.optionalText(16),
         failureEpisodeID: r.optionalText(17).flatMap(UUID.init(uuidString:)),
         failureAcknowledged: r.bool(18), failureNotified: r.bool(19), baseline: baseline?.0,
-        baselineAt: baseline?.1, openChange: change)
+        baselineAt: baseline?.1, openChange: change, confirmation: observation.confirmation)
     }.first
   }
   public func pages() throws -> [PageRecord] {
@@ -81,6 +87,7 @@ extension Store {
       try run(
         "UPDATE pages SET paused=?, revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=? WHERE id=?",
         [.bool(paused), paused ? .null : .date(now), .int(pageID)])
+      try discardEvidence(pageID)
       try event(pageID, at: now, text: paused ? "Paused" : "Resumed")
     }
   }
@@ -137,6 +144,7 @@ extension Store {
           .integer(intervalSeconds), .int(pageID),
         ])
       if reset {
+        try run("DELETE FROM observations WHERE page_id=?", [.int(pageID)])
         try run(
           "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=1 THEN NULL ELSE ? END WHERE id=?",
           [.date(now), .int(pageID)])
@@ -179,16 +187,19 @@ extension Store {
   }
   public func requestCheck(pageID: Int64, at now: Date) throws {
     try run(
-      "UPDATE pages SET next_check_at=CASE WHEN pending_since IS NULL THEN ? ELSE MAX(?,pending_since+?) END WHERE id=? AND paused=0",
+      "UPDATE pages SET next_check_at=CASE WHEN pending_since IS NULL THEN ? ELSE MAX(?,pending_since+?) END,explicit_request=1 WHERE id=? AND paused=0",
       [.date(now), .date(now), .double(CheckEvaluator.confirmationDelay), .int(pageID)])
   }
   public func requestCheckAll(at now: Date) throws {
     try transaction { for p in try pages() { try requestCheck(pageID: p.id, at: now) } }
   }
   public func requestCheckAfterSignIn(pageID: Int64, at now: Date) throws {
-    try run(
-      "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=? WHERE id=? AND paused=0",
-      [.date(now), .int(pageID)])
+    try transaction {
+      try discardEvidence(pageID)
+      try run(
+        "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=? WHERE id=? AND paused=0",
+        [.date(now), .int(pageID)])
+    }
   }
   /// The WHERE clause shared by the schedule queries: unpaused, scheduled pages, optionally due by
   /// `dueAt`, other than `excluding`.
@@ -233,55 +244,77 @@ extension Store {
   public func dueCount(at now: Date, excluding: Set<Int64> = []) throws -> Int {
     try dueOrder(at: now, excluding: excluding).count
   }
-  public func markSeen(pageID: Int64, at now: Date) throws {
+  private func currentCard(_ id: Int64, _ changeID: Int64, _ revision: Int) throws -> PageRecord {
+    guard let p = try page(id), let card = p.openChange,
+      card.id == changeID, card.revision == revision else {
+      throw StoreError.invalidData("The change has been updated or closed. Review the latest page.")
+    }
+    return p
+  }
+  public func markSeen(pageID: Int64, changeID: Int64, revision: Int, at now: Date) throws {
     try transaction {
-      guard
-        let row = try query(
-          "SELECT capture,captured_at FROM changes WHERE page_id=? AND closed_at IS NULL",
-          [.int(pageID)], { ($0.optionalText(0), $0.optionalDate(1)) }
-        ).first, let encoded = row.0, let captured = row.1
-      else { return }
-      try saveBaseline(pageID, capture: StoreJSON.decode(Capture.self, from: encoded), at: captured)
-      try run("UPDATE pages SET revision=revision+1 WHERE id=?", [.int(pageID)])
+      let p = try currentCard(pageID, changeID, revision)
+      guard let card = p.openChange, let capture = card.capture else {
+        throw StoreError.invalidData("Invalid open change")
+      }
+      try saveBaseline(pageID, capture: capture, at: card.capturedAt ?? card.updatedAt)
+      try invalidateCardEvidence(pageID, at: now)
       _ = try closeChange(pageID, at: now, resolution: "seen")
       try event(pageID, at: now, text: "Marked as seen")
     }
   }
   public func markAllSeen(at now: Date) throws {
     try transaction {
-      for p in try pages() where p.openChange != nil { try markSeen(pageID: p.id, at: now) }
+      for p in try pages() {
+        if let card = p.openChange {
+          try markSeen(pageID: p.id, changeID: card.id, revision: card.revision, at: now)
+        }
+      }
     }
   }
-  public func ignore(value: String, kind: NoiseKind, pageID: Int64, at now: Date) throws {
+  private func invalidateCardEvidence(_ id: Int64, at now: Date) throws {
+    try discardEvidence(id)
+    try run("""
+      UPDATE pages SET revision=revision+1,
+        next_check_at=CASE WHEN paused=0 AND pending_since IS NOT NULL THEN ? ELSE next_check_at END,
+        pending_since=NULL,pending_location_key=NULL WHERE id=?
+      """, [.date(now), .int(id)])
+  }
+  /// A hidden difference must not be accepted by Seen or mask a later observation.
+  /// Restore only this identity's accepted count and keep all other confirmed edits.
+  private func restoring(_ value: String, kind: NoiseKind, in capture: Capture,
+                         from reference: Capture) -> Capture {
+    func restored(_ values: [String], _ accepted: [String]) -> [String] {
+      let original = accepted.filter { $0 == value }
+      if values.count(where: { $0 == value }) == original.count { return values }
+      return values.filter { $0 != value } + original
+    }
+    return Capture(status: capture.status, finalURL: capture.finalURL,
+      textLines: kind == .text ? restored(capture.textLines, reference.textLines) : capture.textLines,
+      imageURLs: kind == .image ? restored(capture.imageURLs, reference.imageURLs) : capture.imageURLs)
+  }
+  public func ignore(value: String, kind: NoiseKind, pageID: Int64, changeID: Int64,
+                     revision: Int, at now: Date) throws {
     try transaction {
-      guard let p = try page(pageID), p.mode == .any, let card = p.openChange,
-        let baseline = p.baseline
-      else { return }
-      let values =
-        kind == .text
-        ? card.difference.addedLines + card.difference.removedLines
-        : card.difference.addedImages + card.difference.removedImages
-      guard values.contains(value),
-        let encoded = try query(
-          "SELECT capture FROM changes WHERE id=?", [.int(card.id)], { $0.optionalText(0) }
-        ).first ?? nil
-      else { return }
-      let capture = try StoreJSON.decode(Capture.self, from: encoded)
+      let p = try currentCard(pageID, changeID, revision)
+      guard p.mode == .any, let card = p.openChange, let baseline = p.baseline,
+        let capture = card.capture, !value.isEmpty, card.difference.keys(kind).contains(value)
+      else { throw StoreError.invalidData("This item is unavailable. Review the latest page.") }
       try run(
         "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,?,?,'user',?) ON CONFLICT(page_id,kind,value) DO UPDATE SET source='user',added_at=excluded.added_at",
         [.int(pageID), .text(kind.rawValue), .text(value), .date(now)])
-      try run("UPDATE pages SET revision=revision+1 WHERE id=?", [.int(pageID)])
-      let rows = try noise(pageID: pageID)
-      let snapshot = p.snapshot(
-        noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true))
+      try invalidateCardEvidence(pageID, at: now)
+      let reference = Comparison.acceptedReference(baseline, for: capture)
+      let projection = restoring(value, kind: kind, in: capture, from: reference)
       let d = Comparison.difference(
-        from: baseline, to: capture, noise: snapshot.selectedNoise(for: capture.locationKey))
+        from: reference, to: projection,
+        noise: Noise(rows: try noise(pageID: pageID), userOnly: true))
       if d.isEmpty {
         _ = try closeChange(pageID, at: now, resolution: "ignored")
       } else {
         try run(
-          "UPDATE changes SET difference=? WHERE id=?",
-          [.text(try StoreJSON.encode(d)), .int(card.id)])
+          "UPDATE changes SET revision=revision+1,difference=?,capture=? WHERE id=?",
+          [.text(try StoreJSON.encode(d)), .text(try StoreJSON.encode(projection)), .int(card.id)])
       }
     }
   }
@@ -291,6 +324,17 @@ extension Store {
         "DELETE FROM noise WHERE page_id=? AND kind=? AND value=?",
         [.int(pageID), .text(kind.rawValue), .text(value)]) > 0
       {
+        // Older cards can still carry the hidden occurrence in their capture.
+        if let p = try page(pageID), p.mode == .any, let card = p.openChange,
+          !card.difference.mayDisplay(value, kind: kind), let capture = card.capture,
+          let baseline = p.baseline {
+          let reference = Comparison.acceptedReference(baseline, for: capture)
+          let projection = restoring(value, kind: kind, in: capture, from: reference)
+          if projection != capture {
+            try run("UPDATE changes SET capture=? WHERE id=?",
+              [.text(try StoreJSON.encode(projection)), .int(card.id)])
+          }
+        }
         try invalidateNoise(pageID, at: now)
       }
     }
@@ -303,6 +347,7 @@ extension Store {
     }
   }
   func invalidateNoise(_ pageID: Int64, at now: Date) throws {
+    try discardEvidence(pageID)
     try run(
       "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=1 THEN NULL ELSE ? END WHERE id=?",
       [.date(now), .int(pageID)])

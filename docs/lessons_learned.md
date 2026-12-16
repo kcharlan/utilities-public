@@ -1,5 +1,17 @@
 # Lessons learned
 
+## 2026-12-16: Confirm the same occurrence before changing a Tripwire card
+
+A matching address and a minute of elapsed time let a rotating banner confirm
+an unrelated edit. Preserve the direction and duplicate count of each change
+across checks. A repeated removal during replacement needs a common addition.
+Store the confirmed content separately from pending observations and bind
+actions to its revision so an old banner cannot accept a newer edit. Track the last observation's
+additions even when they just confirmed. When ignoring an identity, restore
+its accepted count in the card so watching it again requires fresh evidence.
+A clipped legacy line can still be visible even when its exact key is missing.
+Keep its confirmed content when removing an automatic exclusion.
+
 ## 2026-12-16: Keep cask display labels separate from release identity
 
 Brew Version uses the complete Homebrew version for saved releases, copying,

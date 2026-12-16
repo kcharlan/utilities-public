@@ -16,13 +16,13 @@ import UserNotifications
   private func isCurrent(_ notice: Notice) -> Bool {
     guard let id = notice.pageID else { return true }
     guard let page = try? store.page(id) else { return false }
-    if notice.id.hasPrefix("change-") { return page.openChange.map { String($0.id) == notice.episode } ?? false }
+    if notice.id.hasPrefix("change-") { return page.openChange.map { $0.episode == notice.episode } ?? false }
     if notice.category == "tripwire.failure" { return page.failureEpisodeID?.uuidString == notice.episode && !page.failureAcknowledged }
     return page.consecutiveFailures == 0 && recoveries[id] == notice.episode
   }
-  func changed(before: PageRecord, after: PageRecord?, replacingFailure: Bool = false) {
+  func changed(before: PageRecord, after: PageRecord?, replacingFailure: Bool = false, replacingChange: Bool = false) {
     let id = before.id
-    if before.openChange != nil && after?.openChange == nil { notifier.invalidate("change-\(id)") }
+    if !replacingChange && before.openChange != nil && before.openChange?.episode != after?.openChange?.episode { notifier.invalidate("change-\(id)") }
     if after == nil || before.url != after?.url || (before.failureEpisodeID != nil && (before.failureEpisodeID != after?.failureEpisodeID || after?.failureAcknowledged == true)) {
       recoveries[id] = nil
       if !replacingFailure { notifier.invalidate("failure-\(id)") }
@@ -33,9 +33,9 @@ import UserNotifications
     }
   }
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
-    changed(before: before, after: after, replacingFailure: decision.postFailureAlert || decision.postRecoveryNotice)
-    if let change = after.openChange, change.id != before.openChange?.id {
-      notifier.enqueue(Notice(id: "change-\(after.id)", pageID: after.id, episode: String(change.id), title: "\(after.name) changed", body: "\(change.difference.summary). Click to open the page.", category: "tripwire.change"))
+    changed(before: before, after: after, replacingFailure: decision.postFailureAlert || decision.postRecoveryNotice, replacingChange: after.openChange != nil)
+    if let change = after.openChange, change.episode != before.openChange?.episode {
+      notifier.enqueue(Notice(id: "change-\(after.id)", pageID: after.id, episode: change.episode, title: "\(after.name) changed", body: "\(change.difference.summary). Click to open the page.", category: "tripwire.change", removeObsoleteOnFailure: true))
     }
     if decision.postFailureAlert, let episode = after.failureEpisodeID, let kind = after.failureKind {
       let reason = Copy.failureSentence(kind: kind, detail: after.failureDetail ?? "")
@@ -49,10 +49,13 @@ import UserNotifications
   func route(page id: Int64, episode: String, id request: String, action: String) {
     guard let page = try? store.page(id), let model else { return }
     if request.hasPrefix("change-") {
-      if action == "seen" {
-        guard String(page.openChange?.id ?? -1) == episode else { return }
-        model.seen(id)
+      guard page.openChange?.episode == episode else {
+        try? model.reload()
+        model.selection = id
+        showConsole?()
+        return
       }
+      if action == "seen" { model.seen(page) }
       else if action == "open" || action == UNNotificationDefaultActionIdentifier { model.open(page) }
     } else if request.hasPrefix("failure-") {
       if action == "acknowledge" {

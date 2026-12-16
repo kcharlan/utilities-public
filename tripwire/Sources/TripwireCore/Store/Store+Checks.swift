@@ -1,6 +1,28 @@
 import Foundation
 
 extension Store {
+  struct Observation: Codable {
+    var version = 1
+    var confirmation = ConfirmationState()
+    var boundary: Date?
+    var remaining = 2
+  }
+  func observation(_ id: Int64) throws -> Observation {
+    guard let json = try query("SELECT payload FROM observations WHERE page_id=?", [.int(id)], { $0.text(0) }).first
+    else { return Observation() }
+    let state = try StoreJSON.decode(Observation.self, from: json)
+    guard state.version == 1 else { throw StoreError.invalidData("Unsupported observation version") }
+    return state
+  }
+  func saveObservation(_ id: Int64, _ state: Observation) throws {
+    try run("INSERT OR REPLACE INTO observations(page_id,payload) VALUES(?,?)",
+      [.int(id), .text(try StoreJSON.encode(state))])
+  }
+  func discardEvidence(_ id: Int64) throws {
+    var state = try observation(id)
+    state.confirmation = ConfirmationState()
+    try saveObservation(id, state)
+  }
   public func apply(
     _ decision: CheckDecision, to pageID: Int64, expectedRevision: Int, at now: Date
   ) throws -> PageRecord? {
@@ -35,7 +57,6 @@ extension Store {
       case .rebased(let c, let reason):
         try saveBaseline(pageID, capture: c, at: now)
         _ = try closeChange(pageID, at: now, resolution: "reset")
-        try clearPending(pageID)
         try event(
           pageID, at: now,
           text: {
@@ -52,19 +73,10 @@ extension Store {
         if try closeChange(pageID, at: now, resolution: "reverted") {
           try event(pageID, at: now, text: "Page unavailable again")
         }
-        try clearPending(pageID)
       case .unchanged(let c):
-        try clearPending(pageID)
         if let c { try saveBaseline(pageID, capture: c, at: now) }
-      case .pending:
-        try run(
-          "UPDATE pages SET pending_since=?,pending_location_key=? WHERE id=?",
-          [.date(now), .string(decision.observedLandingKey), .int(pageID)])
-        next = now.addingTimeInterval(CheckEvaluator.confirmationDelay)
-      case .awaitingConfirmation:
-        if let since = p.pendingSince {
-          next = since.addingTimeInterval(CheckEvaluator.confirmationDelay)
-        }
+      case .pending, .awaitingConfirmation:
+        break
       case .changed(let c, let d):
         try run(
           "INSERT INTO changes(page_id,detected_at,updated_at,capture,captured_at,difference) VALUES(?,?,?,?,?,?)",
@@ -72,24 +84,20 @@ extension Store {
             .int(pageID), .date(now), .date(now), .text(try StoreJSON.encode(c)), .date(now),
             .text(try StoreJSON.encode(d)),
           ])
-        try clearPending(pageID)
         try event(pageID, at: now, text: "Changed: \(d.summary)")
       case .changeUpdated(let c, let d):
         try run(
-          "UPDATE changes SET capture=?,captured_at=?,difference=?,updated_at=? WHERE page_id=? AND closed_at IS NULL",
+          "UPDATE changes SET revision=revision+1,capture=?,captured_at=?,difference=?,updated_at=? WHERE page_id=? AND closed_at IS NULL",
           [
             .text(try StoreJSON.encode(c)), .date(now), .text(try StoreJSON.encode(d)), .date(now),
             .int(pageID),
           ])
-      case .stillChanged(let c):
-        try run(
-          "UPDATE changes SET capture=?,captured_at=? WHERE page_id=? AND closed_at IS NULL",
-          [.text(try StoreJSON.encode(c)), .date(now), .int(pageID)])
+      case .stillChanged:
+        break
       case .reverted:
         _ = try closeChange(pageID, at: now, resolution: "reverted")
         try event(pageID, at: now, text: "Changed back")
       case .failed(let kind, let detail):
-        try clearPending(pageID)
         if p.consecutiveFailures == 0 {
           try event(
             pageID, at: now,
@@ -110,13 +118,35 @@ extension Store {
           "UPDATE pages SET consecutive_failures=0,failure_kind=NULL,failure_detail=NULL,failure_episode_id=NULL,failure_acknowledged=0,failure_notified=0 WHERE id=?",
           [.int(pageID)])
       }
+      var state = try observation(pageID)
+      if let boundary = state.boundary, now < boundary {
+        let requested = try query("SELECT explicit_request FROM pages WHERE id=?", [.int(pageID)]) {
+          $0.bool(0)
+        }.first == true
+        if !requested, p.pendingSince != nil, p.nextCheckAt.map({ $0 <= now }) == true {
+          state.remaining = max(0, state.remaining - 1)
+        }
+      } else { state.remaining = 2 }
+      state.boundary = next
+      state.confirmation = decision.confirmation.stamped(at: now)
+      // Explicit pending decisions can also come from callers that have no matching units yet.
+      let since: Date?
+      switch decision.outcome {
+      case .pending: since = state.confirmation.oldest ?? now
+      case .awaitingConfirmation: since = state.confirmation.oldest ?? p.pendingSince
+      default: since = state.confirmation.oldest
+      }
+      if let since {
+        let floor = since.addingTimeInterval(CheckEvaluator.confirmationDelay)
+        if state.remaining > 0 { next = floor } else { next = max(next, floor) }
+      }
+      try saveObservation(pageID, state)
+      try run("UPDATE pages SET pending_since=?,pending_location_key=? WHERE id=?",
+        [.date(since), .string(since == nil ? nil : decision.observedLandingKey), .int(pageID)])
       try run(
-        "UPDATE pages SET last_check_at=?,next_check_at=? WHERE id=?",
+        "UPDATE pages SET last_check_at=?,next_check_at=?,explicit_request=0 WHERE id=?",
         [.date(now), .date(next), .int(pageID)])
       return try page(pageID)
     }
-  }
-  func clearPending(_ id: Int64) throws {
-    try run("UPDATE pages SET pending_since=NULL,pending_location_key=NULL WHERE id=?", [.int(id)])
   }
 }
