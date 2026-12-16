@@ -1,7 +1,75 @@
 import Foundation
 import Testing
-import TripwireCore
+@testable import TripwireCore
 @testable import Tripwire
+
+@MainActor @Test func deliveryStatusDistinguishesProgressFromSuspensionAndVeto() {
+  var rules = LineRuleState()
+  var slot = DeliveryLearning(landing: "web://example.invalid", label: "Deliver to ", path: "Synthetic", accepted: nil)
+  rules.delivery = slot
+  #expect(DeliveryControls.status(rules).contains("Learning"))
+  slot.activation = .splits
+  slot.suspend("Synthetic pause")
+  rules.delivery = slot
+  #expect(DeliveryControls.status(rules).contains("two pairs"))
+  #expect(DeliveryControls.status(rules).contains("Synthetic pause"))
+  rules.stopDelivery()
+  #expect(DeliveryControls.status(rules).contains("Stopped"))
+}
+
+@Test func similarLineUndoCountsOverlapFoundOnlyInAutomaticHistory() throws {
+  let now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid"))
+  let key = "Synthetic Heading Alpha", other = "Different Heading Beta"
+  var page = PageRecord.preview(name: "Synthetic", url: url, mode: .any, phrase: nil,
+    interval: nil, options: .init(), at: now)
+  let base = Capture.make(status: 200, finalURL: url.absoluteString, rawText: key, rawImages: [])
+  page.baseline = base
+  let existing = LineRule(id: UUID(), landing: base.locationKey, source: .card(key: other, id: 1, revision: 0),
+    template: try #require(LineTemplate.words(other, range: 0...0)))
+  page.lineRules.manual = [existing]
+  let noise = [NoiseRecord(kind: .text, value: key, source: .user, addedAt: now),
+               NoiseRecord(kind: .text, value: "Synthetic Heading Beta", source: .auto, addedAt: now)]
+  let source = LineRuleSource.exact(key: key, source: .user, addedAt: now)
+  let template = try #require(LineTemplate.words(key, range: 2...2))
+  let preview = try LineRulePreview(page: page, noise: noise, source: source, template: template)
+  #expect(preview.overlaps == [existing])
+  let added = LineRule(id: UUID(), landing: base.locationKey, source: source, template: template)
+  page.lineRules.manual.append(added)
+  let message = SimilarLinesDraft.remaining(after: added, page: page, noise: noise)
+  #expect(message.contains("Matching exact ignores remaining: 1."))
+  #expect(message.contains("Other rules covering these examples: 1."))
+}
+
+@MainActor @Test func similarLinesPreviewRequiresACompleteSharedDestination() throws {
+  let now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid"))
+  let key = "Synthetic Heading Alpha"
+  var page = PageRecord.preview(name: "Synthetic", url: url, mode: .any, phrase: nil,
+    interval: nil, options: .init(), at: now)
+  func denied() -> Bool { LineRulePreview.unavailable(page, key: key) != nil }
+  #expect(denied())
+  for base in [
+    Capture.make(status: 403, finalURL: url.absoluteString, rawText: key, rawImages: []),
+    .make(status: 200, finalURL: url.absoluteString, rawText: key, rawImages: [], quality: .incomplete),
+    .make(status: 200, finalURL: "invalid", rawText: key, rawImages: []),
+    .make(status: 200, finalURL: url.absoluteString, rawText: "", rawImages: [])
+  ] {
+    page.baseline = base
+    #expect(denied())
+  }
+  page.baseline = .make(status: 200, finalURL: url.absoluteString, rawText: key, rawImages: [])
+  page.observedURL = url.absoluteString + "/different"
+  #expect(denied())
+  page.observedURL = url.absoluteString + "#anchor"
+  #expect(!denied())
+  page.mode = .textAppears
+  #expect(denied())
+  page.mode = .any
+  for bad in ["", String(repeating: "X", count: Capture.maxLineLength), "Synthetic Heading countdown 01:23"] {
+    #expect(LineRulePreview.unavailable(page, key: bad) != nil)
+  }
+}
 
 @MainActor @Test func confirmationKeepsDeletionTargetAfterBindingClears() throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-delete-\(UUID())")

@@ -4,7 +4,8 @@ import SwiftUI
 import TripwireCore
 
 @main struct Snapshots {
-  static let scenes = ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
+  static let deliveryScenes = ["preview", "learned", "suspended", "stopped"]
+  static let scenes = deliveryScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
   @MainActor static func main() throws {
     umask(0o077)
     _ = NSApplication.shared
@@ -65,8 +66,21 @@ import TripwireCore
         let root: AnyView
         if scene == "editor" { root = AnyView(PageEditorView(model: model, page: nil, initialError: "Enter a full HTTP or HTTPS address without a username or password.")) }
         else if scene == "settings" { root = AnyView(SettingsView(model: model)) }
+        else if deliveryScenes.contains(scene) {
+          let page = try SyntheticPages.delivery(scene, model: model)
+          if scene == "preview" {
+            let card = page.openChange!
+            let source = LineRuleSource.card(key: card.difference.addedLines[0], id: card.id, revision: card.revision)
+            root = AnyView(SimilarLinesView(model: model, draft: .init(page: page, noise: [], source: source))
+              .background(Theme.card).foregroundStyle(Theme.ink))
+          } else {
+            root = AnyView(ScrollView {
+              PageDetailView(model: model, page: page, now: Date(), showIgnored: true).padding(24)
+            }.background(Theme.card).foregroundStyle(Theme.ink))
+          }
+        }
         else { root = AnyView(MainView(model: model)) }
-        let size = scene == "editor" ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 540) : NSSize(width: 1060, height: 700)
+        let size = scene == "preview" ? NSSize(width: 540, height: 520) : scene == "editor" ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 540) : NSSize(width: 1060, height: 700)
         let path = home.appendingPathComponent("\(scene)-\(dark ? "dark" : "light").png")
         backgrounds.append(try render(root, size: size, dark: dark, path: path))
       }

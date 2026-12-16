@@ -73,6 +73,37 @@ public struct Difference: Codable, Equatable, Sendable {
   }
 }
 public enum Comparison {
+  static func restoring(_ keys: Set<String>, kind: NoiseKind, in capture: Capture,
+                         from reference: Capture) -> Capture {
+    func restored(_ values: [String], _ accepted: [String]) -> [String] {
+      let prior = Comparison.counts(accepted), current = Comparison.counts(values)
+      let changed = keys.filter { prior[$0] != current[$0] }
+      return values.filter { !changed.contains($0) } + accepted.filter(changed.contains)
+    }
+    return Capture.projected(status: capture.status, finalURL: capture.finalURL,
+      identities: kind == .text ? restored(capture.identities, reference.identities) : capture.identities,
+      images: kind == .image ? restored(capture.imageURLs, reference.imageURLs) : capture.imageURLs,
+      sources: [reference, capture])
+  }
+
+  /// Resolve whole identities once, before counting or projecting occurrences.
+  static func manualKeys(_ rules: inout LineRuleState, captures: [Capture],
+                         options: WatchOptions, observed: [Capture] = [], at date: Date? = nil) -> Set<String> {
+    guard !rules.manual.isEmpty, let first = captures.first else { return [] }
+    let landing = first.locationKey(options: options)
+    guard captures.allSatisfy({ PageAddress.validate($0.finalURL) != nil &&
+      $0.locationKey(options: options) == landing }) else { return [] }
+    let current = Set(observed.flatMap(\.identities))
+    let keys = current.union(captures.flatMap(\.identities))
+    var result = Set<String>()
+    for index in rules.manual.indices where rules.manual[index].landing == landing {
+      let matched = keys.filter(rules.manual[index].template.matches)
+      result.formUnion(matched)
+      if let date, !current.isDisjoint(with: matched) { rules.manual[index].lastMatched = date }
+    }
+    return result
+  }
+
   static func counts(_ values: [String]) -> [String: Int] {
     values.reduce(into: [:]) { $0[$1, default: 0] += 1 }
   }

@@ -4,6 +4,34 @@ import Testing
 
 @testable import TripwireCore
 
+@Test func deliveryHintsAreVerifiedBeforeFlatteningAndNeverStored() throws {
+  let line = "Delivering  to Synthetic " + String(repeating: "0", count: 5)
+  let body = "Intro\r\n\r\n" + line + "\n"
+  let path = ["header:1:header", "a:2:"]
+  func make(_ docs: [String], index: Int = 2, raw: String? = nil, route: [String]? = nil) -> Capture {
+    .make(status: 200, finalURL: "https://example.invalid", documents: docs, rawImages: [],
+          policy: .init(), deliveryHint: .init(line: raw ?? line, index: index, path: route ?? path))
+  }
+  let good = make([body])
+  #expect(good.hasDeliveryProof)
+  #expect(!make([body], index: 1).hasDeliveryProof)
+  #expect(!make([body], raw: collapseWhitespace(line)).hasDeliveryProof)
+  #expect(!make([body], route: ["button:1:"]).hasDeliveryProof)
+  #expect(!make([body], route: Array(repeating: "nav:1:nav", count: 33)).hasDeliveryProof)
+  #expect(make([body, "Deliver together"]).hasDeliveryProof)
+  for other in [line, "Deliver to", "Delivering to Invalid!", "Deliver to Synthetic 1",
+                "Deliver to: Synthetic", "Delivering to—Synthetic"] {
+    #expect(!make([body, other]).hasDeliveryProof)
+    #expect(!make([body + other]).hasDeliveryProof)
+  }
+  let restored = try JSONDecoder().decode(Capture.self, from: JSONEncoder().encode(good))
+  #expect(good == restored && !restored.hasDeliveryProof)
+  let full = body + String(repeating: "Item\n", count: Capture.maxLines - 2)
+  #expect(make([full]).hasDeliveryProof)
+  #expect(make([full + "Extra"]).quality == .incomplete)
+  #expect(!make([full + "Extra"]).hasDeliveryProof)
+}
+
 @Test func capturesNormalizeContentAndRefusals() {
   let c = Capture.make(
     status: 200, finalURL: "https://example.invalid/a",

@@ -118,12 +118,84 @@ public struct RegionRules: Codable, Equatable, Sendable {
           for (const marker of markers) marker.remove();
           markers.length = 0;
         }
+        // A matching body line alone says nothing about which element supplied it.
+        const deliveryHint = () => {
+          if (rules.watch != null || rules.frames.length || roots[0] !== document.body) return;
+          const body = document.body, original = documents[0].text;
+          const breaks = /\\r\\n|[\\n\\r\\v\\f\\u0085\\u2028\\u2029]/g;
+          const label = line => /^\\s*Deliver(?:ing)?\\s+to(?:[\\s\\p{P}]|$)/u.test(line);
+          if (!original.split(breaks).some(label)) return;
+          const selector = 'a[href],button,[role~="link" i],[role~="button" i]';
+          const landmark = 'header,nav,[role~="banner" i],[role~="navigation" i]';
+          const content = 'main,article,ul,ol,li,dl,aside,[role~="main" i],[role~="article" i],' +
+            '[role~="list" i],[role~="listitem" i],[role~="complementary" i]';
+          const role = e => e.getAttribute('role')?.trim().toLowerCase();
+          const candidates = [...body.querySelectorAll(selector)].filter(e =>
+            e.closest(landmark) && !e.closest(content) && !blocked(e) && shown(e, 0) &&
+            e.innerText.split(breaks).some(label));
+          if (candidates.length !== 1) return;
+          const control = candidates[0];
+          if (control.hasAttribute('role') && !['link', 'button'].includes(role(control))) return;
+          if (control.parentElement?.closest(selector) || control.querySelector(selector + ',' + content)
+              || gaps.some(e => control.contains(e))) return;
+          const path = [];
+          const clipped = e => {
+            const s = getComputedStyle(e);
+            return s.clipPath !== 'none' || s.clip !== 'auto' ||
+              (s.overflowX !== 'visible' && e.scrollWidth > e.clientWidth) ||
+              (s.overflowY !== 'visible' && e.scrollHeight > e.clientHeight);
+          };
+          if ([...control.querySelectorAll('*')].some(clipped)) return;
+          for (let n = control; n !== body; n = n.parentElement) {
+            if (!n || path.length >= 32 || clipped(n)) return;
+            let index = 1;
+            for (let other = n.previousElementSibling; other; other = other.previousElementSibling)
+              if (other.localName === n.localName) index++;
+            const isLandmark = n.matches(landmark);
+            if (isLandmark && n.hasAttribute('role') && !['banner', 'navigation'].includes(role(n))) return;
+            const kind = isLandmark ? (role(n) || n.localName) : '';
+            path.unshift(n.localName + ':' + index + ':' + kind);
+          }
+          const nonce = '\(UUID().uuidString.filter(\.isNumber))' + Math.random().toString().slice(2);
+          const start = document.createTextNode(nonce + '1'), end = document.createTextNode(nonce + '2');
+          let marked;
+          try {
+            control.prepend(start);
+            control.append(end);
+            marked = body.innerText;
+          } finally {
+            start.remove();
+            end.remove();
+          }
+          if (body.innerText !== original) return;
+          const first = marked.indexOf(start.data), last = marked.indexOf(end.data);
+          if (first < 0 || last < first + start.length || marked.lastIndexOf(start.data) !== first ||
+              marked.lastIndexOf(end.data) !== last) return;
+          const restored = marked.slice(0, first) + marked.slice(first + start.length, last) +
+            marked.slice(last + end.length);
+          if (restored !== original) return;
+          let offset = 0, index = 0;
+          for (const match of restored.matchAll(breaks)) {
+            const line = restored.slice(offset, match.index);
+            if (label(line)) break;
+            offset = match.index + match[0].length;
+            index++;
+          }
+          const line = restored.split(breaks)[index];
+          if (label(line) && offset + line.search(/\\S/) >= first &&
+              offset + line.trimEnd().length <= last - start.length) return {line, index, path};
+        };
         const capture = () => {
           const value = {documents:documents.map(x => x.text), url:location.href,
             images:documents.flatMap(x => x.images).filter(e => e.complete && e.naturalWidth && shown(e, 40))
               .map(e => e.currentSrc || e.src)};
           if (segments) value.segments = segments;
           if (new TextEncoder().encode(JSON.stringify(value)).length > 16 * 1024 * 1024) return {overflow:true};
+          try {
+            const delivery = deliveryHint();
+            if (delivery && new TextEncoder().encode(JSON.stringify({...value, delivery})).length <= 16 * 1024 * 1024)
+              value.delivery = delivery;
+          } catch { /* An optional hint must never prevent a complete capture. */ }
           return value;
         };
         result = (() => { \(action) })();
@@ -131,8 +203,11 @@ public struct RegionRules: Codable, Equatable, Sendable {
         return {regionError:error.message};
       } finally {
         for (const marker of markers) marker.remove();
-        for (const [e, style] of styles)
+        for (const [e, style] of styles) {
+          // WebKit can otherwise serialize a deferred CSSOM edit as style="" after removal.
+          e.getAttribute('style');
           if (style === null) e.removeAttribute('style'); else e.setAttribute('style', style);
+        }
       }
       if (\(preview)) {
         const highlight = (e, color) => {

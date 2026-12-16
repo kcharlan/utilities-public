@@ -2,6 +2,7 @@ import Foundation
 
 public struct PageSnapshot: Sendable {
   public var options = WatchOptions()
+  public var lineRules = LineRuleState()
   public var addressKey: String
   public var mode: WatchMode
   public var phrase: String?
@@ -56,6 +57,7 @@ public enum CheckOutcome: Equatable, Sendable {
   case failed(kind: FailureKind, detail: String)
 }
 public struct CheckDecision: Equatable, Sendable {
+  public var lineRules = LineRuleState()
   public var confirmation = ConfirmationState()
   public var diagnosticSample: Capture?
   var disputed: Noise?
@@ -76,11 +78,14 @@ public enum CheckEvaluator {
     _ page: PageSnapshot, first: LoadResult, second: LoadResult?, beganAt: Date,
     failuresBeforeAlert: Int
   ) -> CheckDecision {
+    var rules = page.lineRules
+    rules.delivery?.lastCheckFiltered = false
     func fail(_ kind: FailureKind, _ detail: String = "") -> CheckDecision {
+      rules.delivery?.suspend("The check failed.")
       var state = ConfirmationState()
       state.phraseRetry = page.confirmation.phraseRetry
       return CheckDecision(
-        confirmation: state, outcome: .failed(kind: kind, detail: detail), observedLandingKey: nil, newNoise: Noise(),
+        lineRules: rules, confirmation: state, outcome: .failed(kind: kind, detail: detail), observedLandingKey: nil, newNoise: Noise(),
         postFailureAlert: page.consecutiveFailures + 1 >= failuresBeforeAlert
           && !page.failureNotified && !page.failureAcknowledged, postRecoveryNotice: false)
     }
@@ -102,6 +107,8 @@ public enum CheckEvaluator {
     let baselineKey = page.baseline?.locationKey(options: page.options)
     var disputed: Noise?
     func success(_ outcome: CheckOutcome, _ newNoise: Noise = Noise(), _ evidence: ConfirmationState = .init()) -> CheckDecision {
+      if case .rebased = outcome { rules.delivery = nil }
+      if rawSecond.status != 200 || rawSecond.quality != .complete { rules.delivery?.suspend("The response is unavailable.") }
       var state = evidence
       let split = disputed.map { $0 != Noise() } ?? false
       if split {
@@ -109,7 +116,7 @@ public enum CheckEvaluator {
         state.landing = landing
       }
       return CheckDecision(
-        confirmation: state, diagnosticSample: rawSecond, disputed: disputed,
+        lineRules: rules, confirmation: state, diagnosticSample: rawSecond, disputed: disputed,
         retrySplit: split && !(page.confirmation.split == true && page.confirmation.landing == landing),
         observedURL: rawSecond.finalURL, outcome: outcome, observedLandingKey: landing, newNoise: newNoise,
         postFailureAlert: false,
@@ -121,6 +128,13 @@ public enum CheckEvaluator {
     }
     let b = Comparison.restoringOmittedImages(from: a, into: rawSecond)
     let baseline = page.baseline
+    var pair = DeliveryLearning.verifiedPair(a, b, options: page.options)
+    // Proven moves take precedence over failure and cannot seed another slot on this check.
+    if let slot = rules.delivery, let (left, _) = pair,
+       slot.landing != landing || slot.label != left.label || slot.path != left.path {
+      rules.delivery = nil
+      pair = nil
+    }
     if let baselineKey, landing != baselineKey && landing != page.addressKey {
       return fail(.redirected, b.finalURL)
     }
@@ -149,6 +163,11 @@ public enum CheckEvaluator {
       }
       return statusOnly()
     }
+    func manualKeys() -> Set<String> {
+      guard page.mode == .any else { return [] }
+      return Comparison.manualKeys(&rules, captures: [baseline, page.openCapture, a, b].compactMap { $0 },
+        options: page.options, observed: [a, rawSecond], at: beganAt)
+    }
     let reversing = page.mode == .any && baseline?.isRefusal == true &&
       page.openCapture?.isRefusal == false && b.isRefusal
     if reversing, let baseline {
@@ -158,8 +177,10 @@ public enum CheckEvaluator {
       else { return fail(.unstable) }
       var proof = Confirmation(page.confirmation, current: b, beganAt: beganAt, reversing: true, options: page.options)
       guard proof.accept(.reversal) else { return success(proof.waiting, Noise(), proof.state) }
-      let d = Comparison.difference(from: baseline, to: b, noise: page.userNoise)
-      return success(d.isEmpty ? .reverted : .changeUpdated(b, d))
+      let keys = manualKeys()
+      let projection = keys.isEmpty ? b : Comparison.restoring(keys, kind: .text, in: b, from: baseline)
+      let d = Comparison.difference(from: baseline, to: projection, noise: page.userNoise.union(Noise(text: keys)))
+      return success(d.isEmpty ? .reverted : .changeUpdated(projection, d))
     }
     // A refusal baseline is compared with a refusal of the same status at the same landing.
     // Any other refusal baseline is not comparable with this capture.
@@ -170,9 +191,9 @@ public enum CheckEvaluator {
       } ?? false
     var selected = page.userNoise
     selected.text = Comparison.expanding(selected.text, in: [a, b, baseline, page.openCapture].compactMap { $0 })
-    let firstLines = a.comparisonLines(excluding: selected.text)
-    let secondLines = b.comparisonLines(excluding: selected.text)
-    let (extra, missing) = Comparison.differences(firstLines, secondLines, excluding: [])
+    var firstLines = a.comparisonLines(excluding: selected.text)
+    var secondLines = b.comparisonLines(excluding: selected.text)
+    var (extra, missing) = Comparison.differences(firstLines, secondLines, excluding: [])
     let split = Set(extra + missing)
     let reference: Set<String>
     if let baseline, comparable {
@@ -205,6 +226,18 @@ public enum CheckEvaluator {
         retry.confirmation.phraseRetry = true
         return retry
       }
+    }
+    // Keep the raw instability guard above independent of every template.
+    var previous = page.confirmation
+    var resolved = manualKeys()
+    let automatic = rules.resolveDelivery(page, pair, b, landing: landing, manual: resolved,
+                                          previous: &previous, at: beganAt)
+    resolved.formUnion(automatic)
+    if !resolved.isEmpty {
+      selected.text.formUnion(resolved)
+      firstLines = a.comparisonLines(excluding: selected.text)
+      secondLines = b.comparisonLines(excluding: selected.text)
+      (extra, missing) = Comparison.differences(firstLines, secondLines, excluding: [])
     }
     let learned = page.mode == .any ? variation : Noise()
     let mixed = !variation.images.isEmpty
@@ -258,7 +291,7 @@ public enum CheckEvaluator {
     let accepted = Comparison.acceptedReference(baseline, for: b)
     let crossing = baseline.isRefusal && !b.isRefusal && page.openCapture?.isRefusal != false
     let base = crossing ? accepted : page.openCapture ?? baseline
-    var proof = Confirmation(page.confirmation, current: b, beganAt: beganAt, crossing: crossing, options: page.options)
+    var proof = Confirmation(previous, current: b, beganAt: beganAt, crossing: crossing, options: page.options)
     let projection: Capture
     var d = Difference()
     if page.mode == .any {
@@ -273,7 +306,7 @@ public enum CheckEvaluator {
       let hidden = selected.text.isEmpty ? [] : accepted.identities.filter(selected.text.contains)
       projection = Capture.projected(status: status, finalURL: b.finalURL,
         identities: visible + hidden, images: images, sources: [base, b, accepted])
-      d = Comparison.difference(from: accepted, to: projection, noise: page.userNoise)
+      d = Comparison.difference(from: accepted, to: projection, noise: selected)
     } else {
       let was = page.openChange?.phrase.map { $0 == .appeared } ?? Comparison.contains(base, phrase: phrase)
       let now = Comparison.contains(b, phrase: phrase)

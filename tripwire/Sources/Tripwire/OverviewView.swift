@@ -29,6 +29,8 @@ struct DifferenceList: View {
   let difference: Difference
   var limit: Int? = nil
   var ignore: ((DifferenceRow) -> Void)? = nil
+  var similarPage: PageRecord?
+  var similar: ((LineRuleSource) -> Void)?
   var body: some View {
     let rows = difference.rows
     VStack(alignment: .leading, spacing: 5) {
@@ -39,7 +41,13 @@ struct DifferenceList: View {
           Text(row.label).font(.caption.weight(.semibold)).foregroundStyle(removed ? Theme.dim : added ? Theme.wire : Theme.flag).padding(.horizontal, 7).padding(.vertical, 2).background(removed ? Theme.side : added ? Theme.addedBackground : Theme.modifiedBackground, in: RoundedRectangle(cornerRadius: 4)).frame(width: 90, alignment: .leading)
           Text(row.value).strikethrough(removed).foregroundStyle(removed ? Theme.dim : Theme.ink).textSelection(.enabled)
           Spacer()
-          if row.kind != nil, row.key?.isEmpty == false, let ignore { Button("Ignore this line") { ignore(row) } }
+          VStack(alignment: .trailing) {
+            if row.kind != nil, row.key?.isEmpty == false, let ignore { Button("Ignore this line") { ignore(row) } }
+            if row.kind == .text, let similarPage, let card = similarPage.openChange, let similar {
+              SimilarLinesButton(page: similarPage,
+                source: .card(key: row.key ?? "", id: card.id, revision: card.revision), action: similar)
+            }
+          }
         }
       }
       if let limit, rows.count > limit { Text("and \(rows.count - limit) more").foregroundStyle(Theme.dim) }

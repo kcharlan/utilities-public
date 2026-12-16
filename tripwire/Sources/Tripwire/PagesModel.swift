@@ -108,6 +108,20 @@ import TripwireCore
                        changeID: card.id, revision: card.revision, at: now())
     }) { selection = page.id; try? reload() }
   }
+  @discardableResult func ignoreSimilar(_ preview: LineRulePreview) -> Bool {
+    let page = preview.page
+    let saved = perform(pageIDs: [page.id]) {
+      try store.ignoreSimilar(pageID: page.id, expectedRevision: page.revision, source: preview.source,
+        template: preview.template, preview: preview, at: now())
+    }
+    if !saved { try? reload() }
+    return saved
+  }
+  func stopIgnoringSimilar(_ rule: LineRule, on page: PageRecord) -> Bool {
+    perform(pageIDs: [page.id]) {
+      try store.stopIgnoringSimilar(pageID: page.id, expectedRevision: page.revision, ruleID: rule.id, at: now())
+    }
+  }
   func seenAll() {
     do { let ids = try store.openChangePageIDs(); perform(pageIDs: ids) { try store.markAllSeen(at: now()) } }
     catch { self.error = error.localizedDescription }

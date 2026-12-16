@@ -139,9 +139,16 @@ import TripwireTestSupport
   let runner = CheckRunner(
     store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
-  let task = Task { await runner.check(page) }
   let clock = ContinuousClock()
-  let startDeadline = clock.now + .seconds(1)
+  // Measure the runner's start, excluding time queued behind other main-actor tests.
+  let (starts, started) = AsyncStream.makeStream(of: ContinuousClock.Instant.self)
+  let task = Task {
+    started.yield(clock.now)
+    started.finish()
+    return await runner.check(page)
+  }
+  var iterator = starts.makeAsyncIterator()
+  let startDeadline = try #require(await iterator.next()) + .seconds(1)
   while loader.started < 2 && clock.now < startDeadline {
     try await Task.sleep(for: .milliseconds(10))
   }
@@ -205,6 +212,33 @@ import TripwireTestSupport
     #expect(effects.decisions.isEmpty)
   }
 }
+@MainActor @Test func vetoDuringLoadPreventsAnAnchor() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-veto-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let time = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: time)
+  let key = "Deliver to Synthetic " + String(repeating: "0", count: 5)
+  let result = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString, documents: [key],
+    rawImages: [], policy: .init(), deliveryHint: .init(line: key, index: 0, path: ["nav:1:nav", "button:1:"])))
+  let loader = ScriptedLoader([result, result])
+  loader.onLoad = {
+    guard loader.calls == 1 else { return }
+    do { try store.setDeliveryLearning(false, pageID: page.id, expectedRevision: page.revision, at: time) }
+    catch { Issue.record("\(error)") }
+  }
+  defer { loader.onLoad = nil }
+  let effects = Effects()
+  let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { time },
+                           reportFailure: { Issue.record("\($0)") })
+  #expect(await runner.check(page))
+  let saved = try #require(try store.page(page.id))
+  #expect(saved.lineRules.deliveryStopped == true && saved.lineRules.delivery == nil && saved.baseline == nil)
+  #expect(effects.decisions.isEmpty)
+}
+
 @MainActor @Test func runnerReportsStoreFailure() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

@@ -30,6 +30,11 @@ public enum PageAddress {
   }
 }
 public struct Capture: Codable, Equatable, Sendable {
+  enum CodingKeys: CodingKey {
+    case status, finalURL, textLines, imageURLs, incompleteReason, matches, singleDocument, digests, timerKeys, recordedQuality
+  }
+  var transient = TransientDelivery()
+  public var hasDeliveryProof: Bool { transient.proof != nil }
   public static let maxLines = 20_000
   public static let maxLineLength = 500
   public static let maxImageURLBytes = 8_192
@@ -157,8 +162,9 @@ public struct Capture: Codable, Equatable, Sendable {
 
   public static func make(status: Int, finalURL: String, documents: [String], rawImages: [String],
                           policy: CapturePolicy, searchSegments: [String]? = nil,
-                          quality: Quality = .complete, reason: String? = nil) -> Capture {
+                          deliveryHint: DeliveryHint? = nil, quality: Quality = .complete, reason: String? = nil) -> Capture {
     let options = policy.options
+    let proof = deliveryHint?.verify(documents, regions: options.regions)
     let matches = policy.matches(in: searchSegments ?? documents)
     var issue = reason
     var lines: [String] = []
@@ -193,9 +199,13 @@ public struct Capture: Codable, Equatable, Sendable {
       guard images.count < maxLines else { issue = "more than 20,000 images"; break }
       images.append(normalized)
     }
-    return Capture(status: status, finalURL: finalURL, textLines: lines, imageURLs: images,
+    var capture = Capture(status: status, finalURL: finalURL, textLines: lines, imageURLs: images,
       incompleteReason: issue, matches: matches, singleDocument: nil,
       digests: digests.isEmpty ? nil : digests, timerKeys: timers.isEmpty ? nil : timers, recordedQuality: issue == nil ? quality : .incomplete)
+    if let proof, capture.quality == .complete, capture.deliveryLines == [proof.key] {
+      capture.transient.proof = proof
+    }
+    return capture
   }
 }
 func collapseWhitespace(_ s: String) -> String {

@@ -204,6 +204,62 @@ private enum EffectsError: Error { case failed }
   #expect(try store.page(page.id)?.openChange == nil)
 }
 
+@MainActor @Test func similarLineEditSupersedesPostingAndRunningCheck() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-rule-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let service = EffectsNotificationService()
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  let model = try PagesModel(store: store, kick: {})
+  effects.model = model
+  model.recordChanged = { effects.changed(before: $0, after: $1) }
+  service.hold = true
+  defer { service.hold = false; service.pending?.resume() }
+  let key = "Synthetic Heading Beta"
+  func decision(_ text: String) -> CheckDecision {
+    let load = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString,
+      rawText: text, rawImages: []))
+    return CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+      first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+  }
+  for text in ["Synthetic Heading Alpha", key, key] {
+    now.addTimeInterval(61)
+    let before = page, check = decision(text)
+    page = try #require(try store.apply(check, to: page.id, expectedRevision: page.revision, at: now))
+    effects.checkFinished(before: before, after: page, decision: check)
+  }
+  let card = try #require(page.openChange)
+  for _ in 0..<2000 where service.pending == nil { await Task.yield() }
+  let post = try #require(service.pending)
+  let noticeBefore = try store.noticeHeads().map(\.id)
+  #expect(model.perform(pageIDs: [page.id]) {
+    try store.setDeliveryLearning(false, pageID: page.id, expectedRevision: page.revision, at: now)
+  })
+  page = try #require(try store.page(page.id))
+  #expect(page.openChange == card && page.lineRules.deliveryStopped == true)
+  #expect(try store.noticeHeads().map(\.id) == noticeBefore)
+  let stale = decision("Unrelated")
+  let draft = SimilarLinesDraft(page: page, noise: [], source: .card(key: key, id: card.id, revision: card.revision))
+  let view = SimilarLinesView(model: model, draft: draft)
+  let preview = try LineRulePreview(page: page, noise: [], source: draft.source, template: #require(view.template))
+  #expect(model.ignoreSimilar(preview))
+  #expect(try store.apply(stale, to: page.id, expectedRevision: page.revision, at: now) == nil)
+  service.pending = nil
+  service.hold = false
+  post.resume()
+  await notifier.drain()
+  #expect(service.delivered.isEmpty && model.openChangeCount == 0)
+  #expect(try store.noticeHeads().isEmpty)
+  let request = try #require(service.requests.first)
+  effects.route(page: page.id, episode: card.episode, id: request.identifier, action: "seen")
+  #expect(try store.page(page.id)?.baseline == page.baseline)
+}
+
 @MainActor @Test func replacingAnInFlightCardRejectsOldAndLegacyActions() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-effects-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

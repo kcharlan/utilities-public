@@ -26,6 +26,13 @@ import TripwireCore
   #expect(saved.name == "Synthetic")
   #expect(saved.phrase == "sample")
   #expect(saved.intervalSeconds == 120)
+  try store.setDeliveryLearning(false, pageID: id, expectedRevision: saved.revision, at: Date())
+  draft.name = "Renamed"
+  _ = try draft.save(store: store, pageID: id, at: Date())
+  #expect(try store.page(id)?.lineRules.deliveryStopped == true)
+  draft.mode = .any
+  _ = try draft.save(store: store, pageID: id, at: Date())
+  #expect(try store.page(id)?.lineRules.deliveryStopped == nil)
   #expect(!PageDraftError.phrase.isRelevant(mode: .any, custom: true))
   #expect(PageDraftError.phrase.isRelevant(mode: .textAppears, custom: true))
   #expect(!PageDraftError.interval.isRelevant(mode: .any, custom: false))

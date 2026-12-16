@@ -2,6 +2,33 @@ import Foundation
 import TripwireCore
 
 @MainActor enum SyntheticPages {
+  static func delivery(_ scene: String, model: PagesModel) throws -> PageRecord {
+    let store = model.store
+    var date = Date().addingTimeInterval(-300)
+    var page = try store.addPage(name: "Synthetic delivery", url: URL(string: "https://example.invalid/navigation")!,
+      mode: .any, phrase: nil, intervalSeconds: nil, at: date)
+    let tokens = scene == "preview" ? ["Alpha", "Beta", "Beta"] : ["Alpha", "Beta", "Gamma"]
+    for token in tokens + (scene == "suspended" ? ["Missing"] : []) {
+      let key = "Deliver to Synthetic" + token + " " + String(repeating: "0", count: 5)
+      let hint = DeliveryHint(line: key, index: 0, path: ["nav:1:nav", "button:1:"])
+      let result = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString, documents: [key],
+        rawImages: [], policy: .init(), deliveryHint: token == "Missing" ? nil : hint))
+      let check = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: result, second: result, beganAt: date, failuresBeforeAlert: 3)
+      page = try store.apply(check, to: page.id, expectedRevision: page.revision, at: date)!
+      date.addTimeInterval(61)
+    }
+    if scene == "stopped" {
+      try store.setDeliveryLearning(false, pageID: page.id, expectedRevision: page.revision, at: date)
+      page = try store.page(page.id)!
+    }
+    try model.reload()
+    precondition(scene != "learned" || page.lineRules.delivery?.filtering == true)
+    precondition(scene != "suspended" || page.lineRules.delivery?.suspension != nil)
+    precondition(scene != "stopped" || page.lineRules.deliveryStopped == true)
+    return page
+  }
+
   static func make(home: URL) throws -> PagesModel {
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
     let now = Date().addingTimeInterval(-7200)
