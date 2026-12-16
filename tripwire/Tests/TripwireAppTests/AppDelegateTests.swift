@@ -362,3 +362,32 @@ import WebKit
   try await session.open { windows += 1 }
   #expect(windows == 0 && paused)
 }
+
+@MainActor @Test func launchReconcilesBeforeAnyScheduledCheck() async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-launch-notice-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let paths = TripwirePaths(home: home)
+  let now = Date(timeIntervalSince1970: 1000)
+  let store = try Store.open(paths.database, mode: .readWrite)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+    first: .failed(.timeout), second: nil, beganAt: now, failuresBeforeAlert: 1)
+  _ = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now)
+  try store.setPaused(true, pageID: page.id, at: now)
+  let service = EffectsNotificationService()
+  service.scheduled = ["change-999", "test"]
+  let delegate = AppDelegate(paths: paths, makeLoader: { NoLoad() }, notificationService: service,
+    eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in },
+    quit: { Issue.record("Unexpected quit") }, reportFailure: { Issue.record("\($0)") })
+  let event = Notification(name: .init("synthetic"))
+  delegate.applicationDidFinishLaunching(event)
+  defer { delegate.applicationWillTerminate(event) }
+  for _ in 0..<2000 where service.requests.isEmpty { await Task.yield() }
+  await delegate.model?.notifier?.drain()
+  #expect(service.scheduled == ["test"])
+  #expect(service.requests.map(\.content.title) == ["Couldn't check Synthetic"])
+  #expect(try store.noticeHeads().first?.accepted == true)
+}

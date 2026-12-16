@@ -16,12 +16,17 @@ import TripwireCore
     let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(capture), second: .loaded(capture), beganAt: at, failuresBeforeAlert: 3)
     page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: at))
   }
+  let failure = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+    first: .failed(.timeout), second: nil, beganAt: now.addingTimeInterval(120), failuresBeforeAlert: 1)
+  page = try #require(try store.apply(failure, to: page.id, expectedRevision: page.revision, at: now.addingTimeInterval(120)))
+  #expect(try store.noticeHeads().count == 2)
   try store.setPaused(true, pageID: page.id, at: now)
   var labels: [String?] = []
   let model = try PagesModel(store: store, kick: {}, setBadge: { labels.append($0) })
   #expect(model.openChangeCount == 1)
   #expect(labels.last! == "1")
   model.seen(page)
+  #expect(try store.noticeHeads().map(\.kind) == [.failure])
   #expect(model.openChangeCount == 0)
   #expect(labels.last! == nil)
 }

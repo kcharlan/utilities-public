@@ -278,7 +278,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 }
 
 @Test func versionTextReadsTripwiresBundleAndFallsBackToTheRelease() throws {
-  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.6 (7)")
+  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.7 (8)")
   #expect(AppVersion.text(bundle: .main) == "Tripwire \(TripwireRelease.version) (\(TripwireRelease.build))")
   try withScratchDirectory { directory in
     func bundle(_ name: String, identifier: String) throws -> Bundle {
@@ -295,7 +295,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let tripwire = try bundle("Synthetic", identifier: TripwireRelease.bundleIdentifier)
     let other = try bundle("Other", identifier: "com.example.other")
     #expect(AppVersion.text(bundle: tripwire) == "Tripwire 9.8.7 (65)")
-    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.6 (7)")
+    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.7 (8)")
   }
 }
 
@@ -426,4 +426,26 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
   #expect(line(2, 0) == "Checking 2 pages")
   #expect(line(3, 1) == "Checking 3 pages, then 1 more page")
   #expect(line(3, 2) == "Checking 3 pages, then 2 more pages")
+}
+
+@MainActor @Test func footerSeparatesPendingIncompleteAndConfirmedChecks() async throws {
+  try await withStore { _, store in
+    var page = try add(store, "Synthetic")
+    let activity = CheckActivity(store: store)
+    var time = start
+    let loader = ScriptedLoader([])
+    let runner = CheckRunner(store: store, loader: loader, effects: activity, now: { time },
+      reportFailure: { Issue.record("\($0)") })
+    runner.activity = activity
+    for (text, result) in [("A", "started watching"), ("B", "looks different, confirming"),
+      ("", "couldn't check"), ("B", "looks different, confirming"), ("B", "changed")] {
+      time = try #require(page.nextCheckAt)
+      let capture = Capture.make(status: 200, finalURL: page.url.absoluteString,
+        documents: [text], rawImages: [], policy: .init(), reason: text.isEmpty ? "incomplete" : nil)
+      loader.results = [.loaded(capture), .loaded(capture)]
+      #expect(await runner.check(page))
+      page = try #require(try store.page(page.id))
+      #expect(activity.checks.isEmpty && activity.lastFinished?.result == result)
+    }
+  }
 }

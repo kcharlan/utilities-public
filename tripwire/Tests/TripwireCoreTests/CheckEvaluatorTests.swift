@@ -460,3 +460,15 @@ func phraseEligibilityRequiresBothLoads(reverse: Bool) throws {
   page.confirmation = check(1, 2, 60).confirmation.stamped(at: now.addingTimeInterval(60))
   #expect(check(2, 2, 120).outcome == .pending)
 }
+
+@Test(arguments: [false, true])
+func recoveryIntentSurvivesAcknowledgement(notified: Bool) {
+  let now = Date(timeIntervalSince1970: 1000)
+  let c = Capture.make(status: 200, finalURL: "https://example.invalid", rawText: "Intro", rawImages: [])
+  let page = PageSnapshot(addressKey: c.locationKey, mode: .any, baseline: c, consecutiveFailures: 1,
+    failureAcknowledged: true, failureNotified: notified)
+  #expect(!CheckEvaluator.evaluate(page, first: .failed(.timeout), second: nil,
+    beganAt: now, failuresBeforeAlert: 1).postFailureAlert)
+  #expect(CheckEvaluator.evaluate(page, first: .loaded(c), second: .loaded(c),
+    beganAt: now, failuresBeforeAlert: 1).postRecoveryNotice)
+}

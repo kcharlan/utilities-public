@@ -115,8 +115,8 @@ public enum Comparison {
     let before = baseline.comparisonLines(excluding: ignored)
     let after = current.comparisonLines(excluding: ignored)
     let (plus, minus) = differences(before, after, excluding: [])
-    let added = originals(plus, from: [current], excluding: ignored)
-    let removed = originals(minus, from: [baseline], excluding: ignored)
+    let added = originals(plus, from: current, against: baseline, taking: .difference, excluding: ignored)
+    let removed = originals(minus, from: baseline, against: current, taking: .difference, excluding: ignored)
     d.addedLines = added.map(Capture.preview)
     d.removedLines = removed.map(Capture.preview)
     (d.addedImages, d.removedImages) = differences(
@@ -146,15 +146,43 @@ public enum Comparison {
 }
 
 extension Comparison {
-  /// Map normalized occurrences back to the original full identities, retaining display text.
-  static func originals(_ keys: [String], from captures: [Capture], excluding ignored: Set<String> = []) -> [String] {
+  enum Allocation { case projection, difference }
+
+  /// Pair exact readings before matching the remaining copies by timer label.
+  /// Survivors take the front of each group and differences take the back.
+  static func originals(_ keys: [String], from source: Capture, against other: Capture,
+                        taking part: Allocation, excluding ignored: Set<String>) -> [String] {
     guard keys.contains(where: { $0.hasPrefix(Capture.timerPrefix) })
     else { return keys }
-    var raw: [String: [String]] = [:]
-    for capture in captures.reversed() {
+    func groups(_ capture: Capture) -> [String: [String]] {
+      var raw: [String: [String]] = [:]
       for (identity, key) in zip(capture.identities, capture.comparisonLines) where identity != key && !ignored.contains(identity) {
         raw[key, default: []].append(identity)
       }
+      return raw
+    }
+    var raw = groups(source)
+    for (key, readings) in groups(other) {
+      var left = counts(readings)
+      var shared: [String] = [], unmatched: [String] = []
+      for value in raw[key] ?? [] {
+        if left[value, default: 0] > 0 {
+          left[value, default: 0] -= 1
+          shared.append(value)
+        } else { unmatched.append(value) }
+      }
+      if part == .projection {
+        let new = readings.filter { value in
+          guard left[value, default: 0] > 0 else { return false }
+          left[value, default: 0] -= 1
+          return true
+        }
+        // Ticks consume one reading per unmatched prior copy before any additions.
+        raw[key] = shared + unmatched + new.dropFirst(unmatched.count)
+      } else { raw[key] = unmatched }
+    }
+    if part == .projection {
+      for key in raw.keys { raw[key]?.reverse() }
     }
     return keys.map { raw[$0]?.popLast() ?? $0 }
   }
@@ -186,6 +214,7 @@ extension Comparison {
     let hidden = ignored.isEmpty ? [] : agreed(first.identities.filter(ignored.contains),
       second.identities.filter(ignored.contains), prior: [])
     return Capture.projected(status: second.status, finalURL: second.finalURL,
-      identities: originals(keys, from: [second], excluding: ignored) + hidden, images: images, sources: [second])
+      identities: originals(keys, from: second, against: first, taking: .projection, excluding: ignored) + hidden,
+      images: images, sources: [second])
   }
 }

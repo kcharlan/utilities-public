@@ -19,6 +19,25 @@ private func evaluate(
     page, first: .loaded(a), second: .loaded(b), beganAt: began, failuresBeforeAlert: 1)
 }
 
+@Test func scopedRefusalsRequireCompleteExtraction() throws {
+  let first = refusal("w\nx\ny\nz"), second = refusal("p\nq\nr\ns")
+  for regions in [RegionRules(watch: "#scope"), RegionRules(frames: ["iframe"])] {
+    var page = PageSnapshot(addressKey: first.locationKey, mode: .any)
+    page.options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+      requiredText: nil, regions: regions))
+    for baseline in [nil, first] {
+      page.baseline = baseline
+      page.consecutiveFailures = baseline == nil ? 0 : 2
+      page.failureNotified = baseline != nil
+      for (a, b) in [(blank(first), second), (first, blank(second)), (first, second)] {
+        let check = evaluate(page, a, b)
+        #expect(check.outcome == .failed(kind: .unstable, detail: "watched region unavailable"))
+        #expect(!check.postRecoveryNotice)
+      }
+    }
+  }
+}
+
 @Test func rotatingBlockPageComparesOnStatusOnly() {
   let first = refusal("w\nx\ny\nz")
   let second = refusal("p\nq\nr\ns")
@@ -217,14 +236,17 @@ func recoveryProjectsOnlyRepeatedContentAndConfirmsRefusalReturn(seen: Bool) thr
     try visit("changed refusal")
     let first = try visit("changed refusal")
     #expect(first.openChange?.difference.addedLines == ["changed refusal"])
+    #expect(try store.noticeHeads().first?.episode == first.openChange?.episode)
     #expect(try visit("blocked\nA", 201).openChange == first.openChange)
     #expect(try visit("blocked\nA", 200).openChange == first.openChange)
     let recovered = try visit("blocked\nB", 200)
     #expect(recovered.openChange?.difference.addedLines == ["blocked"])
+    #expect(try store.noticeHeads().first?.episode == recovered.openChange?.episode)
     #expect(recovered.openChange?.capture?.textLines == ["blocked"])
     #expect(recovered.openChange?.difference.removedLines == [])
     if seen {
       try store.markAllSeen(at: now)
+      #expect(try store.noticeHeads().isEmpty)
       let accepted = try #require(try store.page(page.id))
       #expect(accepted.baseline == recovered.openChange?.capture)
       #expect(accepted.pendingSince == nil && accepted.confirmation == ConfirmationState())

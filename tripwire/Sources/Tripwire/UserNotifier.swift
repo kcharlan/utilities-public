@@ -1,3 +1,4 @@
+import TripwireCore
 // Port: telltale/Sources/Telltale/UserNotifier.swift, authorization and foreground presentation.
 import Foundation
 import Observation
@@ -9,6 +10,7 @@ import UserNotifications
   func requestAuthorization() async throws -> Bool
   func post(_ request: UNNotificationRequest) async throws
   func remove(identifiers: [String])
+  func requestIDs() async -> Set<String>
   func registerCategories()
 }
 @MainActor final class NativeNotificationService: NotificationService {
@@ -20,6 +22,11 @@ import UserNotifications
   func remove(identifiers: [String]) {
     center.removePendingNotificationRequests(withIdentifiers: identifiers)
     center.removeDeliveredNotifications(withIdentifiers: identifiers)
+  }
+  func requestIDs() async -> Set<String> {
+    let pending = await center.pendingNotificationRequests()
+    let delivered = await center.deliveredNotifications()
+    return Set(pending.map(\.identifier)).union(delivered.map(\.request.identifier))
   }
   func registerCategories() {
     let open = UNNotificationAction(identifier: "open", title: "Open page", options: [.foreground])
@@ -59,13 +66,22 @@ struct Notice {
   private var authorizationError: String?
   private var authorizationProbe: (id: UUID, task: Task<String?, Never>)?
   var lastError: String? {
-    authorizationError ?? postingErrors.sorted { $0.key < $1.key }.first?.value
+    authorizationError ?? deliveryError ?? postingErrors.sorted { $0.key < $1.key }.first?.value
       ?? (failures.isEmpty ? nil : "A notification is waiting to be retried.")
   }
   var isCurrent: (Notice) -> Bool = { _ in true }
   var respond: ((Int64, String, String, String) -> Void)?
   init(service: any NotificationService) { self.service = service; super.init() }
-  func start() { service.registerCategories(); Task { await requestAuthorization() } }
+  var reconcile: ((Set<String>) -> Void)?
+  var deliveryError: String?
+  var canPresent: (String) -> Bool = { _ in true }
+  func start() {
+    service.registerCategories()
+    Task {
+      await requestAuthorization()
+      if let reconcile { reconcile(await service.requestIDs()) }
+    }
+  }
   func requestAuthorization() async {
     let probe: (id: UUID, task: Task<String?, Never>)
     if let current = authorizationProbe { probe = current }
@@ -126,6 +142,7 @@ struct Notice {
   }
   func retry() async {
     await requestAuthorization()
+    if let reconcile { reconcile(await service.requestIDs()) }
     let pending = Array(failures.values)
     for notice in pending {
       if isCurrent(notice) { enqueue(notice) }
@@ -135,7 +152,46 @@ struct Notice {
   }
   func drain() async { for task in Array(queues.values) { await task.value } }
   func sendTestNotification() { enqueue(Notice(id: "test", pageID: nil, episode: "", title: "Tripwire test notification", body: "Notifications are working.", category: "")) }
-  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions { [.banner, .sound, .list] }
+  // A channel orders replacements even though every revision has a different system ID.
+  private var queued: Set<String> = []
+  func deliver(_ head: NoticeHead, current: @escaping @MainActor () throws -> NoticeHead?,
+    prepare: @escaping @MainActor () throws -> Notice, accept: @escaping @MainActor () throws -> Void) {
+    guard !head.accepted, queued.insert(head.id).inserted else { return }
+    append(head.queue) { [weak self] in
+      guard let self else { return }
+      defer { self.queued.remove(head.id) }
+      do {
+        guard try current() == head else { return }
+        await self.requestAuthorization()
+        guard try current() == head else { return }
+        guard self.authorizationError == nil else {
+          self.postingErrors[head.id] = "A notification is waiting to be retried."
+          return
+        }
+        let notice = try prepare()
+        try await self.service.post(notice.request(body: notice.body))
+        guard try current()?.id == head.id else {
+          self.service.remove(identifiers: [head.id])
+          return
+        }
+        try accept()
+        self.postingErrors[head.id] = nil
+      } catch {
+        do {
+          if try current() == head { self.postingErrors[head.id] = error.localizedDescription }
+        } catch { self.deliveryError = error.localizedDescription }
+      }
+    }
+  }
+  func withdraw(_ id: String, queue: String) {
+    postingErrors[id] = nil
+    append(queue) { [weak self] in self?.service.remove(identifiers: [id]) }
+  }
+  func matched(_ id: String) { postingErrors[id] = nil }
+  nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+    let id = notification.request.identifier
+    return await MainActor.run { self.canPresent(id) ? [.banner, .sound, .list] : [] }
+  }
   nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
     let info = response.notification.request.content.userInfo
     guard let pageID = info["pageID"] as? Int64 else { return }

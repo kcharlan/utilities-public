@@ -130,6 +130,9 @@ public enum CheckEvaluator {
     }
     let protectedCard = "the destination or response changed. Mark the change as seen or start fresh"
     func statusOnly() -> CheckDecision {
+      guard page.options.regions.watch == nil, page.options.regions.frames.isEmpty else {
+        return fail(.unstable, "watched region unavailable")
+      }
       guard page.options.requiredText == nil else { return fail(.unstable, "required text unavailable") }
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
       let blank = Capture.make(status: b.status, finalURL: b.finalURL, rawText: "", rawImages: [],
@@ -206,8 +209,8 @@ public enum CheckEvaluator {
     let learned = page.mode == .any ? variation : Noise()
     let mixed = !variation.images.isEmpty
     if page.mode == .any {
-      let additions = Comparison.originals(extra, from: [b], excluding: selected.text)
-      let removals = Comparison.originals(missing, from: [a], excluding: selected.text)
+      let additions = Comparison.originals(extra, from: b, against: a, taking: .difference, excluding: selected.text)
+      let removals = Comparison.originals(missing, from: a, against: b, taking: .difference, excluding: selected.text)
       disputed = Noise(text: Set(additions + removals), images: variation.images.subtracting(selected.images))
     }
     func initial() -> Capture {
@@ -266,7 +269,7 @@ public enum CheckEvaluator {
         ? b.status : base.status
       let lines = proof.project(prior, current, excluding: [], images: false)
       let images = proof.project(base.imageURLs, inventory, excluding: selected.images, images: true)
-      let visible = Comparison.originals(lines, from: [base, b], excluding: selected.text)
+      let visible = Comparison.originals(lines, from: base, against: b, taking: .projection, excluding: selected.text)
       let hidden = selected.text.isEmpty ? [] : accepted.identities.filter(selected.text.contains)
       projection = Capture.projected(status: status, finalURL: b.finalURL,
         identities: visible + hidden, images: images, sources: [base, b, accepted])

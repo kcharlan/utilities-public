@@ -112,7 +112,7 @@ import TripwireTestSupport
   #expect(try store.page(page.id)?.baseline == nil)
   #expect(effects.decisions.isEmpty)
 }
-@MainActor private final class CancellableLoader: PageLoading {
+@MainActor final class CancellableLoader: PageLoading {
   var started = 0
   var cancelled = 0
   func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
@@ -155,6 +155,7 @@ import TripwireTestSupport
   _ = await task.value
   #expect(try store.page(page.id)?.lastCheckAt == nil)
   #expect(effects.decisions.isEmpty)
+  #expect(try store.noticeHeads().isEmpty)
 }
 @MainActor @Test func runnerDiscardsNoiseAndSignInEdits() async throws {
   for signIn in [false, true] {

@@ -21,6 +21,7 @@ import UserNotifications
     events.append("post:\(request.content.title)")
   }
   func remove(identifiers: [String]) { removals.append(contentsOf: identifiers); events.append("remove:\(identifiers[0])") }
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() { events.append("categories") }
 }
 private enum SyntheticError: Error { case failed }
@@ -92,6 +93,7 @@ private enum SyntheticError: Error { case failed }
   var hold = true
   var failRequest = false
   func install(delegate: any UNUserNotificationCenterDelegate) {}
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() {}
   func authorizationStatus() async -> UNAuthorizationStatus {
     probes += 1
@@ -147,6 +149,7 @@ private enum SyntheticError: Error { case failed }
   var delivered = "Prior synthetic"
   var events: [String] = []
   func install(delegate: any UNUserNotificationCenterDelegate) {}
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() {}
   func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
   func requestAuthorization() async throws -> Bool { true }
@@ -170,4 +173,74 @@ private enum SyntheticError: Error { case failed }
   await notifier.drain()
   #expect(service.events == ["post:New synthetic"])
   #expect(service.delivered == "New synthetic" && notifier.lastError == nil)
+}
+
+@testable import TripwireCore
+
+@MainActor @Test func acceptanceFailureStillPostsOtherPendingRequests() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-accept-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(timeIntervalSince1970: 1000)
+  for suffix in ["first", "second"] {
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid/\(suffix)")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+      first: .failed(.timeout), second: nil, beganAt: now, failuresBeforeAlert: 1)
+    _ = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now)
+  }
+  let heads = try store.noticeHeads()
+  try #require(heads.count == 2)
+  try store.exec("""
+    CREATE TRIGGER synthetic_failure BEFORE INSERT ON delivery WHEN NEW.page_id = \(heads[0].pageID)
+    BEGIN SELECT RAISE(FAIL, 'synthetic failure'); END
+    """)
+  let service = EffectsNotificationService()
+  service.scheduled.insert(heads[0].id)
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  defer { withExtendedLifetime(effects) {} }
+  await notifier.retry()
+  #expect(notifier.lastError != nil)
+  #expect(service.requests.map(\.identifier) == [heads[1].id])
+  #expect(try store.noticeHeads().filter(\.accepted).map(\.id) == [heads[1].id])
+  try store.exec("DROP TRIGGER synthetic_failure")
+  await notifier.retry()
+  #expect(notifier.lastError == nil)
+  #expect(try store.noticeHeads().allSatisfy(\.accepted))
+  #expect(service.requests.map(\.identifier) == [heads[1].id])
+}
+
+@MainActor @Test func reconciliationDuringPostKeepsTheAcceptedRequest() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-accept-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let service = EffectsNotificationService()
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  defer { withExtendedLifetime(effects) {} }
+  let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+    first: .failed(.timeout), second: nil, beganAt: now, failuresBeforeAlert: 1)
+  let after = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+  service.hold = true
+  effects.checkFinished(before: page, after: after, decision: decision)
+  for _ in 0..<2000 where service.pending == nil { await Task.yield() }
+  let completion = try #require(service.pending)
+  defer { service.pending?.resume() }
+  let head = try #require(store.noticeHeads().first)
+  service.scheduled.insert(head.id)
+  let retry = Task { await notifier.retry() }
+  for _ in 0..<2000 where try store.noticeHeads().first?.accepted != true { await Task.yield() }
+  #expect(try store.noticeHeads().first?.accepted == true)
+  service.hold = false
+  service.pending = nil
+  completion.resume()
+  await retry.value
+  #expect(service.requests.map(\.identifier) == [head.id])
+  #expect(service.removed.isEmpty)
 }

@@ -80,5 +80,6 @@ import UserNotifications
   func requestAuthorization() async throws -> Bool { true }
   func post(_ request: UNNotificationRequest) async throws {}
   func remove(identifiers: [String]) {}
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() {}
 }

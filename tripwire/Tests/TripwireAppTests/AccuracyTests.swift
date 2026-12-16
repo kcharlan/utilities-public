@@ -11,6 +11,7 @@ private struct Scenario: Sendable, CustomStringConvertible {
   var mode: WatchMode = .any
   var expected: [String]?
   var outside = false
+  var configured = false
   init(_ name: String, _ script: String, _ cards: String? = nil, mode: WatchMode = .any) {
     description = name
     visits = script.split(separator: " ").map(String.init)
@@ -56,10 +57,17 @@ private struct Scenario: Sendable, CustomStringConvertible {
     edited.outside = true
     return [original, edited]
   }
+  static let configuredCases = (paired + noisy).filter {
+    $0.description == "shell" || $0.description.hasPrefix("slot")
+  }.map { original in
+    var scenario = original
+    scenario.configured = true
+    return scenario
+  }
 }
 
 // Keep independent SQLite setups from queuing at once on the app's main actor.
-@MainActor @Test(.serialized, arguments: Scenario.evidence + Scenario.paired + Scenario.noisy)
+@MainActor @Test(.serialized, arguments: Scenario.evidence + Scenario.paired + Scenario.noisy + Scenario.configuredCases)
 private func accuracyScript(_ scenario: Scenario) async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-accuracy-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -68,15 +76,22 @@ private func accuracyScript(_ scenario: Scenario) async throws {
   let origin = Date(timeIntervalSince1970: 1000)
   var time = origin
   let url = try #require(URL(string: "https://example.invalid"))
+  let exclude = scenario.configured && scenario.description.hasPrefix("slot")
+  let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: scenario.configured && !exclude ? "Intro" : nil,
+    regions: RegionRules(exclude: exclude ? [".slot"] : [])))
   var page = try store.addPage(name: "Synthetic", url: url, mode: scenario.mode,
-    phrase: scenario.mode == .any ? nil : "A", intervalSeconds: nil, at: time)
+    phrase: scenario.mode == .any ? nil : "A", intervalSeconds: nil, options: options, at: time)
   let loader = ScriptedLoader([])
   let service = EffectsNotificationService()
   let notifier = UserNotifier(service: service)
   let effects = CheckEffectsGroup()
   let recorder = Effects()
   effects.add(recorder)
-  effects.add(NotificationEffects(store: store, notifier: notifier))
+  let notifications = NotificationEffects(store: store, notifier: notifier)
+  effects.add(notifications)
+  var badge: String?
+  let model = try PagesModel(store: store, kick: {}, setBadge: { badge = $0 })
   let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { Issue.record("\($0)") })
   var cards: [String] = []
@@ -86,6 +101,8 @@ private func accuracyScript(_ scenario: Scenario) async throws {
     if visit == "seen" {
       let card = try #require(page.openChange)
       try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision, at: time)
+      notifications.changed(before: page, after: try store.page(page.id))
+      await notifier.drain()
     } else {
       time = try #require(page.nextCheckAt)
       let loads = visit.split(separator: "/")
@@ -94,6 +111,8 @@ private func accuracyScript(_ scenario: Scenario) async throws {
         var lines = ["Intro"]
         var images: [String] = []
         for symbol in symbols where symbol != "-" {
+          // Mirror post-extraction inventories. Loopback tests exercise DOM filtering.
+          if exclude && symbol != "g" { continue }
           if symbol == "~" { lines = [] }
           else if symbol.isLowercase { images.append("https://example.invalid/\(symbol)") }
           else if symbol.isNumber {
@@ -108,10 +127,13 @@ private func accuracyScript(_ scenario: Scenario) async throws {
           policy: .init(options: page.options, phrase: page.phrase),
           reason: scenario.description == "incompleteInventory" && symbols == "a" ? "image did not load" : nil))
       }
-      guard await runner.check(page) else { return }
+      try #require(await runner.check(page))
       await notifier.drain()
     }
     page = try #require(try store.page(page.id))
+    try model.reload()
+    #expect(badge == (page.openChange == nil ? nil : "1"))
+    #expect(service.delivered.count == (page.openChange == nil ? 0 : 1))
     if let card = page.openChange, card.episode != episodes.last { episodes.append(card.episode) }
     let d = page.openChange?.difference
     let plus = (d?.addedLines.sorted().joined() ?? "") + (d?.addedImages.compactMap(\.last).map(String.init).joined() ?? "")
@@ -123,8 +145,17 @@ private func accuracyScript(_ scenario: Scenario) async throws {
     }
     if ProcessInfo.processInfo.environment["TRIPWIRE_MEASURE"] != nil {
       let result = visit == "seen" ? visit : String(describing: recorder.decisions.last!.outcome).prefix(while: { $0 != "(" }).description
-      print("TRACE|\(scenario.description)\(scenario.outside ? "+edit" : "")|\(index)|\(Int(time.timeIntervalSince(origin)))|\(visit)|\(result)|\(card)|\(service.requests.count - previous)|\(page.openChange?.episode ?? "-")")
+      print("TRACE|\(scenario.configured ? "configured-" : "")\(scenario.description)\(scenario.outside ? "+edit" : "")|\(index)|\(Int(time.timeIntervalSince(origin)))|\(visit)|\(result)|\(card)|\(service.requests.count - previous)|\(page.openChange?.episode ?? "-")")
     }
+  }
+  if exclude || scenario.description.hasPrefix("timer") && scenario.description != "timerAndQuantity" {
+    let edit = scenario.mode == .any ? "Stock" : "appeared"
+    #expect(cards == cards.indices.map { scenario.outside && $0 >= 2 ? edit : "-" })
+    #expect(service.requests.count == (scenario.outside ? 1 : 0))
+  }
+  if scenario.configured && !exclude {
+    #expect(cards.allSatisfy { $0 == "-" })
+    #expect(recorder.decisions.filter { if case .failed = $0.outcome { true } else { false } }.count == 2)
   }
   if scenario.description == "timerAndQuantity" {
     let changed = "Time remaining: 00:00:05 Qty 1:Time remaining: 00:00:09 Qty 2"

@@ -5,51 +5,92 @@ import UserNotifications
 @MainActor final class NotificationEffects: CheckEffects {
   private let store: Store
   private let notifier: UserNotifier
-  private var recoveries: [Int64: String] = [:]
+  private var known: [String: NoticeHead] = [:]
   var model: PagesModel?
   var showConsole: (() -> Void)?
   init(store: Store, notifier: UserNotifier) {
     self.store = store; self.notifier = notifier
-    notifier.isCurrent = { [weak self] notice in self?.isCurrent(notice) ?? false }
     notifier.respond = { [weak self] page, episode, id, action in self?.route(page: page, episode: episode, id: id, action: action) }
-  }
-  private func isCurrent(_ notice: Notice) -> Bool {
-    guard let id = notice.pageID else { return true }
-    guard let page = try? store.page(id) else { return false }
-    if notice.id.hasPrefix("change-") { return page.openChange.map { $0.episode == notice.episode } ?? false }
-    if notice.category == "tripwire.failure" { return page.failureEpisodeID?.uuidString == notice.episode && !page.failureAcknowledged }
-    return page.consecutiveFailures == 0 && recoveries[id] == notice.episode
-  }
-  func changed(before: PageRecord, after: PageRecord?, replacingFailure: Bool = false, replacingChange: Bool = false) {
-    let id = before.id
-    if !replacingChange && before.openChange != nil && before.openChange?.episode != after?.openChange?.episode { notifier.invalidate("change-\(id)") }
-    if after == nil || before.url != after?.url || (before.failureEpisodeID != nil && (before.failureEpisodeID != after?.failureEpisodeID || after?.failureAcknowledged == true)) {
-      recoveries[id] = nil
-      if !replacingFailure { notifier.invalidate("failure-\(id)") }
+    notifier.canPresent = { [store] id in
+      guard let channel = Self.channel(id) else { return true }
+      return (try? store.noticeHead(channel.page, channel: channel.name))?.id == id
     }
-    if let after, before.consecutiveFailures == 0 && after.consecutiveFailures > 0 {
-      recoveries[id] = nil
-      if !replacingFailure { notifier.invalidate("failure-\(id)") }
-    }
+    notifier.reconcile = { [weak self] ids in self?.refresh(requests: ids) }
+    do { for head in try store.noticeHeads() { known[head.id] = head } }
+    catch { notifier.deliveryError = error.localizedDescription }
   }
+  // Both legacy and versioned request IDs begin with the page channel and number.
+  private static func channel(_ id: String) -> (name: String, page: Int64)? {
+    let fields = id.split(separator: "-", maxSplits: 2)
+    guard fields.count >= 2, fields[0] == "failure" || fields[0] == "change",
+      let page = Int64(fields[1]) else { return nil }
+    return (String(fields[0]), page)
+  }
+  func changed(before: PageRecord, after: PageRecord?) { refresh(page: before.id) }
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
-    changed(before: before, after: after, replacingFailure: decision.postFailureAlert || decision.postRecoveryNotice, replacingChange: after.openChange != nil)
-    if let change = after.openChange, change.episode != before.openChange?.episode {
-      notifier.enqueue(Notice(id: "change-\(after.id)", pageID: after.id, episode: change.episode, title: "\(after.name) changed", body: "\(change.difference.summary). Click to open the page.", category: "tripwire.change", removeObsoleteOnFailure: true))
+    changed(before: before, after: after)
+  }
+
+  // Normal checks enqueue only new intent. Startup and explicit Retry also revisit pending heads.
+  private func refresh(page: Int64? = nil, requests: Set<String>? = nil) {
+    do {
+      let heads: [NoticeHead]
+      if let page {
+        heads = try ["change", "failure"].compactMap { try store.noticeHead(page, channel: $0) }
+      } else { heads = try store.noticeHeads() }
+      let current = Set(heads.map(\.id))
+      var obsolete: Set<String> = requests ?? []
+      for old in known.values where (page == nil || old.pageID == page) && !current.contains(old.id) {
+        obsolete.insert(old.id)
+        known[old.id] = nil
+      }
+      for id in obsolete.subtracting(current) {
+        guard let channel = Self.channel(id) else { continue }
+        notifier.withdraw(id, queue: "\(channel.name)-\(channel.page)")
+      }
+      if requests != nil { notifier.deliveryError = nil }
+      for head in heads {
+        let fresh = known.updateValue(head, forKey: head.id) == nil
+        if requests?.contains(head.id) == true {
+          do {
+            if !head.accepted { try store.acceptNotice(head) }
+            notifier.matched(head.id)
+          } catch { notifier.deliveryError = error.localizedDescription }
+        } else if fresh || requests != nil {
+          notifier.deliver(head, current: { [store] in try store.noticeHead(head.pageID, channel: head.channel) },
+            prepare: { [store] in try Self.notice(head, store: store) },
+            accept: { [store] in try store.acceptNotice(head) })
+        }
+      }
+    } catch { notifier.deliveryError = error.localizedDescription }
+  }
+
+  private static func notice(_ head: NoticeHead, store: Store) throws -> Notice {
+    guard let page = try store.page(head.pageID) else { throw StoreError.invalidData("Missing notification page") }
+    let title: String, body: String, category: String
+    switch head.kind {
+    case .change:
+      guard let card = page.openChange else { throw StoreError.invalidData("Missing change") }
+      title = "\(page.name) changed"
+      body = "\(card.difference.summary). Click to open the page."
+      category = "tripwire.change"
+    case .failure:
+      guard let kind = page.failureKind else { throw StoreError.invalidData("Missing failure") }
+      title = "Couldn't check \(page.name)"
+      let reason = Copy.failureSentence(kind: kind, detail: page.failureDetail ?? "")
+      body = "\(page.consecutiveFailures) checks in a row failed: \(reason)"
+      category = "tripwire.failure"
+    case .recovery:
+      title = "\(page.name) can be checked again"
+      body = ""
+      category = ""
     }
-    if decision.postFailureAlert, let episode = after.failureEpisodeID, let kind = after.failureKind {
-      let reason = Copy.failureSentence(kind: kind, detail: after.failureDetail ?? "")
-      notifier.enqueue(Notice(id: "failure-\(after.id)", pageID: after.id, episode: episode.uuidString, title: "Couldn't check \(after.name)", body: "\(after.consecutiveFailures) checks in a row failed: \(reason)", category: "tripwire.failure", removeObsoleteOnFailure: true))
-    }
-    if decision.postRecoveryNotice, let episode = before.failureEpisodeID {
-      recoveries[after.id] = episode.uuidString
-      notifier.enqueue(Notice(id: "failure-\(after.id)", pageID: after.id, episode: episode.uuidString, title: "\(after.name) can be checked again", body: "", category: "", removeObsoleteOnFailure: true))
-    }
+    return Notice(id: head.id, pageID: head.pageID, episode: head.episode, title: title, body: body, category: category)
   }
   func route(page id: Int64, episode: String, id request: String, action: String) {
     guard let page = try? store.page(id), let model else { return }
     if request.hasPrefix("change-") {
-      guard page.openChange?.episode == episode else {
+      guard (try? store.noticeHead(id, channel: "change"))?.id == request, page.openChange?.episode == episode else {
         try? model.reload()
         model.selection = id
         showConsole?()
@@ -59,7 +100,7 @@ import UserNotifications
       else if action == "open" || action == UNNotificationDefaultActionIdentifier { model.open(page) }
     } else if request.hasPrefix("failure-") {
       if action == "acknowledge" {
-        guard page.failureEpisodeID?.uuidString == episode, !page.failureAcknowledged else { return }
+        guard (try? store.noticeHead(id, channel: "failure"))?.id == request, page.failureEpisodeID?.uuidString == episode, !page.failureAcknowledged else { return }
         model.acknowledge(id)
       } else if action == UNNotificationDefaultActionIdentifier { model.selection = id; showConsole?() }
     }

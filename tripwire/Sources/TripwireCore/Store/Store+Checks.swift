@@ -158,7 +158,9 @@ extension Store {
       try run(
         "UPDATE pages SET last_check_at=?,next_check_at=?,explicit_request=0 WHERE id=?",
         [.date(now), .date(next), .int(pageID)])
-      return try page(pageID)
+      let after = try page(pageID)
+      if let after { try recordNotices(decision, before: p, after: after) }
+      return after
     }
   }
 }

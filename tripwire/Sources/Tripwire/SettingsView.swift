@@ -36,7 +36,7 @@ struct SettingsView: View {
         if let notifier = model.notifier {
           Button("Send a test notification") { sendTestNotification() }
           if let error = notifier.lastError {
-            HStack { Text(error).foregroundStyle(Theme.warning); Button("Retry") { Task { await retryNotifications() } } }
+            HStack { Text(error).foregroundStyle(Theme.warning); Button("Retry") { Task { await retryNotifications() } }.help("Check Notification Center and retry pending notifications") }
           }
         }
         Button("Clear sign-in data") { confirmClear = true }.disabled(!model.hasSnapshot || model.clearing || model.sessionBusy)

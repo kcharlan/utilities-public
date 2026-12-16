@@ -414,6 +414,8 @@ private final class OpenErrors: @unchecked Sendable {
     try FileManager.default.copyItem(at: backup, to: paths.database)
     let current = try Store.open(recovery.appending(path: "tripwire.sqlite"), mode: .readOnly)
     #expect(current.schemaVersion == 3)
+    // Console history survives upgrade without inventing delivery intent for old alerts.
+    #expect(try current.noticeHeads().isEmpty)
     #expect(try current.pages().map(\.id) == (version == 2 ? [7, 3] : [3, 7]))
     #expect(try current.page(3)?.pendingSince == nil)
     #expect(try current.page(3)?.baseline == base)

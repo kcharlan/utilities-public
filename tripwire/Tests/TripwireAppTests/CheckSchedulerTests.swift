@@ -323,6 +323,8 @@ import TripwireCore
   finish?.resume()
   await task.value
   #expect(drained)
+  #expect(try store.noticeHeads().isEmpty)
+  #expect(try store.pages().allSatisfy { $0.lastCheckAt == nil })
   #expect(scheduler.checking.isEmpty)
 }
 

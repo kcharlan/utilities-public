@@ -875,7 +875,8 @@ func splitBaselineNeverSeedsUnprovenCopies(value: String, images: Bool) throws {
   #expect(learning.observe(variation, rows: []).promote.count == CheckEvaluator.automaticNoiseLimit)
 }
 
-@Test func ignoringOneCountdownRemovalKeepsTheOtherOnTheCard() throws {
+@Test(arguments: ["both", "ignore", "seen"])
+func ignoringOneCountdownRemovalKeepsTheOtherOnTheCard(action: String) throws {
   try withScratchDirectory { home in
     let db = TripwirePaths(home: home).database
     let store = try Store.open(db, mode: .readWrite)
@@ -896,6 +897,24 @@ func splitBaselineNeverSeedsUnprovenCopies(value: String, images: Bool) throws {
       return try #require(try s.apply(decision, to: id, expectedRevision: page.revision, at: now))
     }
     _ = try visit([first, second])
+    if action != "both" {
+      let survivor = action == "ignore" ? first : second
+      let removed = action == "ignore" ? second : first
+      _ = try visit([survivor])
+      let card = try #require(try visit([survivor]).openChange)
+      #expect(card.capture?.textLines == ["Home", survivor])
+      #expect(card.difference.removedLines == [removed])
+      if action == "ignore" {
+        try store.ignore(value: removed, kind: .text, pageID: id, changeID: card.id, revision: card.revision, at: now)
+      } else {
+        try store.markSeen(pageID: id, changeID: card.id, revision: card.revision, at: now)
+        #expect(try store.page(id)?.baseline?.textLines == ["Home", survivor])
+      }
+      #expect(try store.page(id)?.openChange == nil)
+      #expect(try visit([survivor]).openChange == nil)
+      #expect(try visit([survivor]).openChange == nil)
+      return
+    }
     _ = try visit([])
     let card = try #require(try visit([]).openChange)
     #expect(Set(card.difference.removedLines) == [first, second])
@@ -924,5 +943,38 @@ func splitBaselineNeverSeedsUnprovenCopies(value: String, images: Bool) throws {
       Issue.record("Expected fresh baseline"); return
     }
     #expect(fresh.textLines == ["Home"])
+  }
+}
+
+@Test func acknowledgedFailureRecoversOnceAndOldAcceptanceCannotReplaceIt() throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    let now = Date(timeIntervalSince1970: 1000)
+    let store = try Store.open(db, mode: .readWrite)
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    func visit(_ load: LoadResult) throws {
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 1)
+      page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+    }
+    try visit(.failed(.timeout))
+    let old = try #require(store.noticeHeads().first)
+    try store.acknowledgeFailure(pageID: page.id, at: now)
+    #expect(try store.noticeHeads().isEmpty)
+    page = try #require(try store.page(page.id))
+    let success = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString, rawText: "Intro", rawImages: []))
+    try visit(success)
+    try visit(success)
+    let reopened = try Store.open(db, mode: .readWrite)
+    try reopened.acceptNotice(old)
+    let recovery = try #require(reopened.noticeHeads().first)
+    #expect(recovery.kind == .recovery && recovery.episode == old.episode && !recovery.accepted)
+    try reopened.acceptNotice(recovery)
+    #expect(try store.noticeHeads().first?.accepted == true)
+    try visit(.failed(.timeout))
+    #expect(try store.noticeHeads().first?.episode != old.episode)
+    try store.deletePage(pageID: page.id)
+    #expect(try reopened.noticeHeads().isEmpty)
   }
 }

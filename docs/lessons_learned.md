@@ -1,5 +1,23 @@
 # Lessons learned
 
+## 2026-12-16: Check scope and occurrence identity before updating Tripwire
+
+A refusal status cannot establish that a required root or frame loaded.
+Check that constraint at the shared fallback for both extraction failure
+and rotating content. When countdown readings share a label, pair exact
+copies first so the saved card and its removal list cannot claim the same
+copy. Test both Ignore and Seen after just one of two copies disappears.
+During notification reconciliation, keep a failed write visible for Retry
+and continue processing the other requests.
+
+## 2026-12-16: Track Tripwire notification delivery by revision
+
+Posting a banner after committing a check can lose the alert on interruption.
+Write the pending request with the check, reconcile pending and delivered IDs
+on launch, and record acceptance only for the matching request. Give every
+revision a distinct ID so withdrawing a late completion cannot remove its
+replacement. A recovery needs its own record after the failure has cleared.
+
 ## 2026-12-16: Keep Tripwire pair variation separate from accepted counts
 
 One mismatched load could permanently hide the next real addition. At first

@@ -99,6 +99,7 @@ import WebKit
         model.recordChanged = { [weak notificationEffects] before, after in notificationEffects?.changed(before: before, after: after) }
         effects.add(notificationEffects)
         self.notificationEffects = notificationEffects
+        // Reconciliation may post immediately, so install the foreground delegate first.
         notificationService.install(delegate: notifier)
         notifier.start()
         memoryNotices = MemoryNotices(notifier: notifier, currentLimit: { [weak model] in model?.checksAtOnce ?? 1 })

@@ -191,6 +191,10 @@ final class FixtureServer: @unchecked Sendable {
         type = "text/html"
         extra = "Cache-Control: max-age=3600\r\n"
         body = "<!doctype html><body><p>synthetic token \(serial)</p></body>"
+      case let route where route.hasPrefix("/required?"):
+        status = "200 OK"
+        type = "text/html"
+        body = route.hasSuffix("shell") ? "<!doctype html><body></body>" : "<!doctype html><body>Intro<br>A</body>"
       case "/shell":
         status = "200 OK"
         type = "text/html"
@@ -393,6 +397,21 @@ final class FixtureServer: @unchecked Sendable {
       }
     }
     return page
+  }
+  let required = WatchOptions(ignoredPageQueryNames: ["mode"], retainedImageQueryNames: [], requiredText: "Intro")!
+  var protectedPage = try store.addPage(name: "Synthetic", url: url("/required?mode=full"),
+    mode: .any, phrase: nil, intervalSeconds: nil, options: required, at: now)
+  for (mode, failures) in [("full", 0), ("shell", 1), ("shell", 2), ("full", 0)] {
+    now = protectedPage.nextCheckAt!
+    let route = url("/required?mode=" + mode)
+    let first = await loader.load(route, policy: .init(options: required))
+    let second = await loader.load(route, policy: .init(options: required))
+    let decision = CheckEvaluator.evaluate(protectedPage.snapshot(noise: Noise(), userNoise: Noise()),
+      first: first, second: second, beganAt: now, failuresBeforeAlert: 3)
+    guard let saved = try store.apply(decision, to: protectedPage.id, expectedRevision: protectedPage.revision, at: now),
+      saved.consecutiveFailures == failures, saved.openChange == nil, saved.baseline?.textLines == ["Intro", "A"]
+    else { throw NSError(domain: "required label \(decision)", code: 1) }
+    protectedPage = saved
   }
   let preview = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400),
     configuration: loader.makeConfiguration())

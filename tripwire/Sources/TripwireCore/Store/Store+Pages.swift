@@ -153,6 +153,7 @@ extension Store {
       [.int(id), .date(at), .text(try StoreJSON.encode(capture))])
   }
   func closeChange(_ id: Int64, at: Date, resolution: String) throws -> Bool {
+    try discardNotice(id, channel: "change")
     let count = try run(
       "UPDATE changes SET closed_at=?,resolution=?,capture=NULL,captured_at=NULL WHERE page_id=? AND closed_at IS NULL",
       [.date(at), .text(resolution), .int(id)])
@@ -188,6 +189,7 @@ extension Store {
         try run("DELETE FROM baselines WHERE page_id=?", [.int(pageID)])
         _ = try closeChange(pageID, at: now, resolution: "reset")
         if addressChanged {
+          try discardNotice(pageID, channel: "failure")
           try run("DELETE FROM noise WHERE page_id=?", [.int(pageID)])
           try run(
             "UPDATE pages SET automatic_noise_location_key=NULL,consecutive_failures=0,failure_kind=NULL,failure_detail=NULL,failure_episode_id=NULL,failure_acknowledged=0,failure_notified=0 WHERE id=?",
@@ -348,6 +350,7 @@ extension Store {
                      revision: Int, at now: Date) throws {
     try transaction {
       let p = try currentCard(pageID, changeID, revision)
+      try discardNotice(pageID, channel: "change")
       guard p.mode == .any, let card = p.openChange, let baseline = p.baseline,
         let capture = card.capture, !value.isEmpty, card.difference.keys(kind).contains(value)
       else { throw StoreError.invalidData("This item is unavailable. Review the latest page.") }
@@ -431,6 +434,7 @@ extension Store {
         "UPDATE pages SET revision=revision+1,failure_acknowledged=1 WHERE id=? AND consecutive_failures>0 AND failure_acknowledged=0",
         [.int(pageID)]) > 0
       {
+        try discardNotice(pageID, channel: "failure")
         try event(pageID, at: now, text: "Acknowledged")
       }
     }
