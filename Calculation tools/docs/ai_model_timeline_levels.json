@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-11",
+ "checked": "2026-12-16",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -22,7 +22,8 @@
   "Mistral",
   "Xiaomi",
   "Ant Group (inclusionAI)",
-  "StepFun"
+  "StepFun",
+  "Reflection AI"
  ],
  "fields": [
   "general",
@@ -45,6 +46,376 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "Caramel-2",
+   "lab": "naklecha",
+   "date": "2026-12-16",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Gemini Decision 2",
+   "lab": "Google",
+   "date": "2026-12-15",
+   "level": 2,
+   "field": "other",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index v2.1, December 16: joint highest rounded score of 79."
+  },
+  {
+   "model": "Lyria 4",
+   "lab": "Google",
+   "date": "2026-12-15",
+   "level": 2,
+   "field": "audio",
+   "reason": "Roster lab, lead music model"
+  },
+  {
+   "model": "HappyOyster 1.5",
+   "lab": "Alibaba (Qwen)",
+   "date": "2026-12-15",
+   "level": 2,
+   "field": "world",
+   "reason": "Roster lab, lead world model"
+  },
+  {
+   "model": "Nemotron 3.5 Decision 8B (open weights)",
+   "lab": "NVIDIA",
+   "date": "2026-12-15",
+   "level": 3,
+   "field": "other",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "Nemotron 3.5 Decision (announcement)",
+    "date": "2026-12-01"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "PixVerse V7",
+   "lab": "PixVerse",
+   "date": "2026-12-15",
+   "level": 2,
+   "field": "video",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis text-to-video rank 1 on December 16."
+  },
+  {
+   "model": "Vapi Sapien",
+   "lab": "Vapi",
+   "date": "2026-12-15",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "FLiTo",
+   "lab": "Apple",
+   "date": "2026-12-15",
+   "level": 3,
+   "field": "image",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Sage-Decision-1.5 family",
+   "lab": "Shanghai AI Lab",
+   "date": "2026-12-15",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Kreflux-Reward-9B",
+   "lab": "Kreflux",
+   "date": "2026-12-15",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Phonon 4.5M / 6.8M / 13M",
+   "lab": "Gradium",
+   "date": "2026-12-15",
+   "level": 3,
+   "field": "audio",
+   "reason": "Variant: smaller on-device models",
+   "of": {
+    "model": "Phonon 31m / 40m family (open weights)",
+    "date": "2026-10-20"
+   },
+   "kind": "variant",
+   "label": "smaller on-device models"
+  },
+  {
+   "model": "DeepSeek-V4.1-Flash-1214",
+   "lab": "DeepSeek",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "general",
+   "reason": "Snapshot: dated revision",
+   "of": {
+    "model": "DeepSeek-V4.1-Flash",
+    "date": "2026-09-10"
+   },
+   "kind": "snapshot",
+   "label": "dated revision"
+  },
+  {
+   "model": "SenseNova 6.9 Flash",
+   "lab": "SenseNova",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Kling 4.5 Preview",
+   "lab": "Kuaishou",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "video",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "MiniMax-M4-Highspeed",
+   "lab": "MiniMax",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: faster hosted version",
+   "of": {
+    "model": "MiniMax M4",
+    "date": "2026-12-03"
+   },
+   "kind": "variant",
+   "label": "faster hosted version"
+  },
+  {
+   "model": "Suno v6.1",
+   "lab": "Suno",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Suno v6.1-wild",
+   "lab": "Suno",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "audio",
+   "reason": "Variant: wider melodic variation",
+   "of": {
+    "model": "Suno v6.1",
+    "date": "2026-12-14"
+   },
+   "kind": "variant",
+   "label": "wider melodic variation"
+  },
+  {
+   "model": "Seed3D 3.0",
+   "lab": "ByteDance",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "image",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Realtime1-Mini",
+   "lab": "Fish Audio",
+   "date": "2026-12-14",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis speech-to-speech results place the production system second on Big Bench Audio on December 16."
+  },
+  {
+   "model": "Realtime1-Mini-ATD",
+   "lab": "Fish Audio",
+   "date": "2026-12-14",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Bienenelfe-Mini",
+   "lab": "Aleph Alpha",
+   "date": "2026-12-12",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "SceneFields",
+   "lab": "NVIDIA",
+   "date": "2026-12-12",
+   "level": 3,
+   "field": "world",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Supra2.6 Pro Base",
+   "lab": "SupraLabs",
+   "date": "2026-12-12",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "GPT-6.3 Astra",
+   "lab": "OpenAI",
+   "date": "2026-12-11",
+   "level": 1,
+   "field": "general",
+   "reason": "Roster lab, top general model",
+   "evidence": "Artificial Analysis Intelligence Index rank 2 among current models on December 16, with a score of 64."
+  },
+  {
+   "model": "Inkling 2 Mini Base",
+   "lab": "Thinking Machines",
+   "date": "2026-12-11",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: base checkpoint",
+   "of": {
+    "model": "Inkling 2 Mini",
+    "date": "2026-11-20"
+   },
+   "kind": "variant",
+   "label": "base checkpoint"
+  },
+  {
+   "model": "ACE Music v1 Flash",
+   "lab": "ACE Music",
+   "date": "2026-12-11",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "The dedicated ACE-Music/ACE-Music-V1-Flash GitHub repository exceeded 2,800 stars by December 16."
+  },
+  {
+   "model": "Clef 2",
+   "lab": "Cloudflare",
+   "date": "2026-12-11",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Drex Max v2",
+   "lab": "Nace AI",
+   "date": "2026-12-11",
+   "level": 2,
+   "field": "other",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index v2.1, December 16: top ten with a score of 77."
+  },
+  {
+   "model": "Realtime1-Mini-Thinker",
+   "lab": "Fish Audio",
+   "date": "2026-12-11",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Contrastive KERMT v2.1",
+   "lab": "NVIDIA",
+   "date": "2026-12-11",
+   "level": 3,
+   "field": "science",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Dexter-1 0.8B",
+   "lab": "Steelman Labs",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "coding",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "OCRia-nano-1.5",
+   "lab": "LlamaIndex",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "MAI Code 2.1 (announcement)",
+   "lab": "Microsoft",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "coding",
+   "reason": "Announced; no public access verified"
+  },
+  {
+   "model": "Qwen-SVG",
+   "lab": "Alibaba (Qwen)",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "general",
+   "reason": "Announced; no public access verified"
+  },
+  {
+   "model": "Forge-cyber-1 (limited preview)",
+   "lab": "Fireworks AI",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "coding",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Phonon (ten additional languages)",
+   "lab": "Gradium",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "audio",
+   "reason": "Variant: additional language checkpoints",
+   "of": {
+    "model": "Phonon 31m / 40m family (open weights)",
+    "date": "2026-10-20"
+   },
+   "kind": "variant",
+   "label": "additional language checkpoints"
+  },
+  {
+   "model": "Agnes Video 3.0 Preview",
+   "lab": "Agnes AI",
+   "date": "2026-12-09",
+   "level": 2,
+   "field": "video",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis text-to-video rank 3 on December 16."
+  },
+  {
+   "model": "FLUX 3.1 Video",
+   "lab": "Black Forest Labs",
+   "date": "2026-12-09",
+   "level": 3,
+   "field": "video",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "bison-1",
+   "lab": "Base Labs (Baseten)",
+   "date": "2026-11-20",
+   "level": 2,
+   "field": "other",
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index v2.1, December 16: Bison 31B scored 76, among the top ten."
+  },
+  {
+   "model": "groundhog-1",
+   "lab": "Base Labs (Baseten)",
+   "date": "2026-11-20",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
   {
    "model": "Kanana-2-o-1.3b",
    "lab": "Kakao",
@@ -268,9 +639,10 @@
    "model": "SubQ Snap 1.3",
    "lab": "Subquadratic",
    "date": "2026-12-07",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index v2.1, December 16: top ten with a score of 77."
   },
   {
    "model": "OpenThai 2.2.1",
@@ -453,9 +825,10 @@
    "model": "HappyWan",
    "lab": "Alibaba (Qwen)",
    "date": "2026-12-07",
-   "level": 3,
+   "level": 2,
    "field": "video",
-   "reason": "Distinct reference-video line with no verified ranking or usage evidence"
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis text-to-video rank 2 on December 16."
   },
   {
    "model": "HappyWan Prime",
@@ -842,9 +1215,10 @@
    "model": "Nemotron 3.5 Decision (announcement)",
    "lab": "NVIDIA",
    "date": "2026-12-01",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Announced; no public access verified"
+   "reason": "first decision model from a roster lab",
+   "evidence": "NVIDIA released its first decision model as downloadable weights on December 15."
   },
   {
    "model": "Nemotron 4 family (announcement)",
@@ -3384,9 +3758,10 @@
    "model": "Microsoft-Decision-1",
    "lab": "Microsoft",
    "date": "2026-10-09",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index v2.1, December 16: the 1.1 revision placed tenth with a score of 68."
   },
   {
    "model": "Clef-omni",
@@ -3544,9 +3919,10 @@
    "model": "GLiDE",
    "lab": "Fastino",
    "date": "2026-09-30",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index v2.1, December 16: the v1.3 revision shared the highest rounded score of 79."
   },
   {
    "model": "Mercury Voice",
@@ -3727,10 +4103,10 @@
    "model": "Beam (restricted preview)",
    "lab": "Reflection AI",
    "date": "2026-10-05",
-   "level": 2,
+   "level": 1,
    "field": "general",
-   "reason": "Independent evidence",
-   "evidence": "intelligence index rank 42 (score 18); covered by Bloomberg, Axios, The Information and VentureBeat; rank 4 by usage in OpenCode; five hosting providers"
+   "reason": "Roster lab, top general model",
+   "evidence": "Reflection AI joined the roster on December 16. Beam was its flagship at launch and became publicly available in October."
   },
   {
    "model": "EmbeddingGemma 2",
@@ -7520,6 +7896,50 @@
   "Subquadratic": {
    "about": "AI company that builds the SubQ Snap decision models and long-context language models.",
    "source": "https://subq.ai/"
+  },
+  "naklecha": {
+   "about": "Independent developer who publishes the Caramel speech models.",
+   "source": "https://huggingface.co/naklecha/caramel-2"
+  },
+  "PixVerse": {
+   "about": "AI video platform that offers generation tools through web and mobile apps and an API.",
+   "source": "https://pixverse.ai/en/blog/pixverse-unveils-v7"
+  },
+  "Vapi": {
+   "about": "Voice AI platform for building and operating conversational agents.",
+   "source": "https://vapi.ai/blog/introducing-vapi-sapien"
+  },
+  "Kreflux": {
+   "about": "AI team building reward models for evaluating reasoning traces.",
+   "source": "https://huggingface.co/Kreflux-AI/Kreflux-Reward-9B"
+  },
+  "SupraLabs": {
+   "about": "Research team publishing small hybrid language models in the Supra series.",
+   "source": "https://huggingface.co/SupraLabs/Supra2.6-Pro-Base"
+  },
+  "ACE Music": {
+   "about": "Music AI team that builds models for generating songs and running them locally.",
+   "source": "https://acemusic.ai/acemusic-v1-flash/"
+  },
+  "Nace AI": {
+   "about": "AI company that makes the Drex family of decision models.",
+   "source": "https://www.nace.ai/blog/drex-max-v2"
+  },
+  "Steelman Labs": {
+   "about": "AI team building vision-language-action models for computer use.",
+   "source": "https://huggingface.co/SteelmanLabs/Dexter-1-0.8B"
+  },
+  "Agnes AI": {
+   "about": "AI company offering multimodal generation models and an API for video creation.",
+   "source": "https://x.com/agnesai_sapiens/status/2130592658112340330"
+  },
+  "Base Labs (Baseten)": {
+   "about": "Baseten’s research group developing open decision models.",
+   "source": "https://huggingface.co/baselabs/bison-1"
+  },
+  "Fastino": {
+   "about": "AI company that develops the GLiDE family of decision models.",
+   "source": "https://fastino.ai/blog/glide-decision-model-family"
   }
  },
  "reasonText": {

@@ -1,0 +1,636 @@
+{
+  "checked": "2026-12-16",
+  "latestRelease": "2026-12-16",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_11.json",
+  "preservedHistoricalRows": 816,
+  "additions": [
+    {
+      "model": "Caramel-2",
+      "lab": "naklecha",
+      "date": "2026-12-16",
+      "tier": "open-weights",
+      "note": "Local 1.1B text-to-speech model with two English voices. It can generate laughter, pauses and hesitations on Apple silicon.",
+      "source": "https://huggingface.co/naklecha/caramel-2"
+    },
+    {
+      "model": "Gemini Decision 2",
+      "lab": "Google",
+      "date": "2026-12-15",
+      "tier": "specialty",
+      "note": "Scores a set of options from text, images, audio, video or PDFs. Available through the Decisions API in AI Studio and in public preview for business users.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/gemini-models/gemini-decision-2/"
+    },
+    {
+      "model": "Lyria 4",
+      "lab": "Google",
+      "date": "2026-12-15",
+      "tier": "specialty",
+      "note": "Music generation and editing model in Google Flow Music. Musicians can start with a recording, change the arrangement and edit individual stems.",
+      "source": "https://blog.google/innovation-and-ai/models-and-research/google-deepmind/lyria-4/"
+    },
+    {
+      "model": "HappyOyster 1.5",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-15",
+      "tier": "specialty",
+      "note": "Interactive world model that lets users direct a running scene with text commands in real time.",
+      "source": "https://x.com/AlibabaGroup/status/2132787333808455908"
+    },
+    {
+      "model": "Nemotron 3.5 Decision 8B (open weights)",
+      "lab": "NVIDIA",
+      "date": "2026-12-15",
+      "tier": "open-weights",
+      "note": "NVIDIA released the 8B decision model in BF16 and NVFP4 for scoring choices in agent workflows.",
+      "source": "https://developer.nvidia.com/blog/nvidia-nemotron-3-5-decision-brings-fast-accurate-decisions-to-ai-agents/"
+    },
+    {
+      "model": "PixVerse V7",
+      "lab": "PixVerse",
+      "date": "2026-12-15",
+      "tier": "specialty",
+      "note": "Video model released on the web, mobile and API. A beta mode generates continuous scenes up to a minute long with synchronized audio.",
+      "source": "https://pixverse.ai/en/blog/pixverse-unveils-v7"
+    },
+    {
+      "model": "Vapi Sapien",
+      "lab": "Vapi",
+      "date": "2026-12-15",
+      "tier": "specialty",
+      "note": "Language model for live phone conversations, selectable in Vapi’s voice agent builder.",
+      "source": "https://vapi.ai/blog/introducing-vapi-sapien"
+    },
+    {
+      "model": "FLiTo",
+      "lab": "Apple",
+      "date": "2026-12-15",
+      "tier": "open-weights",
+      "note": "Research model that reconstructs a 3D object from a single image in one pass and decodes it into 3D Gaussians.",
+      "source": "https://huggingface.co/apple/FLiTo"
+    },
+    {
+      "model": "Sage-Decision-1.5 family",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-12-15",
+      "tier": "open-weights",
+      "note": "Five multimodal decision checkpoints from 0.8B to 27B that score structured choices from a shared input.",
+      "source": "https://huggingface.co/internlm/Sage-Decision-1.5-27B"
+    },
+    {
+      "model": "Kreflux-Reward-9B",
+      "lab": "Kreflux",
+      "date": "2026-12-15",
+      "tier": "open-weights",
+      "note": "Text-only reward model derived from Qwen3.5-9B that scores a response in one forward pass.",
+      "source": "https://huggingface.co/Kreflux-AI/Kreflux-Reward-9B"
+    },
+    {
+      "model": "Phonon 4.5M / 6.8M / 13M",
+      "lab": "Gradium",
+      "date": "2026-12-15",
+      "tier": "open-weights",
+      "note": "Three smaller on-device speech checkpoints with a compact audio decoder for offline synthesis.",
+      "source": "https://gradium.ai/blog/phonon-gets-smaller-dec-2026"
+    },
+    {
+      "model": "DeepSeek-V4.1-Flash-1214",
+      "lab": "DeepSeek",
+      "date": "2026-12-14",
+      "tier": "open-weights",
+      "note": "Updated Flash checkpoint with improved coding and reasoning results. DeepSeek also rolled it out on the web, in the app and behind the existing API name.",
+      "source": "https://api-docs.deepseek.com/updates/"
+    },
+    {
+      "model": "SenseNova 6.9 Flash",
+      "lab": "SenseNova",
+      "date": "2026-12-14",
+      "tier": "mid",
+      "note": "Hosted multimodal model that combines understanding and generation, including 3D content and video generated from code.",
+      "source": "https://x.com/SenseTime_AI/status/2132476772667343016"
+    },
+    {
+      "model": "Kling 4.5 Preview",
+      "lab": "Kuaishou",
+      "date": "2026-12-14",
+      "tier": "specialty",
+      "note": "Subscriber preview of the video model on the web, with API access for selected developers and enterprise customers.",
+      "source": "https://x.com/Kling_ai/status/2132491106470564172"
+    },
+    {
+      "model": "MiniMax-M4-Highspeed",
+      "lab": "MiniMax",
+      "date": "2026-12-14",
+      "tier": "flagship",
+      "note": "Separately priced API variant of M4 for faster text generation.",
+      "source": "https://x.com/MiniMax_AI/status/2132492682094133596"
+    },
+    {
+      "model": "Suno v6.1",
+      "lab": "Suno",
+      "date": "2026-12-14",
+      "tier": "specialty",
+      "note": "Music model rolling out to subscribers with clearer vocals and more control over how songs follow prompts.",
+      "source": "https://suno.com/blog/v6-1-and-v6-1-wild-crisper-vocals-more-control-and-bigger-exploration"
+    },
+    {
+      "model": "Suno v6.1-wild",
+      "lab": "Suno",
+      "date": "2026-12-14",
+      "tier": "specialty",
+      "note": "Companion model that explores a wider range of melodies across takes from the same prompt.",
+      "source": "https://suno.com/blog/v6-1-and-v6-1-wild-crisper-vocals-more-control-and-bigger-exploration"
+    },
+    {
+      "model": "Seed3D 3.0",
+      "lab": "ByteDance",
+      "date": "2026-12-14",
+      "tier": "specialty",
+      "note": "Generates 3D assets from one or more views, with local part editing and textures up to 8K. Released on the Jimeng website.",
+      "source": "https://seed.bytedance.com/zh/blog/%E7%BB%86%E8%8A%82%E6%9B%B4%E6%B8%85%E6%99%B0-%E7%94%9F%E6%88%90%E6%9B%B4%E5%8F%AF%E6%8E%A7-seed3d-3-0-%E6%AD%A3%E5%BC%8F%E5%8F%91%E5%B8%83"
+    },
+    {
+      "model": "Realtime1-Mini",
+      "lab": "Fish Audio",
+      "date": "2026-12-14",
+      "tier": "open-weights",
+      "note": "Open voice agent that can listen while speaking. Its streaming language model works with a turn detector and a speech synthesizer.",
+      "source": "https://fish.audio/blog/fish-audio-realtime1-mini/"
+    },
+    {
+      "model": "Realtime1-Mini-ATD",
+      "lab": "Fish Audio",
+      "date": "2026-12-14",
+      "tier": "open-weights",
+      "note": "Streaming turn detector that identifies when a speaker yields the floor or interrupts the agent.",
+      "source": "https://huggingface.co/fishaudio/realtime1-mini-atd"
+    },
+    {
+      "model": "Bienenelfe-Mini",
+      "lab": "Aleph Alpha",
+      "date": "2026-12-12",
+      "tier": "open-weights",
+      "note": "English and German reasoning model with 11.9B total and 650M active parameters. Apache-2.0 checkpoints cover multiple training stages.",
+      "source": "https://aleph-alpha.com/en/blog/bienenelfe-mini/"
+    },
+    {
+      "model": "SceneFields",
+      "lab": "NVIDIA",
+      "date": "2026-12-12",
+      "tier": "open-weights",
+      "note": "Shared stereo vision checkpoint for depth estimation, object and robot detection and segmentation.",
+      "source": "https://huggingface.co/nvidia/scenefields"
+    },
+    {
+      "model": "Supra2.6 Pro Base",
+      "lab": "SupraLabs",
+      "date": "2026-12-12",
+      "tier": "open-weights",
+      "note": "85M-parameter research checkpoint mixing recurrent and attention layers, trained on 22.5 billion tokens with an 8K context.",
+      "source": "https://huggingface.co/SupraLabs/Supra2.6-Pro-Base"
+    },
+    {
+      "model": "GPT-6.3 Astra",
+      "lab": "OpenAI",
+      "date": "2026-12-11",
+      "tier": "flagship",
+      "note": "Flagship reasoning model for coding, analysis and research. Released in ChatGPT, Codex and the OpenAI API.",
+      "source": "https://openai.com/index/introducing-gpt-6-3-astra/"
+    },
+    {
+      "model": "Inkling 2 Mini Base",
+      "lab": "Thinking Machines",
+      "date": "2026-12-11",
+      "tier": "open-weights",
+      "note": "Base checkpoint before post-training, released for research on how training changes model behavior.",
+      "source": "https://thinkingmachines.ai/news/inkling-2-mini-base/"
+    },
+    {
+      "model": "ACE Music v1 Flash",
+      "lab": "ACE Music",
+      "date": "2026-12-11",
+      "tier": "open-weights",
+      "note": "Downloadable music model trained for local generation of songs from descriptions or lyrics.",
+      "source": "https://acemusic.ai/acemusic-v1-flash/"
+    },
+    {
+      "model": "Clef 2",
+      "lab": "Cloudflare",
+      "date": "2026-12-11",
+      "tier": "open-weights",
+      "note": "Decision model that scores options using text, structured data or up to 32 images. Available on Workers AI and as Apache-2.0 weights.",
+      "source": "https://developers.cloudflare.com/changelog/post/2026-12-11-clef-2-workers-ai/"
+    },
+    {
+      "model": "Drex Max v2",
+      "lab": "Nace AI",
+      "date": "2026-12-11",
+      "tier": "specialty",
+      "note": "Generally available decision model that reads documents, images and text to choose between supplied options.",
+      "source": "https://www.nace.ai/blog/drex-max-v2"
+    },
+    {
+      "model": "Realtime1-Mini-Thinker",
+      "lab": "Fish Audio",
+      "date": "2026-12-11",
+      "tier": "open-weights",
+      "note": "Streaming speech-to-text reasoning checkpoint with 35B total and 3B active parameters. It can produce replies or tool calls directly from audio.",
+      "source": "https://huggingface.co/fishaudio/realtime1-mini-thinker"
+    },
+    {
+      "model": "Contrastive KERMT v2.1",
+      "lab": "NVIDIA",
+      "date": "2026-12-11",
+      "tier": "open-weights",
+      "note": "Updated graph transformer for molecular representations with a revised training corpus and corrected graph padding.",
+      "source": "https://huggingface.co/nvidia/NV-KERMT-70M-v2-1"
+    },
+    {
+      "model": "Dexter-1 0.8B",
+      "lab": "Steelman Labs",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Computer-use model that watches screen video and carries out a short instruction through mouse gestures.",
+      "source": "https://huggingface.co/SteelmanLabs/Dexter-1-0.8B"
+    },
+    {
+      "model": "OCRia-nano-1.5",
+      "lab": "LlamaIndex",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Rebuilt text recognition pipeline for CPU inference in LiteParse. Downloadable weights carry a custom license.",
+      "source": "https://www.llamaindex.ai/blog/introducing-ocria-nano-1-5"
+    },
+    {
+      "model": "MAI Code 2.1 (announcement)",
+      "lab": "Microsoft",
+      "date": "2026-12-10",
+      "tier": "specialty",
+      "note": "Microsoft previewed its next coding model ahead of wider access through developer tools.",
+      "source": "https://x.com/MicrosoftAI/status/2131059553689280603"
+    },
+    {
+      "model": "Qwen-SVG",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-10",
+      "tier": "specialty",
+      "note": "Research model that represents visual content, language and audio as code. The team published a report without downloadable weights.",
+      "source": "https://qwen.ai/blog?id=qwen-svg"
+    },
+    {
+      "model": "Forge-cyber-1 (limited preview)",
+      "lab": "Fireworks AI",
+      "date": "2026-12-10",
+      "tier": "specialty",
+      "note": "Specialized code repair research model offered to selected preview participants.",
+      "source": "https://fireworks.ai/research/hardening-our-codebase-with-forge-cyber-1-a-specialized-model-for-vulnerability-repair"
+    },
+    {
+      "model": "Phonon (ten additional languages)",
+      "lab": "Gradium",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "New downloadable speech checkpoints expand the on-device family from five languages to fifteen.",
+      "source": "https://gradium.ai/blog/phonon-15-languages-dec-2026"
+    },
+    {
+      "model": "Agnes Video 3.0 Preview",
+      "lab": "Agnes AI",
+      "date": "2026-12-09",
+      "tier": "specialty",
+      "note": "Text-to-video preview offered through the Agnes API. The maker announced its benchmark result on December 9.",
+      "source": "https://x.com/agnesai_sapiens/status/2130592658112340330"
+    },
+    {
+      "model": "FLUX 3.1 Video",
+      "lab": "Black Forest Labs",
+      "date": "2026-12-09",
+      "tier": "specialty",
+      "note": "Hosted video generation model that can use reference images to keep characters and products consistent across shots.",
+      "source": "https://bfl.ai/blog/flux-3-1-video"
+    },
+    {
+      "model": "bison-1",
+      "lab": "Base Labs (Baseten)",
+      "date": "2026-11-20",
+      "tier": "open-weights",
+      "note": "31B decision checkpoint that scores a set of choices from a prompt.",
+      "source": "https://huggingface.co/baselabs/bison-1"
+    },
+    {
+      "model": "groundhog-1",
+      "lab": "Base Labs (Baseten)",
+      "date": "2026-11-20",
+      "tier": "open-weights",
+      "note": "Decision model based on Gemma 4 26B-A4B with a 128K context. Released alongside bison-1 for classification and routing.",
+      "source": "https://www.baseten.co/blog/meet-bison-1-and-groundhog-1/"
+    }
+  ],
+  "corrections": [],
+  "dateEvidence": [
+    {
+      "models": [
+        "Caramel-2"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/naklecha/caramel-2/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-16."
+    },
+    {
+      "models": [
+        "FLiTo"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/apple/FLiTo/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-15."
+    },
+    {
+      "models": [
+        "Sage-Decision-1.5 family"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/internlm/Sage-Decision-1.5-27B/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-15."
+    },
+    {
+      "models": [
+        "Kreflux-Reward-9B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Kreflux-AI/Kreflux-Reward-9B/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-15."
+    },
+    {
+      "models": [
+        "Realtime1-Mini-ATD"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/fishaudio/realtime1-mini-atd/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-14."
+    },
+    {
+      "models": [
+        "SceneFields"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/nvidia/scenefields/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-12."
+    },
+    {
+      "models": [
+        "Supra2.6 Pro Base"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/SupraLabs/Supra2.6-Pro-Base/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-12."
+    },
+    {
+      "models": [
+        "Realtime1-Mini-Thinker"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/fishaudio/realtime1-mini-thinker/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-11."
+    },
+    {
+      "models": [
+        "Contrastive KERMT v2.1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/nvidia/NV-KERMT-70M-v2-1/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-12-11."
+    },
+    {
+      "models": [
+        "bison-1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/baselabs/bison-1/commits/main"
+      ],
+      "result": "Maker checkpoint publication on 2026-11-20."
+    },
+    {
+      "models": [
+        "Realtime1-Mini",
+        "Realtime1-Mini-Thinker",
+        "Realtime1-Mini-ATD"
+      ],
+      "sourceURLs": [
+        "https://fish.audio/blog/fish-audio-realtime1-mini/",
+        "https://artificialanalysis.ai/speech-to-speech/"
+      ],
+      "result": "The standalone Thinker weights precede the December 14 release of the complete voice agent and its turn detector."
+    },
+    {
+      "models": [
+        "Agnes Video 3.0 Preview"
+      ],
+      "sourceURLs": [
+        "https://x.com/agnesai_sapiens/status/2130592658112340330",
+        "https://www.prnewswire.com/apac/news-releases/agnes-video-3-0-preview-ranks-1-on-the-artificial-analysis-text-to-video-leaderboard-302964476.html"
+      ],
+      "result": "The December 11 maker statement explicitly dates the announcement to December 9 and confirms API access."
+    },
+    {
+      "models": [
+        "FLUX 3.1 Video"
+      ],
+      "sourceURLs": [
+        "https://bfl.ai/blog"
+      ],
+      "result": "The maker’s blog index dates the introduction to December 9."
+    },
+    {
+      "models": [
+        "ACE Music v1 Flash"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/commits/main",
+        "https://github.com/ACE-Music/ACE-Music-V1-Flash"
+      ],
+      "result": "The maker uploaded the weights on December 11. The dedicated repository also meets the adoption threshold."
+    },
+    {
+      "models": [
+        "DeepSeek-V4.1-Flash-1214",
+        "Nemotron 3.5 Decision 8B (open weights)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214",
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16/commits/main"
+      ],
+      "result": "Both hosted launches have matching downloadable checkpoints."
+    },
+    {
+      "models": [
+        "Qwen-SVG"
+      ],
+      "sourceURLs": [
+        "https://github.com/QwenLM/Qwen-SVG/commits/main"
+      ],
+      "result": "Use the December 10 formal announcement. The earlier repository preparation predates the addition of the launch links."
+    },
+    {
+      "models": [
+        "HappyOyster 1.5",
+        "SenseNova 6.9 Flash",
+        "Kling 4.5 Preview",
+        "MiniMax-M4-Highspeed",
+        "MAI Code 2.1 (announcement)"
+      ],
+      "sourceURLs": [
+        "https://newaimodels.org/releases/2026-12",
+        "https://kling.ai/blog/kling45preview-is-now-live-subscribers-get-early-access",
+        "https://www.sensetime.com/en/news/sensenova-6-9-flash-20261216-1725"
+      ],
+      "result": "Use the makers’ dated announcement posts linked in the rows. The release log identifies the original posts. Later product recaps do not change those dates."
+    }
+  ],
+  "exclusions": [
+    {
+      "candidate": "Juice-1 and Qwen3.8-Flash-Next on OpenRouter",
+      "reason": "Additional gateway listings for models already recorded.",
+      "sources": [
+        "https://openrouter.ai/juice/juice-1",
+        "https://openrouter.ai/qwen/qwen3.8-flash-next"
+      ]
+    },
+    {
+      "candidate": "Toolcall Fast",
+      "reason": "Same checkpoint with a lower input cap. No separate dated maker release verified.",
+      "sources": [
+        "https://openrouter.ai/scaledown/toolcall-fast:free"
+      ]
+    },
+    {
+      "candidate": "Beam 2.0 pre-RL checkpoint and Nex N3-Flash-Preview",
+      "reason": "Independent evaluation dates do not establish a dated maker release or announcement.",
+      "sources": [
+        "https://artificialanalysis.ai/articles/beam-2-0-pre-rl-checkpoint",
+        "https://artificialanalysis.ai/leaderboards/models"
+      ]
+    },
+    {
+      "candidate": "GLiDE v1.3 and Solon 1.0",
+      "reason": "No exact day verified from the makers for these board entries. Fastino confirms the revision in a December update.",
+      "sources": [
+        "https://fastino.ai/blog/glide-decision-model-family",
+        "https://www.sciforium.ai/models"
+      ]
+    },
+    {
+      "candidate": "Hy3D 3.6 flash",
+      "reason": "The documentation carries an edit timestamp. A distinct launch day could not be confirmed.",
+      "sources": [
+        "https://cloud.tencent.com/document/product/1823/142355"
+      ]
+    },
+    {
+      "candidate": "AlphaFold Kinome",
+      "reason": "Research results and a database without a separate model release.",
+      "sources": [
+        "https://deepmind.google/blog/alphafold-kinome-mapping-the-internal-wiring-of-the-cell/"
+      ]
+    },
+    {
+      "candidate": "MoGe weight mirrors",
+      "reason": "Microsoft dates MoGe-3 to August. December uploads do not establish a new model or broader access.",
+      "sources": [
+        "https://github.com/microsoft/MoGe"
+      ]
+    },
+    {
+      "candidate": "NVFP4 builds and Bienenelfe GGUF",
+      "reason": "Quantized builds of checkpoints already counted.",
+      "sources": [
+        "https://developer.nvidia.com/blog/nvidia-nemotron-3-5-decision-brings-fast-accurate-decisions-to-ai-agents/",
+        "https://aleph-alpha.com/en/blog/bienenelfe-mini/"
+      ]
+    },
+    {
+      "candidate": "Qwen-Audio-3.1-Live",
+      "reason": "The December 16 recap repeats an earlier announcement already recorded.",
+      "sources": [
+        "https://www.alibabacloud.com/blog/alibaba-unveils-happyoyster-1-5-world-model-and-qwen-audio-3-1-live-voice-model_603892"
+      ]
+    }
+  ],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month",
+      "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+      "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+      "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+      "https://artificialanalysis.ai/music/leaderboard/instrumental",
+      "https://openrouter.ai/rankings/image",
+      "https://openrouter.ai/rankings/video",
+      "https://openrouter.ai/rankings/speech",
+      "https://openrouter.ai/rankings/decisions",
+      "https://openrouter.ai/rankings/transcription",
+      "https://openrouter.ai/rankings/embeddings",
+      "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html",
+      "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index",
+      "https://artificialanalysis.ai/speech-to-speech/"
+    ],
+    "result": "Reflection AI joins the roster because Beam 2.0 (pre-RL) ranks 25th on the current intelligence board. Its benchmark appearance alone does not date a new release. All named authors with at least 1% of OpenRouter text requests for the week beginning December 7 were already members. Decision Index placements use the board’s default models."
+  },
+  "levelChanges": [
+    {
+      "model": "HappyWan",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-07",
+      "from": 3,
+      "to": 2,
+      "evidence": "Artificial Analysis text-to-video rank 2 on December 16."
+    },
+    {
+      "model": "Nemotron 3.5 Decision (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "from": 3,
+      "to": 2,
+      "evidence": "NVIDIA released its first decision model as downloadable weights on December 15."
+    },
+    {
+      "model": "SubQ Snap 1.3",
+      "lab": "Subquadratic",
+      "date": "2026-12-07",
+      "from": 3,
+      "to": 2,
+      "evidence": "Artificial Analysis Decision Index v2.1, December 16: top ten with a score of 77."
+    },
+    {
+      "model": "Microsoft-Decision-1",
+      "lab": "Microsoft",
+      "date": "2026-10-09",
+      "from": 3,
+      "to": 2,
+      "evidence": "Artificial Analysis Decision Index v2.1, December 16: the 1.1 revision placed tenth with a score of 68."
+    },
+    {
+      "model": "GLiDE",
+      "lab": "Fastino",
+      "date": "2026-09-30",
+      "from": 3,
+      "to": 2,
+      "evidence": "Artificial Analysis Decision Index v2.1, December 16: the v1.3 revision shared the highest rounded score of 79."
+    },
+    {
+      "model": "Beam (restricted preview)",
+      "lab": "Reflection AI",
+      "date": "2026-10-05",
+      "from": 2,
+      "to": 1,
+      "evidence": "Reflection AI joined the roster on December 16. Beam was its flagship at launch and became publicly available in October."
+    }
+  ]
+}
