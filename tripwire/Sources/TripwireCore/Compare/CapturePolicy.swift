@@ -13,6 +13,8 @@ public struct CapturePolicy: Equatable, Sendable {
     self.init(options: page.options, phrase: page.mode == .any ? nil : page.phrase)
   }
 
+  public var needsSearch: Bool { phrase != nil || options.requiredText != nil }
+
   func matches(in documents: [String]) -> [String: Bool] {
     let needles = Set([phrase, options.requiredText].compactMap { $0 })
     guard !needles.isEmpty else { return [:] }

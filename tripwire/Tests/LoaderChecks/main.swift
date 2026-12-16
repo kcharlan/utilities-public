@@ -82,6 +82,59 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case "/lazy-row":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><div style="height:8000px"></div>
+          <script>onscroll = () => {
+            if (scrollY > 0 && !document.querySelector('#row'))
+              document.body.insertAdjacentHTML('beforeend', '<div id="row">Available</div>');
+          };</script>
+          """
+      case "/trailing":
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body><main><div>Heading</div></main></body>"
+      case let route where route.hasPrefix("/slot?"):
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><main data-label="quoted ' row">
+          <div>Start End</div><div class="slot" style="color:red"><b>Available</b></div>
+          <section class="slot"><iframe src="/framed"></iframe></section>
+          <div id="outside"></div></main><div hidden id="hidden">hidden</div>
+          <script>
+          const mode = location.search;
+          if (mode.includes('gap')) {
+            document.querySelector('main > div').innerHTML = 'Start <span class="slot"></span> End';
+          }
+          const slots = document.querySelectorAll('.slot');
+          if (mode.includes('empty')) slots.forEach(e => e.remove());
+          else {
+            const fill = () => slots[0].innerHTML = '<b>Available</b><img width="60" height="60" src="/visible.svg">';
+            if (mode.includes('delay')) setTimeout(fill, 90); else fill();
+            if (mode.includes('rotate')) setInterval(() => {
+              slots[0].innerHTML = '<b>Sponsored carousel ' + Date.now() + '</b><img width="60" height="60" src="/hang">';
+              slots[1].style.height = Math.random()*500+'px';
+            }, 25);
+          }
+          if (mode.includes('edit')) outside.innerText = 'Available';
+          if (mode.includes('common')) outside.innerText = 'Independent';
+          if (mode.includes('first')) outside.innerText += '\\nFirst';
+          if (mode.includes('second')) outside.innerText += '\\nSecond';
+          if (mode.includes('image')) setTimeout(() => outside.insertAdjacentHTML('beforeend',
+            '<img width="60" height="60" src="/lazy.svg">'), 75);
+          </script>
+          """
+      case let route where route.hasPrefix("/rows?"):
+        status = "200 OK"
+        type = "text/html"
+        let swap = route.hasSuffix("swap")
+        body = """
+          <!doctype html><body><section id="first"><div>A</div><div>\(swap ? "Closed" : "Open")</div></section>
+          <section><div>\(route.contains("duplicate") ? "A" : "B")</div><div>\(swap ? "Open" : "Closed")</div></section></body>
+          """
       case "/sweep":
         status = "200 OK"
         type = "text/html"
@@ -298,7 +351,168 @@ final class FixtureServer: @unchecked Sendable {
   print("BENCH checks=\(checks) wall=\(elapsed) rssBytes=\(usage.ru_maxrss) mainUs=\(cpu) missing=\(missing)")
 }
 
+@MainActor func slotAndAvailability(_ url: (String) -> URL, _ dataStore: WKWebsiteDataStore) async throws {
+  let loader = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
+    tick: .milliseconds(75), stableTicks: 2, settleLimit: .milliseconds(1100)))
+  let slot = RegionRules(watch: #"[data-label="quoted ' row"]"#, exclude: [".slot", ".slot b", ".missing"])
+  func options(_ rules: RegionRules) -> WatchOptions {
+    WatchOptions(ignoredPageQueryNames: ["mode"], retainedImageQueryNames: [], requiredText: nil, regions: rules)!
+  }
+  func read(_ route: String, _ rules: RegionRules, phrase: String = "Available") async throws -> Capture {
+    let result = await loader.load(url(route), policy: .init(options: options(rules), phrase: phrase))
+    guard case .loaded(let capture) = result, capture.quality == .complete else {
+      throw NSError(domain: "region \(route) \(result)", code: 1)
+    }
+    return capture
+  }
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-slots-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  func sequence(_ base: Capture, _ pairs: [(Capture, Capture)], _ rules: RegionRules,
+                phrase: Bool = false, seen: Bool = false) throws -> PageRecord {
+    var page = try store.addPage(name: "Synthetic", url: URL(string: base.finalURL)!,
+      mode: phrase ? .textAppears : .any, phrase: phrase ? "Available" : nil,
+      intervalSeconds: nil, options: options(rules), at: now)
+    for (index, pair) in ([(base, base)] + pairs).enumerated() {
+      now.addTimeInterval(61)
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+        first: .loaded(pair.0), second: .loaded(pair.1), beganAt: now, failuresBeforeAlert: 3)
+      guard decision.newNoise == Noise(),
+        let saved = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now),
+        saved.consecutiveFailures == 0 else { throw NSError(domain: "slot \(decision)", code: 1) }
+      page = saved
+      if seen && index == 2 {
+        guard let change = page.openChange, !change.difference.removedImages.isEmpty else {
+          throw NSError(domain: "missing ad removal", code: 1)
+        }
+        try store.markSeen(pageID: page.id, changeID: change.id, revision: change.revision, at: now)
+        page = try store.page(page.id)!
+      }
+    }
+    return page
+  }
+  let preview = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400),
+    configuration: loader.makeConfiguration())
+  let previewResult = try await preview.evaluateJavaScript("""
+    document.body.innerHTML = '<main>Before <span class="slot" style="color:red">Promo</span> After</main>';
+    const target = document.querySelector('.slot');
+    const report = \(RegionRules(watch: "main", exclude: [".slot"]).script("return capture();", preview: true, search: true));
+    [report.included, report.excluded, report.documents[0] === 'Before After' ? 1 : 0,
+     target.getAttribute('style') === 'color:red' ? 1 : 0, target.getAnimations().length,
+     document.querySelector('main').getAnimations().length, document.body.innerText.includes('Promo') ? 1 : 0]
+    """)
+  guard previewResult as? [Int] == [1, 1, 1, 1, 1, 1, 1] else {
+    throw NSError(domain: "preview matches, highlights and restoration", code: 1)
+  }
+  // Alternate the trailing slot on every poll including the atomic capture.
+  // A timer could alias the polling interval and accidentally let the page settle.
+  let trailingRules = RegionRules(watch: "main", exclude: [".slot"])
+  let before = try await read("/trailing", trailingRules)
+  var polls = 0
+  let rotating = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
+    tick: .milliseconds(75), stableTicks: 2, settleLimit: .milliseconds(1100)), evaluate: { view, script, callback in
+      polls += 1
+      let mutation = """
+        (() => {
+          const main = document.querySelector('main'), slot = main.querySelector('.slot');
+          if (slot) slot.remove();
+          if (\(polls) === 3) main.insertAdjacentHTML('beforeend', '<div>Available</div>');
+          if (!slot) main.insertAdjacentHTML('beforeend', '<div class="slot">Sponsored</div>');
+        })();
+        """
+      view.evaluateJavaScript(mutation + script, in: nil, in: .defaultClient) { result in
+        switch result {
+        case .success(let value): callback(value, nil)
+        case .failure(let error): callback(nil, error)
+        }
+      }
+    })
+  let trailing = await rotating.load(url("/trailing"),
+    policy: .init(options: options(trailingRules), phrase: "Available"))
+  let lazy = await loader.load(url("/lazy-row"), policy: .init(options: options(.init(watch: "#row"))))
+  guard case .loaded(let row) = lazy, row.quality == .complete, row.textLines == ["Available"],
+    case .loaded(let edited) = trailing, edited.quality == .complete, polls >= 5,
+    Comparison.contains(edited, phrase: "Available")
+  else { throw NSError(domain: "lazy target \(lazy), trailing slot \(trailing)", code: 1) }
+  let confirmed = try sequence(before, [(edited, edited), (edited, edited)], trailingRules)
+  guard confirmed.openChange?.difference.addedLines == ["Available"] else {
+    throw NSError(domain: "missing edit alongside trailing slot", code: 1)
+  }
+  let baseline = try await read("/slot?mode=filled", slot)
+  let gap = try await read("/slot?mode=gap", slot, phrase: "Start End")
+  guard baseline.textLines == ["Start End"], baseline.imageURLs.isEmpty,
+    !Comparison.contains(gap, phrase: "Start End"), !Comparison.contains(baseline, phrase: "Available")
+  else { throw NSError(domain: "excluded text or frame", code: 1) }
+  let unmarked = try await read("/slot?mode=filled", .init())
+  for edit in ["", "-edit"] {
+    func capture(_ mode: String) async throws -> Capture { try await read("/slot?mode=" + mode + edit, slot) }
+    let empty = try await capture("empty"), full = try await capture("delay")
+    let churn = try await capture("rotate"), image = try await capture("rotate-image")
+    let expected = edit.isEmpty ? [] : ["Available"]
+    for pair in [(empty, full), (full, empty), (churn, full), (full, full), (churn, churn)] {
+      for phrase in [false, true] {
+        let page = try sequence(baseline, [pair, pair], slot, phrase: phrase)
+        guard (page.openChange == nil) == edit.isEmpty,
+          phrase || (page.openChange?.difference.addedLines ?? []) == expected,
+          page.openChange?.difference.addedImages.isEmpty != false
+        else { throw NSError(domain: "excluded churn \(edit)", code: 1) }
+      }
+    }
+    let genuine = try sequence(baseline, [(churn, image), (image, churn)], slot)
+    guard genuine.openChange?.difference.addedImages == [url("/lazy.svg").absoluteString],
+      genuine.openChange?.difference.addedLines == expected
+    else { throw NSError(domain: "genuine image", code: 1) }
+    let first = try await read("/slot?mode=empty-first" + (edit.isEmpty ? "" : "-common"), .init())
+    let second = try await read("/slot?mode=empty-second" + (edit.isEmpty ? "" : "-common"), .init())
+    let rotated = try sequence(unmarked, [(first, first), (second, second)], .init())
+    guard (rotated.openChange?.difference.removedLines.isEmpty == false) == !edit.isEmpty
+    else { throw NSError(domain: "common addition and rotating replacement \(edit): \(first.textLines), \(second.textLines), \(String(describing: rotated.openChange))", code: 1) }
+    for rules in [slot, RegionRules()] {
+      let absent = try await read("/slot?mode=empty" + edit, rules)
+      let back = try await read("/slot?mode=filled" + edit, rules)
+      let base = rules == slot ? baseline : unmarked
+      let removed = [(absent, absent), (absent, absent)]
+      let restored = removed + [(back, back), (back, back)]
+      let deletion = try sequence(base, removed, rules)
+      let returned = try sequence(base, restored, rules)
+      guard (deletion.openChange?.difference.removedImages.isEmpty == false) == (rules != slot),
+        (returned.openChange == nil) == edit.isEmpty,
+        returned.openChange?.difference.removedImages.isEmpty != false
+      else { throw NSError(domain: "slot restoration \(edit)", code: 1) }
+      if rules != slot {
+        let fresh = try sequence(base, restored, rules, seen: true)
+        guard fresh.openChange?.difference.addedImages == base.imageURLs else {
+          throw NSError(domain: "ad addition after acknowledgement", code: 1)
+        }
+      }
+    }
+  }
+  for rules in [RegionRules(), RegionRules(watch: "#first")] {
+    let old = try await read("/rows?mode=original", rules), swap = try await read("/rows?mode=swap", rules)
+    let page = try sequence(old, [(swap, swap), (swap, swap)], rules)
+    guard rules.watch == nil ? page.openChange == nil : page.openChange?.difference.addedLines == ["Closed"]
+    else { throw NSError(domain: "row swap", code: 1) }
+  }
+  let duplicate = try await read("/rows?mode=duplicate", .init(watch: "#first"))
+  let moved = try await read("/rows?mode=duplicate-swap", .init(watch: "#first"))
+  guard duplicate.textLines == ["A", "Open"], moved.textLines == ["A", "Closed"] else {
+    throw NSError(domain: "duplicate labels", code: 1)
+  }
+  let inner = try await read("/nested", .init(watch: "p", frames: ["iframe", "iframe"]))
+  guard inner.textLines == ["synthetic inner"] else { throw NSError(domain: "frame path", code: 1) }
+  for (route, rules) in [("/nested", RegionRules(watch: "p")), ("/nested", .init(frames: ["iframe"], exclude: ["body"])),
+    ("/cross", .init(frames: ["iframe"])), ("/slot?mode=filled", .init(watch: "#hidden")),
+    ("/nested", .init(watch: "#missing")), ("/nested", .init(exclude: ["body"])), ("/nested", .init(watch: "["))] {
+    guard case .loaded(let invalid) = await loader.load(url(route), policy: .init(options: options(rules))),
+      invalid.quality == .incomplete, invalid.incompleteReason != nil
+    else { throw NSError(domain: "invalid region \(rules)", code: 1) }
+  }
+}
+
 @MainActor func run() async throws {
+  umask(0o077)
   let server = try FixtureServer()
   defer {
     let unexpected = server.finish()
@@ -326,6 +540,7 @@ final class FixtureServer: @unchecked Sendable {
     settleLimit: .seconds(3))
   let dataStore = WKWebsiteDataStore.nonPersistent()
   let loader = PageLoader(dataStore: dataStore, timing: timing)
+  try await slotAndAvailability(url, dataStore)
   let config = loader.makeConfiguration()
   guard config.websiteDataStore === dataStore, !config.websiteDataStore.isPersistent else {
     throw NSError(domain: "data store identity", code: 1)

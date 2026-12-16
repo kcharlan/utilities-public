@@ -5,10 +5,13 @@ public struct WatchOptions: Codable, Equatable, Sendable {
   public let retainedImageQueryNames: Set<String>
   public let requiredText: String?
 
+  public let regions: RegionRules
+
   public init() {
     ignoredPageQueryNames = []
     retainedImageQueryNames = []
     requiredText = nil
+    regions = .init()
   }
 
   public init(from decoder: Decoder) throws {
@@ -16,14 +19,17 @@ public struct WatchOptions: Codable, Equatable, Sendable {
     guard let options = try WatchOptions(
       ignoredPageQueryNames: fields.decodeIfPresent([String].self, forKey: .ignoredPageQueryNames) ?? [],
       retainedImageQueryNames: fields.decodeIfPresent([String].self, forKey: .retainedImageQueryNames) ?? [],
-      requiredText: fields.decodeIfPresent(String.self, forKey: .requiredText))
+      requiredText: fields.decodeIfPresent(String.self, forKey: .requiredText),
+      regions: fields.decodeIfPresent(RegionRules.self, forKey: .regions) ?? .init())
     else {
       throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Empty query name"))
     }
     self = options
   }
 
-  public init?(ignoredPageQueryNames: [String], retainedImageQueryNames: [String], requiredText: String?) {
+  public init?(ignoredPageQueryNames: [String], retainedImageQueryNames: [String], requiredText: String?,
+               regions: RegionRules = .init()) {
+    self.regions = regions
     func names(_ raw: [String]) -> Set<String> {
       Set(raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
     }

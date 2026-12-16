@@ -39,6 +39,7 @@ struct PageDetailView: View {
         }
         if let coverage { GridRow { Text("Coverage").foregroundStyle(Theme.dim); Text(coverage) } }
         GridRow { Text("Alert me when").foregroundStyle(Theme.dim); Text(modeDescription) }
+        if let regionDescription { GridRow { Text("Region").foregroundStyle(Theme.dim); Text(regionDescription).textSelection(.enabled) } }
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
         GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(model.sessionPaused ? "Paused for sign-in" : ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id), screenPaused: model.checksPaused)) }
       }
@@ -68,6 +69,12 @@ struct PageDetailView: View {
   }
   func seen() { model.seen(page) }
   func acknowledge() { model.acknowledge(page.id) }
+  var regionDescription: String? {
+    let rules = page.options.regions
+    guard rules != RegionRules() else { return nil }
+    let path = (rules.frames + [rules.watch ?? "Whole document"]).joined(separator: " → ")
+    return ([path] + rules.exclude.map { "Exclude " + $0 }).joined(separator: "\n")
+  }
   var modeDescription: String {
     switch page.mode {
     case .any: "Anything changes"

@@ -88,3 +88,23 @@ import TripwireCore
   let paused = try #require(try store.page(id))
   #expect(paused.nextCheckAt == nil && paused.revision == reset.revision + 1)
 }
+
+@Test func regionRulesSurviveOptionDecoding() throws {
+  let data = Data(##"{"regions":{"watch":"#row","frames":["iframe"],"exclude":[".slot"]}}"##.utf8)
+  #expect(try JSONDecoder().decode(WatchOptions.self, from: data) != WatchOptions())
+  #expect(try JSONDecoder().decode(WatchOptions.self, from: Data("{}".utf8)) == WatchOptions())
+}
+
+@MainActor @Test func previewValidatesCSSWithoutSavingDraft() async throws {
+  var draft = PageDraft(name: "Synthetic", address: "https://example.invalid", mode: .any, phrase: "",
+    interval: nil, watch: #"[data-label="quoted ' row"]"#, frames: "iframe\n #inner ", exclusions: ".slot\n.slot p")
+  #expect(try await draft.selectorError() == nil)
+  let record = try draft.preview(at: Date(timeIntervalSince1970: 10))
+  #expect(record.id == -1 && record.options.regions.frames == ["iframe", "#inner"])
+  #expect(record.options.regions.exclude == [".slot", ".slot p"])
+  draft.exclusions = "body"
+  #expect(try await draft.selectorError() != nil)
+  draft.exclusions = ".slot"
+  draft.watch = "]; throw new Error('invalid')"
+  #expect(try await draft.selectorError() != nil)
+}

@@ -114,3 +114,17 @@ import TripwireCore
   #expect(Copy.failureDetail(for: page)?.contains("image did not load") == true)
   #expect(PageDetailView(model: model, page: page, now: now).coverage?.contains("Incomplete") == true)
 }
+
+@MainActor @Test func detailShowsFramePathAndExclusions() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-region-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let draft = PageDraft(name: "Synthetic", address: "https://example.invalid", mode: .any,
+    phrase: "", interval: nil, watch: "#row", frames: "#outer\n#inner", exclusions: ".sponsor")
+  let now = Date(timeIntervalSince1970: 10)
+  let id = try draft.save(store: store, pageID: nil, at: now)
+  let model = try PagesModel(store: store, kick: {})
+  let view = PageDetailView(model: model, page: try #require(try store.page(id)), now: now)
+  #expect(view.regionDescription == "#outer → #inner → #row\nExclude .sponsor")
+}

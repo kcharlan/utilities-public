@@ -40,6 +40,14 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
   public var options = WatchOptions()
   public var observedURL: String?
   public var confirmation = ConfirmationState()
+  public static let previewID: Int64 = -1
+  public static func preview(name: String, url: URL, mode: WatchMode, phrase: String?,
+                             interval: Int?, options: WatchOptions, at now: Date) -> PageRecord {
+    PageRecord(id: previewID, name: name, url: url, mode: mode, phrase: phrase, intervalSeconds: interval,
+      paused: true, revision: 0, createdAt: now, consecutiveFailures: 0,
+      failureAcknowledged: false, failureNotified: false, options: options)
+  }
+
   public var status: PageStatus {
     if paused { return .paused }
     if openChange != nil { return .changed }

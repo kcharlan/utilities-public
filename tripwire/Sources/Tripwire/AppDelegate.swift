@@ -141,6 +141,7 @@ import WebKit
                 self?.browsers.removeAll { $0 === browser }
                 self?.session?.windowsChanged()
               }
+              if page.id == PageRecord.previewID { browser.enablePreview() }
               self.browsers.append(browser)
               self.presentBrowser(browser)
             }

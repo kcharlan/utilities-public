@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 import TripwireCore
 
 enum PageDraftError: Error, Equatable {
@@ -29,6 +30,39 @@ struct PageDraft {
   var ignoredNames = ""
   var retainedNames = ""
   var requiredText = ""
+  var watch = ""
+  var frames = ""
+  var exclusions = ""
+
+  var regions: RegionRules {
+    func selectors(_ raw: String) -> [String] {
+      raw.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    let root = watch.trimmingCharacters(in: .whitespacesAndNewlines)
+    return RegionRules(watch: root.isEmpty ? nil : root, frames: selectors(frames), exclude: selectors(exclusions))
+  }
+
+  @MainActor func selectorError() async throws -> String? {
+    guard regions != RegionRules() else { return nil }
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    let view = WKWebView(frame: .zero, configuration: configuration)
+    return try await withCheckedThrowingContinuation { continuation in
+      view.evaluateJavaScript(regions.validation, in: nil, in: .defaultClient) { [view] result in
+        _ = view
+        do {
+          let message = try result.get() as? String ?? "Could not validate selectors."
+          continuation.resume(returning: message.isEmpty ? nil : message)
+        } catch { continuation.resume(throwing: error) }
+      }
+    }
+  }
+
+  func preview(at now: Date) throws -> PageRecord {
+    let (name, url, phrase, options) = try validate()
+    return .preview(name: name, url: url, mode: mode, phrase: phrase, interval: interval, options: options, at: now)
+  }
+
   func validate() throws -> (String, URL, String?, WatchOptions) {
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let phrase = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,7 +74,7 @@ struct PageDraft {
       text.isEmpty ? [] : text.components(separatedBy: ",")
     }
     guard let options = WatchOptions(ignoredPageQueryNames: names(ignoredNames),
-      retainedImageQueryNames: names(retainedNames), requiredText: requiredText)
+      retainedImageQueryNames: names(retainedNames), requiredText: requiredText, regions: regions)
     else { throw PageDraftError.queryNames }
     return (name, url, mode == .any ? nil : phrase, options)
   }

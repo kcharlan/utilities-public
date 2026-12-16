@@ -123,9 +123,10 @@ public struct Capture: Codable, Equatable, Sendable {
   }
 
   public static func make(status: Int, finalURL: String, documents: [String], rawImages: [String],
-                          policy: CapturePolicy, quality: Quality = .complete, reason: String? = nil) -> Capture {
+                          policy: CapturePolicy, searchSegments: [String]? = nil,
+                          quality: Quality = .complete, reason: String? = nil) -> Capture {
     let options = policy.options
-    let matches = policy.matches(in: documents)
+    let matches = policy.matches(in: searchSegments ?? documents)
     var issue = reason
     var lines: [String] = []
     var digests: [Int: String] = [:]

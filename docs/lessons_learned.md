@@ -1,5 +1,16 @@
 # Lessons learned
 
+## 2026-12-16: Filter Tripwire regions before sampling
+
+A recurring ad can disappear long enough to confirm a removal. Filtering
+only the final difference still lets churn block settling or teach the
+watch to ignore genuine copies elsewhere. Apply explicit exclusions before
+sampling layout, images and text. Preserve search boundaries at excluded
+gaps, and test both slot states alongside an independent edit. A trailing
+slot cannot split a phrase, so its presence must not change the readiness
+hash. Advance the scroll sweep even while a required row is missing so a
+lazy-loaded row can appear.
+
 ## 2026-12-16: Separate Tripwire previews from comparison evidence
 
 Equal text length and page height can hide replacements. Sample the content

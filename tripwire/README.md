@@ -48,6 +48,14 @@ macOS removes notifications asynchronously. If removal races a new post for the 
 
 Expand Advanced in the editor to require a stable label on both loads, ignore selected page query names when comparing destinations or retain selected image query names. Enter comma-separated, case-sensitive names. The request still uses the full address. Remaining query items keep their order and duplicates. Hash routes starting with `#/` or `#!` identify distinct destinations. Ordinary anchors are ignored. Page details show the last observed destination. A return from a redirect to the entered address can start a fresh baseline. An open change blocks an automatic reset until you mark it seen or start fresh. Changing the watch definition resets the baseline and closes any change. Manual ignores survive edits at the same address.
 
+### Watching a row or excluding advertising
+
+In Advanced, enter a CSS selector such as `#row-a` to watch one visible row. By default the whole document and its readable frames are included. For a row inside same-origin frames, enter one iframe selector per line in Iframe path, outermost first. Each step and the row must match exactly one visible element. A missing, ambiguous, hidden, inaccessible or excluded target fails the check. Tripwire never expands a missing row to the whole page. Whole-page comparison can miss two rows swapping values because it counts lines independently of order.
+
+Under Exclude, enter one CSS selector per line. Choose a stable ad container such as `.sponsor-slot` that covers the entire carousel, including empty space and embedded frames. Every match is removed from the comparison and phrase searches stop at the gap. A missing slot is fine. The same words and images elsewhere still count. Tripwire does not guess which content is advertising. Both the disappearance and reappearance of an unmarked ad can trigger alerts. An unrelated repeated addition can also confirm a removal.
+
+Preview opens a separate Tripwire browser with the current draft settings and the same shared sign-in pause and reset described above. After loading, choose Run Preview to highlight included roots in green and excluded elements in magenta for eight seconds. Check the counts and phrase results. Preview reads the current page immediately, so a later scheduled check may see more content after scrolling and settling. Close the browser and open a new preview after changing the draft.
+
 Both loads must agree on the watched phrase. Disagreement triggers one recheck before counting as a failed check. Both a change and a silent rearm must repeat after the confirmation delay. An ordinary HTTP error or a readable response without text cannot establish a phrase transition. A required label can help detect a login page served at the watched address. After a refusal the first normal response starts a new phrase baseline without alerting.
 
 ## What checks can see

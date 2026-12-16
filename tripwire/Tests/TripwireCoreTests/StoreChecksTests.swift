@@ -717,3 +717,81 @@ func stopIgnoringRequiresFreshProofBeforeAcceptingHiddenChanges(removal: Bool) t
     try rejected("A", revision: card.revision + 1)
   }
 }
+
+@Test(arguments: [false, true], [false, true])
+func intermittentSlotPreservesIndependentEvidence(excluded: Bool, edit: Bool) throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let url = try #require(URL(string: "https://example.invalid"))
+    let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+      requiredText: nil, regions: .init(exclude: excluded ? [".slot"] : [])))
+    let ad = "https://example.invalid/ad.svg", genuine = "https://example.invalid/genuine.svg"
+    var now = Date(timeIntervalSince1970: 1000)
+    let additions = edit ? ["Available"] : []
+    func capture(_ slot: Bool, _ extra: [String], image: Bool = false) -> Capture {
+      let included = slot && !excluded
+      return Capture.make(status: 200, finalURL: url.absoluteString,
+        rawText: (["Heading"] + (included ? ["Sponsor"] : []) + extra).joined(separator: "\n"),
+        rawImages: (included ? [ad] : []) + (image ? [genuine] : []), options: options)
+    }
+    func check(_ id: Int64, _ first: Capture, _ second: Capture? = nil) throws -> PageRecord {
+      let store = try Store.open(database, mode: .readWrite)
+      let page = try #require(try store.page(id))
+      now.addTimeInterval(61)
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+        first: .loaded(first), second: .loaded(second ?? first), beganAt: now, failuresBeforeAlert: 3)
+      #expect(decision.newNoise == Noise())
+      let saved = try #require(try store.apply(decision, to: id, expectedRevision: page.revision, at: now))
+      #expect(saved.consecutiveFailures == 0)
+      #expect(try store.noise(pageID: id).isEmpty)
+      return saved
+    }
+    func start() throws -> Int64 {
+      let store = try Store.open(database, mode: .readWrite)
+      let id = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil,
+        intervalSeconds: nil, options: options, at: now).id
+      _ = try check(id, capture(true, []))
+      return id
+    }
+    let empty = capture(false, additions), filled = capture(true, additions)
+    for seen in [false, true] {
+      let id = try start()
+      #expect(try check(id, empty).openChange == nil)
+      let absent = try check(id, empty)
+      #expect((absent.openChange?.difference.removedLines ?? []) == (excluded ? [] : ["Sponsor"]))
+      #expect((absent.openChange?.difference.removedImages ?? []) == (excluded ? [] : [ad]))
+      #expect((absent.openChange?.difference.addedLines ?? []) == additions)
+      if seen, let card = absent.openChange {
+        try Store.open(database, mode: .readWrite).markSeen(pageID: id, changeID: card.id,
+          revision: card.revision, at: now)
+      }
+      let first = try check(id, filled)
+      #expect(first.openChange == (seen ? nil : absent.openChange))
+      let restored = try check(id, filled)
+      if seen && !excluded {
+        #expect(restored.openChange?.difference.addedImages == [ad])
+        #expect(restored.openChange?.difference.addedLines == ["Sponsor"])
+      } else if edit && !seen {
+        #expect(restored.openChange?.id == absent.openChange?.id)
+        #expect(restored.openChange?.difference.addedLines == additions)
+        #expect(restored.openChange?.difference.removedImages.isEmpty == true)
+      } else { #expect(restored.openChange == nil) }
+    }
+    let id = try start()
+    if excluded {
+      _ = try check(id, empty, filled)
+      let stable = try check(id, filled, empty)
+      #expect((stable.openChange?.difference.addedLines ?? []) == additions)
+      let late = capture(true, additions, image: true)
+      _ = try check(id, empty, late)
+      #expect(try check(id, late, empty).openChange?.difference.addedImages == [genuine])
+    } else {
+      // A repeated independent addition can accompany a common deletion
+      // even when the replacement itself rotates.
+      _ = try check(id, capture(false, additions + ["First"]))
+      let rotated = try check(id, capture(false, additions + ["Second"]))
+      #expect((rotated.openChange?.difference.removedLines ?? []) == (edit ? ["Sponsor"] : []))
+      #expect((rotated.openChange?.difference.addedLines ?? []) == additions)
+    }
+  }
+}

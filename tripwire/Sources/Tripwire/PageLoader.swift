@@ -213,23 +213,6 @@ struct LoaderTiming: Sendable {
     guard webView === view, navigation === currentNavigation else { return }
     finish(.failed(.network(error.localizedDescription)))
   }
-  /// Declares `shown(element, minimum)` and `readable(document)` for the settle and capture
-  /// scripts. `shown` is the rendered-visibility rule: a box larger than `minimum` CSS pixels,
-  /// computed visibility `visible`, and no `display: none` or zero opacity on the element or an
-  /// ancestor in its own document. `readable` returns the document followed, in document order,
-  /// by each shown iframe's same-origin document and its own frames. A cross-origin frame has no
-  /// readable `contentDocument` and is skipped.
-  private static let readableDocuments = """
-    const shown = (e, minimum) => { const view = e.ownerDocument.defaultView, r = e.getBoundingClientRect();
-      if (r.width <= minimum || r.height <= minimum || view.getComputedStyle(e).visibility !== 'visible') return false;
-      for (let n = e; n; n = n.parentElement) { const s = view.getComputedStyle(n); if (s.display === 'none' || Number(s.opacity) === 0) return false; }
-      return true; };
-    const readable = d => [d, ...Array.from(d.querySelectorAll('iframe')).flatMap(f => {
-      if (!shown(f, 0)) return [];
-      let inner = null;
-      try { inner = f.contentDocument; } catch (_) { return []; }
-      return inner && inner.body ? readable(inner) : []; })];
-    """
   private func scheduleTick(_ token: Int) {
     tickTask = Task { [weak self, timing] in
       try? await Task.sleep(for: timing.tick)
@@ -248,13 +231,14 @@ struct LoaderTiming: Sendable {
         const s = JSON.stringify(value);
         for (let i = 0; i < s.length; ++i) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
       }
-      const documents = readable(document);
-      for (const d of documents) {
-        const view = d.defaultView, root = d.documentElement;
+      if (segments) add(segments);
+      for (const {d, root, text, images} of documents) {
+        const view = d.defaultView, box = root.getBoundingClientRect();
         if (!state.frames.has(d)) state.frames.set(d, ++state.next);
-        add([state.frames.get(d), d.URL, root.scrollHeight, root.scrollWidth,
-             view.frameElement?.getBoundingClientRect(), d.body.innerText]);
-        images: for (const e of d.images) {
+        const layout = root === d.body ? d.documentElement : root;
+        add([state.frames.get(d), d.URL, layout.scrollHeight, layout.scrollWidth,
+             view.frameElement?.getBoundingClientRect(), box.width, box.height, text]);
+        images: for (const e of images) {
           const source = e.currentSrc || e.getAttribute('src') || e.getAttribute('srcset');
           if (!source || view.getComputedStyle(e).visibility !== 'visible') continue;
           const r = e.getBoundingClientRect();
@@ -271,7 +255,7 @@ struct LoaderTiming: Sendable {
             continue;
           }
           state.hidden.delete(e);
-          add([source, r.x, r.y, r.width, r.height, e.complete, e.naturalWidth]);
+          add([source, r.x - box.x, r.y - box.y, r.width, r.height, e.complete, e.naturalWidth]);
           if (!e.complete || !e.naturalWidth) pending = true;
         }
       }
@@ -283,20 +267,26 @@ struct LoaderTiming: Sendable {
       view,
       """
       window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * \(min(step, 2)) / 2);
-      (() => { \(Self.readableDocuments)
-        \(sample)
-        return [hash, Number(pending)]; })()
+      \(policy.options.regions.script(sample + "return [hash, Number(pending)];", search: policy.needsSearch))
       """
     ) { [weak self] value, error in
       guard let self, token == self.generation, !self.capturing else { return }
+      // Scroll through the page even when a required target is lazy-loaded.
+      let swept = self.step > 2
+      self.step += 1
+      if (value as? [String: String])?["regionError"] != nil {
+        self.previous = nil
+        self.stable = 0
+        self.scheduleTick(token)
+        return
+      }
       guard error == nil, let values = value as? [Int], values.count == 2 else {
         self.captureFailure(error)
         return
       }
       self.waitingOnImage = values[1] != 0
-      self.stable = self.step > 2 && values[0] == self.previous ? self.stable + 1 : 0
+      self.stable = swept && values[0] == self.previous ? self.stable + 1 : 0
       self.previous = values[0]
-      self.step += 1
       if !self.waitingOnImage && self.stable >= self.timing.stableTicks {
         self.capture(token)
       } else {
@@ -310,15 +300,10 @@ struct LoaderTiming: Sendable {
     tickTask?.cancel()
     evaluate(
       view,
-      """
-      (() => { if (!document.body) throw new Error('No readable body'); \(Self.readableDocuments)
-        \(sample)
+      policy.options.regions.script(sample + """
         if (!\(timedOut) && (pending || hash !== \(previous ?? 0))) return {retry:true, pending};
-        const result = {documents:documents.map(d => d.body.innerText), url:location.href,
-          images:documents.flatMap(d => Array.from(d.images)).filter(e => e.complete && e.naturalWidth && shown(e, 40)).map(e=>e.currentSrc || e.src)};
-        if (new TextEncoder().encode(JSON.stringify(result)).length > 16 * 1024 * 1024) return {overflow:true};
-        return result; })()
-      """
+        return capture();
+        """, search: policy.needsSearch)
     ) { [weak self] value, error in
       guard let self, token == self.generation else { return }
       if let retry = value as? [String: Bool], retry["retry"] == true {
@@ -330,10 +315,11 @@ struct LoaderTiming: Sendable {
         else { self.scheduleTick(token) }
         return
       }
-      if (value as? [String: Bool])?["overflow"] == true {
+      if let reason = (value as? [String: String])?["regionError"] ??
+        ((value as? [String: Bool])?["overflow"] == true ? "capture exceeds 16 MiB" : nil) {
         self.finish(.loaded(Capture.make(status: self.status ?? 0,
           finalURL: self.view?.url?.absoluteString ?? "", documents: [], rawImages: [],
-          policy: self.policy, reason: "capture exceeds 16 MiB")))
+          policy: self.policy, reason: reason)))
         return
       }
       guard error == nil, let object = value as? [String: Any],
@@ -346,7 +332,7 @@ struct LoaderTiming: Sendable {
       self.finish(
         .loaded(
           Capture.make(status: self.status ?? 0, finalURL: url, documents: documents,
-            rawImages: images, policy: self.policy,
+            rawImages: images, policy: self.policy, searchSegments: object["segments"] as? [String],
             reason: self.settleExpired ? self.settleReason : nil)))
     }
   }
