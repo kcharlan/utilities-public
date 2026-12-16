@@ -1,5 +1,17 @@
 # Lessons learned
 
+## 2026-12-16: Restore every matching count when editing a Tripwire rule
+
+Hiding a replacement only in the displayed difference lets Mark as seen
+accept the hidden additions and removals. Restore the accepted counts for
+both sides before recomputing the card. Check the watch, destination,
+example and card revision again inside the write transaction. A check can
+replace a card without changing either its ID or the watch revision.
+Keep instability detection on the original pair before filtering templates.
+Count only complete fixed words when bounding a template. Use the same
+examples for preview and undo, since two rules can intersect only in
+automatic history even when neither source matches the other rule.
+
 ## 2026-12-16: Check scope and occurrence identity before updating Tripwire
 
 A refusal status cannot establish that a required root or frame loaded.

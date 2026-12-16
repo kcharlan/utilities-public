@@ -3,6 +3,7 @@ import Foundation
 extension Store {
   struct Observation: Codable {
     var learning: NoiseLearning?
+    var lineRules: LineRuleState?
     var observedURL: String?
     var version = 1
     var confirmation = ConfirmationState()
@@ -12,7 +13,8 @@ extension Store {
   func observation(_ id: Int64) throws -> Observation {
     guard let json = try query("SELECT payload FROM observations WHERE page_id=?", [.int(id)], { $0.text(0) }).first
     else { return Observation() }
-    let state = try StoreJSON.decode(Observation.self, from: json)
+    guard let state = try? StoreJSON.decode(Observation.self, from: json), state.lineRules?.valid != false
+    else { throw StoreError.invalidData("Invalid observation data") }
     guard state.version == 1 else { throw StoreError.invalidData("Unsupported observation version") }
     return state
   }
@@ -34,6 +36,7 @@ extension Store {
       let interval = try p.intervalSeconds ?? value(.defaultIntervalSeconds)
       var next = try nextBoundary(intervalSeconds: interval, after: now)
       var state = try observation(pageID)
+      state.lineRules = decision.lineRules
       var learning = state.learning ?? NoiseLearning()
       if let landing = decision.observedLandingKey {
         if landing != p.automaticNoiseLocationKey {

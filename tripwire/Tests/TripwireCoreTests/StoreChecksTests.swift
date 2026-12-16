@@ -4,6 +4,172 @@ import TripwireTestSupport
 
 @testable import TripwireCore
 
+@Test(arguments: [true, false])
+func similarLinesRestoreAcceptedCopiesAndRequireNewProof(seen: Bool) throws {
+  try withScratchDirectory { home in
+    let path = TripwirePaths(home: home).database
+    var store = try Store.open(path, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let old = "Synthetic Heading Alpha", new = "Synthetic Heading Beta"
+    func visit(_ text: String) throws {
+      now.addTimeInterval(61)
+      let load = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString, rawText: text, rawImages: []))
+      let check = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+      page = try #require(try store.apply(check, to: page.id, expectedRevision: page.revision, at: now))
+    }
+    try visit([old, old, "Item"].joined(separator: "\n"))
+    let replacement = new + "\nItem\nItem"
+    try visit(replacement)
+    try visit(replacement)
+    let card = try #require(page.openChange)
+    let source = LineRuleSource.card(key: new, id: card.id, revision: card.revision)
+    let template = try #require(LineTemplate.words(new, range: 2...2))
+    let preview = try LineRulePreview(page: page, noise: [], source: source, template: template)
+    #expect(preview.baselineMatches == [old, old] && preview.cardMatches == [new])
+    func apply() throws {
+      try store.ignoreSimilar(pageID: page.id, expectedRevision: page.revision,
+        source: source, template: template, preview: preview, at: now)
+    }
+    try store.run("UPDATE pages SET name='Renamed' WHERE id=?", [.int(page.id)])
+    #expect(throws: StoreError.self) { try apply() }
+    try store.run("UPDATE pages SET name='Synthetic' WHERE id=?", [.int(page.id)])
+    try apply()
+    store = try Store.open(path, mode: .readWrite)
+    page = try #require(try store.page(page.id))
+    #expect(throws: StoreError.self) { try apply() }
+    let edited = try #require(page.openChange)
+    #expect(edited.id == card.id && edited.revision == card.revision + 1)
+    #expect(edited.difference.addedLines == ["Item"] && edited.difference.removedLines.isEmpty)
+    #expect(edited.capture?.textLines.filter { $0 == old }.count == 2)
+    #expect(throws: StoreError.self) {
+      try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision, at: now)
+    }
+    if seen {
+      try store.markSeen(pageID: page.id, changeID: edited.id, revision: edited.revision, at: now)
+      page = try #require(try store.page(page.id))
+      #expect(page.baseline?.textLines.filter { $0 == old }.count == 2)
+    }
+    let third = "Synthetic Heading Gamma\nItem\nItem\nItem"
+    try visit(third)
+    #expect(page.pendingSince != nil)
+    try visit(third)
+    #expect(page.openChange?.difference.addedLines == Array(repeating: "Item", count: seen ? 1 : 2))
+    #expect(page.openChange?.difference.removedLines.isEmpty == true)
+    let rule = try #require(page.lineRules.manual.first)
+    #expect(rule.lastMatched == now)
+    try store.stopIgnoringSimilar(pageID: page.id, expectedRevision: page.revision, ruleID: rule.id, at: now)
+    page = try #require(try store.page(page.id))
+    let before = page.openChange
+    try visit(third)
+    #expect(page.openChange == before && page.pendingSince != nil)
+    try visit(third)
+    #expect(page.openChange?.difference.removedLines == [old, old])
+  }
+}
+
+
+@Test func similarLinesFromExactAreAtomicPausedAndBackwardsCompatible() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let key = "Synthetic Heading Alpha Beta"
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let base = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: key, rawImages: [])
+    try store.saveBaseline(page.id, capture: base, at: now)
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text',?,'user',?)",
+      [.int(page.id), .text(key), .date(now)])
+    try store.setPaused(true, pageID: page.id, at: now)
+    page = try #require(try store.page(page.id))
+    let source = LineRuleSource.exact(key: key, source: .user, addedAt: now)
+    let noise = try store.noise(pageID: page.id)
+    func preview(_ range: ClosedRange<Int>) throws -> LineRulePreview {
+      try LineRulePreview(page: page, noise: noise, source: source, template: #require(LineTemplate.words(key, range: range)))
+    }
+    func apply(_ token: LineRulePreview) throws {
+      try store.ignoreSimilar(pageID: page.id, expectedRevision: page.revision,
+        source: source, template: token.template, preview: token, at: now)
+    }
+    let first = try preview(3...3)
+    #expect(first.ignoredMatches == noise && first.cardMatches.isEmpty)
+    try store.run("CREATE TRIGGER fail_rule BEFORE UPDATE ON pages BEGIN SELECT RAISE(ABORT,'synthetic'); END")
+    #expect(throws: StoreError.self) { try apply(first) }
+    #expect(try store.page(page.id) == page)
+    try store.run("DROP TRIGGER fail_rule")
+    try apply(first)
+    page = try #require(try store.page(page.id))
+    #expect(page.nextCheckAt == nil && page.lineRules.manual.count == 1)
+    #expect(throws: StoreError.self) { try preview(3...3) }
+    let next = try preview(2...3)
+    #expect(next.overlaps == page.lineRules.manual)
+    try apply(next)
+    #expect(try store.noise(pageID: page.id) == noise)
+    var state = try store.observation(page.id)
+    state.lineRules?.manual.append(try #require(page.lineRules.manual.first))
+    try store.saveObservation(page.id, state)
+    #expect(throws: StoreError.self) { try store.page(page.id) }
+    state.lineRules = nil
+    try store.saveObservation(page.id, state)
+    #expect(try store.page(page.id)?.lineRules.manual.isEmpty == true)
+  }
+}
+
+@Test func similarLinePreviewRejectsChangedEpisodeAndPreservesUnrelatedNotices() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let key = "Synthetic Heading Alpha"
+    let base = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: key, rawImages: [])
+    try store.saveBaseline(page.id, capture: base, at: now)
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text',?,'user',?)",
+                  [.int(page.id), .text(key), .date(now)])
+    let noise = try store.noise(pageID: page.id)
+    let source = LineRuleSource.exact(key: key, source: .user, addedAt: now)
+    let template = try #require(LineTemplate.words(key, range: 2...2))
+    func edit(_ token: LineRulePreview) throws {
+      try store.ignoreSimilar(pageID: page.id, expectedRevision: page.revision, source: source,
+        template: template, preview: token, at: now)
+    }
+    func commit(_ outcome: CheckOutcome, alert: Bool = false) throws -> PageRecord {
+      try #require(try store.apply(.init(outcome: outcome, observedLandingKey: base.locationKey,
+        newNoise: .init(), postFailureAlert: alert, postRecoveryNotice: false), to: page.id,
+        expectedRevision: page.revision, at: now))
+    }
+    let one = Capture.make(status: 200, finalURL: base.finalURL, rawText: key + "\nItem", rawImages: [])
+    let two = Capture.make(status: 200, finalURL: base.finalURL, rawText: key + "\nItem\nItem", rawImages: [])
+    let first = try commit(.changed(one, Comparison.difference(from: base, to: one, noise: .init())))
+    let stale = try LineRulePreview(page: first, noise: noise, source: source, template: template)
+    let second = try commit(.changeUpdated(two, Comparison.difference(from: base, to: two, noise: .init())))
+    #expect(first.openChange?.id == second.openChange?.id)
+    #expect(throws: StoreError.self) { try edit(stale) }
+    var invalid = second
+    invalid.openChange?.capture = nil
+    #expect(LineRulePreview.unavailable(invalid, key: key) != nil)
+    invalid.openChange?.capture = .make(status: 200, finalURL: base.finalURL + "/other", rawText: key, rawImages: [])
+    #expect(LineRulePreview.unavailable(invalid, key: key) != nil)
+    let failed = try commit(.failed(kind: .timeout, detail: ""), alert: true)
+    let notices = try store.noticeHeads()
+    #expect(notices.count == 2)
+    let token = try LineRulePreview(page: failed, noise: noise, source: source, template: template)
+    try store.run("UPDATE noise SET added_at=added_at+1 WHERE page_id=?", [.int(page.id)])
+    #expect(throws: StoreError.self) { try edit(token) }
+    try store.run("UPDATE noise SET added_at=added_at-1 WHERE page_id=?", [.int(page.id)])
+    try edit(token)
+    let edited = try #require(try store.page(page.id))
+    #expect(edited.failureEpisodeID == failed.failureEpisodeID && edited.openChange == second.openChange)
+    #expect(try store.noticeHeads() == notices)
+    #expect(edited.nextCheckAt == now)
+    var full = edited
+    full.lineRules.manual = Array(repeating: try #require(edited.lineRules.manual.first), count: 32)
+    #expect(LineRulePreview.unavailable(full, key: key)?.contains("32") == true)
+  }
+}
+
 @Test func pageSchedulingAndRevision() throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)

@@ -3,6 +3,79 @@ import Testing
 
 @testable import TripwireCore
 
+@Test func similarLineLanguageIsLiteralAndBounded() throws {
+  let key = "Fixed.* [Heading] Alpha Beta 99"
+  let t = try #require(LineTemplate.words(key, range: 2...3))
+  #expect(t.prefix == "Fixed.* [Heading] " && t.suffix == " 99")
+  for field in ["Écho", "E\u{301}cho O’Zed", "Test-Alpha", "A.B", "D'Zed", String(repeating: "Z", count: 80)] {
+    #expect(t.matches(t.prefix + field + t.suffix))
+  }
+  for field in ["", "Test2", "A..B", "A?", ".A", "A-", "A/B", "Alpha  Beta", String(repeating: "Z", count: 81)] {
+    #expect(!t.matches(t.prefix + field + t.suffix))
+  }
+  #expect(!t.matches("FixedXYZ [Heading] Beta 99"))
+  #expect(!t.matches("fixed.* [Heading] Beta 99"))
+  #expect(!t.matches("Fixed.* [Heading] Beta 98"))
+  #expect(LineTemplate.words("A B Example", range: 2...2) == nil)
+  #expect(LineTemplate.words("Synthetic1 X2 Alpha", range: 2...2) == nil)
+  #expect(LineTemplate.words("Synthetic [2Heading] Alpha", range: 2...2) == nil)
+  #expect(LineTemplate.words("Synthetic 2X Heading Alpha", range: 3...3) != nil)
+  #expect(LineTemplate.words("Fixed Heading ends in 01:23 Alpha", range: 5...5) == nil)
+  #expect(LineTemplate.words("Fixed Heading " + String(repeating: "A", count: 486), range: 0...0) == nil)
+  let digits = String(repeating: "0", count: 5)
+  let delivery = try #require(LineTemplate.delivery("Delivering   to Alpha Beta " + digits))
+  #expect(delivery.matches("Delivering to Delta " + digits))
+  for bad in ["Deliver to Alpha", "Delivering to A1", "Delivering to A B C D E F G", "Delivering to A.",
+              "Delivering to A/B", "Delivering to $A", "Delivering to " + String(repeating: "A", count: 75)] {
+    #expect(!delivery.matches(bad + " " + digits))
+  }
+  #expect(!delivery.matches("Delivering to Alpha " + digits + " extra"))
+  #expect(!delivery.matches("Delivering to Alpha " + String(repeating: "０", count: 5)))
+}
+
+
+@Test(arguments: [true, false])
+func similarLineGuardAndScope(delivery: Bool) throws {
+  let digits = String(repeating: "0", count: 5)
+  func line(_ field: String) -> String {
+    delivery ? "Deliver to \(field) \(digits)" : "Synthetic Heading \(field)"
+  }
+  let key = line("Alpha")
+  let template = try #require(delivery ? LineTemplate.delivery(key) : LineTemplate.words(key, range: 2...2))
+  func load(_ lines: [String], _ suffix: String = "") -> Capture {
+    imageCapture([], text: lines.joined(separator: "\n"), url: "https://example.invalid/" + suffix)
+  }
+  let base = load([key, line("Beta"), line("Gamma"), "Same"])
+  let rule = LineRule(id: .init(), landing: base.locationKey, source: .card(key: key, id: 1, revision: 0),
+    template: template)
+  var page = PageSnapshot(addressKey: base.locationKey, mode: .any, baseline: base)
+  page.lineRules.manual = [rule]
+  func evaluate(_ first: Capture, _ second: Capture) -> CheckDecision {
+    CheckEvaluator.evaluate(page, first: .loaded(first), second: .loaded(second),
+      beganAt: .init(timeIntervalSince1970: 1000), failuresBeforeAlert: 3)
+  }
+  #expect(evaluate(base, load(["Same"])).outcome == .failed(kind: .unstable, detail: ""))
+  let stable = [key, line("Beta"), "Same"]
+  let noisy = load(stable + ["A", "B", "C"])
+  page.baseline = noisy
+  #expect(evaluate(noisy, load(stable)).retrySplit)
+  let small = load([key, "Same"])
+  let changed = load([line("Delta"), "Same"])
+  page.baseline = small
+  let split = evaluate(small, changed)
+  #expect(split.newNoise.text == [key, line("Delta")] && !split.retrySplit)
+  #expect(evaluate(changed, changed).outcome == .unchanged(rebaseline: nil))
+  page.lineRules.manual = []
+  #expect(evaluate(changed, changed).outcome == .pending)
+  page.lineRules.manual = [rule]
+  page.openCapture = load([key, "Same"], "elsewhere")
+  #expect(evaluate(changed, changed).outcome == .pending)
+  page.openCapture = nil
+  page.mode = .textAppears
+  page.phrase = "Delta"
+  #expect(evaluate(changed, changed).outcome == .pending)
+}
+
 @Test func comparisonUsesBagsAndReportsCounts() {
   let a = Capture.make(
     status: 200, finalURL: "https://example.invalid", rawText: "one\none\ntwo", rawImages: [])

@@ -12,7 +12,11 @@ struct PageDetailView: View {
   let now: Date
   @State private var deleting: PageDeletion?
   @State private var showIgnored = false
+  @State private var draft: SimilarLinesDraft?
+  @State private var undoMessage: String?
   var body: some View {
+    let noise = (try? model.store.noise(pageID: page.id)) ?? []
+    let preview: (LineRuleSource) -> Void = { draft = SimilarLinesDraft(page: page, noise: noise, source: $0) }
     VStack(alignment: .leading, spacing: 15) {
       HStack { Text(page.name).font(.title2.weight(.semibold)); StatusMark(page: page) }
       PageStatusText(model: model, page: page, relativeTime: (page.openChange?.detectedAt ?? page.lastCheckAt)?.formatted(.relative(presentation: .named)) ?? "never", now: now).foregroundStyle(Theme.dim)
@@ -28,9 +32,8 @@ struct PageDetailView: View {
       }
       if let change = page.openChange {
         Text("What changed since you last looked").font(.headline)
-        DifferenceList(difference: change.difference) { row in
-          model.ignore(row, on: page)
-        }
+        DifferenceList(difference: change.difference, ignore: { model.ignore($0, on: page) },
+                       similarPage: page, similar: preview)
       }
       Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
         GridRow { Text("Page address").foregroundStyle(Theme.dim); Text(page.url.absoluteString).textSelection(.enabled) }
@@ -45,8 +48,28 @@ struct PageDetailView: View {
       }
       Button("Open in Tripwire's browser") { Task { await model.openBrowser?(page) } }.disabled(model.clearing || model.sessionBusy)
       Button("Start fresh from the page as it is now") { model.perform(pageIDs: [page.id]) { try model.store.resetBaseline(pageID: page.id, at: Date()) } }
-      let noise = (try? model.store.noise(pageID: page.id)) ?? []
-      DisclosureGroup("Ignored lines (\(noise.count))", isExpanded: $showIgnored) {
+      DisclosureGroup("Ignored lines (\(noise.count + page.lineRules.manual.count))", isExpanded: $showIgnored) {
+        if let undoMessage { Text(undoMessage).foregroundStyle(.secondary) }
+        if page.lineRules.manual.count >= LineRuleState.limit {
+          Text("This watch has 32 similar-line rules. Remove a rule before adding another.")
+        }
+        if !page.lineRules.manual.isEmpty { Text("Similar lines").font(.headline) }
+        ForEach(page.lineRules.manual) { rule in
+          HStack {
+            VStack(alignment: .leading) {
+              TemplateText(template: rule.template)
+              Text("From \(rule.source.key)").textSelection(.enabled)
+              Text("Destination \(rule.landing)").textSelection(.enabled)
+              Text("Last matched \(rule.lastMatched?.formatted() ?? "never")").foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Stop ignoring") {
+              if model.stopIgnoringSimilar(rule, on: page) {
+                undoMessage = SimilarLinesDraft.remaining(after: rule, page: page, noise: noise)
+              }
+            }
+          }
+        }
         ForEach(Array(noise.enumerated()), id: \.offset) { _, row in
           HStack {
             VStack(alignment: .leading) {
@@ -55,6 +78,10 @@ struct PageDetailView: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
+            if row.kind == .text && row.source == .user {
+              SimilarLinesButton(page: page, source: .exact(key: row.value, source: row.source, addedAt: row.addedAt),
+                                 action: preview)
+            }
             Button("Stop ignoring") {
               model.perform { try model.store.stopIgnoring(value: row.value, kind: row.kind, pageID: page.id, at: Date()) }
             }
@@ -64,7 +91,9 @@ struct PageDetailView: View {
       }
       Text("History").font(.headline)
       ForEach((try? model.store.events(pageID: page.id)) ?? []) { event in HStack { Text(event.at, style: .relative).foregroundStyle(Theme.dim); Text(event.text) } }
-    }.confirmationDialog("Delete this page and its history?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { target in
+    }.onChange(of: page.id) { undoMessage = nil }
+    .sheet(item: $draft) { SimilarLinesView(model: model, draft: $0) }
+    .confirmationDialog("Delete this page and its history?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { target in
       Button("Delete page", role: .destructive) { target.confirm() }
     }
   }

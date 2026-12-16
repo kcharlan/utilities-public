@@ -40,6 +40,7 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
   public var options = WatchOptions()
   public var observedURL: String?
   public var confirmation = ConfirmationState()
+  public var lineRules = LineRuleState()
   public static let previewID: Int64 = -1
   public static func preview(name: String, url: URL, mode: WatchMode, phrase: String?,
                              interval: Int?, options: WatchOptions, at now: Date) -> PageRecord {
@@ -63,6 +64,7 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
       pendingLocationKey: pendingLocationKey, consecutiveFailures: consecutiveFailures,
       failureAcknowledged: failureAcknowledged, failureNotified: failureNotified)
     snapshot.options = options
+    snapshot.lineRules = lineRules
     snapshot.confirmation = confirmation
     snapshot.openCapture = openChange?.capture
     return snapshot
@@ -83,7 +85,7 @@ extension Noise {
   }
 }
 public enum NoiseKind: String, Sendable { case text, image }
-public enum NoiseSource: String, Sendable { case auto, user }
+public enum NoiseSource: String, Codable, Sendable { case auto, user }
 public struct EventRecord: Equatable, Sendable, Identifiable {
   public var id: Int64
   public var at: Date

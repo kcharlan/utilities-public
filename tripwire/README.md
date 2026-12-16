@@ -78,6 +78,16 @@ The first check accepts only the copies of a line present in both loads. On late
 
 Ignored lines shows manual ignores and automatic history. A manual ignore filters exact content. Two consecutive checks with disagreement on the same value record automatic history. Matching observations still count toward a change, and two consecutive agreements, including absence, retire the history. Stop ignoring prevents that exact value being learned again, including after sign-in or clearing all automatic history. Changing the watch definition, starting fresh or manually ignoring the value clears that protection. Each watch keeps up to 5,000 values each for first disagreements, automatic history and protections, dropping the oldest first.
 
+### Ignore similar lines
+
+In a change or beside a manually ignored text line, choose **Ignore similar lines…** to review a rule. Tripwire shows the watch, accepted destination and matches in the saved baseline, confirmed change and ignored examples. Only watches for anything changing with a readable accepted page at the same destination can add a rule. Clipped lines, ambiguous values and recognized countdowns cannot supply examples.
+
+Choose the first and last variable words. Everything outside the field stays literal and case-sensitive, including numbers and punctuation. Leave two fixed words with at least eight letters between them. **Words** accepts letters, combining marks, spaces and internal apostrophes, periods and hyphens. **Delivery destination** follows either “Deliver to” or “Delivering to” and matches one to six words followed by five ASCII digits. The label stays fixed. Either field can span up to 80 characters.
+
+**Ignore similar lines** applies to every matching complete line at that watch’s accepted destination. This can hide meaningful changes elsewhere on the page, including future copies. Up to 32 rules can be saved per watch. A rule edit keeps independent changes on the card. **Stop ignoring** in Ignored lines requires fresh observations to confirm a change. Exact ignores and overlapping rules still apply. Changing the watch definition removes similar-line rules. Starting fresh retains them for their original destination.
+
+Rules are optional data in the existing observation record. The older `Store.Observation` encoder in `Sources/TripwireCore/Store/Store+Checks.swift` at `a9313ef4` omits them when rewriting observations. Returning to a newer copy after such a rewrite leaves that watch without rules.
+
 ## Private state
 
 The database and lock live in `~/Library/Application Support/Tripwire/`; the directory is mode 0700 and regular database files are mode 0600. WebKit manages cookies and website data under the user's Library. Runtime state belongs outside this public checkout.
