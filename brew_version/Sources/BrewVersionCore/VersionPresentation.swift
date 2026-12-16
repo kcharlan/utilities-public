@@ -38,8 +38,12 @@ public struct VersionPresentation {
     }
 
     public init(_ listing: Listing, previous raw: String? = nil) {
-        let next = Parts(ReleaseID(listing).displayVersion, kind: listing.kind)
-        let prior = raw.map { Parts($0, kind: listing.kind) }
+        self.init(version: ReleaseID(listing).displayVersion, kind: listing.kind, previous: raw)
+    }
+
+    public init(version: String, kind: PackageKind, previous raw: String?) {
+        let next = Parts(version, kind: kind)
+        let prior = raw.map { Parts($0, kind: kind) }
         current = next
         previous = prior
         guard let prior, prior.raw != next.raw, prior.primary == next.primary else {

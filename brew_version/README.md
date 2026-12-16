@@ -392,7 +392,7 @@ reachable. Arrow selection scrolls the selected result into view.
 
 ### Compound cask versions
 
-Rows and notifications show the primary version of a cask when Homebrew
+Rows, upgrade results and notifications show the primary cask version when Homebrew
 supplies a recognizable numeric version followed by comma-separated details.
 This also applies to third-party casks. For example, `2.1,9999999999999999`
 appears as `2.1`. Hover over the version or use VoiceOver for the complete
