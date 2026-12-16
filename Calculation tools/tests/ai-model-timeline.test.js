@@ -823,7 +823,7 @@ test('same-day labels stay beside their dots and clear the date axis', () => {
   const start = source.indexOf('const STACK_GAP =');
   const end = source.indexOf('\nfunction renderLanes()', start);
   const rows = data.filter(row => row.lab === 'OpenAI' && row.date === '2026-09-22').map(row => ({...row}));
-  const context = {DATA:rows, visible:() => true, yLane:() => 47, laneKey:row => row.lab};
+  const context = {DATA:rows, visible:() => true, yLane:() => 47, laneKey:row => row.lab, x0:() => 100, dotRadius:() => 3.5};
   vm.createContext(context);
   vm.runInContext(source.slice(start, end) + '\nupdateStackOffsets(); globalThis.positions = DATA.map(d => ({model:d.model, dot:yDot(d), y:labelY(d), dx:labelDx(d), anchor:labelAnchor(d)}));', context);
   assert.equal(context.positions.length, 2);
@@ -847,6 +847,23 @@ test('same-day labels stay beside their dots and clear the date axis', () => {
   vm.runInContext('updateStackOffsets();',context);
   assert.equal(rows[0].stackOffset, -4);
   assert.equal(rows[1].stackOffset, 4);
+  // Distinct dates can map to the same clickable pixel in a long range.
+  rows[1].date = '2026-09-23';
+  rows[0].dt = 100;
+  rows[1].dt = 100.25;
+  context.x0 = px => px;
+  vm.runInContext('updateStackOffsets();',context);
+  assert.equal(rows[0].stackOffset, -4);
+  assert.equal(rows[1].stackOffset, 4);
+  rows[1].dt = 120;
+  vm.runInContext('updateStackOffsets();',context);
+  assert.equal(rows[0].stackOffset, 0);
+  assert.equal(rows[1].stackOffset, 0);
+  // A run of close dates can reuse a slot once its earlier dot is clear.
+  rows[1].dt = 103;
+  rows.push({...rows[0], dt:106, date:'2026-09-24'});
+  vm.runInContext('updateStackOffsets();',context);
+  assert.deepEqual(rows.map(row => row.stackOffset), [-4, 4, -4]);
 });
 
 test('label placement retries colliding boxes and suppresses only labels with no room', () => {
