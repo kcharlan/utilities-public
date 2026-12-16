@@ -93,7 +93,7 @@ public enum Comparison {
     return (extras(b, bc, ac), extras(a, ac, bc))
   }
   public static func noise(between a: Capture, and b: Capture) -> Noise {
-    let (la, lr) = differences(a.textLines, b.textLines, excluding: [])
+    let (la, lr) = differences(a.identities, b.identities, excluding: [])
     let (ia, ir) = differences(a.imageURLs, b.imageURLs, excluding: [])
     // An image only one load has is an omission, not variation; only a swap is noise.
     let images = !ia.isEmpty && !ir.isEmpty ? Set(ia + ir) : []
@@ -103,19 +103,23 @@ public enum Comparison {
   public static func restoringOmittedImages(from a: Capture, into b: Capture) -> Capture {
     let (extraInB, extraInA) = differences(a.imageURLs, b.imageURLs, excluding: [])
     guard extraInB.isEmpty, !extraInA.isEmpty else { return b }
-    return Capture(
-      status: b.status, finalURL: b.finalURL, textLines: b.textLines,
-      imageURLs: Array((b.imageURLs + extraInA).prefix(Capture.maxLines)), recordedQuality: b.recordedQuality)
+    var restored = b
+    restored.imageURLs = Array((b.imageURLs + extraInA).prefix(Capture.maxLines))
+    return restored
   }
   public static func difference(from baseline: Capture, to current: Capture, noise: Noise)
     -> Difference
   {
     var d = Difference()
-    (d.addedLines, d.removedLines) = differences(
-      baseline.textLines, current.textLines, excluding: noise.text)
+    let (added, removed) = differences(baseline.identities, current.identities,
+      excluding: expanding(noise.text, in: [baseline, current]))
+    d.addedLines = added.map(Capture.preview)
+    d.removedLines = removed.map(Capture.preview)
     (d.addedImages, d.removedImages) = differences(
       baseline.imageURLs, current.imageURLs, excluding: noise.images)
-    if !d.addedLines.isEmpty || !d.removedLines.isEmpty { d.lineKeys = d.addedLines + d.removedLines }
+    if !added.isEmpty || !removed.isEmpty {
+      d.lineKeys = (added + removed).map { $0.count == Capture.maxLineLength ? "" : $0 }
+    }
     if !d.addedImages.isEmpty || !d.removedImages.isEmpty { d.imageKeys = d.addedImages + d.removedImages }
     if baseline.status != current.status {
       d.statusBefore = baseline.status
@@ -124,7 +128,15 @@ public enum Comparison {
     return d
   }
   public static func contains(_ capture: Capture, phrase: String) -> Bool {
-    capture.textLines.joined(separator: " ").localizedCaseInsensitiveContains(
-      collapseWhitespace(phrase))
+    capture.match(phrase) == true
+  }
+  // Old ignores intentionally cover every identity sharing the stored preview.
+  static func expanding(_ ignored: Set<String>, in captures: [Capture]) -> Set<String> {
+    guard ignored.contains(where: { $0.count == Capture.maxLineLength }) else { return ignored }
+    var result = ignored
+    for capture in captures {
+      for key in capture.identities where ignored.contains(Capture.preview(key)) { result.insert(key) }
+    }
+    return result
   }
 }

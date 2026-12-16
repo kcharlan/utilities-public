@@ -11,7 +11,8 @@ struct DifferenceRow: Identifiable {
 extension Difference {
   var rows: [DifferenceRow] {
     var values: [(String, String, NoiseKind?)] = []
-    values += addedLines.map { ("Added", $0, .text) }
+    let suffixEdits = Set(addedLines).intersection(removedLines).filter { $0.count == Capture.maxLineLength }
+    values += addedLines.map { (suffixEdits.contains($0) ? "Changed beyond preview" : "Added", $0, .text) }
     values += removedLines.map { ("Removed", $0, .text) }
     values += addedImages.map { ("Image added", $0, .image) }
     values += removedImages.map { ("Image removed", $0, .image) }
@@ -38,7 +39,7 @@ struct DifferenceList: View {
           Text(row.label).font(.caption.weight(.semibold)).foregroundStyle(removed ? Theme.dim : added ? Theme.wire : Theme.flag).padding(.horizontal, 7).padding(.vertical, 2).background(removed ? Theme.side : added ? Theme.addedBackground : Theme.modifiedBackground, in: RoundedRectangle(cornerRadius: 4)).frame(width: 90, alignment: .leading)
           Text(row.value).strikethrough(removed).foregroundStyle(removed ? Theme.dim : Theme.ink).textSelection(.enabled)
           Spacer()
-          if row.kind != nil, let ignore { Button("Ignore this line") { ignore(row) } }
+          if row.kind != nil, row.key?.isEmpty == false, let ignore { Button("Ignore this line") { ignore(row) } }
         }
       }
       if let limit, rows.count > limit { Text("and \(rows.count - limit) more").foregroundStyle(Theme.dim) }

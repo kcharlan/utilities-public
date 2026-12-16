@@ -37,6 +37,7 @@ struct PageDetailView: View {
         if let destination = page.failureKind == .redirected ? page.failureDetail : page.observedURL {
           GridRow { Text("Last destination").foregroundStyle(Theme.dim); Text(destination).textSelection(.enabled) }
         }
+        if let coverage { GridRow { Text("Coverage").foregroundStyle(Theme.dim); Text(coverage) } }
         GridRow { Text("Alert me when").foregroundStyle(Theme.dim); Text(modeDescription) }
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
         GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(model.sessionPaused ? "Paused for sign-in" : ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id), screenPaused: model.checksPaused)) }
@@ -46,7 +47,7 @@ struct PageDetailView: View {
       let noise = (try? model.store.noise(pageID: page.id)) ?? []
       DisclosureGroup("Ignored lines (\(noise.count))", isExpanded: $showIgnored) {
         ForEach(Array(noise.enumerated()), id: \.offset) { _, row in
-          HStack { Text(row.value); Spacer(); Button("Stop ignoring") { model.perform { try model.store.stopIgnoring(value: row.value, kind: row.kind, pageID: page.id, at: Date()) } } }
+          HStack { Text(row.kind == .text ? Capture.preview(row.value) : row.value); Spacer(); Button("Stop ignoring") { model.perform { try model.store.stopIgnoring(value: row.value, kind: row.kind, pageID: page.id, at: Date()) } } }
         }
         if noise.contains(where: { $0.source == .auto }) { Button("Stop ignoring all automatic ones") { model.perform { try model.store.clearAutoNoise(pageID: page.id, at: Date()) } } }
       }
@@ -55,6 +56,15 @@ struct PageDetailView: View {
     }.confirmationDialog("Delete this page and its history?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { target in
       Button("Delete page", role: .destructive) { target.confirm() }
     }
+  }
+  var coverage: String? {
+    if page.failureDetail?.hasPrefix("incomplete page") == true {
+      return "Incomplete capture. The last accepted page is unchanged."
+    }
+    if (page.openChange?.capture ?? page.baseline)?.textLines.contains(where: { $0.count == Capture.maxLineLength }) == true {
+      return "Line previews show the first 500 characters."
+    }
+    return nil
   }
   func seen() { model.seen(page) }
   func acknowledge() { model.acknowledge(page.id) }

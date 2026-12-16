@@ -5,7 +5,7 @@ import TripwireCore
 @testable import Tripwire
 
 @MainActor private final class IdleLoader: PageLoading {
-  func load(_ url: URL) async -> LoadResult { .failed(.timeout) }
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult { .failed(.timeout) }
 }
 @MainActor private final class IdleEffects: CheckEffects {
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {}

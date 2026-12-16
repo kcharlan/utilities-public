@@ -40,7 +40,7 @@ private struct Scenario: Sendable, CustomStringConvertible {
     Scenario("phraseGoneReverse", "A -/A -/A - -", "- - - - disappeared", mode: .textDisappears),
     Scenario("splitRemoval", "A A/- - -"), Scenario("splitDuplicate", "A AA/A AA AA"),
     Scenario("failure", "- A ! A A"), Scenario("shell", "A ~ ~ A A"),
-    Scenario("incompleteInventory", "ab a a ab ab")
+    Scenario("incompleteInventory", "ab a a ab ab", "- - - - -")
   ]
   static let noisy = [
     Scenario("slotSplit", "- -/a -/a"), Scenario("slotReverse", "- a/- a/-"),
@@ -101,7 +101,9 @@ private func accuracyScript(_ scenario: Scenario) async throws {
         }
         if scenario.outside && index > 0 { lines.append(scenario.mode == .any ? "Stock" : "A") }
         return .loaded(.make(status: 200, finalURL: url.absoluteString,
-          rawText: lines.joined(separator: "\n"), rawImages: images))
+          documents: [lines.joined(separator: "\n")], rawImages: images,
+          policy: .init(options: page.options, phrase: page.phrase),
+          reason: scenario.description == "incompleteInventory" && symbols == "a" ? "image did not load" : nil))
       }
       guard await runner.check(page) else { return }
       await notifier.drain()

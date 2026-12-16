@@ -7,10 +7,12 @@ import TripwireTestSupport
 
 @MainActor final class ScriptedLoader: PageLoading {
   var results: [LoadResult]
+  var policies: [CapturePolicy] = []
   var calls = 0
   var onLoad: (() -> Void)?
   init(_ results: [LoadResult]) { self.results = results }
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
+    policies.append(policy)
     calls += 1
     onLoad?()
     return results.removeFirst()
@@ -27,7 +29,7 @@ import TripwireTestSupport
   var waiting: [CheckedContinuation<Void, Never>] = []
   var finished: [Int] = []
   var released = false
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     started += 1
     let index = started
     if !released { await withCheckedContinuation { waiting.append($0) } }
@@ -110,7 +112,7 @@ import TripwireTestSupport
 @MainActor private final class CancellableLoader: PageLoading {
   var started = 0
   var cancelled = 0
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     started += 1
     do {
       try await Task.sleep(for: .seconds(2))
@@ -255,7 +257,9 @@ import TripwireTestSupport
   try store.requestCheckAfterSignIn(pageID: page.id, at: time)
   #expect(await runner.check(try #require(try store.page(page.id))))
   #expect(effects.decisions.last?.outcome == .pending)
-  #expect(try store.page(page.id)?.openChange?.capture == changed)
+  var projected = changed
+  projected.singleDocument = nil
+  #expect(try store.page(page.id)?.openChange?.capture == projected)
   time.addTimeInterval(60)
   #expect(await runner.check(try #require(try store.page(page.id))))
   guard case .changeUpdated = effects.decisions.last?.outcome else {
@@ -268,7 +272,7 @@ import TripwireTestSupport
 @MainActor private final class ClockLoader: PageLoading {
   var second = 0
   var started = 0
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     started += 1
     return .loaded(
       Capture.make(
@@ -430,4 +434,58 @@ import TripwireTestSupport
   #expect(failed.nextCheckAt == origin.addingTimeInterval(7200))
   let repeated = try await visit(redirected, disagree: true)
   #expect(repeated.consecutiveFailures == 2 && repeated.nextCheckAt == origin.addingTimeInterval(10800))
+}
+
+@MainActor @Test func legacyPhraseRequiresAgreedPairAfterSeenAndRestart() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-upgrade-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .textAppears, phrase: "find me",
+    intervalSeconds: nil, at: now)
+  let legacy = try StoreJSON.decode(Capture.self, from:
+    #"{"status":200,"finalURL":"https://example.invalid","textLines":["find","me"],"imageURLs":[]}"#)
+  try store.saveBaseline(page.id, capture: legacy, at: now)
+  var change = Difference()
+  change.phrase = .appeared
+  change.watchedText = page.phrase
+  try store.run("INSERT INTO changes(page_id,detected_at,updated_at,capture,difference) VALUES(?,1,1,?,?)",
+    [.int(page.id), .text(try StoreJSON.encode(legacy)), .text(try StoreJSON.encode(change))])
+  let policy = CapturePolicy(phrase: page.phrase)
+  let effects = Effects()
+  func visit(_ docs: [String], reason: String? = nil) async throws -> PageRecord {
+    let reopened = try Store.open(db, mode: .readWriteExisting)
+    let current = try #require(try reopened.page(page.id))
+    now = try #require(current.nextCheckAt)
+    let load = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString,
+      documents: docs, rawImages: [], policy: policy, reason: reason))
+    let loader = ScriptedLoader([load, load])
+    let runner = CheckRunner(store: reopened, loader: loader, effects: effects,
+      now: { now }, reportFailure: { Issue.record("\($0)") })
+    #expect(await runner.check(current))
+    #expect(loader.policies == [policy, policy])
+    return try #require(try reopened.page(page.id))
+  }
+  let split = ["find", "me"]
+  let blocked = try await visit(split)
+  let card = try #require(blocked.openChange)
+  #expect(blocked.failureKind == .unstable && blocked.baseline == legacy)
+  try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision, at: now)
+  let failed = try await visit(split, reason: "page did not settle")
+  #expect(failed.baseline == legacy)
+  let reset = try await visit(split)
+  #expect(reset.baseline?.match("find me") == false && reset.openChange == nil)
+  #expect(try store.events(pageID: page.id).contains { $0.text.contains("each document") })
+  let clipped = [String(repeating: "x", count: 501) + " find\nme"]
+  let pending = try await visit(clipped)
+  #expect(pending.pendingSince != nil)
+  let interrupted = try await visit(clipped, reason: "page did not settle")
+  #expect(interrupted.pendingSince == nil && interrupted.openChange == nil)
+  let fresh = try await visit(clipped)
+  #expect(fresh.pendingSince != nil && fresh.openChange == nil)
+  let confirmed = try await visit(clipped)
+  #expect(confirmed.openChange?.difference.phrase == .appeared)
 }

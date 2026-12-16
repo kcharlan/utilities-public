@@ -64,6 +64,8 @@ extension Store {
             switch reason {
             case .returnedToAddress: "Now loads at its own address. Started fresh"
             case .firstReadableText: "Started watching readable text"
+            case .phraseUpgrade: "Started tracking the phrase separately in each document"
+            case .previewUpgrade: "Started comparing full lines beyond the preview"
             case .refusalText: "Now reads the page's text"
             }
           }())

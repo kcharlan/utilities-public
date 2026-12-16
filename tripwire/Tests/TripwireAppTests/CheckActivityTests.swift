@@ -18,7 +18,7 @@ import TripwireTestSupport
   var results: [LoadResult]
   var onLoad: (() -> Void)?
   init(_ results: [LoadResult]) { self.results = results }
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     onLoad?()
     return results.removeFirst()
   }

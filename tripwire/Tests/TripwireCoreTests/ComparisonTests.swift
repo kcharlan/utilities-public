@@ -61,3 +61,54 @@ private func imageURL(_ name: String) -> String { "https://example.invalid/\(nam
   let superset = imageCapture(["a", "b", "c"])
   #expect(Comparison.restoringOmittedImages(from: imageCapture(["a"]), into: superset) == superset)
 }
+
+@Test func matchingUsesWholeDocumentsAndLegacyIgnoresRemainBroad() throws {
+  let preview = String(repeating: "x", count: Capture.maxLineLength)
+  let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: "Other label"))
+  func capture(_ docs: [String]) -> Capture {
+    .make(status: 200, finalURL: "https://example.invalid", documents: docs, rawImages: [],
+      policy: .init(options: options, phrase: "find me"))
+  }
+  let wrapped = capture([preview + " find\nME", "Other\nlabel"])
+  let frames = capture([preview + " find", "ME", "Other", "label"])
+  #expect(wrapped.textLines == frames.textLines)
+  #expect(wrapped.match("find me") == true && wrapped.match("Other label") == true)
+  #expect(frames.match("find me") == false && frames.match("Other label") == false)
+  #expect(frames.match("other definition") == nil)
+  let change = capture([preview + " lost\nME", "Other\nlabel"])
+  let diff = Comparison.difference(from: wrapped, to: change, noise: Noise())
+  #expect(diff.addedLines == [preview] && diff.removedLines == [preview])
+  #expect(Set(diff.keys(.text)).count == 2)
+  #expect(Comparison.difference(from: wrapped, to: change, noise: Noise(text: [preview])).isEmpty)
+}
+
+@Test func legacyPreviewAdoptionKeepsOtherValues() throws {
+  let preview = String(repeating: "x", count: Capture.maxLineLength)
+  let old = try StoreJSON.decode(Capture.self, from:
+    #"{"status":200,"finalURL":"https://example.invalid","textLines":["\#(preview)","Original"],"imageURLs":[]}"#)
+  #expect(old.recordedQuality == nil && old.match("Original") == nil)
+  func current(_ suffix: String) -> Capture {
+    .make(status: 200, finalURL: old.finalURL, rawText: preview + suffix + "\nNew", rawImages: [])
+  }
+  #expect(old.seedingPreviews(current("A"), current("B")) == nil)
+  let adopted = try #require(old.seedingPreviews(current("A"), current("A")))
+  #expect(adopted.textLines == old.textLines && adopted.digests == current("A").digests)
+  #expect(adopted.recordedQuality == nil && current("A").recordedQuality == .complete)
+  let duplicate = Capture(status: 200, finalURL: old.finalURL, textLines: [preview, preview], imageURLs: [])
+  let one = try #require(duplicate.seedingPreviews(current("A"), current("A")))
+  #expect(one.seedingPreviews(current("A"), current("A")) == one)
+  let removal = Comparison.difference(from: one, to: current("A"), noise: Noise())
+  #expect(removal.keys(.text).last == "")
+}
+
+@Test func projectionCannotAssertSingleDocumentProvenance() throws {
+  let frames = Capture.make(status: 200, finalURL: "https://example.invalid",
+    documents: ["first", "second"], rawImages: [], policy: .init(phrase: "first second"))
+  #expect(frames.match("first second") == false)
+  let projection = Capture.projected(status: frames.status, finalURL: frames.finalURL,
+    identities: frames.identities, images: [])
+  #expect(projection.match("first second") == nil)
+  let reopened = try StoreJSON.decode(Capture.self, from: StoreJSON.encode(projection))
+  #expect(reopened.match("first second") == nil)
+}

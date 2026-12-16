@@ -6,7 +6,7 @@ import UserNotifications
 @testable import Tripwire
 
 @MainActor private struct CompositionLoader: PageLoading {
-  func load(_ url: URL) async -> LoadResult { .failed(.timeout) }
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult { .failed(.timeout) }
 }
 @MainActor private final class CompositionNotifications: NotificationService {
   var categories = 0

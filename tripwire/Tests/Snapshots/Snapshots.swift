@@ -20,7 +20,7 @@ import TripwireCore
         let model = try SyntheticPages.make(home: fixture)
         guard let changedPage = model.pages.first(where: { $0.name == "Synthetic change" }), changedPage.openChange != nil, changedPage.consecutiveFailures > 0,
           let pausedPage = model.pages.first(where: { $0.name == "Synthetic pause" }), pausedPage.paused, pausedPage.consecutiveFailures > 0,
-          model.pages.contains(where: { $0.name == "Failing" && $0.status == .couldntCheck }),
+          model.pages.contains(where: { $0.name == "Failing" && $0.status == .couldntCheck && $0.failureDetail == "incomplete page, image did not load" }),
           model.pages.contains(where: { $0.name == "Refused" && $0.status == .refused }),
           model.pages.contains(where: { $0.name == "Text" && $0.mode == .textAppears }) else { fatalError("Synthetic scene fixtures are incomplete") }
         if scene.hasPrefix("memory-") {

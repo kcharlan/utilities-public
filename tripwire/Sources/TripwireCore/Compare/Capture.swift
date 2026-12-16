@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 public enum WatchMode: String, Codable, Sendable { case any, textDisappears, textAppears }
@@ -35,7 +36,68 @@ public struct Capture: Codable, Equatable, Sendable {
   public let status: Int
   public let finalURL: String
   public let textLines: [String]
-  public let imageURLs: [String]
+  public internal(set) var imageURLs: [String]
+  public internal(set) var incompleteReason: String?
+  var matches: [String: Bool]?
+  // Only the single-document convenience constructor can assert this provenance.
+  var singleDocument: Bool?
+  var digests: [Int: String]?
+  var identities: [String] {
+    guard let digests else { return textLines }
+    return textLines.enumerated().map { $1 + (digests[$0] ?? "") }
+  }
+  public static func preview(_ key: String) -> String { String(key.prefix(maxLineLength)) }
+
+  static func projected(status: Int, finalURL: String, identities: [String], images: [String]) -> Capture {
+    var digests: [Int: String] = [:]
+    var lines: [String] = []
+    for (index, key) in identities.enumerated() {
+      let preview = preview(key)
+      lines.append(preview)
+      if preview != key { digests[index] = String(key.dropFirst(maxLineLength)) }
+    }
+    return Capture(status: status, finalURL: finalURL, textLines: lines, imageURLs: images,
+      digests: digests.isEmpty ? nil : digests)
+  }
+
+  var hasUnknownPreviews: Bool {
+    textLines.indices.contains { digests?[$0] == nil && textLines[$0].count == Self.maxLineLength }
+  }
+
+  func seedingPreviews(_ first: Capture, _ second: Capture) -> Capture? {
+    var copy = self
+    var known = digests ?? [:]
+    func grouped(_ capture: Capture) -> [String: [String]] {
+      Dictionary(grouping: capture.identities.filter { $0.count > Self.maxLineLength }, by: Self.preview)
+    }
+    let a = grouped(first)
+    var b = grouped(second)
+    for preview in Set(textLines) where preview.count == Self.maxLineLength {
+      guard (a[preview] ?? []).sorted() == (b[preview] ?? []).sorted() else { return nil }
+    }
+    // A previously seeded occurrence consumes one matching observation. Otherwise
+    // repeated checks could assign the same surviving line to two old duplicates.
+    var consumed = Comparison.counts(identities.filter { $0.count > Self.maxLineLength })
+    for preview in b.keys {
+      b[preview]?.removeAll { key in
+        guard consumed[key, default: 0] > 0 else { return false }
+        consumed[key, default: 0] -= 1
+        return true
+      }
+    }
+    for i in textLines.indices where known[i] == nil {
+      if let key = b[textLines[i]]?.popLast() { known[i] = String(key.dropFirst(Self.maxLineLength)) }
+    }
+    copy.digests = known.isEmpty ? nil : known
+    return copy
+  }
+
+  func match(_ phrase: String) -> Bool? {
+    let needle = collapseWhitespace(phrase)
+    if let matches { return matches[needle] }
+    guard singleDocument == true, digests == nil else { return nil }
+    return textLines.joined(separator: " ").localizedCaseInsensitiveContains(needle)
+  }
   public enum Quality: String, Codable, Sendable { case complete, statusOnly, incomplete }
   // Missing on legacy captures, where an empty refusal may mean extraction was skipped.
   var recordedQuality: Quality? = .complete
@@ -53,21 +115,50 @@ public struct Capture: Codable, Equatable, Sendable {
                           options: WatchOptions = .init(), quality: Quality = .complete)
     -> Capture
   {
-    let lines = rawText.components(separatedBy: .newlines).lazy.map { collapseWhitespace($0) }
-      .filter { !$0.isEmpty }.prefix(maxLines).map { String($0.prefix(maxLineLength)) }
-    let images = rawImages.lazy.compactMap { raw -> String? in
+    var capture = make(status: status, finalURL: finalURL, documents: [rawText],
+      rawImages: rawImages, policy: .init(options: options), quality: quality)
+    capture.singleDocument = capture.quality == .complete ? true : nil
+    capture.matches = nil
+    return capture
+  }
+
+  public static func make(status: Int, finalURL: String, documents: [String], rawImages: [String],
+                          policy: CapturePolicy, quality: Quality = .complete, reason: String? = nil) -> Capture {
+    let options = policy.options
+    let matches = policy.matches(in: documents)
+    var issue = reason
+    var lines: [String] = []
+    var digests: [Int: String] = [:]
+    outer: for document in documents {
+      for raw in document.split(whereSeparator: \.isNewline) {
+        let line = collapseWhitespace(String(raw))
+        guard !line.isEmpty else { continue }
+        guard lines.count < maxLines else { issue = "more than 20,000 lines"; break outer }
+        let preview = preview(line)
+        if preview.count == maxLineLength {
+          // Include exact-limit lines to distinguish them from ambiguous legacy previews.
+          let bytes = Data(line.precomposedStringWithCanonicalMapping.utf8)
+          digests[lines.count] = Data(SHA256.hash(data: bytes)).base64EncodedString()
+        }
+        lines.append(preview)
+      }
+    }
+    var images: [String] = []
+    for raw in rawImages {
       guard let url = PageAddress.validate(raw),
         var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
-      else { return nil }
+      else { continue }
       if options.retainedImageQueryNames.isEmpty { c.query = nil }
       else { c.filterQuery { options.retainedImageQueryNames.contains($0) } }
       c.fragment = nil
-      guard let normalized = c.string, normalized.utf8.count <= maxImageURLBytes else { return nil }
-      return normalized
-    }.prefix(maxLines)
-    return Capture(
-      status: status, finalURL: finalURL, textLines: Array(lines), imageURLs: Array(images),
-      recordedQuality: quality)
+      guard let normalized = c.string else { continue }
+      guard normalized.utf8.count <= maxImageURLBytes else { issue = "image address exceeds 8,192 bytes"; continue }
+      guard images.count < maxLines else { issue = "more than 20,000 images"; break }
+      images.append(normalized)
+    }
+    return Capture(status: status, finalURL: finalURL, textLines: lines, imageURLs: images,
+      incompleteReason: issue, matches: matches, singleDocument: nil,
+      digests: digests.isEmpty ? nil : digests, recordedQuality: issue == nil ? quality : .incomplete)
   }
 }
 func collapseWhitespace(_ s: String) -> String {

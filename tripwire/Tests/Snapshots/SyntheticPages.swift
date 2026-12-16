@@ -26,7 +26,9 @@ import TripwireCore
     paused = try apply(paused, .failed(.timeout), nil, at: now)
     try store.setPaused(true, pageID: paused.id, at: now)
     let failing = try add("Failing")
-    _ = try apply(failing, .failed(.timeout), nil, at: now)
+    let incomplete = LoadResult.loaded(.make(status: 200, finalURL: failing.url.absoluteString,
+      documents: ["Partial"], rawImages: [], policy: .init(), reason: "image did not load"))
+    _ = try apply(failing, incomplete, incomplete, at: now)
     var refused = try add("Refused")
     let refusal = capture(refused, "", status: 403)
     refused = try apply(refused, .loaded(refusal), .loaded(refusal), at: now)

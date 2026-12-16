@@ -5,7 +5,7 @@ import TripwireCore
 @testable import Tripwire
 
 @MainActor private final class SchedulerLoader: PageLoading {
-  func load(_ url: URL) async -> LoadResult { .failed(.timeout) }
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult { .failed(.timeout) }
 }
 @MainActor private final class SchedulerEffects: CheckEffects {
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {}
@@ -247,7 +247,7 @@ import TripwireCore
 
 @MainActor private final class RecordingSchedulerLoader: PageLoading {
   var paths: [String] = []
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     paths.append(url.path)
     return .loaded(
       Capture.make(status: 200, finalURL: url.absoluteString, rawText: "synthetic", rawImages: []))

@@ -42,9 +42,9 @@ import TripwireCore
   /// Loads the address twice, overlapping, the second load starting `secondLoadDelay` after the
   /// first. The first result is the load that started first. A check cancelled during the delay
   /// starts no second load.
-  private func loadTwice(_ url: URL, options: WatchOptions) async -> (LoadResult, LoadResult) {
+  private func loadTwice(_ url: URL, policy: CapturePolicy) async -> (LoadResult, LoadResult) {
     let loader = loader
-    let first = Task { await loader.load(url, options: options) }
+    let first = Task { await loader.load(url, policy: policy) }
     let delay = secondLoadDelay
     let pause = pause
     let second = Task { () -> LoadResult in
@@ -52,7 +52,7 @@ import TripwireCore
         do { try await pause(delay) } catch { return .failed(.timeout) }
         guard !Task.isCancelled else { return .failed(.timeout) }
       }
-      return await loader.load(url, options: options)
+      return await loader.load(url, policy: policy)
     }
     return await withTaskCancellationHandler {
       (await first.value, await second.value)
@@ -69,7 +69,7 @@ import TripwireCore
         noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true))
       let beganAt = now()
       activity?.checkStage(.loading, page: page)
-      let (first, second) = await loadTwice(page.url, options: page.options)
+      let (first, second) = await loadTwice(page.url, policy: CapturePolicy(snapshot))
       guard !Task.isCancelled else { return true }
       activity?.checkStage(.comparing, page: page)
       let threshold = try store.value(.failuresBeforeAlert)

@@ -111,7 +111,9 @@ func unverifiedEmptyRefusalAdoptsTextSilently(statusOnly: Bool) throws {
   page.confirmation = evaluate(page, current, current, at: now).confirmation.stamped(at: now)
   let d = Comparison.difference(from: baseline, to: current, noise: Noise())
   #expect(!d.isEmpty)
-  #expect(evaluate(page, current, current, at: now.addingTimeInterval(60)).outcome == .changed(current, d))
+  var projected = current
+  projected.singleDocument = nil
+  #expect(evaluate(page, current, current, at: now.addingTimeInterval(60)).outcome == .changed(projected, d))
 }
 
 @Test func textDisappearsOnRefusalPage() {

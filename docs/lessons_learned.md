@@ -1,5 +1,13 @@
 # Lessons learned
 
+## 2026-12-16: Separate Tripwire previews from comparison evidence
+
+Equal text length and page height can hide replacements. Sample the content
+and image readiness through the settle window and fail incomplete observations
+before interpreting absence. Search each document before clipping. A preview
+cannot identify a long line for confirmation or Ignore, and a flat legacy
+capture cannot establish whether a phrase crossed a frame boundary.
+
 ## 2026-12-16: Validate both loads before interpreting a missing phrase
 
 A second load missing a phrase could confirm its disappearance even when the

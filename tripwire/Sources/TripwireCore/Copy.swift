@@ -63,7 +63,9 @@ extension Copy {
     -> String
   {
     let phrase = page.phrase ?? ""
-    let contains = Comparison.contains(baseline, phrase: phrase)
+    guard let contains = baseline.match(phrase) else {
+      return "Waiting for two matching loads to start tracking the phrase in each document."
+    }
     if page.mode == .textDisappears {
       return (contains ? "Still says “\(phrase)”" : "“\(phrase)” isn't on the page")
         + ". Checked \(relativeTime)"

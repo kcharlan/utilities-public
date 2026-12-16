@@ -89,3 +89,16 @@ import Testing
     #expect(try store.page(page.id) == repaired)
   }
 }
+
+@Test func overflowIsIncompleteAndSuffixIdentitySurvivesCoding() throws {
+  let prefix = String(repeating: "x", count: Capture.maxLineLength)
+  func capture(_ text: String, _ images: [String] = []) -> Capture {
+    .make(status: 200, finalURL: "https://example.invalid", rawText: text, rawImages: images)
+  }
+  let clipped = capture(prefix + "A")
+  #expect(clipped != capture(prefix + "B"))
+  #expect(try StoreJSON.decode(Capture.self, from: StoreJSON.encode(clipped)) == clipped)
+  #expect(capture(String(repeating: "x\n", count: Capture.maxLines + 1)).quality == .incomplete)
+  #expect(capture("", ["https://example.invalid/" + String(repeating: "x", count: Capture.maxImageURLBytes)]).quality == .incomplete)
+  #expect(capture("", Array(repeating: "https://example.invalid/i", count: Capture.maxLines + 1)).quality == .incomplete)
+}

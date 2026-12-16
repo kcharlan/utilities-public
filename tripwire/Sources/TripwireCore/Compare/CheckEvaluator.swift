@@ -42,7 +42,7 @@ public struct PageSnapshot: Sendable {
   }
 }
 public enum FailureKind: String, Sendable { case network, timeout, unstable, redirected, http }
-public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText, refusalText }
+public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText, refusalText, phraseUpgrade, previewUpgrade }
 public enum CheckOutcome: Equatable, Sendable {
   case baselineCaptured(Capture)
   case rebased(Capture, RebaseReason)
@@ -91,6 +91,9 @@ public enum CheckEvaluator {
     if let failure = loadFailure(first) ?? loadFailure(second) { return failure }
     guard case .loaded(let a) = first, case .loaded(let rawSecond) = second else {
       return fail(.unstable)
+    }
+    if let partial = [a, rawSecond].first(where: { $0.quality == .incomplete }) {
+      return fail(.unstable, partial.incompleteReason.map { "incomplete page, " + $0 } ?? "incomplete page")
     }
     let landing = rawSecond.locationKey(options: page.options)
     let baselineKey = page.baseline?.locationKey(options: page.options)
@@ -150,12 +153,13 @@ public enum CheckEvaluator {
         $0.isRefusal == b.isRefusal && baselineKey == landing
           && !($0.isRefusal && ($0.status != b.status || $0.textLines.isEmpty))
       } ?? false
-    let selected = page.selectedNoise(for: landing)
+    var selected = page.selectedNoise(for: landing)
+    selected.text = Comparison.expanding(selected.text, in: [a, b, baseline, page.openCapture].compactMap { $0 })
     let reference: Set<String>
     if let baseline, comparable {
-      reference = Set(baseline.textLines).subtracting(selected.text)
+      reference = Set(baseline.identities).subtracting(selected.text)
     } else {
-      reference = Set(a.textLines).union(b.textLines).subtracting(selected.text)
+      reference = Set(a.identities).union(b.identities).subtracting(selected.text)
     }
     let variation = Comparison.noise(between: a, and: rawSecond).subtracting(selected)
     if reference.count >= noiseGuardMinimumLines
@@ -169,7 +173,10 @@ public enum CheckEvaluator {
       guard b.isRefusal || (!a.textLines.isEmpty && !b.textLines.isEmpty) else {
         return fail(.unstable, "no readable text")
       }
-      if Comparison.contains(a, phrase: phrase) != Comparison.contains(b, phrase: phrase) {
+      guard let firstMatch = a.match(phrase), let secondMatch = b.match(phrase) else {
+        return fail(.unstable, "watched text unavailable")
+      }
+      if firstMatch != secondMatch {
         var retry = fail(.unstable, "the loads disagree about the watched text")
         if page.confirmation.phraseRetry != true {
           retry = success(.pending)
@@ -208,6 +215,18 @@ public enum CheckEvaluator {
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
       return success(.rebased(b, rebase), learned)
     }
+    if page.mode != .any, baseline.match(phrase) == nil {
+      guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+      return success(.rebased(b, .phraseUpgrade))
+    }
+    if page.mode == .any, baselineKey == landing, baseline.status == b.status,
+       baseline.hasUnknownPreviews || page.openCapture?.hasUnknownPreviews == true {
+      guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+      guard let seeded = baseline.seedingPreviews(a, b) else {
+        return fail(.unstable, "the loads disagree beyond the preview")
+      }
+      if seeded != baseline { return success(.rebased(seeded, .previewUpgrade)) }
+    }
     let accepted = Comparison.acceptedReference(baseline, for: b)
     let crossing = baseline.isRefusal && !b.isRefusal && page.openCapture?.isRefusal != false
     let base = crossing ? accepted : page.openCapture ?? baseline
@@ -218,9 +237,9 @@ public enum CheckEvaluator {
       let ignored = selected.union(learned)
       let status = base.status != b.status && proof.accept(.status(base.status, b.status))
         ? b.status : base.status
-      let lines = proof.project(base.textLines, b.textLines, excluding: ignored.text, images: false)
+      let lines = proof.project(base.identities, b.identities, excluding: ignored.text, images: false)
       let images = proof.project(base.imageURLs, b.imageURLs, excluding: ignored.images, images: true)
-      projection = Capture(status: status, finalURL: b.finalURL, textLines: lines, imageURLs: images)
+      projection = Capture.projected(status: status, finalURL: b.finalURL, identities: lines, images: images)
       d = Comparison.difference(from: accepted, to: projection, noise: page.userNoise)
     } else {
       let was = page.openChange?.phrase.map { $0 == .appeared } ?? Comparison.contains(base, phrase: phrase)

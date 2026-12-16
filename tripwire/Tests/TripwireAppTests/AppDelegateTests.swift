@@ -10,7 +10,7 @@ import WebKit
 @testable import Tripwire
 
 @MainActor private final class NoLoad: PageLoading {
-  func load(_ url: URL) async -> LoadResult { .failed(.timeout) }
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult { .failed(.timeout) }
 }
 @MainActor @Test func delegateGateAndTermination() throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-delegate-\(UUID())")
@@ -147,7 +147,7 @@ import WebKit
   var entered = false
   var continuations: [CheckedContinuation<Void, Never>] = []
   var open = false
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     entered = true
     if !open { await withCheckedContinuation { continuations.append($0) } }
     return .failed(.timeout)
@@ -230,7 +230,7 @@ import WebKit
   var open = false
   var gates: [String: [CheckedContinuation<Void, Never>]] = [:]
   var released: Set<String> = []
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     let key = url.lastPathComponent
     if !open && !released.contains(key) { await withCheckedContinuation { gates[key, default: []].append($0) } }
     return .failed(.timeout)

@@ -82,6 +82,38 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case "/sweep":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><div id="label">AAAA</div>
+          <div style="height:8000px"></div><img id="middle" width="60" height="60">
+          <div style="height:8000px"></div>
+          <img id="fade" width="60" height="60" style="opacity:0" src="/fade.svg">
+          <img id="late" width="60" height="60" style="opacity:0" src="/transparent.svg">
+          <script>
+          window.__tripwireSample='page script';
+          new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) middle.src='/lazy.svg' }).observe(middle);
+          let started=false;
+          window.onscroll=()=>{if (!started && scrollY > 12000) {
+            started=true;
+            setTimeout(()=>{label.textContent='BBBB';fade.style.opacity=1},110);
+            setTimeout(()=>label.textContent='CCCC',245);
+            setTimeout(()=>late.style.opacity=1,2000);
+          }};
+          </script></body>
+          """
+      case "/ticker", "/broken", "/pending", "/hidden", "/huge":
+        status = "200 OK"
+        type = "text/html"
+        let action = [
+          "/ticker": "let i=0;setInterval(()=>label.textContent='Edition '+(++i),30)",
+          "/broken": "photo.src='/favicon.ico'",
+          "/pending": "setTimeout(()=>photo.src='/hang',25)",
+          "/hidden": "photo.style.opacity=0;setTimeout(()=>photo.src='/hang',25)",
+          "/huge": "label.textContent='界'.repeat(5600000)"
+        ][path]!
+        body = "<!doctype html><body><div id='label'>Fixture</div><img id='photo' width='80' height='80'><script>\(action)</script></body>"
       case "/near-limit":
         status = "200 OK"
         type = "text/html"
@@ -350,6 +382,50 @@ final class FixtureServer: @unchecked Sendable {
   guard case .loaded(let redirected) = await loader.load(url("/refusal-redirect")),
     redirected.status == 200, redirected.finalURL.hasSuffix("/final")
   else { throw NSError(domain: "refusal replacement", code: 1) }
+  let readiness = PageLoader(dataStore: dataStore, timing: LoaderTiming(
+    navigationTimeout: .seconds(4), tick: .milliseconds(100), stableTicks: 2,
+    settleLimit: .milliseconds(1400)))
+  guard case .loaded(let sweep) = await readiness.load(url("/sweep")), sweep.quality == .complete,
+    sweep.textLines == ["CCCC"], sweep.imageURLs == [url("/lazy.svg").absoluteString, url("/fade.svg").absoluteString]
+  else { throw NSError(domain: "middle lazy, equal-length swap and fade", code: 1) }
+  for (route, reason) in [("/ticker", "page did not settle"), ("/broken", "image did not load"),
+                          ("/pending", "image did not load"), ("/huge", "capture exceeds 16 MiB")] {
+    guard case .loaded(let result) = await readiness.load(url(route)),
+      result.quality == .incomplete, result.incompleteReason == reason
+    else { throw NSError(domain: "incomplete capture \(route)", code: 1) }
+  }
+  guard case .loaded(let hidden) = await readiness.load(url("/hidden")), hidden.quality == .complete,
+    hidden.imageURLs.isEmpty else { throw NSError(domain: "transparent pending image", code: 1) }
+  guard case .loaded(let documents) = await loader.load(url("/nested"),
+    policy: .init(phrase: "end synthetic middle")),
+    !Comparison.contains(documents, phrase: "end synthetic middle")
+  else { throw NSError(domain: "frame boundary", code: 1) }
+  // Mutate synchronously in the very evaluation that would otherwise commit the old sample.
+  for unresolved in [true, false] {
+    var extractions = 0
+    var pollsAfterMutation = 0
+    let guarded = PageLoader(dataStore: dataStore, timing: LoaderTiming(
+      navigationTimeout: .seconds(4), tick: .milliseconds(100), stableTicks: 2,
+      settleLimit: .milliseconds(1400)), evaluate: { view, script, callback in
+        var mutation = ""
+        if script.hasPrefix("window.scrollTo") {
+          if extractions > 0 { pollsAfterMutation += 1 }
+        } else {
+          extractions += 1
+          if extractions == 1 {
+            mutation = unresolved
+              ? "document.images[0].src='/hang';"
+              : "document.querySelector('p').textContent='synthetic framed edit';"
+          }
+        }
+        view.evaluateJavaScript(mutation + script, completionHandler: callback)
+      })
+    guard case .loaded(let result) = await guarded.load(url("/framed")),
+      pollsAfterMutation >= 2, extractions == 2,
+      unresolved ? (result.quality == .incomplete && result.incompleteReason == "image did not load")
+        : (result.quality == .complete && result.textLines == ["synthetic framed edit"])
+    else { throw NSError(domain: "mutation during extraction, unresolved=\(unresolved)", code: 1) }
+  }
   let clock = ContinuousClock()
   let deadlineTiming = LoaderTiming(
     navigationTimeout: .seconds(1), tick: .milliseconds(100), stableTicks: 2,
@@ -401,8 +477,17 @@ final class FixtureServer: @unchecked Sendable {
     finalCallback(nil, error)
   }
   guard case .loaded(let settled) = await settling.value,
+    settled.quality == .incomplete, settled.incompleteReason == "page did not settle",
     settled.textLines.contains("synthetic final"), clock.now - settleStart < .seconds(4)
   else { throw NSError(domain: "settle capture", code: 1) }
+  let refusedDeadline = PageLoader(dataStore: dataStore, timing: settleTiming,
+    evaluate: { _, script, callback in
+      if !script.hasPrefix("window.scrollTo") {
+        callback(nil, NSError(domain: "failed after settle deadline", code: 1))
+      }
+    })
+  guard case .loaded(let partial) = await refusedDeadline.load(url("/refusal-body")),
+    partial.quality == .incomplete else { throw NSError(domain: "unsettled refusal", code: 1) }
   guard case .failed(.timeout) = await loader.load(url("/hang")) else {
     throw NSError(domain: "timeout", code: 1)
   }
@@ -428,6 +513,22 @@ final class FixtureServer: @unchecked Sendable {
   guard case .loaded(let afterCancellation) = await loader.load(url("/final")),
     afterCancellation.textLines.contains("synthetic final")
   else { throw NSError(domain: "stale cancellation", code: 1) }
+  for duringPoll in [true, false] {
+    var held: (@MainActor @Sendable (Any?, Error?) -> Void)?
+    let cancellable = PageLoader(dataStore: dataStore, timing: timing,
+      evaluate: { view, script, callback in
+        if duringPoll == script.hasPrefix("window.scrollTo") { held = callback }
+        else { view.evaluateJavaScript(script, completionHandler: callback) }
+      })
+    let task = Task { await cancellable.load(url("/final")) }
+    let start = clock.now
+    while held == nil && clock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(20)) }
+    task.cancel()
+    guard let held, case .failed(.timeout) = await task.value else {
+      throw NSError(domain: "cancel script", code: 1)
+    }
+    held(nil, nil)
+  }
   // Simultaneous loads: every hidden window renders, and paired loads get separate responses.
   let concurrentLoader = PageLoader(
     dataStore: dataStore,

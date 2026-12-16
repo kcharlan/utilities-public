@@ -562,7 +562,9 @@ import TripwireTestSupport
     #expect(result.outcome == .pending)
     p = try #require(try store.apply(
       result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(61)))
-    #expect(p.openChange?.capture == current)
+    var projected = current
+    projected.singleDocument = nil
+    #expect(p.openChange?.capture == projected)
     result = CheckEvaluator.evaluate(
       p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(updated),
       second: .loaded(updated), beganAt: now.addingTimeInterval(121), failuresBeforeAlert: 3)

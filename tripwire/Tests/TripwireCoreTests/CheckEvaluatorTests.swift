@@ -207,9 +207,12 @@ import Testing
   let update = evaluate(.loaded(newer), .loaded(newer))
   #expect(update.outcome == .pending)
   page.confirmation = update.confirmation.stamped(at: now.addingTimeInterval(-60))
+  // Projected cards contain confirmed occurrences, potentially from several documents.
+  var projected = newer
+  projected.singleDocument = nil
   #expect(
     evaluate(.loaded(newer), .loaded(newer)).outcome
-      == .changeUpdated(newer, Comparison.difference(from: old, to: newer, noise: Noise())))
+      == .changeUpdated(projected, Comparison.difference(from: old, to: newer, noise: Noise())))
   page.failureAcknowledged = true
   #expect(!evaluate(.failed(.timeout), nil).postFailureAlert)
   page.failureAcknowledged = false
@@ -312,10 +315,14 @@ func confirmedAdditionStillAccompaniesPendingRemoval(images: Bool) throws {
   }
   #expect(try visit("AX") == .pending)
   _ = try visit("A")
-  #expect(page.openCapture == capture("XA"))
+  var combined = capture("XA")
+  combined.singleDocument = nil
+  #expect(page.openCapture == combined)
   // The last observation added A even though that addition is no longer pending.
   #expect(try visit("") == .pending)
-  #expect(try visit("") == .changeUpdated(capture(""), Comparison.difference(
+  var empty = capture("")
+  empty.singleDocument = nil
+  #expect(try visit("") == .changeUpdated(empty, Comparison.difference(
     from: base, to: capture(""), noise: Noise())))
 }
 

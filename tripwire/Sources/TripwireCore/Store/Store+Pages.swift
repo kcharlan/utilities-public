@@ -339,9 +339,9 @@ extension Store {
       if values.count(where: { $0 == value }) == original.count { return values }
       return values.filter { $0 != value } + original
     }
-    return Capture(status: capture.status, finalURL: capture.finalURL,
-      textLines: kind == .text ? restored(capture.textLines, reference.textLines) : capture.textLines,
-      imageURLs: kind == .image ? restored(capture.imageURLs, reference.imageURLs) : capture.imageURLs)
+    return Capture.projected(status: capture.status, finalURL: capture.finalURL,
+      identities: kind == .text ? restored(capture.identities, reference.identities) : capture.identities,
+      images: kind == .image ? restored(capture.imageURLs, reference.imageURLs) : capture.imageURLs)
   }
   public func ignore(value: String, kind: NoiseKind, pageID: Int64, changeID: Int64,
                      revision: Int, at now: Date) throws {
