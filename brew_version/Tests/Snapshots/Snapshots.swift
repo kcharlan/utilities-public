@@ -133,10 +133,12 @@ import BrewVersionCore
         if !["empty", "settings", "suggestions", "search-results"].contains(state) {
             saved.watched = ((state.hasPrefix("long") || state == "scrolled") ? (0..<35).map { "synthetic-item-\($0)" } : ["synthetic-a", "synthetic-b", "synthetic-c"]).enumerated().map { index, text in
                 let kind: PackageKind = index == 1 ? .cask : .formula
-                let listing = Listing(name: PackageName(text)!, kind: kind, version: index == 2 ? "1.0.0" : "1.0.1")
+                let version = index == 1 ? "1.0.1,9999999999999999" : (index == 2 ? "1.0.0" : "1.0.1")
+                let prior = index == 1 && state == "watching" ? "1.0.1,8888888888888888" : "1.0.0"
+                let listing = Listing(name: PackageName(text)!, kind: kind, version: version)
                 return WatchEntry(name: listing.name, kind: kind, lastListing: listing,
                     installed: index == 1 ? nil : InstalledVersion(version: "1.0.0", source: .cellar),
-                    lastSeenRelease: ReleaseID(Listing(name: listing.name, kind: kind, version: "1.0.0")),
+                    lastSeenRelease: ReleaseID(Listing(name: listing.name, kind: kind, version: prior)),
                     unseenRelease: index == 1, lastError: state == "error" && index == 2 ? "Couldn't reach Homebrew. Check your connection and try again." : nil)
             }
         }

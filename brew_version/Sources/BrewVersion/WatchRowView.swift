@@ -7,10 +7,12 @@ func packageCommand(_ listing: Listing, installed: InstalledVersion?) -> String 
     "brew \(installed == nil ? "install" : "upgrade") " + (listing.kind == .cask ? "--cask " : "") + listing.name.rawValue
 }
 func statusText(_ listing: Listing, installed: InstalledVersion?, announced: Bool = false) -> String {
-    if announced { return installed.map { "You have \($0.version) · not in brew yet" } ?? "Not installed · not in brew yet" }
+    let display = VersionPresentation(listing, previous: installed?.version)
+    let installedText = display.old.map { "You have \($0)" } ?? "Installed"
+    if announced { return installed == nil ? "Not installed · not in brew yet" : "\(installedText) · not in brew yet" }
     return switch updateStatus(listing: listing, installed: installed) {
     case .upToDate, .ahead: "Installed"
-    case .updateAvailable(let value): "You have \(value)"
+    case .updateAvailable: installedText
     case .notInstalled: "Not installed"
     case .unversioned: "Updates itself"
     }
@@ -63,15 +65,18 @@ struct PackageRow: View {
                     if let tapLabel { Text(tapLabel).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle).help(name.rawValue) }
                     Spacer(minLength: 2)
                     if !compact, let listing {
+                        let display = VersionPresentation(listing, previous: (amber || announced) ? installed?.version ?? previousVersion : nil)
                         HStack(spacing: 3) {
-                            if (amber || announced), let old = installed?.version ?? previousVersion {
+                            if (amber || announced), let old = display.old {
                                 Text(old).foregroundStyle(.secondary)
                                 Text("→").foregroundStyle(.secondary)
                             }
-                            Text(ReleaseID(listing).displayVersion).fontWeight(amber ? .semibold : .regular)
+                            Text(display.available).fontWeight(amber ? .semibold : .regular)
                                 .foregroundStyle(amber ? Color(nsColor: .systemOrange) : (announced ? Color.secondary : Color.primary))
                         }.font(.system(size: 11)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.8)
-                            .help(ReleaseID(listing).displayVersion)
+                            .help(display.detail)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(display.detail)
                     }
                 }
                 HStack(alignment: .top, spacing: 4) {

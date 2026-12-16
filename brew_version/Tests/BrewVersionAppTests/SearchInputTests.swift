@@ -26,7 +26,7 @@ private actor SourceLossTransport: HTTPTransport {
             return .init(status: 200, body: Data("class SyntheticShared < Formula\n version \"9.0.1\"\nend".utf8))
         }
         if missing { return .init(status: 404, body: Data()) }
-        let body = url.path.contains("/cask/") ? #"{"version":"7.8"}"# : #"{"versions":{"stable":"4.5.6"}}"#
+        let body = url.path.contains("/cask/") ? #"{"version":"7.8,9999999999999999"}"# : #"{"versions":{"stable":"4.5.6"}}"#
         return .init(status: 200, body: Data(body.utf8))
     }
 }
@@ -40,7 +40,7 @@ private actor SourceLossTransport: HTTPTransport {
         let name = PackageName("synthetic-shared")!
         await controller.add(name, kind: .formula)
         let input = SearchInput(waitForDebounce: {})
-        #expect(await input.version(for: .suggestion(name, .cask), controller: controller) == "7.8")
+        #expect(await input.version(for: .suggestion(name, .cask), controller: controller) == "7.8,9999999999999999")
         #expect(controller.state.watched.first?.kind == .formula)
         #expect(store.load().state.watched.first?.kind == .formula)
     }
