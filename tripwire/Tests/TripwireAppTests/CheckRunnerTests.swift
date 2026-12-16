@@ -335,3 +335,99 @@ import TripwireTestSupport
   #expect(try store.page(page.id)?.lastCheckAt == nil)
   #expect(effects.decisions.isEmpty)
 }
+
+@MainActor @Test func phraseRetrySurvivesRestartAndProtectsCard() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid/"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .textAppears, phrase: "Target",
+    intervalSeconds: nil, at: now)
+  let effects = Effects()
+  func visit(_ a: String, _ b: String) async throws -> PageRecord {
+    let reopened = try Store.open(db, mode: .readWriteExisting)
+    let current = try #require(try reopened.page(page.id))
+    now = try #require(current.nextCheckAt)
+    let loader = ScriptedLoader([a, b].map {
+      .loaded(.make(status: 200, finalURL: url.absoluteString, rawText: $0, rawImages: []))
+    })
+    let runner = CheckRunner(store: reopened, loader: loader, effects: effects,
+      now: { now }, reportFailure: { Issue.record("\($0)") })
+    #expect(await runner.check(current))
+    return try #require(try reopened.page(page.id))
+  }
+  _ = try await visit("Home", "Home")
+  _ = try await visit("Target", "Target")
+  let confirmed = try await visit("Target", "Target")
+  let card = try #require(confirmed.openChange)
+  let retry = try await visit("Home", "Target")
+  #expect(retry.pendingSince == now && retry.consecutiveFailures == 0)
+  try store.requestCheck(pageID: page.id, at: now)
+  #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(60))
+  for count in 1...3 {
+    let failed = try await visit("Target", "Home")
+    #expect(failed.consecutiveFailures == count && failed.openChange == card)
+    #expect(failed.failureKind == .unstable && failed.pendingSince == nil)
+    #expect(effects.decisions.last?.postFailureAlert == (count == 3))
+  }
+  let recovered = try await visit("Target", "Target")
+  #expect(recovered.consecutiveFailures == 0 && recovered.openChange == card)
+  #expect(effects.decisions.last?.postRecoveryNotice == true)
+  let waiting = try await visit("Home", "Target")
+  #expect(waiting.pendingSince != nil)
+  for source in ["user", "auto"] {
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text',?,?,?)",
+      [.int(page.id), .text(source), .text(source), .date(now)])
+  }
+  try store.exec("""
+    CREATE TRIGGER synthetic_failure BEFORE DELETE ON noise
+    BEGIN SELECT RAISE(ABORT, 'synthetic transaction failure'); END
+    """)
+  #expect(throws: StoreError.self) { try store.sessionBoundary(at: now) }
+  #expect(try store.page(page.id) == waiting)
+  #expect(try store.noise(pageID: page.id).count == 2)
+  try store.exec("DROP TRIGGER synthetic_failure")
+  try store.sessionBoundary(at: now)
+  #expect(try store.noise(pageID: page.id).map(\.source) == [.user])
+  let after = try #require(try store.page(page.id))
+  #expect(after.pendingSince == nil && after.confirmation == ConfirmationState())
+  #expect(after.openChange == card && after.baseline == confirmed.baseline)
+  #expect(try store.apply(effects.decisions.last!, to: page.id, expectedRevision: waiting.revision, at: now) == nil)
+}
+
+@MainActor @Test func failedPhraseRetryAtEnteredAddressWaitsForRegularCheck() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  let origin = Date(timeIntervalSince1970: 1000)
+  let entered = try #require(URL(string: "https://example.invalid/"))
+  let redirected = entered.appending(path: "other")
+  let added = try store.addPage(name: "Synthetic", url: entered, mode: .textAppears,
+    phrase: "Target", intervalSeconds: 3600, at: origin)
+  func visit(_ url: URL, disagree: Bool) async throws -> PageRecord {
+    let writer = try Store.open(db, mode: .readWriteExisting)
+    let page = try #require(try writer.page(added.id))
+    let now = try #require(page.nextCheckAt)
+    let loader = ScriptedLoader(["Home", disagree ? "Target" : "Home"].map {
+      .loaded(.make(status: 200, finalURL: url.absoluteString, rawText: $0, rawImages: []))
+    })
+    let runner = CheckRunner(store: writer, loader: loader, effects: Effects(), now: { now },
+      reportFailure: { Issue.record("\($0)") })
+    #expect(await runner.check(page))
+    return try #require(try Store.open(db, mode: .readWriteExisting).page(page.id))
+  }
+  _ = try await visit(redirected, disagree: false)
+  let first = try await visit(redirected, disagree: true)
+  #expect(first.nextCheckAt == origin.addingTimeInterval(3660))
+  let failed = try await visit(entered, disagree: true)
+  #expect(failed.failureKind == .unstable && failed.revision == first.revision)
+  #expect(failed.confirmation.phraseRetry == true && failed.pendingSince == nil)
+  #expect(failed.nextCheckAt == origin.addingTimeInterval(7200))
+  let repeated = try await visit(redirected, disagree: true)
+  #expect(repeated.consecutiveFailures == 2 && repeated.nextCheckAt == origin.addingTimeInterval(10800))
+}

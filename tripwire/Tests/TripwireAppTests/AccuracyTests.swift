@@ -34,10 +34,10 @@ private struct Scenario: Sendable, CustomStringConvertible {
   static let paired = [
     Scenario("split", "- -/A A A"), Scenario("splitReverse", "- A/- A A"),
     Scenario("omission", "ab ab/a ab/a"), Scenario("omissionReverse", "ab a/ab a/ab"),
-    Scenario("phrase", "- -/A -/A A A", mode: .textAppears),
-    Scenario("phraseReverse", "- A/- A/- A A", mode: .textAppears),
-    Scenario("phraseGone", "A A/- A/- - -", mode: .textDisappears),
-    Scenario("phraseGoneReverse", "A -/A -/A - -", mode: .textDisappears),
+    Scenario("phrase", "- -/A -/A A A", "- - - - appeared", mode: .textAppears),
+    Scenario("phraseReverse", "- A/- A/- A A", "- - - - appeared", mode: .textAppears),
+    Scenario("phraseGone", "A A/- A/- - -", "- - - - disappeared", mode: .textDisappears),
+    Scenario("phraseGoneReverse", "A -/A -/A - -", "- - - - disappeared", mode: .textDisappears),
     Scenario("splitRemoval", "A A/- - -"), Scenario("splitDuplicate", "A AA/A AA AA"),
     Scenario("failure", "- A ! A A"), Scenario("shell", "A ~ ~ A A"),
     Scenario("incompleteInventory", "ab a a ab ab")

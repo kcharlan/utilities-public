@@ -3,7 +3,13 @@ import Foundation
 import TripwireCore
 import WebKit
 
-@MainActor protocol PageLoading: Sendable { func load(_ url: URL) async -> LoadResult }
+@MainActor protocol PageLoading: Sendable {
+  func load(_ url: URL) async -> LoadResult
+  func load(_ url: URL, options: WatchOptions) async -> LoadResult
+}
+extension PageLoading {
+  func load(_ url: URL, options: WatchOptions) async -> LoadResult { await load(url) }
+}
 struct LoaderTiming: Sendable {
   var navigationTimeout: Duration = .seconds(30)
   var tick: Duration = .seconds(1)
@@ -32,10 +38,14 @@ struct LoaderTiming: Sendable {
   }
   /// Each call is its own load with its own window, so calls may overlap.
   func load(_ url: URL) async -> LoadResult {
-    await PageLoad(configuration: makeConfiguration(), timing: timing, evaluate: evaluate).load(url)
+    await load(url, options: .init())
+  }
+  func load(_ url: URL, options: WatchOptions) async -> LoadResult {
+    await PageLoad(options: options, configuration: makeConfiguration(), timing: timing, evaluate: evaluate).load(url)
   }
 }
 @MainActor private final class PageLoad: NSObject, WKNavigationDelegate {
+  private let options: WatchOptions
   private let configuration: WKWebViewConfiguration
   private let timing: LoaderTiming
   private let evaluate: PageLoader.Evaluate
@@ -56,8 +66,9 @@ struct LoaderTiming: Sendable {
   private var capturing = false
   private var finishedNavigation = false
   init(
-    configuration: WKWebViewConfiguration, timing: LoaderTiming, evaluate: @escaping PageLoader.Evaluate
+    options: WatchOptions, configuration: WKWebViewConfiguration, timing: LoaderTiming, evaluate: @escaping PageLoader.Evaluate
   ) {
+    self.options = options
     self.configuration = configuration
     self.timing = timing
     self.evaluate = evaluate
@@ -131,11 +142,11 @@ struct LoaderTiming: Sendable {
   private func finishAtDeadline(_ id: UUID) {
     guard id == loadID else { return }
     if finishedNavigation, let status, CheckEvaluator.refusalStatuses.contains(status),
-      let url = responseURL
+      let url = view?.url ?? responseURL
     {
       finish(
         .loaded(
-          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [])),
+          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [], quality: .statusOnly)),
         loadID: id)
     } else {
       finish(.failed(.timeout), loadID: id)
@@ -266,14 +277,14 @@ struct LoaderTiming: Sendable {
       }
       self.finish(
         .loaded(
-          Capture.make(status: self.status ?? 0, finalURL: url, rawText: text, rawImages: images)))
+          Capture.make(status: self.status ?? 0, finalURL: url, rawText: text, rawImages: images, options: self.options)))
     }
   }
   private func captureFailure(_ error: Error?) {
-    if let status, CheckEvaluator.refusalStatuses.contains(status), let url = responseURL {
+    if let status, CheckEvaluator.refusalStatuses.contains(status), let url = view?.url ?? responseURL {
       finish(
         .loaded(
-          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [])))
+          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [], quality: .statusOnly)))
     } else {
       finish(.failed(.network(error?.localizedDescription ?? "No readable page")))
     }

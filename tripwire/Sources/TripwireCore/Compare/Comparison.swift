@@ -105,7 +105,7 @@ public enum Comparison {
     guard extraInB.isEmpty, !extraInA.isEmpty else { return b }
     return Capture(
       status: b.status, finalURL: b.finalURL, textLines: b.textLines,
-      imageURLs: Array((b.imageURLs + extraInA).prefix(Capture.maxLines)))
+      imageURLs: Array((b.imageURLs + extraInA).prefix(Capture.maxLines)), recordedQuality: b.recordedQuality)
   }
   public static func difference(from baseline: Capture, to current: Capture, noise: Noise)
     -> Difference

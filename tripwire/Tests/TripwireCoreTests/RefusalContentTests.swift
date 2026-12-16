@@ -10,7 +10,7 @@ private func refusal(_ text: String, status: Int = 403, path: String = "/") -> C
     status: status, finalURL: "https://example.invalid\(path)", rawText: text, rawImages: [])
 }
 private func blank(_ c: Capture) -> Capture {
-  Capture(status: c.status, finalURL: c.finalURL, textLines: [], imageURLs: [])
+  Capture(status: c.status, finalURL: c.finalURL, textLines: [], imageURLs: [], recordedQuality: .statusOnly)
 }
 private func evaluate(
   _ page: PageSnapshot, _ a: Capture, _ b: Capture, at began: Date = .now
@@ -65,18 +65,26 @@ private func evaluate(
   }
 }
 
-@Test func emptyRefusalBaselineAdoptsTextSilently() throws {
+@Test(arguments: [false, true])
+func unverifiedEmptyRefusalAdoptsTextSilently(statusOnly: Bool) throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
     let now = Date(timeIntervalSince1970: 1000)
     let added = try store.addPage(
       name: "Synthetic", url: #require(URL(string: "https://example.invalid/")), mode: .any,
       phrase: nil, intervalSeconds: nil, at: now)
-    let old = refusal("")
+    // Model the actual pre-quality data shape. A newly extracted empty body is comparable.
+    let legacy = try StoreJSON.decode(Capture.self, from:
+      #"{"status":403,"finalURL":"https://example.invalid/","textLines":[],"imageURLs":[]}"#)
+    let old = statusOnly ? blank(legacy) : legacy
+    #expect(old.unverifiedEmptyRefusal)
     _ = try store.apply(
       evaluate(added.snapshot(noise: Noise(), userNoise: Noise()), old, old), to: added.id,
       expectedRevision: 0, at: now)
     let page = try #require(try store.page(added.id))
+    let empty = refusal("")
+    let verified = evaluate(page.snapshot(noise: Noise(), userNoise: Noise()), empty, empty)
+    #expect(verified.outcome == .unchanged(rebaseline: empty))
     let current = refusal("synthetic block page\nsynthetic reference")
     let decision = evaluate(page.snapshot(noise: Noise(), userNoise: Noise()), current, current)
     #expect(decision.outcome == .rebased(current, .refusalText))
@@ -157,17 +165,19 @@ private func evaluate(
     }
     #expect(
       sentence(try refusedPage(.textDisappears, "the phrase"))
-        == "The site answers with an error page (HTTP 403). Still says “phrase”. Checked just now")
+        == "The site answers with an error page (HTTP 403). Still says “phrase”. Checked just now. The first normal response starts a new phrase baseline without an alert.")
     #expect(
       sentence(try refusedPage(.textAppears, "other text"))
-        == "The site answers with an error page (HTTP 403). Doesn't say “phrase” yet. Checked just now")
+        == "The site answers with an error page (HTTP 403). Doesn't say “phrase” yet. Checked just now. The first normal response starts a new phrase baseline without an alert.")
     #expect(
       sentence(try refusedPage(.any, "block text"))
         == "The site answers with an error page (HTTP 403). Tripwire reads it and alerts when it changes or the page loads normally.")
     let nothingToRead =
       "The site answers HTTP 403 with nothing to read. Tripwire alerts when that changes; a site that keeps refusing Tripwire will not."
-    for mode in [WatchMode.any, .textAppears, .textDisappears] {
-      #expect(sentence(try refusedPage(mode, "")) == nothingToRead)
+    #expect(sentence(try refusedPage(.any, "")) == nothingToRead)
+    for mode in [WatchMode.textAppears, .textDisappears] {
+      #expect(sentence(try refusedPage(mode, "")) ==
+        "The site answers HTTP 403 with nothing to read. The first normal response starts a new phrase baseline without an alert.")
     }
   }
 }
@@ -226,5 +236,50 @@ func recoveryProjectsOnlyRepeatedContentAndConfirmsRefusalReturn(seen: Bool) thr
       #expect(try visit("blocked").openChange == updated.openChange)
       #expect(try visit("blocked").openChange == nil)
     }
+  }
+}
+
+@Test func extractionFailureCannotProveAbsence() throws {
+  let baseline = refusal("Label\nTarget")
+  let empty = refusal("")
+  let fallback = blank(empty)
+  var page = PageSnapshot(addressKey: baseline.locationKey, mode: .textDisappears, phrase: "Target", baseline: baseline)
+  #expect(evaluate(page, empty, empty).outcome == .pending)
+  for (a, b) in [(empty, fallback), (fallback, empty)] {
+    #expect(evaluate(page, a, b).outcome == .refusalContinues(fallback))
+    page.openChange = Difference()
+    if case .failed(.unstable, _) = evaluate(page, a, b).outcome {} else { Issue.record("Card lost") }
+    page.openChange = nil
+  }
+  page.options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: "Label"))
+  if case .failed(.unstable, _) = evaluate(page, baseline, fallback).outcome {} else { Issue.record("Missing label") }
+}
+
+@Test(arguments: [WatchMode.textAppears, .textDisappears])
+func verifiedEmptyRefusalSupportsBothPhraseDirections(mode: WatchMode) throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    var now = Date(timeIntervalSince1970: 1000)
+    let store = try Store.open(db, mode: .readWrite)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid/")),
+      mode: mode, phrase: "Target", intervalSeconds: nil, at: now)
+    func visit(_ text: String) throws -> PageRecord {
+      let reopened = try Store.open(db, mode: .readWriteExisting)
+      let watch = try #require(try reopened.page(page.id))
+      now = try #require(watch.nextCheckAt)
+      let c = refusal(text)
+      let check = evaluate(watch.snapshot(noise: Noise(), userNoise: Noise()), c, c, at: now)
+      return try #require(try reopened.apply(check, to: page.id, expectedRevision: watch.revision, at: now))
+    }
+    let initial = mode == .textAppears ? "" : "Target"
+    let next = mode == .textAppears ? "Target" : ""
+    let start = try visit(initial)
+    #expect(start.baseline == refusal(initial))
+    let pending = try visit(next)
+    #expect(pending.pendingSince == now && pending.baseline == start.baseline)
+    let card = try #require(try visit(next).openChange)
+    #expect(card.difference.phrase == (mode == .textAppears ? .appeared : .disappeared))
+    #expect(try visit(initial).openChange == card)
+    #expect(try visit(initial).openChange == nil)
   }
 }

@@ -1,5 +1,16 @@
 # Lessons learned
 
+## 2026-12-16: Validate both loads before interpreting a missing phrase
+
+A second load missing a phrase could confirm its disappearance even when the
+first still contained it. Two matching HTTP error pages could do the same.
+Check the destination, response, extraction quality and required label on both
+loads before interpreting text. Keep refusal fallbacks distinct from successful
+empty captures. Persist explicit completion so a verified empty refusal can
+later prove a phrase appeared. A failed retry must keep the last accepted
+destination and cannot move a saved landing key independently. Invalidate pending evidence before a shared browser can change
+cookies so an interrupted sign-in cannot confirm a pre-sign-in observation.
+
 ## 2026-12-16: Confirm the same occurrence before changing a Tripwire card
 
 A matching address and a minute of elapsed time let a rotating banner confirm

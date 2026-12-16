@@ -347,7 +347,7 @@ import TripwireCore
   let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: { closed = true }, clearData: {
     cleared = true
     throw StoreError.notInitialized
-  }, requestChecks: {})
+  }, preflight: {})
   scheduler.start()
   for _ in 0..<1000 where calls == 0 { await Task.yield() }
   let task = Task { try await cleaner.clear() }
@@ -376,14 +376,14 @@ import TripwireCore
     try? store.setPaused(true, pageID: candidate.id, at: now)
     return true
   })
-  let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: { steps.append("closed") }, clearData: { steps.append("cleared") }, requestChecks: {
+  let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: { steps.append("closed") }, clearData: { steps.append("cleared") }, preflight: {
     steps.append("requested")
-    try store.requestCheckAll(at: now)
+    try store.sessionBoundary(at: now)
   })
   scheduler.start()
   try await cleaner.clear()
   for _ in 0..<1000 where !checked { await Task.yield() }
-  #expect(steps == ["closed", "cleared", "requested"])
+  #expect(steps == ["requested", "closed", "cleared"])
   #expect(checked)
   scheduler.stop()
 }

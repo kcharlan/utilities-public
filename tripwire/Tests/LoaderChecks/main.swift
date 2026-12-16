@@ -336,8 +336,13 @@ final class FixtureServer: @unchecked Sendable {
     replacement.finalURL.hasSuffix("/final"), replacement.textLines.contains("synthetic final")
   else { throw NSError(domain: "replacement", code: 1) }
   guard case .loaded(let refusal) = await loader.load(url("/refusal")), refusal.status == 403,
-    refusal.textLines.isEmpty
+    refusal.textLines.isEmpty, refusal.quality == .complete
   else { throw NSError(domain: "refusal", code: 1) }
+  let failedExtraction = PageLoader(dataStore: dataStore, timing: timing,
+    evaluate: { _, _, callback in callback(nil, NSError(domain: "synthetic extraction", code: 1)) })
+  guard case .loaded(let fallback) = await failedExtraction.load(url("/refusal-body")),
+    fallback.status == 403, fallback.quality == .statusOnly, fallback.textLines.isEmpty
+  else { throw NSError(domain: "refusal extraction quality", code: 1) }
   guard let refusalBody = await framed("/refusal-body"), refusalBody.status == 403,
     refusalBody.textLines == ["synthetic refusal text", "synthetic framed text"],
     refusalBody.imageURLs == [url("/framed.svg").absoluteString]

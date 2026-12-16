@@ -3,6 +3,21 @@ import Testing
 
 @testable import TripwireCore
 
+@Test func errorBeforeReadable() {
+  func capture(_ status: Int) -> Capture {
+    Capture.make(status: status, finalURL: "https://example.invalid/", rawText: "Error", rawImages: [])
+  }
+  for baseline in [nil, capture(403), capture(200)] {
+    for status in [404, 410] {
+      let c = capture(status)
+      let page = PageSnapshot(addressKey: c.locationKey, mode: .textDisappears, phrase: "Home", baseline: baseline)
+      let result = CheckEvaluator.evaluate(page, first: .loaded(c), second: .loaded(c),
+        beganAt: Date(timeIntervalSince1970: 1000), failuresBeforeAlert: 3)
+      #expect(result.outcome == .failed(kind: .http, detail: String(status)))
+    }
+  }
+}
+
 @Test func confirmationIsLandingSpecificAndDueAtDeadline() {
   let base = Capture.make(
     status: 200, finalURL: "https://example.invalid/", rawText: "old", rawImages: [])
@@ -115,16 +130,18 @@ import Testing
   let absent = c("other")
   var page = PageSnapshot(
     addressKey: present.locationKey, mode: .textDisappears, phrase: "phrase", baseline: absent)
-  #expect(
-    CheckEvaluator.evaluate(
-      page, first: .loaded(present), second: .loaded(present), beganAt: .now, failuresBeforeAlert: 3
-    ).outcome == .unchanged(rebaseline: present))
-  page.mode = .textAppears
-  page.baseline = present
-  #expect(
-    CheckEvaluator.evaluate(
-      page, first: .loaded(absent), second: .loaded(absent), beganAt: .now, failuresBeforeAlert: 3
-    ).outcome == .unchanged(rebaseline: absent))
+  // Rearming used to accept a single check. Require the same direction twice.
+  let now = Date(timeIntervalSince1970: 1000)
+  for (mode, base, next) in [(WatchMode.textDisappears, absent, present), (.textAppears, present, absent)] {
+    page.mode = mode
+    page.baseline = base
+    let load = LoadResult.loaded(next)
+    let first = CheckEvaluator.evaluate(page, first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+    #expect(first.outcome == .pending)
+    page.confirmation = first.confirmation.stamped(at: now)
+    #expect(CheckEvaluator.evaluate(page, first: load, second: load, beganAt: now.addingTimeInterval(60),
+      failuresBeforeAlert: 3).outcome == .unchanged(rebaseline: next))
+  }
   page.baseline = c("", status: 403)
   #expect(
     CheckEvaluator.evaluate(
@@ -300,4 +317,56 @@ func confirmedAdditionStillAccompaniesPendingRemoval(images: Bool) throws {
   #expect(try visit("") == .pending)
   #expect(try visit("") == .changeUpdated(capture(""), Comparison.difference(
     from: base, to: capture(""), noise: Noise())))
+}
+
+@Test(arguments: [false, true])
+func phraseEligibilityRequiresBothLoads(reverse: Bool) throws {
+  let now = Date(timeIntervalSince1970: 1000)
+  func capture(_ text: String, status: Int = 200, path: String = "/") -> Capture {
+    .make(status: status, finalURL: "https://example.invalid" + path, rawText: text, rawImages: [])
+  }
+  let present = capture("Label\nHome")
+  let absent = capture("Label\na\nb\nc\nd")
+  let churn = capture("Label\nw\nx\ny\nz")
+  var page = PageSnapshot(addressKey: present.locationKey, mode: .textDisappears, phrase: "Home")
+  page.options = try #require(WatchOptions(ignoredPageQueryNames: ["v"], retainedImageQueryNames: [], requiredText: "label"))
+  func check(_ a: Capture, _ b: Capture) -> CheckDecision {
+    CheckEvaluator.evaluate(page, first: .loaded(reverse ? b : a), second: .loaded(reverse ? a : b),
+      beganAt: now, failuresBeforeAlert: 3)
+  }
+  func unstable(_ a: Capture, _ b: Capture) -> Bool {
+    if case .failed(.unstable, _) = check(a, b).outcome { return true }
+    return false
+  }
+  #expect(unstable(present, capture("Sign in")))
+  #expect(unstable(capture("Label", status: 0), capture("Label", status: 0)))
+  #expect(check(present, absent).outcome == .pending)
+  page.baseline = present
+  let flip = check(absent, churn)
+  #expect(flip.outcome == .pending && flip.newNoise == Noise())
+  page.confirmation = flip.confirmation.stamped(at: now.addingTimeInterval(-60))
+  let disagreement = check(present, absent)
+  #expect(disagreement.outcome == .pending && disagreement.confirmation.candidates.isEmpty)
+  guard case .changed(let card, let difference) = check(absent, churn).outcome else {
+    Issue.record("Missing disappearance amid unrelated churn")
+    return
+  }
+  page.openCapture = card
+  page.openChange = difference
+  #expect(check(present, absent).outcome == .pending)
+  page.confirmation = disagreement.confirmation
+  #expect(unstable(present, absent))
+  page.baseline = capture("Label", path: "/other")
+  #expect(unstable(present, present))
+  page.openChange = nil
+  page.openCapture = nil
+  #expect(check(present, present).outcome == .rebased(present, .returnedToAddress))
+  page.baseline = capture("Label\nHome", path: "/?v=1#/watch")
+  let other = capture("Label", path: "/?v=2#/login")
+  #expect(check(other, other).outcome == .failed(kind: .redirected, detail: other.finalURL))
+  let same = capture("Label\nHome", path: "/?v=2#/watch")
+  #expect(check(same, same).outcome == .unchanged(rebaseline: nil))
+  page.options = .init()
+  page.baseline = present
+  #expect(unstable(capture(""), absent))
 }

@@ -2,6 +2,7 @@ import Foundation
 
 extension Store {
   struct Observation: Codable {
+    var observedURL: String?
     var version = 1
     var confirmation = ConfirmationState()
     var boundary: Date?
@@ -67,7 +68,7 @@ extension Store {
             }
           }())
       case .refusalContinues(let c):
-        if p.baseline?.locationKey != c.locationKey || p.baseline?.status != c.status {
+        if p.baseline?.locationKey(options: p.options) != c.locationKey(options: p.options) || p.baseline?.status != c.status {
           try saveBaseline(pageID, capture: c, at: now)
         }
         if try closeChange(pageID, at: now, resolution: "reverted") {
@@ -112,13 +113,14 @@ extension Store {
           ])
       }
       if case .failed = decision.outcome {
-      } else if p.consecutiveFailures > 0 {
+      } else if decision.confirmation.phraseRetry != true, p.consecutiveFailures > 0 {
         try event(pageID, at: now, text: "Can be checked again")
         try run(
           "UPDATE pages SET consecutive_failures=0,failure_kind=NULL,failure_detail=NULL,failure_episode_id=NULL,failure_acknowledged=0,failure_notified=0 WHERE id=?",
           [.int(pageID)])
       }
       var state = try observation(pageID)
+      if let url = decision.observedURL { state.observedURL = url }
       if let boundary = state.boundary, now < boundary {
         let requested = try query("SELECT explicit_request FROM pages WHERE id=?", [.int(pageID)]) {
           $0.bool(0)

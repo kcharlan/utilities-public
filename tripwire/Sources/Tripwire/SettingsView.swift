@@ -39,7 +39,7 @@ struct SettingsView: View {
             HStack { Text(error).foregroundStyle(Theme.warning); Button("Retry") { Task { await retryNotifications() } } }
           }
         }
-        Button("Clear sign-in data") { confirmClear = true }.disabled(!model.hasSnapshot || model.clearing)
+        Button("Clear sign-in data") { confirmClear = true }.disabled(!model.hasSnapshot || model.clearing || model.sessionBusy)
       }.formStyle(.grouped)
       if let error { Text(error).foregroundStyle(Theme.warning) }
       HStack { Text(AppVersion.text()).font(.caption).foregroundStyle(Theme.dim); Spacer(); Button("Cancel") { dismiss() }; Button("Save") { save() }.disabled(!model.hasSnapshot).keyboardShortcut(.defaultAction) }

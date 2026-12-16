@@ -10,8 +10,8 @@ public enum PageAddress {
     else { return nil }
     return url
   }
-  public static func locationKey(_ url: URL) -> String {
-    guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false),
+  public static func locationKey(_ url: URL, options: WatchOptions = .init()) -> String {
+    guard var c = URLComponents(url: url, resolvingAgainstBaseURL: false),
       let host = c.host?.lowercased(), let scheme = c.scheme?.lowercased()
     else { return url.absoluteString }
     let port = c.port
@@ -20,7 +20,12 @@ public enum PageAddress {
       ? "web://\(host)" : "\(scheme)://\(host):\(port!)"
     var path = c.percentEncodedPath
     if path.hasSuffix("/") { path.removeLast() }
-    return authority + path + (c.percentEncodedQuery.map { "?" + $0 } ?? "")
+    if !options.ignoredPageQueryNames.isEmpty {
+      c.filterQuery { !options.ignoredPageQueryNames.contains($0) }
+    }
+    let fragment = c.percentEncodedFragment ?? ""
+    let route = fragment.hasPrefix("/") || fragment.hasPrefix("!") ? "#" + fragment : ""
+    return authority + path + (c.percentEncodedQuery.map { "?" + $0 } ?? "") + route
   }
 }
 public struct Capture: Codable, Equatable, Sendable {
@@ -31,11 +36,21 @@ public struct Capture: Codable, Equatable, Sendable {
   public let finalURL: String
   public let textLines: [String]
   public let imageURLs: [String]
-  public var locationKey: String {
-    PageAddress.validate(finalURL).map(PageAddress.locationKey) ?? finalURL
+  public enum Quality: String, Codable, Sendable { case complete, statusOnly, incomplete }
+  // Missing on legacy captures, where an empty refusal may mean extraction was skipped.
+  var recordedQuality: Quality? = .complete
+  var unverifiedEmptyRefusal: Bool {
+    isRefusal && textLines.isEmpty && imageURLs.isEmpty &&
+      (recordedQuality == nil || recordedQuality == .statusOnly)
+  }
+  public var quality: Quality { recordedQuality ?? .complete }
+  public var locationKey: String { locationKey(options: .init()) }
+  public func locationKey(options: WatchOptions) -> String {
+    PageAddress.validate(finalURL).map { PageAddress.locationKey($0, options: options) } ?? finalURL
   }
   public var isRefusal: Bool { CheckEvaluator.refusalStatuses.contains(status) }
-  public static func make(status: Int, finalURL: String, rawText: String, rawImages: [String])
+  public static func make(status: Int, finalURL: String, rawText: String, rawImages: [String],
+                          options: WatchOptions = .init(), quality: Quality = .complete)
     -> Capture
   {
     let lines = rawText.components(separatedBy: .newlines).lazy.map { collapseWhitespace($0) }
@@ -44,13 +59,15 @@ public struct Capture: Codable, Equatable, Sendable {
       guard let url = PageAddress.validate(raw),
         var c = URLComponents(url: url, resolvingAgainstBaseURL: false)
       else { return nil }
-      c.query = nil
+      if options.retainedImageQueryNames.isEmpty { c.query = nil }
+      else { c.filterQuery { options.retainedImageQueryNames.contains($0) } }
       c.fragment = nil
       guard let normalized = c.string, normalized.utf8.count <= maxImageURLBytes else { return nil }
       return normalized
     }.prefix(maxLines)
     return Capture(
-      status: status, finalURL: finalURL, textLines: Array(lines), imageURLs: Array(images))
+      status: status, finalURL: finalURL, textLines: Array(lines), imageURLs: Array(images),
+      recordedQuality: quality)
   }
 }
 func collapseWhitespace(_ s: String) -> String {

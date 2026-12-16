@@ -37,6 +37,8 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
   public var baseline: Capture?
   public var baselineAt: Date?
   public var openChange: OpenChange?
+  public var options = WatchOptions()
+  public var observedURL: String?
   public var confirmation = ConfirmationState()
   public var status: PageStatus {
     if paused { return .paused }
@@ -47,11 +49,12 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
   }
   public func snapshot(noise: Noise, userNoise: Noise) -> PageSnapshot {
     var snapshot = PageSnapshot(
-      addressKey: PageAddress.locationKey(url), mode: mode, phrase: phrase, baseline: baseline,
+      addressKey: PageAddress.locationKey(url, options: options), mode: mode, phrase: phrase, baseline: baseline,
       noise: noise, userNoise: userNoise, automaticNoiseLocationKey: automaticNoiseLocationKey,
       openChange: openChange?.difference, pendingSince: pendingSince,
       pendingLocationKey: pendingLocationKey, consecutiveFailures: consecutiveFailures,
       failureAcknowledged: failureAcknowledged, failureNotified: failureNotified)
+    snapshot.options = options
     snapshot.confirmation = confirmation
     snapshot.openCapture = openChange?.capture
     return snapshot

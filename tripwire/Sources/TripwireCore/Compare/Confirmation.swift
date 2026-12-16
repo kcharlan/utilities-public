@@ -13,6 +13,7 @@ public struct ConfirmationState: Codable, Equatable, Sendable {
     var unit: Unit
     var since: Date?
   }
+  var phraseRetry: Bool?
   var landing: String?
   var root = "document"
   var crossingStatus: Int?
@@ -52,9 +53,9 @@ struct Confirmation {
   }
 
   init(_ previous: ConfirmationState, current: Capture, beganAt: Date,
-       crossing: Bool = false, reversing: Bool = false) {
+       crossing: Bool = false, reversing: Bool = false, options: WatchOptions = .init()) {
     self.beganAt = beganAt
-    state.landing = current.locationKey
+    state.landing = current.locationKey(options: options)
     if crossing { state.crossingStatus = current.status }
     if reversing { state.reversal = current }
     let sameReversal: Bool

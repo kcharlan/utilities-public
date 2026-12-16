@@ -10,8 +10,19 @@ extension Store {
 }
 
 extension Store {
+  private func watchOptions(_ id: Int64) throws -> WatchOptions {
+    try query("SELECT payload FROM watch_options WHERE page_id=?", [.int(id)]) {
+      try StoreJSON.decode(WatchOptions.self, from: $0.text(0))
+    }.first ?? WatchOptions()
+  }
+
+  private func saveOptions(_ options: WatchOptions, pageID: Int64) throws {
+    try run("INSERT OR REPLACE INTO watch_options(page_id,payload) VALUES(?,?)",
+      [.int(pageID), .text(try StoreJSON.encode(options))])
+  }
+
   public func page(_ id: Int64) throws -> PageRecord? {
-    try query(
+    let record = try query(
       "SELECT id,name,url,mode,phrase,interval_seconds,paused,revision,created_at,last_check_at,next_check_at,pending_since,pending_location_key,automatic_noise_location_key,consecutive_failures,failure_kind,failure_detail,failure_episode_id,failure_acknowledged,failure_notified FROM pages WHERE id=?",
       [.int(id)]
     ) { r in
@@ -45,15 +56,36 @@ extension Store {
         failureDetail: r.optionalText(16),
         failureEpisodeID: r.optionalText(17).flatMap(UUID.init(uuidString:)),
         failureAcknowledged: r.bool(18), failureNotified: r.bool(19), baseline: baseline?.0,
-        baselineAt: baseline?.1, openChange: change, confirmation: observation.confirmation)
+        baselineAt: baseline?.1, openChange: change, options: modern ? try watchOptions(id) : .init(),
+        observedURL: observation.observedURL ?? baseline?.0.finalURL, confirmation: observation.confirmation)
     }.first
+    // Older keys discarded hash routes. Recompute from the observed URL, never from
+    // a filtered key. A writable reader also retires the stale rows atomically.
+    guard var page = record, let observed = page.observedURL.flatMap(PageAddress.validate) else {
+      return record
+    }
+    let key = PageAddress.locationKey(observed, options: page.options)
+    let saved = [page.automaticNoiseLocationKey, page.pendingLocationKey, page.confirmation.landing]
+    guard saved.compactMap({ $0 }).contains(where: { $0 != key }) else { return page }
+    let due = page.lastCheckAt ?? page.createdAt
+    if writes {
+      try transaction { try discardSessionEvidence(id, at: due) }
+      page.revision += 1
+    }
+    page.pendingSince = nil
+    page.pendingLocationKey = nil
+    page.automaticNoiseLocationKey = nil
+    page.confirmation = .init()
+    page.nextCheckAt = page.paused ? nil : due
+    return page
   }
   public func pages() throws -> [PageRecord] {
     let order = schemaVersion < 2 ? "id" : "position,id"
     return try query("SELECT id FROM pages ORDER BY \(order)") { Int64($0.int(0)) }.compactMap { try page($0) }
   }
   public func addPage(
-    name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?, at now: Date
+    name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?,
+    options: WatchOptions = .init(), at now: Date
   ) throws -> PageRecord {
     try transaction {
       try run(
@@ -62,7 +94,9 @@ extension Store {
           .text(name), .text(url.absoluteString), .text(mode.rawValue), .string(phrase),
           .integer(intervalSeconds), .date(now), .date(now),
         ])
-      guard let result = try page(lastInsertedRowID) else {
+      let id = lastInsertedRowID
+      if options != WatchOptions() { try saveOptions(options, pageID: id) }
+      guard let result = try page(id) else {
         throw StoreError.invalidData("Page insertion failed")
       }
       return result
@@ -131,12 +165,13 @@ extension Store {
 extension Store {
   public func updatePage(
     pageID: Int64, name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?,
-    at now: Date
+    options: WatchOptions? = nil, at now: Date
   ) throws {
     try transaction {
       guard let p = try page(pageID) else { return }
       let addressChanged = p.url != url
-      let reset = addressChanged || p.mode != mode || p.phrase != phrase
+      let policy = options ?? p.options
+      let reset = addressChanged || p.mode != mode || p.phrase != phrase || p.options != policy
       try run(
         "UPDATE pages SET name=?,url=?,mode=?,phrase=?,interval_seconds=? WHERE id=?",
         [
@@ -144,9 +179,11 @@ extension Store {
           .integer(intervalSeconds), .int(pageID),
         ])
       if reset {
+        try saveOptions(policy, pageID: pageID)
         try run("DELETE FROM observations WHERE page_id=?", [.int(pageID)])
+        try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
         try run(
-          "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=1 THEN NULL ELSE ? END WHERE id=?",
+          "UPDATE pages SET revision=revision+1,automatic_noise_location_key=NULL,explicit_request=0,pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=1 THEN NULL ELSE ? END WHERE id=?",
           [.date(now), .int(pageID)])
         try run("DELETE FROM baselines WHERE page_id=?", [.int(pageID)])
         _ = try closeChange(pageID, at: now, resolution: "reset")
@@ -192,6 +229,19 @@ extension Store {
   }
   public func requestCheckAll(at now: Date) throws {
     try transaction { for p in try pages() { try requestCheck(pageID: p.id, at: now) } }
+  }
+  /// Commit before allowing any browser to mutate shared cookies.
+  public func sessionBoundary(at now: Date) throws {
+    try transaction {
+      for page in try pages() {
+        try discardSessionEvidence(page.id, at: now)
+      }
+    }
+  }
+  func discardSessionEvidence(_ id: Int64, at now: Date) throws {
+    try invalidateNoise(id, at: now)
+    try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(id)])
+    try run("UPDATE pages SET automatic_noise_location_key=NULL,explicit_request=0 WHERE id=?", [.int(id)])
   }
   public func requestCheckAfterSignIn(pageID: Int64, at now: Date) throws {
     try transaction {

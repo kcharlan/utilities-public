@@ -27,7 +27,8 @@ struct CheckStatusLine: View {
   let model: PagesModel
   let now: Date
   var text: String {
-    ActivityCopy.statusLine(
+    if model.sessionPaused { return "Paused for sign-in" }
+    return ActivityCopy.statusLine(
       checks: model.activity.checks, queued: model.activity.queued, nextWake: model.nextWake,
       hasScheduledPages: model.pages.contains { !$0.paused }, now: now, paused: model.checksPaused)
   }
@@ -35,7 +36,10 @@ struct CheckStatusLine: View {
     HStack(spacing: 6) {
       if !model.activity.checks.isEmpty { ActivityRing(label: text).accessibilityHidden(true) }
       Text(text).font(.callout).foregroundStyle(Theme.dim).lineLimit(1).truncationMode(.middle)
-    }.accessibilityElement(children: .combine).accessibilityLabel(text)
+      if model.sessionPaused && !model.sessionBusy {
+        Button("Close browsers and resume") { model.closeBrowsers?() }
+      }
+    }.accessibilityElement(children: .contain)
   }
 }
 

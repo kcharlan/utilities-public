@@ -34,12 +34,14 @@ struct PageDetailView: View {
       }
       Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
         GridRow { Text("Page address").foregroundStyle(Theme.dim); Text(page.url.absoluteString).textSelection(.enabled) }
-        if let baseline = page.baseline, PageAddress.locationKey(page.url) != baseline.locationKey { GridRow { Text("Lands on").foregroundStyle(Theme.dim); Text(baseline.finalURL) } }
+        if let destination = page.failureKind == .redirected ? page.failureDetail : page.observedURL {
+          GridRow { Text("Last destination").foregroundStyle(Theme.dim); Text(destination).textSelection(.enabled) }
+        }
         GridRow { Text("Alert me when").foregroundStyle(Theme.dim); Text(modeDescription) }
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
-        GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id), screenPaused: model.checksPaused)) }
+        GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(model.sessionPaused ? "Paused for sign-in" : ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id), screenPaused: model.checksPaused)) }
       }
-      Button("Open in Tripwire's browser") { model.openBrowser?(page) }.disabled(model.clearing)
+      Button("Open in Tripwire's browser") { Task { await model.openBrowser?(page) } }.disabled(model.clearing || model.sessionBusy)
       Button("Start fresh from the page as it is now") { model.perform(pageIDs: [page.id]) { try model.store.resetBaseline(pageID: page.id, at: Date()) } }
       let noise = (try? model.store.noise(pageID: page.id)) ?? []
       DisclosureGroup("Ignored lines (\(noise.count))", isExpanded: $showIgnored) {

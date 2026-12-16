@@ -28,9 +28,12 @@ import TripwireCore
   var showSettings = false
   var editing: PageRecord?
   var adding = false
+  var sessionBusy = false
+  var sessionPaused = false
+  var closeBrowsers: (() -> Void)?
   var clearing = false
   var appearanceChanged: ((Appearance) -> Void)?
-  var openBrowser: ((PageRecord) -> Void)?
+  var openBrowser: ((PageRecord) async -> Void)?
   var clearSignIn: (() async throws -> Void)?
   init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) throws {
     self.store = store; self.kick = kick; self.openURL = openURL; self.now = now; self.login = login; self.setBadge = setBadge
@@ -112,7 +115,7 @@ import TripwireCore
   func acknowledge(_ id: Int64) { perform(pageIDs: [id]) { try store.acknowledgeFailure(pageID: id, at: now()) } }
   func open(_ page: PageRecord) { openURL(page.url) }
   func clearSignInData() async {
-    guard hasSnapshot, !clearing, let clearSignIn else { return }
+    guard hasSnapshot, !clearing, !sessionBusy, let clearSignIn else { return }
     clearing = true
     defer { clearing = false }
     do { try await clearSignIn() } catch { self.error = error.localizedDescription }
