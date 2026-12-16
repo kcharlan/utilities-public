@@ -147,6 +147,14 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     private var gateActive: Bool { state.confirmWithBrew && (brewGate?.isAvailable ?? false) }
     public private(set) var brewCheckProblem: String?
     private let log: any EventLogging
+    private var versionDiagnostics = VersionDiagnostics()
+
+    private func observeWatches() {
+        for entry in state.watched {
+            guard let listing = entry.lastListing else { continue }
+            versionDiagnostics.observe(listing, previous: entry.installed?.source == .appBundle ? nil : entry.installed?.version ?? entry.lastSeenRelease?.displayVersion, log: log)
+        }
+    }
     private let notifier: any Notifier
     private var alertQueue: Task<Void, Never>?
     @discardableResult private func enqueueAlert(_ delivery: AlertDelivery) -> Task<Void, Never> {
@@ -195,6 +203,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         let cache = initialCache ?? ListingCache(entries: load.state.listingCache)
         self.cache = cache; client = HomebrewClient(transport: transport, cache: cache)
         generations = Dictionary(uniqueKeysWithValues: load.state.watched.map { ($0.name, UUID()) })
+        observeWatches()
         if let problem = load.problem { log.record("state.problem", ["kind": .string(load.canSave ? "recoveryWarning" : "loadFailure"), "message": .string(problem)]) }
     }
 
@@ -207,6 +216,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         cache = ListingCache(entries: load.state.listingCache)
         client = HomebrewClient(transport: transport, cache: cache)
         generations = Dictionary(uniqueKeysWithValues: load.state.watched.map { ($0.name, UUID()) })
+        observeWatches()
         installationCapture = nil
         targetedVersions = [:]
         recomputeOthers()
@@ -376,7 +386,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             let generation = panelGeneration
             Task { [weak self] in
                 guard let self, self.upgradeRun?.id == run.id, !self.panelVisible, self.panelGeneration == generation else { return }
-                await self.notifier.postUpgradeResult(summary, sound: sound)
+                await self.notifier.postUpgradeResult(run.displayedSummary, sound: sound)
             }
         }
     }
@@ -514,6 +524,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         do {
             try store.save(candidate)
             state = candidate; persistenceError = nil; persistenceIssue = nil
+            observeWatches()
             if !state.watched.contains(where: \.isAnnounced) { brewCheckProblem = nil }
             refreshSearchWatchState()
             recomputeOthers()
@@ -783,6 +794,12 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         if installationCapture?.id == capture.id, combinedCatalog?.identity == requestedCatalog?.identity {
             installedNames = snapshot.versions.mapValues { Set($0.keys) }
             installedUpdates = updates
+            let watched = Set(state.watched.map(\.name))
+            for (name, installed) in snapshot.versions[.cask] ?? [:] where !watched.contains(name) {
+                if let listing = requestedCatalog?.listing(for: name, kind: .cask) {
+                    versionDiagnostics.observe(listing, previous: installed.source == .appBundle ? nil : installed.version, log: log)
+                }
+            }
             recomputeOthers()
         }
         snapshot.captureID = capture.id

@@ -3,6 +3,12 @@ import BrewVersionCore
 @testable import BrewVersion
 
 struct AnnouncedPresentationTests {
+    @Test func compactInstalledStatus() {
+        let listing = Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2.0,42")
+        let installed = InstalledVersion(version: "1.0,41", source: .caskroom)
+        #expect(statusText(listing, installed: installed) == "You have 1.0")
+        #expect(statusText(listing, installed: installed, announced: true) == "You have 1.0 · not in brew yet")
+    }
     @Test func announcedStatusUsesInstalledVersion() {
         let listing = Listing(name: PackageName("synthetic-a")!, kind: .formula, version: "2.0")
         #expect(statusText(listing, installed: .init(version: "1.0", source: .cellar), announced: true) == "You have 1.0 · not in brew yet")

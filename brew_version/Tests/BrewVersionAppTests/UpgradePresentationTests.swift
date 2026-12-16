@@ -6,6 +6,18 @@ import Testing
 @testable import BrewVersion
 
 @MainActor struct UpgradePresentationTests {
+    @Test func caskResultsKeepVerifiedVersions() {
+        let listing = Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2.1,42")
+        let target = UpgradeTarget(listing: listing, baseline: .verified(version: "2.1,41"))
+        let run = UpgradeRun(scope: .all, targets: [target])
+        run.phase = .finished
+        run.outcomes[target.id] = .upgraded(to: "2.1,42")
+        #expect(upgradeRowText(run, id: target.id) == "Upgraded to 2.1 (41 → 42)")
+        #expect(upgradeStripText(run) == "Upgraded synthetic-app to 2.1 (41 → 42).")
+        #expect(run.outcomes[target.id] == .upgraded(to: "2.1,42"))
+        run.outcomes[target.id] = .upgraded(to: "2.2,9999999999999999")
+        #expect(upgradeRowText(run, id: target.id) == "Upgraded to 2.2")
+    }
     @Test func presentsPhasesAndRowResults() {
         let listing = Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2-synthetic")
         let target = UpgradeTarget(listing: listing, baseline: .verified(version: "1-synthetic"))

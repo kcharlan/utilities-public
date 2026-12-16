@@ -1,5 +1,14 @@
 # Lessons learned
 
+## 2026-12-16: Keep cask display labels separate from release identity
+
+Brew Version uses the complete Homebrew version for saved releases, copying,
+diagnostics and Caskroom comparisons. A comma suffix can distinguish two
+releases even when the app bundle reports only the primary version. Compact
+the pair together for rows and alerts so a suffix-only update remains visible.
+Record diagnostics while processing packages, since SwiftUI can draw a row
+many times between checks.
+
 ## 2026-12-11: Paired loads need time between them
 
 Tripwire learns as noise only what differs between a check's two loads. Run one

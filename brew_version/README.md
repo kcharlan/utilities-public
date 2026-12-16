@@ -390,6 +390,25 @@ the suggestion choice. Suggestions and results share a content-sized scrolling
 region bounded by the popover height, keeping the search field and footer
 reachable. Arrow selection scrolls the selected result into view.
 
+### Compound cask versions
+
+Rows, upgrade results and notifications show the primary cask version when Homebrew
+supplies a recognizable numeric version followed by comma-separated details.
+This also applies to third-party casks. For example, `2.1,9999999999999999`
+appears as `2.1`. Hover over the version or use VoiceOver for the complete
+value, including both sides of a displayed update. Command-C in search and
+the CLI still return the full Homebrew version.
+
+If only the suffix changes, the row can show `2.1 (41 → 42)`. When the two
+suffixes exceed 16 characters in total or one is absent, it shows
+`2.1 · Release changed`. Empty components and unsupported formats stay
+visible in full. This formatting leaves formula revisions, saved releases,
+skips and update decisions unchanged. A self-updating app's short bundle
+version still compares against the first component, while Caskroom records
+compare against the complete cask version.
+
+### Watching packages
+
 Watching sorts installable updates first, then announced releases, then names. Amber rows offer an upgrade command
 for installed packages or an install command for packages not installed, plus a
 skip action. Eligible installed watched rows can also run **Upgrade**. A row's context
@@ -682,6 +701,15 @@ provides **Show log in Finder**. For example, read recent events with:
 ```sh
 jq . "$HOME/Library/Logs/Brew Version/events.jsonl"
 ```
+
+For watched and installed casks, `version.compacted` records recognized
+compound formats and `version.unrecognized` records formats left intact.
+Each includes the package, raw value, displayed value, format and component
+count. The app remembers formats per package for the session and logs a
+newly encountered format when it appears. `version.disambiguated` records
+a distinct before-and-after pair with matching primary versions. Repeated
+checks of the same pair and view redraws produce no additional entries.
+An app's short bundle version alone provides no evidence of a suffix change.
 
 Removing the app leaves the log folder; delete it manually when no longer needed.
 

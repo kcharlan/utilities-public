@@ -29,7 +29,7 @@ import BrewVersionCore
         }
         return "Running in Terminal. Close the Terminal window to stop."
     case .finished:
-        return UpgradeSummary.format(run.targets.map { ($0.id.name, run.outcomes[$0.id] ?? .notAttempted) }, problem: run.problem)
+        return run.displayedSummary
     }
 }
 
@@ -40,7 +40,7 @@ import BrewVersionCore
 @MainActor func upgradeRowText(_ run: UpgradeRun, index: Int) -> String? {
     guard run.targets.indices.contains(index) else { return nil }
     let id = run.targets[index].id
-    if let outcome = run.outcomes[id], outcome != .notAttempted { return outcome.rowText }
+    if let outcome = run.displayedOutcome(for: run.targets[index]), outcome != .notAttempted { return outcome.rowText }
     if run.phase == .finished { return run.outcomes[id]?.rowText }
     if run.phase == .inTerminal, let step = run.steps[id] {
         if !step.started, let diagnostic = step.diagnostic { return UpgradeOutcome.failed(diagnostic).rowText }

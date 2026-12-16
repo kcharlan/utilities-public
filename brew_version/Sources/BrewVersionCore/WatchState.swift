@@ -92,21 +92,25 @@ public struct AlertDigest: Equatable, Sendable {
     }
 }
 
+private func presentation(_ entry: WatchEntry, _ listing: Listing) -> VersionPresentation {
+    VersionPresentation(listing, previous: entry.installed?.version ?? entry.lastSeenRelease?.displayVersion)
+}
+
 public func notice(for entry: WatchEntry) -> Notice? {
     guard let listing = entry.lastListing else { return nil }
-    let release = ReleaseID(listing)
+    let display = presentation(entry, listing)
     let body: String
     switch updateStatus(listing: listing, installed: entry.installed) {
-    case .updateAvailable(let installed):
-        body = "You have \(installed)."
+    case .updateAvailable:
+        body = display.old.map { "You have \($0)." } ?? "Your installed release differs."
     case .notInstalled:
-        guard let previous = entry.lastSeenRelease else { return nil }
-        body = "Was \(previous.displayVersion)."
+        guard entry.lastSeenRelease != nil else { return nil }
+        body = display.old.map { "Was \($0)." } ?? "Homebrew lists a different release."
     default:
         return nil
     }
-    let title = entry.name.tap.map { "\(entry.name.shortName) \(release.displayVersion) is in \($0)" }
-        ?? "\(entry.name) \(release.displayVersion) is on Homebrew"
+    let title = entry.name.tap.map { "\(entry.name.shortName) \(display.available) is in \($0)" }
+        ?? "\(entry.name) \(display.available) is on Homebrew"
     return Notice(name: entry.name, title: title, body: body)
 }
 
@@ -119,7 +123,7 @@ public func alertDigest(for watched: [WatchEntry]) -> AlertDigest? {
     guard let first = entries.first, let firstNotice = notice(for: first) else { return nil }
     let names = entries.map(\.name)
     if entries.count == 1 { return AlertDigest(names: names, title: firstNotice.title, body: firstNotice.body) }
-    let body = entries.map { "\($0.name.shortName) \(ReleaseID($0.lastListing!).displayVersion)" }.joined(separator: ", ")
+    let body = entries.map { "\($0.name.shortName) \(presentation($0, $0.lastListing!).available)" }.joined(separator: ", ")
     return AlertDigest(names: names, title: "\(entries.count) updates on Homebrew", body: body)
 }
 
