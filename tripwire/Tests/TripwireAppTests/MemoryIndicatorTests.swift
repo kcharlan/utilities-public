@@ -11,6 +11,7 @@ import UserNotifications
   func requestAuthorization() async throws -> Bool { true }
   func post(_ request: UNNotificationRequest) async throws { requests.append(request) }
   func remove(identifiers: [String]) { removals.append(contentsOf: identifiers) }
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() {}
 }
 
@@ -89,6 +90,7 @@ import UserNotifications
   func release() { hold = false; pending?.resume(); pending = nil }
   func releaseAuthorization() { holdAuthorization = false; authorizationPending?.resume(); authorizationPending = nil }
   func remove(identifiers: [String]) { removals.append(contentsOf: identifiers) }
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() {}
 }
 

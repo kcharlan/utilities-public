@@ -5,7 +5,7 @@ import TripwireCore
 @testable import Tripwire
 
 @MainActor private final class IdleLoader: PageLoading {
-  func load(_ url: URL) async -> LoadResult { .failed(.timeout) }
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult { .failed(.timeout) }
 }
 @MainActor private final class IdleEffects: CheckEffects {
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {}
@@ -286,4 +286,30 @@ import TripwireCore
   await checks.waitForStarts(1)
   #expect(states == [.normal])
   await checks.finish(scheduler)
+}
+
+@MainActor @Test func lockingDuringPairedLoadsPreservesEveryRecord() async throws {
+  let checks = try GatedChecks(pages: 4)
+  defer { try? FileManager.default.removeItem(at: checks.home) }
+  let loader = CancellableLoader()
+  let effects = Effects()
+  let runner = CheckRunner(store: checks.store, loader: loader, effects: effects, now: { checks.time },
+    reportFailure: { Issue.record("\($0)") })
+  let scheduler = CheckScheduler(store: checks.store, runner: runner, now: { checks.time },
+    reportFailure: { Issue.record("\($0)") })
+  let source = RecordingSource()
+  let events = SystemEvents(sources: [source], initial: { ScreenState() }, wake: {},
+    availability: { scheduler.setAvailable($0) })
+  events.start()
+  scheduler.start()
+  for _ in 0..<2000 where loader.started < 8 { await Task.yield() }
+  #expect(loader.started == 8)
+  await source.send(.screenLocked)
+  for _ in 0..<2000 where loader.cancelled < 8 { await Task.yield() }
+  #expect(loader.cancelled == 8)
+  events.stop()
+  await scheduler.stopAndDrain()
+  #expect(try checks.store.pages() == checks.pages)
+  #expect(try checks.store.noticeHeads().isEmpty)
+  #expect(effects.decisions.isEmpty)
 }

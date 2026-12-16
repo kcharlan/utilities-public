@@ -10,7 +10,7 @@ import WebKit
 @testable import Tripwire
 
 @MainActor private final class NoLoad: PageLoading {
-  func load(_ url: URL) async -> LoadResult { .failed(.timeout) }
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult { .failed(.timeout) }
 }
 @MainActor @Test func delegateGateAndTermination() throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-delegate-\(UUID())")
@@ -50,7 +50,7 @@ import WebKit
   #expect(try Data(contentsOf: paths.appLock) == Data("synthetic".utf8))
 }
 
-@MainActor @Test func savedAppearanceUpdatesOpenConsoleAndBrowser() throws {
+@MainActor @Test func savedAppearanceUpdatesOpenConsoleAndBrowser() async throws {
   _ = NSApplication.shared
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-appearance-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -68,7 +68,9 @@ import WebKit
   let model = try #require(delegate.model)
   let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
   try model.reload()
-  model.openBrowser?(page)
+  await model.openBrowser?(page)
+  #expect(model.sessionPaused && !model.sessionBusy)
+  #expect(try store.page(page.id)?.revision == page.revision + 1)
   let openBrowser = try #require(browser)
   let console = try #require(delegate.console)
   console.show()
@@ -81,7 +83,14 @@ import WebKit
   #expect(console.window?.appearance == nil)
   #expect(openBrowser.window.appearance == nil)
   console.window?.close()
-  openBrowser.closeWithoutCheck()
+  await model.openBrowser?(page)
+  let second = try #require(browser)
+  #expect(second !== openBrowser)
+  openBrowser.window.close()
+  #expect(model.sessionPaused)
+  #expect(try store.page(page.id)?.revision == page.revision + 1)
+  model.closeBrowsers?()
+  #expect(!model.sessionPaused)
 }
 
 @MainActor @Test func malformedFuturePageDoesNotPreventHealthyDueCheck() async throws {
@@ -138,7 +147,7 @@ import WebKit
   var entered = false
   var continuations: [CheckedContinuation<Void, Never>] = []
   var open = false
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     entered = true
     if !open { await withCheckedContinuation { continuations.append($0) } }
     return .failed(.timeout)
@@ -221,7 +230,7 @@ import WebKit
   var open = false
   var gates: [String: [CheckedContinuation<Void, Never>]] = [:]
   var released: Set<String> = []
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     let key = url.lastPathComponent
     if !open && !released.contains(key) { await withCheckedContinuation { gates[key, default: []].append($0) } }
     return .failed(.timeout)
@@ -309,4 +318,76 @@ import WebKit
   #expect(service.requests.map(\.identifier) == [MemoryNotices.id])
   await delegate.scheduler?.stopAndDrain()
   delegate.applicationWillTerminate(event)
+}
+
+@MainActor @Test func sessionPreflightFailureAndQuitKeepSchedulingSafe() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-session-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let runner = CheckRunner(store: store, loader: NoLoad(), effects: Effects(), now: Date.init,
+    reportFailure: { Issue.record("\($0)") })
+  let scheduler = CheckScheduler(store: store, runner: runner, reportFailure: { Issue.record("\($0)") })
+  var windows = 0
+  var fail = true
+  var paused = false
+  var cleared = false
+  var resume: CheckedContinuation<Void, Never>?
+  let session = SignInCleaner(scheduler: scheduler, closeWindows: { windows = 0 },
+    clearData: {
+      cleared = true
+      await withCheckedContinuation { resume = $0 }
+      throw StoreError.notInitialized
+    }, preflight: {
+      if fail { throw StoreError.notInitialized }
+      try store.sessionBoundary(at: Date(timeIntervalSince1970: 1000))
+    }, hasWindows: { windows > 0 }, stateChanged: { _, held in paused = held })
+  scheduler.start()
+  defer { scheduler.stop() }
+  do { try await session.open { windows += 1 }; Issue.record("Expected preflight error") } catch {}
+  #expect(windows == 0 && !paused)
+  fail = false
+  try await session.open { windows += 1 }
+  fail = true
+  do { try await session.clear(); Issue.record("Expected preflight error") } catch {}
+  #expect(windows == 1 && paused && !cleared)
+  fail = false
+  let task = Task { try await session.clear() }
+  for _ in 0..<1000 where resume == nil { await Task.yield() }
+  try await session.open { windows += 1 }
+  #expect(windows == 0 && paused && cleared)
+  session.terminate()
+  resume?.resume()
+  do { try await task.value; Issue.record("Expected removal error") } catch {}
+  try await session.open { windows += 1 }
+  #expect(windows == 0 && paused)
+}
+
+@MainActor @Test func launchReconcilesBeforeAnyScheduledCheck() async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-launch-notice-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let paths = TripwirePaths(home: home)
+  let now = Date(timeIntervalSince1970: 1000)
+  let store = try Store.open(paths.database, mode: .readWrite)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+    first: .failed(.timeout), second: nil, beganAt: now, failuresBeforeAlert: 1)
+  _ = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now)
+  try store.setPaused(true, pageID: page.id, at: now)
+  let service = EffectsNotificationService()
+  service.scheduled = ["change-999", "test"]
+  let delegate = AppDelegate(paths: paths, makeLoader: { NoLoad() }, notificationService: service,
+    eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in },
+    quit: { Issue.record("Unexpected quit") }, reportFailure: { Issue.record("\($0)") })
+  let event = Notification(name: .init("synthetic"))
+  delegate.applicationDidFinishLaunching(event)
+  defer { delegate.applicationWillTerminate(event) }
+  for _ in 0..<2000 where service.requests.isEmpty { await Task.yield() }
+  await delegate.model?.notifier?.drain()
+  #expect(service.scheduled == ["test"])
+  #expect(service.requests.map(\.content.title) == ["Couldn't check Synthetic"])
+  #expect(try store.noticeHeads().first?.accepted == true)
 }

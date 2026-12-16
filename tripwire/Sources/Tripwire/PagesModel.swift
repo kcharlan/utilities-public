@@ -28,9 +28,12 @@ import TripwireCore
   var showSettings = false
   var editing: PageRecord?
   var adding = false
+  var sessionBusy = false
+  var sessionPaused = false
+  var closeBrowsers: (() -> Void)?
   var clearing = false
   var appearanceChanged: ((Appearance) -> Void)?
-  var openBrowser: ((PageRecord) -> Void)?
+  var openBrowser: ((PageRecord) async -> Void)?
   var clearSignIn: (() async throws -> Void)?
   init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) throws {
     self.store = store; self.kick = kick; self.openURL = openURL; self.now = now; self.login = login; self.setBadge = setBadge
@@ -89,7 +92,22 @@ import TripwireCore
   func pause(_ page: PageRecord) { perform { try store.setPaused(!page.paused, pageID: page.id, at: now()) } }
   func check(_ id: Int64) { perform { try store.requestCheck(pageID: id, at: now()) } }
   func checkAll() { perform { try store.requestCheckAll(at: now()) } }
-  func seen(_ id: Int64) { perform(pageIDs: [id]) { try store.markSeen(pageID: id, at: now()) } }
+  func seen(_ page: PageRecord) {
+    guard let card = page.openChange else { return }
+    if !perform(pageIDs: [page.id], {
+      try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision, at: now())
+    }) { selection = page.id; try? reload() }
+  }
+  func ignore(_ row: DifferenceRow, on page: PageRecord) {
+    guard let card = page.openChange, let kind = row.kind else { return }
+    if !perform(pageIDs: [page.id], {
+      guard let key = row.key, !key.isEmpty else {
+        throw StoreError.invalidData("The original value is ambiguous. Review the latest page.")
+      }
+      try store.ignore(value: key, kind: kind, pageID: page.id,
+                       changeID: card.id, revision: card.revision, at: now())
+    }) { selection = page.id; try? reload() }
+  }
   func seenAll() {
     do { let ids = try store.openChangePageIDs(); perform(pageIDs: ids) { try store.markAllSeen(at: now()) } }
     catch { self.error = error.localizedDescription }
@@ -97,7 +115,7 @@ import TripwireCore
   func acknowledge(_ id: Int64) { perform(pageIDs: [id]) { try store.acknowledgeFailure(pageID: id, at: now()) } }
   func open(_ page: PageRecord) { openURL(page.url) }
   func clearSignInData() async {
-    guard hasSnapshot, !clearing, let clearSignIn else { return }
+    guard hasSnapshot, !clearing, !sessionBusy, let clearSignIn else { return }
     clearing = true
     defer { clearing = false }
     do { try await clearSignIn() } catch { self.error = error.localizedDescription }

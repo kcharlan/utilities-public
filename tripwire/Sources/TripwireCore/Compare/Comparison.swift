@@ -20,6 +20,25 @@ public struct Difference: Codable, Equatable, Sendable {
   public var removedLines: [String] = []
   public var addedImages: [String] = []
   public var removedImages: [String] = []
+  /// Missing keys on legacy cards are safe only for untruncated values.
+  public var lineKeys: [String]?
+  public var imageKeys: [String]?
+  private func displayed(_ kind: NoiseKind) -> [String] {
+    kind == .image ? addedImages + removedImages : addedLines + removedLines
+  }
+  /// Missing identities cannot authorize Ignore, but the preview may still be visible.
+  func mayDisplay(_ value: String, kind: NoiseKind) -> Bool {
+    zip(keys(kind), displayed(kind)).contains { key, preview in
+      key.isEmpty ? value.hasPrefix(preview) : key == value
+    }
+  }
+  public func keys(_ kind: NoiseKind) -> [String] {
+    let values = displayed(kind)
+    if let exact = kind == .image ? imageKeys : lineKeys {
+      return exact.count == values.count ? exact : Array(repeating: "", count: values.count)
+    }
+    return values.map { kind == .image || $0.count < Capture.maxLineLength ? $0 : "" }
+  }
   public var statusBefore: Int?
   public var statusAfter: Int?
   public var phrase: PhraseFlip?
@@ -54,10 +73,10 @@ public struct Difference: Codable, Equatable, Sendable {
   }
 }
 public enum Comparison {
-  private static func counts(_ values: [String]) -> [String: Int] {
+  static func counts(_ values: [String]) -> [String: Int] {
     values.reduce(into: [:]) { $0[$1, default: 0] += 1 }
   }
-  private static func differences(_ a: [String], _ b: [String], excluding: Set<String>) -> (
+  static func differences(_ a: [String], _ b: [String], excluding: Set<String>) -> (
     [String], [String]
   ) {
     let ac = counts(a)
@@ -74,7 +93,7 @@ public enum Comparison {
     return (extras(b, bc, ac), extras(a, ac, bc))
   }
   public static func noise(between a: Capture, and b: Capture) -> Noise {
-    let (la, lr) = differences(a.textLines, b.textLines, excluding: [])
+    let (la, lr) = differences(a.identities, b.identities, excluding: [])
     let (ia, ir) = differences(a.imageURLs, b.imageURLs, excluding: [])
     // An image only one load has is an omission, not variation; only a swap is noise.
     let images = !ia.isEmpty && !ir.isEmpty ? Set(ia + ir) : []
@@ -84,18 +103,28 @@ public enum Comparison {
   public static func restoringOmittedImages(from a: Capture, into b: Capture) -> Capture {
     let (extraInB, extraInA) = differences(a.imageURLs, b.imageURLs, excluding: [])
     guard extraInB.isEmpty, !extraInA.isEmpty else { return b }
-    return Capture(
-      status: b.status, finalURL: b.finalURL, textLines: b.textLines,
-      imageURLs: Array((b.imageURLs + extraInA).prefix(Capture.maxLines)))
+    var restored = b
+    restored.imageURLs = Array((b.imageURLs + extraInA).prefix(Capture.maxLines))
+    return restored
   }
   public static func difference(from baseline: Capture, to current: Capture, noise: Noise)
     -> Difference
   {
     var d = Difference()
-    (d.addedLines, d.removedLines) = differences(
-      baseline.textLines, current.textLines, excluding: noise.text)
+    let ignored = expanding(noise.text, in: [baseline, current])
+    let before = baseline.comparisonLines(excluding: ignored)
+    let after = current.comparisonLines(excluding: ignored)
+    let (plus, minus) = differences(before, after, excluding: [])
+    let added = originals(plus, from: current, against: baseline, taking: .difference, excluding: ignored)
+    let removed = originals(minus, from: baseline, against: current, taking: .difference, excluding: ignored)
+    d.addedLines = added.map(Capture.preview)
+    d.removedLines = removed.map(Capture.preview)
     (d.addedImages, d.removedImages) = differences(
       baseline.imageURLs, current.imageURLs, excluding: noise.images)
+    if !added.isEmpty || !removed.isEmpty {
+      d.lineKeys = (added + removed).map { $0.count == Capture.maxLineLength ? "" : $0 }
+    }
+    if !d.addedImages.isEmpty || !d.removedImages.isEmpty { d.imageKeys = d.addedImages + d.removedImages }
     if baseline.status != current.status {
       d.statusBefore = baseline.status
       d.statusAfter = current.status
@@ -103,7 +132,89 @@ public enum Comparison {
     return d
   }
   public static func contains(_ capture: Capture, phrase: String) -> Bool {
-    capture.textLines.joined(separator: " ").localizedCaseInsensitiveContains(
-      collapseWhitespace(phrase))
+    capture.match(phrase) == true
+  }
+  // Old ignores intentionally cover every identity sharing the stored preview.
+  static func expanding(_ ignored: Set<String>, in captures: [Capture]) -> Set<String> {
+    guard ignored.contains(where: { $0.count == Capture.maxLineLength }) else { return ignored }
+    var result = ignored
+    for capture in captures {
+      for key in capture.identities where ignored.contains(Capture.preview(key)) { result.insert(key) }
+    }
+    return result
+  }
+}
+
+extension Comparison {
+  enum Allocation { case projection, difference }
+
+  /// Pair exact readings before matching the remaining copies by timer label.
+  /// Survivors take the front of each group and differences take the back.
+  static func originals(_ keys: [String], from source: Capture, against other: Capture,
+                        taking part: Allocation, excluding ignored: Set<String>) -> [String] {
+    guard keys.contains(where: { $0.hasPrefix(Capture.timerPrefix) })
+    else { return keys }
+    func groups(_ capture: Capture) -> [String: [String]] {
+      var raw: [String: [String]] = [:]
+      for (identity, key) in zip(capture.identities, capture.comparisonLines) where identity != key && !ignored.contains(identity) {
+        raw[key, default: []].append(identity)
+      }
+      return raw
+    }
+    var raw = groups(source)
+    for (key, readings) in groups(other) {
+      var left = counts(readings)
+      var shared: [String] = [], unmatched: [String] = []
+      for value in raw[key] ?? [] {
+        if left[value, default: 0] > 0 {
+          left[value, default: 0] -= 1
+          shared.append(value)
+        } else { unmatched.append(value) }
+      }
+      if part == .projection {
+        let new = readings.filter { value in
+          guard left[value, default: 0] > 0 else { return false }
+          left[value, default: 0] -= 1
+          return true
+        }
+        // Ticks consume one reading per unmatched prior copy before any additions.
+        raw[key] = shared + unmatched + new.dropFirst(unmatched.count)
+      } else { raw[key] = unmatched }
+    }
+    if part == .projection {
+      for key in raw.keys { raw[key]?.reverse() }
+    }
+    return keys.map { raw[$0]?.popLast() ?? $0 }
+  }
+
+  /// Every count between the two observations is uncertain. Keep the previous
+  /// count within that interval, accepting only deltas both loads establish.
+  static func agreed(_ first: [String], _ second: [String], prior: [String]) -> [String] {
+    if first == second { return second }
+    let a = counts(first), b = counts(second), old = counts(prior)
+    var left = b
+    for key in Set(a.keys).union(b.keys) {
+      let x = a[key, default: 0], y = b[key, default: 0]
+      left[key] = max(min(x, y), min(max(x, y), old[key, default: 0]))
+    }
+    return (second + prior).filter { key in
+      guard left[key, default: 0] > 0 else { return false }
+      left[key, default: 0] -= 1
+      return true
+    }
+  }
+
+  static func initial(_ first: Capture, _ second: Capture, mixed: Bool, ignoring ignored: Set<String>) -> Capture {
+    let visible = second.comparisonLines(excluding: ignored)
+    let keys = agreed(first.comparisonLines(excluding: ignored), visible, prior: [])
+    let images = mixed ? agreed(first.imageURLs, second.imageURLs, prior: []) : second.imageURLs
+    if ignored.isEmpty && keys == visible && images == second.imageURLs { return second }
+    // At a fresh baseline there is no previous hidden count. Retain only
+    // ignored copies that agree by raw identity, independently of visible timers.
+    let hidden = ignored.isEmpty ? [] : agreed(first.identities.filter(ignored.contains),
+      second.identities.filter(ignored.contains), prior: [])
+    return Capture.projected(status: second.status, finalURL: second.finalURL,
+      identities: originals(keys, from: second, against: first, taking: .projection, excluding: ignored) + hidden,
+      images: images, sources: [second])
   }
 }

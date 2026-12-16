@@ -4,7 +4,7 @@ import Testing
 
 @testable import Tripwire
 
-@MainActor private final class RecordingSource: SystemEventSource {
+@MainActor final class RecordingSource: SystemEventSource {
   var handler: (@MainActor @Sendable (SystemEvent) async -> Void)?
   func start(_ handler: @escaping @MainActor @Sendable (SystemEvent) async -> Void) { self.handler = handler }
   func stop() { handler = nil }

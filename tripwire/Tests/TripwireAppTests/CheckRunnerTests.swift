@@ -5,18 +5,20 @@ import TripwireTestSupport
 @testable import Tripwire
 @testable import TripwireCore
 
-@MainActor private final class ScriptedLoader: PageLoading {
+@MainActor final class ScriptedLoader: PageLoading {
   var results: [LoadResult]
+  var policies: [CapturePolicy] = []
   var calls = 0
   var onLoad: (() -> Void)?
   init(_ results: [LoadResult]) { self.results = results }
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
+    policies.append(policy)
     calls += 1
     onLoad?()
     return results.removeFirst()
   }
 }
-@MainActor private final class Effects: CheckEffects {
+@MainActor final class Effects: CheckEffects {
   var decisions: [CheckDecision] = []
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
     decisions.append(decision)
@@ -27,7 +29,7 @@ import TripwireTestSupport
   var waiting: [CheckedContinuation<Void, Never>] = []
   var finished: [Int] = []
   var released = false
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     started += 1
     let index = started
     if !released { await withCheckedContinuation { waiting.append($0) } }
@@ -46,8 +48,9 @@ import TripwireTestSupport
     name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any,
     phrase: nil, intervalSeconds: nil, at: time)
   let loader = OverlapLoader()
+  let effects = Effects()
   let runner = CheckRunner(
-    store: store, loader: loader, effects: Effects(), now: { time },
+    store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
   let task = Task { await runner.check(page) }
   for _ in 0..<2000 where loader.waiting.count < 2 { await Task.yield() }
@@ -64,7 +67,9 @@ import TripwireTestSupport
   #expect(loader.finished == [2])
   loader.waiting[0].resume()
   #expect(await task.value)
-  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic 2"])
+  // Completion order must not change sample order. Neither disputed line is accepted.
+  #expect(effects.decisions.last?.diagnosticSample?.textLines == ["synthetic 2"])
+  #expect(try store.page(page.id)?.baseline?.textLines == [])
 }
 @MainActor @Test func runnerLoadsTwiceAndRecordsAFailure() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
@@ -107,10 +112,10 @@ import TripwireTestSupport
   #expect(try store.page(page.id)?.baseline == nil)
   #expect(effects.decisions.isEmpty)
 }
-@MainActor private final class CancellableLoader: PageLoading {
+@MainActor final class CancellableLoader: PageLoading {
   var started = 0
   var cancelled = 0
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     started += 1
     do {
       try await Task.sleep(for: .seconds(2))
@@ -150,6 +155,7 @@ import TripwireTestSupport
   _ = await task.value
   #expect(try store.page(page.id)?.lastCheckAt == nil)
   #expect(effects.decisions.isEmpty)
+  #expect(try store.noticeHeads().isEmpty)
 }
 @MainActor @Test func runnerDiscardsNoiseAndSignInEdits() async throws {
   for signIn in [false, true] {
@@ -187,7 +193,7 @@ import TripwireTestSupport
       if signIn {
         try? store.requestCheckAfterSignIn(pageID: page.id, at: time)
       } else {
-        try? store.ignore(value: "synthetic", kind: .text, pageID: page.id, at: time)
+        try? store.ignore(value: "synthetic", kind: .text, pageID: page.id, changeID: page.openChange!.id, revision: page.openChange!.revision, at: time)
       }
     }
     let effects = Effects()
@@ -236,7 +242,7 @@ import TripwireTestSupport
     status: 200, finalURL: url.absoluteString, rawText: "newer", rawImages: [])
   let loader = ScriptedLoader([
     .loaded(base), .loaded(base), .loaded(changed), .loaded(changed), .loaded(changed),
-    .loaded(changed), .loaded(newer), .loaded(newer),
+    .loaded(changed), .loaded(newer), .loaded(newer), .loaded(newer), .loaded(newer),
   ])
   let effects = Effects()
   let runner = CheckRunner(
@@ -254,6 +260,12 @@ import TripwireTestSupport
   }
   try store.requestCheckAfterSignIn(pageID: page.id, at: time)
   #expect(await runner.check(try #require(try store.page(page.id))))
+  #expect(effects.decisions.last?.outcome == .pending)
+  var projected = changed
+  projected.singleDocument = nil
+  #expect(try store.page(page.id)?.openChange?.capture == projected)
+  time.addTimeInterval(60)
+  #expect(await runner.check(try #require(try store.page(page.id))))
   guard case .changeUpdated = effects.decisions.last?.outcome else {
     Issue.record("Expected existing change update")
     return
@@ -264,7 +276,7 @@ import TripwireTestSupport
 @MainActor private final class ClockLoader: PageLoading {
   var second = 0
   var started = 0
-  func load(_ url: URL) async -> LoadResult {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
     started += 1
     return .loaded(
       Capture.make(
@@ -300,7 +312,9 @@ import TripwireTestSupport
   #expect(startedBeforePause == [1])
   #expect(loader.started == 2)
   #expect(effects.decisions.first?.newNoise.text == ["00:00:00", "00:00:03"])
-  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic", "00:00:03"])
+  #expect(effects.decisions.first?.diagnosticSample?.textLines == ["synthetic", "00:00:03"])
+  #expect(try store.page(page.id)?.baseline?.textLines == ["synthetic"])
+  #expect(try store.noise(pageID: page.id).isEmpty)
 }
 @MainActor @Test func runnerCancelledWhileWaitingStartsNoSecondLoad() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
@@ -330,4 +344,154 @@ import TripwireTestSupport
   #expect(loader.started == 1)
   #expect(try store.page(page.id)?.lastCheckAt == nil)
   #expect(effects.decisions.isEmpty)
+}
+
+@MainActor @Test func phraseRetrySurvivesRestartAndProtectsCard() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid/"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .textAppears, phrase: "Target",
+    intervalSeconds: nil, at: now)
+  let effects = Effects()
+  func visit(_ a: String, _ b: String) async throws -> PageRecord {
+    let reopened = try Store.open(db, mode: .readWriteExisting)
+    let current = try #require(try reopened.page(page.id))
+    now = try #require(current.nextCheckAt)
+    let loader = ScriptedLoader([a, b].map {
+      .loaded(.make(status: 200, finalURL: url.absoluteString, rawText: $0, rawImages: []))
+    })
+    let runner = CheckRunner(store: reopened, loader: loader, effects: effects,
+      now: { now }, reportFailure: { Issue.record("\($0)") })
+    #expect(await runner.check(current))
+    return try #require(try reopened.page(page.id))
+  }
+  _ = try await visit("Home", "Home")
+  _ = try await visit("Target", "Target")
+  let confirmed = try await visit("Target", "Target")
+  let card = try #require(confirmed.openChange)
+  let retry = try await visit("Home", "Target")
+  #expect(retry.pendingSince == now && retry.consecutiveFailures == 0)
+  try store.requestCheck(pageID: page.id, at: now)
+  #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(60))
+  for count in 1...3 {
+    let failed = try await visit("Target", "Home")
+    #expect(failed.consecutiveFailures == count && failed.openChange == card)
+    #expect(failed.failureKind == .unstable && failed.pendingSince == nil)
+    #expect(effects.decisions.last?.postFailureAlert == (count == 3))
+  }
+  let recovered = try await visit("Target", "Target")
+  #expect(recovered.consecutiveFailures == 0 && recovered.openChange == card)
+  #expect(effects.decisions.last?.postRecoveryNotice == true)
+  let waiting = try await visit("Home", "Target")
+  #expect(waiting.pendingSince != nil)
+  for source in ["user", "auto"] {
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text',?,?,?)",
+      [.int(page.id), .text(source), .text(source), .date(now)])
+  }
+  try store.exec("""
+    CREATE TRIGGER synthetic_failure BEFORE DELETE ON noise
+    BEGIN SELECT RAISE(ABORT, 'synthetic transaction failure'); END
+    """)
+  #expect(throws: StoreError.self) { try store.sessionBoundary(at: now) }
+  #expect(try store.page(page.id) == waiting)
+  #expect(try store.noise(pageID: page.id).count == 2)
+  try store.exec("DROP TRIGGER synthetic_failure")
+  try store.sessionBoundary(at: now)
+  #expect(try store.noise(pageID: page.id).map(\.source) == [.user])
+  let after = try #require(try store.page(page.id))
+  #expect(after.pendingSince == nil && after.confirmation == ConfirmationState())
+  #expect(after.openChange == card && after.baseline == confirmed.baseline)
+  #expect(try store.apply(effects.decisions.last!, to: page.id, expectedRevision: waiting.revision, at: now) == nil)
+}
+
+@MainActor @Test func failedPhraseRetryAtEnteredAddressWaitsForRegularCheck() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  let origin = Date(timeIntervalSince1970: 1000)
+  let entered = try #require(URL(string: "https://example.invalid/"))
+  let redirected = entered.appending(path: "other")
+  let added = try store.addPage(name: "Synthetic", url: entered, mode: .textAppears,
+    phrase: "Target", intervalSeconds: 3600, at: origin)
+  func visit(_ url: URL, disagree: Bool) async throws -> PageRecord {
+    let writer = try Store.open(db, mode: .readWriteExisting)
+    let page = try #require(try writer.page(added.id))
+    let now = try #require(page.nextCheckAt)
+    let loader = ScriptedLoader(["Home", disagree ? "Target" : "Home"].map {
+      .loaded(.make(status: 200, finalURL: url.absoluteString, rawText: $0, rawImages: []))
+    })
+    let runner = CheckRunner(store: writer, loader: loader, effects: Effects(), now: { now },
+      reportFailure: { Issue.record("\($0)") })
+    #expect(await runner.check(page))
+    return try #require(try Store.open(db, mode: .readWriteExisting).page(page.id))
+  }
+  _ = try await visit(redirected, disagree: false)
+  let first = try await visit(redirected, disagree: true)
+  #expect(first.nextCheckAt == origin.addingTimeInterval(3660))
+  let failed = try await visit(entered, disagree: true)
+  #expect(failed.failureKind == .unstable && failed.revision == first.revision)
+  #expect(failed.confirmation.phraseRetry == true && failed.pendingSince == nil)
+  #expect(failed.nextCheckAt == origin.addingTimeInterval(7200))
+  let repeated = try await visit(redirected, disagree: true)
+  #expect(repeated.consecutiveFailures == 2 && repeated.nextCheckAt == origin.addingTimeInterval(10800))
+}
+
+@MainActor @Test func legacyPhraseRequiresAgreedPairAfterSeenAndRestart() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-upgrade-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .textAppears, phrase: "find me",
+    intervalSeconds: nil, at: now)
+  let legacy = try StoreJSON.decode(Capture.self, from:
+    #"{"status":200,"finalURL":"https://example.invalid","textLines":["find","me"],"imageURLs":[]}"#)
+  try store.saveBaseline(page.id, capture: legacy, at: now)
+  var change = Difference()
+  change.phrase = .appeared
+  change.watchedText = page.phrase
+  try store.run("INSERT INTO changes(page_id,detected_at,updated_at,capture,difference) VALUES(?,1,1,?,?)",
+    [.int(page.id), .text(try StoreJSON.encode(legacy)), .text(try StoreJSON.encode(change))])
+  let policy = CapturePolicy(phrase: page.phrase)
+  let effects = Effects()
+  func visit(_ docs: [String], reason: String? = nil) async throws -> PageRecord {
+    let reopened = try Store.open(db, mode: .readWriteExisting)
+    let current = try #require(try reopened.page(page.id))
+    now = try #require(current.nextCheckAt)
+    let load = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString,
+      documents: docs, rawImages: [], policy: policy, reason: reason))
+    let loader = ScriptedLoader([load, load])
+    let runner = CheckRunner(store: reopened, loader: loader, effects: effects,
+      now: { now }, reportFailure: { Issue.record("\($0)") })
+    #expect(await runner.check(current))
+    #expect(loader.policies == [policy, policy])
+    return try #require(try reopened.page(page.id))
+  }
+  let split = ["find", "me"]
+  let blocked = try await visit(split)
+  let card = try #require(blocked.openChange)
+  #expect(blocked.failureKind == .unstable && blocked.baseline == legacy)
+  try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision, at: now)
+  let failed = try await visit(split, reason: "page did not settle")
+  #expect(failed.baseline == legacy)
+  let reset = try await visit(split)
+  #expect(reset.baseline?.match("find me") == false && reset.openChange == nil)
+  #expect(try store.events(pageID: page.id).contains { $0.text.contains("each document") })
+  let clipped = [String(repeating: "x", count: 501) + " find\nme"]
+  let pending = try await visit(clipped)
+  #expect(pending.pendingSince != nil)
+  let interrupted = try await visit(clipped, reason: "page did not settle")
+  #expect(interrupted.pendingSince == nil && interrupted.openChange == nil)
+  let fresh = try await visit(clipped)
+  #expect(fresh.pendingSince != nil && fresh.openChange == nil)
+  let confirmed = try await visit(clipped)
+  #expect(confirmed.openChange?.difference.phrase == .appeared)
 }

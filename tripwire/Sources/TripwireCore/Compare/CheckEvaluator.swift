@@ -1,6 +1,7 @@
 import Foundation
 
 public struct PageSnapshot: Sendable {
+  public var options = WatchOptions()
   public var addressKey: String
   public var mode: WatchMode
   public var phrase: String?
@@ -8,6 +9,8 @@ public struct PageSnapshot: Sendable {
   public var noise: Noise
   public var userNoise: Noise
   public var automaticNoiseLocationKey: String?
+  public var confirmation = ConfirmationState()
+  public var openCapture: Capture?
   public var openChange: Difference?
   public var pendingSince: Date?
   public var pendingLocationKey: String?
@@ -39,7 +42,7 @@ public struct PageSnapshot: Sendable {
   }
 }
 public enum FailureKind: String, Sendable { case network, timeout, unstable, redirected, http }
-public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText, refusalText }
+public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText, refusalText, phraseUpgrade, previewUpgrade }
 public enum CheckOutcome: Equatable, Sendable {
   case baselineCaptured(Capture)
   case rebased(Capture, RebaseReason)
@@ -53,6 +56,11 @@ public enum CheckOutcome: Equatable, Sendable {
   case failed(kind: FailureKind, detail: String)
 }
 public struct CheckDecision: Equatable, Sendable {
+  public var confirmation = ConfirmationState()
+  public var diagnosticSample: Capture?
+  var disputed: Noise?
+  var retrySplit = false
+  public var observedURL: String?
   public var outcome: CheckOutcome
   public var observedLandingKey: String?
   public var newNoise: Noise
@@ -69,8 +77,10 @@ public enum CheckEvaluator {
     failuresBeforeAlert: Int
   ) -> CheckDecision {
     func fail(_ kind: FailureKind, _ detail: String = "") -> CheckDecision {
-      CheckDecision(
-        outcome: .failed(kind: kind, detail: detail), observedLandingKey: nil, newNoise: Noise(),
+      var state = ConfirmationState()
+      state.phraseRetry = page.confirmation.phraseRetry
+      return CheckDecision(
+        confirmation: state, outcome: .failed(kind: kind, detail: detail), observedLandingKey: nil, newNoise: Noise(),
         postFailureAlert: page.consecutiveFailures + 1 >= failuresBeforeAlert
           && !page.failureNotified && !page.failureAcknowledged, postRecoveryNotice: false)
     }
@@ -85,107 +95,211 @@ public enum CheckEvaluator {
     guard case .loaded(let a) = first, case .loaded(let rawSecond) = second else {
       return fail(.unstable)
     }
-    func success(_ outcome: CheckOutcome, _ newNoise: Noise = Noise()) -> CheckDecision {
-      CheckDecision(
-        outcome: outcome, observedLandingKey: rawSecond.locationKey, newNoise: newNoise,
+    if let partial = [a, rawSecond].first(where: { $0.quality == .incomplete }) {
+      return fail(.unstable, partial.incompleteReason.map { "incomplete page, " + $0 } ?? "incomplete page")
+    }
+    let landing = rawSecond.locationKey(options: page.options)
+    let baselineKey = page.baseline?.locationKey(options: page.options)
+    var disputed: Noise?
+    func success(_ outcome: CheckOutcome, _ newNoise: Noise = Noise(), _ evidence: ConfirmationState = .init()) -> CheckDecision {
+      var state = evidence
+      let split = disputed.map { $0 != Noise() } ?? false
+      if split {
+        state.split = true
+        state.landing = landing
+      }
+      return CheckDecision(
+        confirmation: state, diagnosticSample: rawSecond, disputed: disputed,
+        retrySplit: split && !(page.confirmation.split == true && page.confirmation.landing == landing),
+        observedURL: rawSecond.finalURL, outcome: outcome, observedLandingKey: landing, newNoise: newNoise,
         postFailureAlert: false,
         postRecoveryNotice: page.consecutiveFailures > 0
           && (page.failureNotified || page.failureAcknowledged))
     }
-    guard a.locationKey == rawSecond.locationKey, a.status == rawSecond.status else {
+    guard a.locationKey(options: page.options) == landing, a.status > 0, a.status == rawSecond.status else {
       return fail(.unstable)
     }
     let b = Comparison.restoringOmittedImages(from: a, into: rawSecond)
     let baseline = page.baseline
-    if let baseline, b.locationKey != baseline.locationKey && b.locationKey != page.addressKey {
+    if let baselineKey, landing != baselineKey && landing != page.addressKey {
       return fail(.redirected, b.finalURL)
     }
-    if b.isRefusal, let baseline, !baseline.isRefusal { return fail(.http, String(b.status)) }
+    if (b.isRefusal && baseline?.isRefusal == false)
+      || (page.mode != .any && b.status >= 400 && !b.isRefusal) {
+      return fail(.http, String(b.status))
+    }
+    let protectedCard = "the destination or response changed. Mark the change as seen or start fresh"
+    func statusOnly() -> CheckDecision {
+      guard page.options.regions.watch == nil, page.options.regions.frames.isEmpty else {
+        return fail(.unstable, "watched region unavailable")
+      }
+      guard page.options.requiredText == nil else { return fail(.unstable, "required text unavailable") }
+      guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+      let blank = Capture.make(status: b.status, finalURL: b.finalURL, rawText: "", rawImages: [],
+                               quality: .statusOnly)
+      return success(baseline == nil ? .baselineCaptured(blank) : .refusalContinues(blank))
+    }
+    if let required = page.options.requiredText,
+       !Comparison.contains(a, phrase: required) || !Comparison.contains(b, phrase: required) {
+      return fail(.unstable, "required text missing")
+    }
+    if a.quality != .complete || rawSecond.quality != .complete {
+      guard b.isRefusal, a.quality != .incomplete, rawSecond.quality != .incomplete else {
+        return fail(.unstable, "incomplete page")
+      }
+      return statusOnly()
+    }
+    let reversing = page.mode == .any && baseline?.isRefusal == true &&
+      page.openCapture?.isRefusal == false && b.isRefusal
+    if reversing, let baseline {
+      guard landing == baselineKey, b.status == baseline.status,
+        !baseline.unverifiedEmptyRefusal,
+        Comparison.difference(from: a, to: rawSecond, noise: Noise()).isEmpty
+      else { return fail(.unstable) }
+      var proof = Confirmation(page.confirmation, current: b, beganAt: beganAt, reversing: true, options: page.options)
+      guard proof.accept(.reversal) else { return success(proof.waiting, Noise(), proof.state) }
+      let d = Comparison.difference(from: baseline, to: b, noise: page.userNoise)
+      return success(d.isEmpty ? .reverted : .changeUpdated(b, d))
+    }
     // A refusal baseline is compared with a refusal of the same status at the same landing.
     // Any other refusal baseline is not comparable with this capture.
     let comparable =
       page.baseline.map {
-        $0.isRefusal == b.isRefusal && $0.locationKey == b.locationKey
+        $0.isRefusal == b.isRefusal && baselineKey == landing
           && !($0.isRefusal && ($0.status != b.status || $0.textLines.isEmpty))
       } ?? false
-    let selected = page.selectedNoise(for: b.locationKey)
+    var selected = page.userNoise
+    selected.text = Comparison.expanding(selected.text, in: [a, b, baseline, page.openCapture].compactMap { $0 })
+    let firstLines = a.comparisonLines(excluding: selected.text)
+    let secondLines = b.comparisonLines(excluding: selected.text)
+    let (extra, missing) = Comparison.differences(firstLines, secondLines, excluding: [])
+    let split = Set(extra + missing)
     let reference: Set<String>
     if let baseline, comparable {
-      reference = Set(baseline.textLines).subtracting(selected.text)
+      reference = Set(baseline.comparisonLines(excluding: selected.text))
     } else {
-      reference = Set(a.textLines).union(b.textLines).subtracting(selected.text)
+      reference = Set(firstLines).union(secondLines)
     }
-    let learned = Comparison.noise(between: a, and: rawSecond).subtracting(selected)
+    let variation = Comparison.noise(between: a, and: rawSecond)
     if reference.count >= noiseGuardMinimumLines
-      && reference.intersection(learned.text).count * 2 > reference.count
+      && reference.intersection(split).count * 2 > reference.count
     {
-      // A block page whose content rotates is compared on its status alone.
-      guard b.isRefusal else { return fail(.unstable) }
-      let blank = Capture(status: b.status, finalURL: b.finalURL, textLines: [], imageURLs: [])
-      guard baseline != nil else { return success(.baselineCaptured(blank)) }
-      return success(.refusalContinues(blank))
+      if b.isRefusal { return statusOnly() }
+      if page.mode == .any { return fail(.unstable) }
     }
-    guard let baseline else { return success(.baselineCaptured(b), learned) }
-    if b.isRefusal {
-      if baseline.status != b.status || baseline.locationKey != b.locationKey {
-        return success(.refusalContinues(b), learned)
+    let phrase = (page.phrase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    if page.mode != .any {
+      guard b.isRefusal || (!a.textLines.isEmpty && !b.textLines.isEmpty) else {
+        return fail(.unstable, "no readable text")
       }
-      // A refusal baselined before refusal text was kept has no content; adopt the text silently.
-      if baseline.textLines.isEmpty && baseline.imageURLs.isEmpty
-        && !(b.textLines.isEmpty && b.imageURLs.isEmpty)
-      {
-        return success(.rebased(b, .refusalText), learned)
+      guard let firstMatch = a.match(phrase), let secondMatch = b.match(phrase) else {
+        return fail(.unstable, "watched text unavailable")
+      }
+      if firstMatch != secondMatch {
+        var retry = fail(.unstable, "the loads disagree about the watched text")
+        if page.confirmation.phraseRetry != true {
+          retry = success(.pending)
+          retry.postRecoveryNotice = false
+          retry.confirmation.landing = landing
+        }
+        retry.confirmation.phraseRetry = true
+        return retry
+      }
+    }
+    let learned = page.mode == .any ? variation : Noise()
+    let mixed = !variation.images.isEmpty
+    if page.mode == .any {
+      let additions = Comparison.originals(extra, from: b, against: a, taking: .difference, excluding: selected.text)
+      let removals = Comparison.originals(missing, from: a, against: b, taking: .difference, excluding: selected.text)
+      disputed = Noise(text: Set(additions + removals), images: variation.images.subtracting(selected.images))
+    }
+    func initial() -> Capture {
+      page.mode == .any ? Comparison.initial(a, b, mixed: mixed, ignoring: selected.text) : b
+    }
+    guard let baseline else { return success(.baselineCaptured(initial()), learned) }
+    if b.isRefusal {
+      if baseline.status != b.status || baselineKey != landing {
+        guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+        return success(.refusalContinues(initial()), learned)
+      }
+      // A verified empty body establishes absence. Only an unknown body needs adoption.
+      if baseline.unverifiedEmptyRefusal {
+        guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+        if b.textLines.isEmpty && b.imageURLs.isEmpty {
+          return success(.unchanged(rebaseline: b), learned)
+        }
+        return success(.rebased(initial(), .refusalText), learned)
       }
     }
     var rebase: RebaseReason?
     if baseline.isRefusal && !b.isRefusal && page.mode != .any {
       rebase = .firstReadableText
-    } else if !baseline.isRefusal && baseline.locationKey != page.addressKey
-      && b.locationKey == page.addressKey
+    } else if !baseline.isRefusal && baselineKey != page.addressKey
+      && landing == page.addressKey
     {
       rebase = .returnedToAddress
     }
-    if let rebase { return success(.rebased(b, rebase), learned) }
-    // A page that starts loading after a refusal is compared with nothing, as every line is new.
-    let base =
-      baseline.isRefusal && !b.isRefusal
-      ? Capture(status: baseline.status, finalURL: baseline.finalURL, textLines: [], imageURLs: [])
-      : baseline
+    if let rebase {
+      guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+      return success(.rebased(initial(), rebase), learned)
+    }
+    if page.mode != .any, baseline.match(phrase) == nil {
+      guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+      return success(.rebased(b, .phraseUpgrade))
+    }
+    if page.mode == .any, baselineKey == landing, baseline.status == b.status,
+       baseline.hasUnknownPreviews || page.openCapture?.hasUnknownPreviews == true {
+      guard page.openChange == nil else { return fail(.unstable, protectedCard) }
+      guard let seeded = baseline.seedingPreviews(a, b) else {
+        return fail(.unstable, "the loads disagree beyond the preview")
+      }
+      if seeded != baseline { return success(.rebased(seeded, .previewUpgrade)) }
+    }
+    let accepted = Comparison.acceptedReference(baseline, for: b)
+    let crossing = baseline.isRefusal && !b.isRefusal && page.openCapture?.isRefusal != false
+    let base = crossing ? accepted : page.openCapture ?? baseline
+    var proof = Confirmation(page.confirmation, current: b, beganAt: beganAt, crossing: crossing, options: page.options)
+    let projection: Capture
     var d = Difference()
-    var differs = false
-    var rearm = false
     if page.mode == .any {
-      d = Comparison.difference(from: base, to: b, noise: selected.union(learned))
-      differs = !d.isEmpty
+      let prior = base.comparisonLines(excluding: selected.text)
+      let current = Comparison.agreed(firstLines, secondLines, prior: prior)
+      let inventory = mixed ? Comparison.agreed(a.imageURLs, b.imageURLs, prior: base.imageURLs) : b.imageURLs
+      let status = base.status != b.status && proof.accept(.status(base.status, b.status))
+        ? b.status : base.status
+      let lines = proof.project(prior, current, excluding: [], images: false)
+      let images = proof.project(base.imageURLs, inventory, excluding: selected.images, images: true)
+      let visible = Comparison.originals(lines, from: base, against: b, taking: .projection, excluding: selected.text)
+      let hidden = selected.text.isEmpty ? [] : accepted.identities.filter(selected.text.contains)
+      projection = Capture.projected(status: status, finalURL: b.finalURL,
+        identities: visible + hidden, images: images, sources: [base, b, accepted])
+      d = Comparison.difference(from: accepted, to: projection, noise: page.userNoise)
     } else {
-      let phrase = (page.phrase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let was = Comparison.contains(base, phrase: phrase)
+      let was = page.openChange?.phrase.map { $0 == .appeared } ?? Comparison.contains(base, phrase: phrase)
       let now = Comparison.contains(b, phrase: phrase)
-      differs = page.mode == .textDisappears ? was && !now : !was && now
-      rearm = page.mode == .textDisappears ? !was && now : was && !now
-      if differs {
-        d.phrase = page.mode == .textDisappears ? .disappeared : .appeared
-        d.watchedText = phrase
+      if was != now {
+        if proof.accept(.phrase(was, now)), page.openChange == nil {
+          if now != (page.mode == .textAppears) {
+            return success(.unchanged(rebaseline: b), learned)
+          }
+          d.phrase = now ? .appeared : .disappeared
+          d.watchedText = phrase
+        }
       }
+      projection = b
     }
-    let outcome: CheckOutcome
-    if let open = page.openChange {
-      if !differs {
-        outcome = .reverted
-      } else if d == open {
-        outcome = .stillChanged(b)
-      } else {
-        outcome = .changeUpdated(b, d)
-      }
-    } else if !differs {
-      outcome = .unchanged(rebaseline: rearm ? b : nil)
-    } else if let since = page.pendingSince, page.pendingLocationKey == b.locationKey {
-      outcome =
-        beganAt < since.addingTimeInterval(confirmationDelay)
-        ? .awaitingConfirmation : .changed(b, d)
-    } else {
-      outcome = .pending
+    if !proof.confirmed {
+      if !proof.state.candidates.isEmpty { return success(proof.waiting, learned, proof.state) }
+      if let open = page.openCapture { return success(.stillChanged(open), learned) }
+      return success(.unchanged(rebaseline: nil), learned)
     }
-    return success(outcome, learned)
+    var remaining = proof.state.candidates.isEmpty ? ConfirmationState() : proof.state
+    // Once status is confirmed, outstanding lines belong to the readable projection.
+    remaining.crossingStatus = nil
+    if d.isEmpty {
+      return success(page.openChange == nil ? .unchanged(rebaseline: nil) : .reverted, learned, remaining)
+    }
+    return success(page.openChange == nil ? .changed(projection, d) : .changeUpdated(projection, d),
+                   learned, remaining)
   }
 }

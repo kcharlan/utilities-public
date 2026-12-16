@@ -3,7 +3,7 @@ import Testing
 import TripwireCore
 @testable import Tripwire
 
-@MainActor @Test func committedFailureAndRecoveryUseSameIdentifier() async throws {
+@MainActor @Test func committedFailureAndRecoveryHaveDistinctIdentifiers() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-effects-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
@@ -17,18 +17,21 @@ import TripwireCore
   page = try #require(try store.apply(failure, to: page.id, expectedRevision: page.revision, at: Date()))
   effects.checkFinished(before: before, after: page, decision: failure)
   await notifier.drain()
-  #expect(service.requests.map(\.identifier) == ["failure-\(page.id)"])
+  let failureID = try #require(store.noticeHeads().first).id
+  #expect(service.requests.map(\.identifier) == [failureID])
   let capture = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: "synthetic", rawImages: [])
   let recovery = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(capture), second: .loaded(capture), beganAt: Date(), failuresBeforeAlert: 1)
   let after = try #require(try store.apply(recovery, to: page.id, expectedRevision: page.revision, at: Date()))
   effects.checkFinished(before: page, after: after, decision: recovery)
   await notifier.drain()
-  #expect(service.requests.map(\.identifier) == ["failure-\(page.id)", "failure-\(page.id)"])
-  #expect(service.removed.isEmpty)
+  let recoveryID = try #require(store.noticeHeads().first).id
+  #expect(failureID != recoveryID)
+  #expect(service.requests.map(\.identifier) == [failureID, recoveryID])
+  #expect(service.removed == [failureID])
 }
 
 import UserNotifications
-@MainActor private final class EffectsNotificationService: NotificationService {
+@MainActor final class EffectsNotificationService: NotificationService {
   func install(delegate: any UNUserNotificationCenterDelegate) {}
   var requests: [UNNotificationRequest] = []
   var removed: [String] = []
@@ -45,7 +48,9 @@ import UserNotifications
     if fail { throw EffectsError.failed }
     requests.append(request); delivered[request.identifier] = request.content.title; events.append("post:\(request.content.title)")
   }
-  func remove(identifiers: [String]) { removed.append(contentsOf: identifiers); for id in identifiers { delivered[id] = nil }; events.append("remove:\(identifiers[0])") }
+  func remove(identifiers: [String]) { removed.append(contentsOf: identifiers); for id in identifiers { scheduled.remove(id); delivered[id] = nil }; events.append("remove:\(identifiers[0])") }
+  var scheduled: Set<String> = []
+  func requestIDs() async -> Set<String> { scheduled.union(delivered.keys) }
   func registerCategories() {}
 }
 private enum EffectsError: Error { case failed }
@@ -66,7 +71,7 @@ private enum EffectsError: Error { case failed }
   var (after, decision) = try apply(.failed(.timeout), nil)
   effects.checkFinished(before: page, after: after, decision: decision); page = after
   await notifier.drain()
-  let id = "failure-\(page.id)"
+  var id = try #require(store.noticeHeads().first).id
   #expect(service.delivered[id] == "Couldn't check Synthetic")
   let capture = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: "synthetic", rawImages: [])
   service.fail = true
@@ -75,6 +80,7 @@ private enum EffectsError: Error { case failed }
   await notifier.drain()
   #expect(service.delivered[id] == nil && notifier.lastError != nil)
   service.fail = false; await notifier.retry()
+  id = try #require(store.noticeHeads().first).id
   #expect(service.delivered[id] == "Synthetic can be checked again")
   service.status = .denied
   (after, decision) = try apply(.failed(.timeout), nil)
@@ -82,6 +88,7 @@ private enum EffectsError: Error { case failed }
   await notifier.drain()
   #expect(service.delivered[id] == nil && notifier.lastError != nil)
   service.status = .authorized; await notifier.retry()
+  id = try #require(store.noticeHeads().first).id
   #expect(service.delivered[id] == "Couldn't check Synthetic" && notifier.lastError == nil)
 }
 
@@ -117,7 +124,10 @@ private enum EffectsError: Error { case failed }
   effects.checkFinished(before: page, after: after, decision: decision); page = after
   service.hold = false; service.pending?.resume()
   await retry.value; await notifier.drain()
-  #expect(service.events == ["post:Couldn't check Synthetic", "remove:failure-\(page.id)", "post:Synthetic can be checked again", "remove:failure-\(page.id)", "post:Couldn't check Synthetic"])
+  let ids = service.requests.map(\.identifier)
+  #expect(Set(ids).count == 3)
+  #expect(service.events == ["post:Couldn't check Synthetic", "remove:\(ids[0])", "post:Synthetic can be checked again", "remove:\(ids[1])", "remove:\(ids[1])", "post:Couldn't check Synthetic"])
+  #expect(Set(service.delivered.keys) == [ids[2]])
   #expect(notifier.lastError == nil)
 }
 
@@ -175,12 +185,12 @@ private enum EffectsError: Error { case failed }
     effects.checkFinished(before: page, after: after, decision: decision); page = after
     await notifier.drain()
   }
-  #expect(service.requests.map(\.identifier) == ["change-\(page.id)"])
+  #expect(service.requests.map(\.identifier) == [try #require(store.noticeHeads().first).id])
   let request = try #require(service.requests.first)
   #expect(request.content.categoryIdentifier == "tripwire.change")
   #expect(request.content.threadIdentifier == "page-\(page.id)")
   #expect(request.content.userInfo["pageID"] as? Int64 == page.id)
-  let episode = String(try #require(page.openChange).id)
+  let episode = try #require(page.openChange).episode
   #expect(request.content.userInfo["episode"] as? String == episode)
   effects.route(page: page.id, episode: "obsolete", id: request.identifier, action: "seen")
   #expect(try store.page(page.id)?.openChange != nil)
@@ -190,6 +200,113 @@ private enum EffectsError: Error { case failed }
   #expect(opened == [page.url, page.url])
   effects.route(page: page.id, episode: episode, id: request.identifier, action: "seen")
   await notifier.drain()
-  #expect(service.removed.contains("change-\(page.id)"))
+  #expect(service.removed.contains(request.identifier))
   #expect(try store.page(page.id)?.openChange == nil)
+}
+
+@MainActor @Test func replacingAnInFlightCardRejectsOldAndLegacyActions() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-effects-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let service = EffectsNotificationService()
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  let model = try PagesModel(store: store, kick: {})
+  effects.model = model
+  model.recordChanged = { effects.changed(before: $0, after: $1) }
+  func visit(_ text: String) throws {
+    now.addTimeInterval(60)
+    let load = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString,
+      rawText: text, rawImages: []))
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+      first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+    let before = page
+    page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+    effects.checkFinished(before: before, after: page, decision: decision)
+  }
+  service.hold = true
+  defer { service.hold = false; service.pending?.resume() }
+  try visit("Heading")
+  try visit("Heading\nA")
+  try visit("Heading\nA")
+  let first = try #require(page.openChange)
+  for _ in 0..<2000 where service.pending == nil { await Task.yield() }
+  let post = try #require(service.pending)
+  try visit("Heading\nA\nB")
+  try visit("Heading\nA\nB")
+  service.hold = false
+  service.pending = nil
+  post.resume()
+  await notifier.drain()
+  let second = try #require(page.openChange)
+  #expect(first.id == second.id && second.revision == first.revision + 1)
+  #expect(service.requests.map { $0.content.userInfo["episode"] as? String } == [first.episode, second.episode])
+  let request = try #require(service.requests.last).identifier
+  #expect(service.delivered.count == 1 && service.delivered[request] != nil)
+  let obsolete = try #require(service.requests.first).identifier
+  #expect(notifier.canPresent(request) && !notifier.canPresent(obsolete) && notifier.canPresent("test"))
+  // A crash can leave the prior revision in Notification Center even after the new one was accepted.
+  func relaunch() async throws {
+    let reopened = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let replacement = UserNotifier(service: service)
+    let observer = NotificationEffects(store: reopened, notifier: replacement)
+    defer { withExtendedLifetime(observer) {} }
+    await replacement.retry()
+  }
+  service.delivered[obsolete] = "Prior revision"
+  try await relaunch()
+  #expect(Set(service.delivered.keys) == [request])
+  effects.route(page: page.id, episode: second.episode, id: obsolete, action: "seen")
+  #expect(try store.page(page.id)?.openChange == second)
+  for stale in [first.episode, String(first.id), ""] {
+    model.selection = nil
+    effects.route(page: page.id, episode: stale, id: request, action: "seen")
+    #expect(model.selection == page.id)
+    #expect(try store.page(page.id)?.openChange == second)
+  }
+  model.ignore(try #require(second.difference.rows.first), on: page)
+  await notifier.drain()
+  #expect(service.delivered[request] == nil && service.requests.count == 2)
+  service.delivered[request] = "Ignored revision"
+  try await relaunch()
+  #expect(service.delivered.isEmpty && service.requests.count == 2)
+  #expect(try store.page(page.id)?.openChange?.revision == 2)
+}
+
+@MainActor @Test(arguments: [false, true])
+func acceptedBeforeCrash(_ accepted: Bool) async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-crash-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let database = TripwirePaths(home: home).database
+  let service = EffectsNotificationService()
+  let now = Date(timeIntervalSince1970: 1000)
+  do {
+    let store = try Store.open(database, mode: .readWrite)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+      first: .failed(.timeout), second: nil, beganAt: now, failuresBeforeAlert: 1)
+    _ = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now)
+    if accepted { service.delivered[try #require(store.noticeHeads().first).id] = "Synthetic" }
+  }
+  let store = try Store.open(database, mode: .readWrite)
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  defer { withExtendedLifetime(effects) {} }
+  service.delivered["failure-1"] = "Legacy"
+  service.delivered["change-99"] = "Deleted"
+  service.delivered["memory"] = "Keep"
+  await notifier.retry()
+  #expect(service.requests.count == (accepted ? 0 : 1))
+  let head = try #require(store.noticeHeads().first)
+  #expect(head.accepted)
+  #expect(Set(service.delivered.keys) == [head.id, "memory"])
+  service.delivered[head.id] = nil
+  await notifier.retry()
+  #expect(service.requests.count == (accepted ? 0 : 1))
 }

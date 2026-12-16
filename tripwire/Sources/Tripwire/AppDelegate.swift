@@ -22,6 +22,7 @@ import WebKit
   private let login: LoginItem?
   private let setBadge: (String?) -> Void
   private let notificationService: (any NotificationService)?
+  private var session: SignInCleaner?
   private var browsers: [BrowserWindowController] = []
   private(set) var model: PagesModel?
   private(set) var console: MainWindowController?
@@ -98,6 +99,7 @@ import WebKit
         model.recordChanged = { [weak notificationEffects] before, after in notificationEffects?.changed(before: before, after: after) }
         effects.add(notificationEffects)
         self.notificationEffects = notificationEffects
+        // Reconciliation may post immediately, so install the foreground delegate first.
         notificationService.install(delegate: notifier)
         notifier.start()
         memoryNotices = MemoryNotices(notifier: notifier, currentLimit: { [weak model] in model?.checksAtOnce ?? 1 })
@@ -117,26 +119,37 @@ import WebKit
         console?.updateAppearance(value)
         self?.browsers.forEach { $0.window.appearance = Theme.appearance(value) }
       }
-      model.openBrowser = { [weak self, weak model] page in
-        guard let self, let model, !model.clearing, let dataStore = self.dataStore else { return }
-        let browser = self.makeBrowser(page, dataStore, model.appearance) { [weak self, weak model] browser in
-          guard let self, let model else { return }
-          model.perform { try model.store.requestCheckAfterSignIn(pageID: browser.page.id, at: Date()) }
-          self.browsers.removeAll { $0 === browser }
-        }
-        self.browsers.append(browser); self.presentBrowser(browser)
-      }
-      model.clearSignIn = { [weak self, weak model, weak scheduler] in
-        guard let self, let model, let scheduler, let dataStore = self.dataStore else { return }
-        let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: {
-          self.browsers.forEach { $0.closeWithoutCheck() }; self.browsers.removeAll()
+      if let dataStore {
+        let session = SignInCleaner(scheduler: scheduler, closeWindows: { [weak self] in
+          self?.browsers.forEach { $0.closeWithoutCheck() }
+          self?.browsers.removeAll()
         }, clearData: {
           await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
-        }, requestChecks: {
-          try model.store.requestCheckAll(at: Date())
-          try model.reload()
+        }, preflight: { [weak model] in
+          try store.sessionBoundary(at: Date())
+          try model?.reload()
+        }, hasWindows: { [weak self] in self?.browsers.isEmpty == false },
+        stateChanged: { [weak model] busy, paused in
+          model?.sessionBusy = busy
+          model?.sessionPaused = paused
         })
-        try await cleaner.clear()
+        self.session = session
+        model.openBrowser = { [weak self, weak model] page in
+          guard let self, let model else { return }
+          do {
+            try await session.open {
+              let browser = self.makeBrowser(page, dataStore, model.appearance) { [weak self] browser in
+                self?.browsers.removeAll { $0 === browser }
+                self?.session?.windowsChanged()
+              }
+              if page.id == PageRecord.previewID { browser.enablePreview() }
+              self.browsers.append(browser)
+              self.presentBrowser(browser)
+            }
+          } catch { model.error = error.localizedDescription }
+        }
+        model.closeBrowsers = { session.closeAll() }
+        model.clearSignIn = { try await session.clear() }
       }
       let wake: @MainActor () async -> Void = { [weak scheduler] in scheduler?.kick() }
       let availability: @MainActor (Bool) -> Void = { [weak scheduler] in scheduler?.setAvailable($0) }
@@ -184,6 +197,7 @@ import WebKit
     }
   }
   func applicationWillTerminate(_ notification: Notification) {
+    session?.terminate()
     scheduler?.stop()
     events?.stop()
     if let activity {

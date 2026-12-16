@@ -82,6 +82,99 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case "/lazy-row":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><div style="height:8000px"></div>
+          <script>onscroll = () => {
+            if (scrollY > 0 && !document.querySelector('#row'))
+              document.body.insertAdjacentHTML('beforeend', '<div id="row">Available</div>');
+          };</script>
+          """
+      case "/trailing":
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body><main><div>Heading</div></main></body>"
+      case let route where route.hasPrefix("/slot?"):
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><main data-label="quoted ' row">
+          <div>Start End</div><div class="slot" style="color:red"><b>Available</b></div>
+          <section class="slot"><iframe src="/framed"></iframe></section>
+          <div id="outside"></div></main><div hidden id="hidden">hidden</div>
+          <script>
+          const mode = location.search;
+          if (mode.includes('gap')) {
+            document.querySelector('main > div').innerHTML = 'Start <span class="slot"></span> End';
+          }
+          const slots = document.querySelectorAll('.slot');
+          if (mode.includes('empty')) slots.forEach(e => e.remove());
+          else {
+            const fill = () => slots[0].innerHTML = '<b>Available</b><img width="60" height="60" src="/visible.svg">';
+            if (mode.includes('delay')) setTimeout(fill, 90); else fill();
+            if (mode.includes('rotate')) setInterval(() => {
+              slots[0].innerHTML = '<b>Sponsored carousel ' + Date.now() + '</b><img width="60" height="60" src="/hang">';
+              slots[1].style.height = Math.random()*500+'px';
+            }, 25);
+          }
+          if (mode.includes('edit')) outside.innerText = 'Available';
+          if (mode.includes('common')) outside.innerText = 'Independent';
+          if (mode.includes('first')) outside.innerText += '\\nFirst';
+          if (mode.includes('second')) outside.innerText += '\\nSecond';
+          if (mode.includes('image')) setTimeout(() => outside.insertAdjacentHTML('beforeend',
+            '<img width="60" height="60" src="/lazy.svg">'), 75);
+          </script>
+          """
+      case let route where route.hasPrefix("/rows?"):
+        status = "200 OK"
+        type = "text/html"
+        let swap = route.hasSuffix("swap")
+        body = """
+          <!doctype html><body><section id="first"><div>A</div><div>\(swap ? "Closed" : "Open")</div></section>
+          <section><div>\(route.contains("duplicate") ? "A" : "B")</div><div>\(swap ? "Open" : "Closed")</div></section></body>
+          """
+      case "/sweep":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body><div id="label">AAAA</div>
+          <div style="height:8000px"></div><img id="middle" width="60" height="60">
+          <div style="height:8000px"></div>
+          <img id="fade" width="60" height="60" style="opacity:0" src="/fade.svg">
+          <img id="late" width="60" height="60" style="opacity:0" src="/transparent.svg">
+          <script>
+          window.__tripwireSample='page script';
+          new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) middle.src='/lazy.svg' }).observe(middle);
+          let started=false;
+          window.onscroll=()=>{if (!started && scrollY > 12000) {
+            started=true;
+            setTimeout(()=>{label.textContent='BBBB';fade.style.opacity=1},110);
+            setTimeout(()=>label.textContent='CCCC',245);
+            setTimeout(()=>late.style.opacity=1,2000);
+          }};
+          </script></body>
+          """
+      case "/countdown", "/ticker", "/broken", "/pending", "/hidden", "/huge":
+        status = "200 OK"
+        type = "text/html"
+        let action = [
+          "/countdown": "let i=0; setInterval(()=>{const s=String(++i%60).padStart(2,'0');label.textContent='Ends in '+i+' sec Qty 4 / Clock:12:'+s+' Updated:01:02:'+s},30)",
+          "/ticker": "let i=0;setInterval(()=>label.textContent='Edition '+(++i),30)",
+          "/broken": "photo.src='/favicon.ico'",
+          "/pending": "setTimeout(()=>photo.src='/hang',25)",
+          "/hidden": "photo.style.opacity=0;setTimeout(()=>photo.src='/hang',25)",
+          "/huge": "label.textContent='界'.repeat(5600000)"
+        ][path]!
+        body = "<!doctype html><body><div id='label'>Fixture</div><img id='photo' width='80' height='80'><script>\(action)</script></body>"
+      case "/near-limit":
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body>" + (1..<Capture.maxLines).map { i in
+          "<div>synthetic \(i)</div>" + (i == Capture.maxLines / 2
+            ? "<img width='60' height='60' src='/visible.svg'>" : "")
+        }.joined() + "</body>"
       case "/concurrent":
         status = "200 OK"
         type = "text/html"
@@ -98,6 +191,10 @@ final class FixtureServer: @unchecked Sendable {
         type = "text/html"
         extra = "Cache-Control: max-age=3600\r\n"
         body = "<!doctype html><body><p>synthetic token \(serial)</p></body>"
+      case let route where route.hasPrefix("/required?"):
+        status = "200 OK"
+        type = "text/html"
+        body = route.hasSuffix("shell") ? "<!doctype html><body></body>" : "<!doctype html><body>Intro<br>A</body>"
       case "/shell":
         status = "200 OK"
         type = "text/html"
@@ -216,7 +313,230 @@ final class FixtureServer: @unchecked Sendable {
     return unexpected
   }
 }
+@MainActor func mainCPU() throws -> Int64 {
+  var info = thread_basic_info()
+  var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
+  let port = mach_thread_self()
+  defer { mach_port_deallocate(mach_task_self_, port) }
+  let capacity = Int(count)
+  let result = withUnsafeMutablePointer(to: &info) {
+    $0.withMemoryRebound(to: integer_t.self, capacity: capacity) {
+      thread_info(port, thread_flavor_t(THREAD_BASIC_INFO), $0, &count)
+    }
+  }
+  guard result == KERN_SUCCESS else { throw NSError(domain: "thread_info", code: Int(result)) }
+  return [info.user_time, info.system_time].reduce(Int64(0)) {
+    $0 + Int64($1.seconds) * 1_000_000 + Int64($1.microseconds)
+  }
+}
+
+@MainActor func benchmark(_ url: URL, checks: Int) async throws {
+  let loader = PageLoader(dataStore: .nonPersistent())
+  let start = ContinuousClock.now
+  let initialCPU = try mainCPU()
+  let tasks = (0..<(checks * 2)).map { i in
+    Task {
+      if i % 2 == 1 { try await Task.sleep(for: .seconds(3)) }
+      return await loader.load(url)
+    }
+  }
+  var missing = 0
+  for task in tasks {
+    guard case .loaded(let page) = try await task.value else {
+      missing += Capture.maxLines
+      continue
+    }
+    missing += Capture.maxLines - 1 - Set(page.textLines).count
+    if !page.imageURLs.contains(where: { $0.hasSuffix("/visible.svg") }) { missing += 1 }
+  }
+  let cpu = try mainCPU() - initialCPU
+  let elapsed = ContinuousClock.now - start
+  var usage = rusage()
+  guard getrusage(RUSAGE_SELF, &usage) == 0 else { throw NSError(domain: "getrusage", code: 1) }
+  print("BENCH checks=\(checks) wall=\(elapsed) rssBytes=\(usage.ru_maxrss) mainUs=\(cpu) missing=\(missing)")
+}
+
+@MainActor func slotAndAvailability(_ url: (String) -> URL, _ dataStore: WKWebsiteDataStore) async throws {
+  let loader = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
+    tick: .milliseconds(75), stableTicks: 2, settleLimit: .milliseconds(1100)))
+  let slot = RegionRules(watch: #"[data-label="quoted ' row"]"#, exclude: [".slot", ".slot b", ".missing"])
+  func options(_ rules: RegionRules) -> WatchOptions {
+    WatchOptions(ignoredPageQueryNames: ["mode"], retainedImageQueryNames: [], requiredText: nil, regions: rules)!
+  }
+  func read(_ route: String, _ rules: RegionRules, phrase: String = "Available") async throws -> Capture {
+    let result = await loader.load(url(route), policy: .init(options: options(rules), phrase: phrase))
+    guard case .loaded(let capture) = result, capture.quality == .complete else {
+      throw NSError(domain: "region \(route) \(result)", code: 1)
+    }
+    return capture
+  }
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-slots-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  func sequence(_ base: Capture, _ pairs: [(Capture, Capture)], _ rules: RegionRules,
+                phrase: Bool = false, seen: Bool = false) throws -> PageRecord {
+    var page = try store.addPage(name: "Synthetic", url: URL(string: base.finalURL)!,
+      mode: phrase ? .textAppears : .any, phrase: phrase ? "Available" : nil,
+      intervalSeconds: nil, options: options(rules), at: now)
+    for (index, pair) in ([(base, base)] + pairs).enumerated() {
+      now.addTimeInterval(61)
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+        first: .loaded(pair.0), second: .loaded(pair.1), beganAt: now, failuresBeforeAlert: 3)
+      guard decision.newNoise == Noise(),
+        let saved = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now),
+        saved.consecutiveFailures == 0 else { throw NSError(domain: "slot \(decision)", code: 1) }
+      page = saved
+      if seen && index == 2 {
+        guard let change = page.openChange, !change.difference.removedImages.isEmpty else {
+          throw NSError(domain: "missing ad removal", code: 1)
+        }
+        try store.markSeen(pageID: page.id, changeID: change.id, revision: change.revision, at: now)
+        page = try store.page(page.id)!
+      }
+    }
+    return page
+  }
+  let required = WatchOptions(ignoredPageQueryNames: ["mode"], retainedImageQueryNames: [], requiredText: "Intro")!
+  var protectedPage = try store.addPage(name: "Synthetic", url: url("/required?mode=full"),
+    mode: .any, phrase: nil, intervalSeconds: nil, options: required, at: now)
+  for (mode, failures) in [("full", 0), ("shell", 1), ("shell", 2), ("full", 0)] {
+    now = protectedPage.nextCheckAt!
+    let route = url("/required?mode=" + mode)
+    let first = await loader.load(route, policy: .init(options: required))
+    let second = await loader.load(route, policy: .init(options: required))
+    let decision = CheckEvaluator.evaluate(protectedPage.snapshot(noise: Noise(), userNoise: Noise()),
+      first: first, second: second, beganAt: now, failuresBeforeAlert: 3)
+    guard let saved = try store.apply(decision, to: protectedPage.id, expectedRevision: protectedPage.revision, at: now),
+      saved.consecutiveFailures == failures, saved.openChange == nil, saved.baseline?.textLines == ["Intro", "A"]
+    else { throw NSError(domain: "required label \(decision)", code: 1) }
+    protectedPage = saved
+  }
+  let preview = WKWebView(frame: NSRect(x: 0, y: 0, width: 600, height: 400),
+    configuration: loader.makeConfiguration())
+  let previewResult = try await preview.evaluateJavaScript("""
+    document.body.innerHTML = '<main>Before <span class="slot" style="color:red">Promo</span> After</main>';
+    const target = document.querySelector('.slot');
+    const report = \(RegionRules(watch: "main", exclude: [".slot"]).script("return capture();", preview: true, search: true));
+    [report.included, report.excluded, report.documents[0] === 'Before After' ? 1 : 0,
+     target.getAttribute('style') === 'color:red' ? 1 : 0, target.getAnimations().length,
+     document.querySelector('main').getAnimations().length, document.body.innerText.includes('Promo') ? 1 : 0]
+    """)
+  guard previewResult as? [Int] == [1, 1, 1, 1, 1, 1, 1] else {
+    throw NSError(domain: "preview matches, highlights and restoration", code: 1)
+  }
+  // Alternate the trailing slot on every poll including the atomic capture.
+  // A timer could alias the polling interval and accidentally let the page settle.
+  let trailingRules = RegionRules(watch: "main", exclude: [".slot"])
+  let before = try await read("/trailing", trailingRules)
+  var polls = 0
+  let rotating = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
+    tick: .milliseconds(75), stableTicks: 2, settleLimit: .milliseconds(1100)), evaluate: { view, script, callback in
+      polls += 1
+      let mutation = """
+        (() => {
+          const main = document.querySelector('main'), slot = main.querySelector('.slot');
+          if (slot) slot.remove();
+          if (\(polls) === 3) main.insertAdjacentHTML('beforeend', '<div>Available</div>');
+          if (!slot) main.insertAdjacentHTML('beforeend', '<div class="slot">Sponsored</div>');
+        })();
+        """
+      view.evaluateJavaScript(mutation + script, in: nil, in: .defaultClient) { result in
+        switch result {
+        case .success(let value): callback(value, nil)
+        case .failure(let error): callback(nil, error)
+        }
+      }
+    })
+  let trailing = await rotating.load(url("/trailing"),
+    policy: .init(options: options(trailingRules), phrase: "Available"))
+  let lazy = await loader.load(url("/lazy-row"), policy: .init(options: options(.init(watch: "#row"))))
+  guard case .loaded(let row) = lazy, row.quality == .complete, row.textLines == ["Available"],
+    case .loaded(let edited) = trailing, edited.quality == .complete, polls >= 5,
+    Comparison.contains(edited, phrase: "Available")
+  else { throw NSError(domain: "lazy target \(lazy), trailing slot \(trailing)", code: 1) }
+  let confirmed = try sequence(before, [(edited, edited), (edited, edited)], trailingRules)
+  guard confirmed.openChange?.difference.addedLines == ["Available"] else {
+    throw NSError(domain: "missing edit alongside trailing slot", code: 1)
+  }
+  let timer = try await read("/countdown", .init(), phrase: "sec Qty 4")
+  guard timer.textLines.first?.hasPrefix("Ends in ") == true,
+        Comparison.contains(timer, phrase: "sec Qty 4")
+  else { throw NSError(domain: "timer settling or raw search", code: 1) }
+  let baseline = try await read("/slot?mode=filled", slot)
+  let gap = try await read("/slot?mode=gap", slot, phrase: "Start End")
+  guard baseline.textLines == ["Start End"], baseline.imageURLs.isEmpty,
+    !Comparison.contains(gap, phrase: "Start End"), !Comparison.contains(baseline, phrase: "Available")
+  else { throw NSError(domain: "excluded text or frame", code: 1) }
+  let unmarked = try await read("/slot?mode=filled", .init())
+  for edit in ["", "-edit"] {
+    func capture(_ mode: String) async throws -> Capture { try await read("/slot?mode=" + mode + edit, slot) }
+    let empty = try await capture("empty"), full = try await capture("delay")
+    let churn = try await capture("rotate"), image = try await capture("rotate-image")
+    let expected = edit.isEmpty ? [] : ["Available"]
+    for pair in [(empty, full), (full, empty), (churn, full), (full, full), (churn, churn)] {
+      for phrase in [false, true] {
+        let page = try sequence(baseline, [pair, pair], slot, phrase: phrase)
+        guard (page.openChange == nil) == edit.isEmpty,
+          phrase || (page.openChange?.difference.addedLines ?? []) == expected,
+          page.openChange?.difference.addedImages.isEmpty != false
+        else { throw NSError(domain: "excluded churn \(edit)", code: 1) }
+      }
+    }
+    let genuine = try sequence(baseline, [(churn, image), (image, churn)], slot)
+    guard genuine.openChange?.difference.addedImages == [url("/lazy.svg").absoluteString],
+      genuine.openChange?.difference.addedLines == expected
+    else { throw NSError(domain: "genuine image", code: 1) }
+    let first = try await read("/slot?mode=empty-first" + (edit.isEmpty ? "" : "-common"), .init())
+    let second = try await read("/slot?mode=empty-second" + (edit.isEmpty ? "" : "-common"), .init())
+    let rotated = try sequence(unmarked, [(first, first), (second, second)], .init())
+    guard (rotated.openChange?.difference.removedLines.isEmpty == false) == !edit.isEmpty
+    else { throw NSError(domain: "common addition and rotating replacement \(edit): \(first.textLines), \(second.textLines), \(String(describing: rotated.openChange))", code: 1) }
+    for rules in [slot, RegionRules()] {
+      let absent = try await read("/slot?mode=empty" + edit, rules)
+      let back = try await read("/slot?mode=filled" + edit, rules)
+      let base = rules == slot ? baseline : unmarked
+      let removed = [(absent, absent), (absent, absent)]
+      let restored = removed + [(back, back), (back, back)]
+      let deletion = try sequence(base, removed, rules)
+      let returned = try sequence(base, restored, rules)
+      guard (deletion.openChange?.difference.removedImages.isEmpty == false) == (rules != slot),
+        (returned.openChange == nil) == edit.isEmpty,
+        returned.openChange?.difference.removedImages.isEmpty != false
+      else { throw NSError(domain: "slot restoration \(edit)", code: 1) }
+      if rules != slot {
+        let fresh = try sequence(base, restored, rules, seen: true)
+        guard fresh.openChange?.difference.addedImages == base.imageURLs else {
+          throw NSError(domain: "ad addition after acknowledgement", code: 1)
+        }
+      }
+    }
+  }
+  for rules in [RegionRules(), RegionRules(watch: "#first")] {
+    let old = try await read("/rows?mode=original", rules), swap = try await read("/rows?mode=swap", rules)
+    let page = try sequence(old, [(swap, swap), (swap, swap)], rules)
+    guard rules.watch == nil ? page.openChange == nil : page.openChange?.difference.addedLines == ["Closed"]
+    else { throw NSError(domain: "row swap", code: 1) }
+  }
+  let duplicate = try await read("/rows?mode=duplicate", .init(watch: "#first"))
+  let moved = try await read("/rows?mode=duplicate-swap", .init(watch: "#first"))
+  guard duplicate.textLines == ["A", "Open"], moved.textLines == ["A", "Closed"] else {
+    throw NSError(domain: "duplicate labels", code: 1)
+  }
+  let inner = try await read("/nested", .init(watch: "p", frames: ["iframe", "iframe"]))
+  guard inner.textLines == ["synthetic inner"] else { throw NSError(domain: "frame path", code: 1) }
+  for (route, rules) in [("/nested", RegionRules(watch: "p")), ("/nested", .init(frames: ["iframe"], exclude: ["body"])),
+    ("/cross", .init(frames: ["iframe"])), ("/slot?mode=filled", .init(watch: "#hidden")),
+    ("/nested", .init(watch: "#missing")), ("/nested", .init(exclude: ["body"])), ("/nested", .init(watch: "["))] {
+    guard case .loaded(let invalid) = await loader.load(url(route), policy: .init(options: options(rules))),
+      invalid.quality == .incomplete, invalid.incompleteReason != nil
+    else { throw NSError(domain: "invalid region \(rules)", code: 1) }
+  }
+}
+
 @MainActor func run() async throws {
+  umask(0o077)
   let server = try FixtureServer()
   defer {
     let unexpected = server.finish()
@@ -236,11 +556,15 @@ final class FixtureServer: @unchecked Sendable {
   let port = try await server.start()
   server.setCrossOriginPort(try await crossServer.start())
   func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
+  if let argument = CommandLine.arguments.dropFirst().first, let checks = Int(argument), [1, 4].contains(checks) {
+    return try await benchmark(url("/near-limit"), checks: checks)
+  }
   let timing = LoaderTiming(
     navigationTimeout: .seconds(3), tick: .milliseconds(100), stableTicks: 2,
     settleLimit: .seconds(3))
   let dataStore = WKWebsiteDataStore.nonPersistent()
   let loader = PageLoader(dataStore: dataStore, timing: timing)
+  try await slotAndAvailability(url, dataStore)
   let config = loader.makeConfiguration()
   guard config.websiteDataStore === dataStore, !config.websiteDataStore.isPersistent else {
     throw NSError(domain: "data store identity", code: 1)
@@ -283,8 +607,13 @@ final class FixtureServer: @unchecked Sendable {
     replacement.finalURL.hasSuffix("/final"), replacement.textLines.contains("synthetic final")
   else { throw NSError(domain: "replacement", code: 1) }
   guard case .loaded(let refusal) = await loader.load(url("/refusal")), refusal.status == 403,
-    refusal.textLines.isEmpty
+    refusal.textLines.isEmpty, refusal.quality == .complete
   else { throw NSError(domain: "refusal", code: 1) }
+  let failedExtraction = PageLoader(dataStore: dataStore, timing: timing,
+    evaluate: { _, _, callback in callback(nil, NSError(domain: "synthetic extraction", code: 1)) })
+  guard case .loaded(let fallback) = await failedExtraction.load(url("/refusal-body")),
+    fallback.status == 403, fallback.quality == .statusOnly, fallback.textLines.isEmpty
+  else { throw NSError(domain: "refusal extraction quality", code: 1) }
   guard let refusalBody = await framed("/refusal-body"), refusalBody.status == 403,
     refusalBody.textLines == ["synthetic refusal text", "synthetic framed text"],
     refusalBody.imageURLs == [url("/framed.svg").absoluteString]
@@ -292,6 +621,50 @@ final class FixtureServer: @unchecked Sendable {
   guard case .loaded(let redirected) = await loader.load(url("/refusal-redirect")),
     redirected.status == 200, redirected.finalURL.hasSuffix("/final")
   else { throw NSError(domain: "refusal replacement", code: 1) }
+  let readiness = PageLoader(dataStore: dataStore, timing: LoaderTiming(
+    navigationTimeout: .seconds(4), tick: .milliseconds(100), stableTicks: 2,
+    settleLimit: .milliseconds(1400)))
+  guard case .loaded(let sweep) = await readiness.load(url("/sweep")), sweep.quality == .complete,
+    sweep.textLines == ["CCCC"], sweep.imageURLs == [url("/lazy.svg").absoluteString, url("/fade.svg").absoluteString]
+  else { throw NSError(domain: "middle lazy, equal-length swap and fade", code: 1) }
+  for (route, reason) in [("/ticker", "page did not settle"), ("/broken", "image did not load"),
+                          ("/pending", "image did not load"), ("/huge", "capture exceeds 16 MiB")] {
+    guard case .loaded(let result) = await readiness.load(url(route)),
+      result.quality == .incomplete, result.incompleteReason == reason
+    else { throw NSError(domain: "incomplete capture \(route)", code: 1) }
+  }
+  guard case .loaded(let hidden) = await readiness.load(url("/hidden")), hidden.quality == .complete,
+    hidden.imageURLs.isEmpty else { throw NSError(domain: "transparent pending image", code: 1) }
+  guard case .loaded(let documents) = await loader.load(url("/nested"),
+    policy: .init(phrase: "end synthetic middle")),
+    !Comparison.contains(documents, phrase: "end synthetic middle")
+  else { throw NSError(domain: "frame boundary", code: 1) }
+  // Mutate synchronously in the very evaluation that would otherwise commit the old sample.
+  for unresolved in [true, false] {
+    var extractions = 0
+    var pollsAfterMutation = 0
+    let guarded = PageLoader(dataStore: dataStore, timing: LoaderTiming(
+      navigationTimeout: .seconds(4), tick: .milliseconds(100), stableTicks: 2,
+      settleLimit: .milliseconds(1400)), evaluate: { view, script, callback in
+        var mutation = ""
+        if script.hasPrefix("window.scrollTo") {
+          if extractions > 0 { pollsAfterMutation += 1 }
+        } else {
+          extractions += 1
+          if extractions == 1 {
+            mutation = unresolved
+              ? "document.images[0].src='/hang';"
+              : "document.querySelector('p').textContent='synthetic framed edit';"
+          }
+        }
+        view.evaluateJavaScript(mutation + script, completionHandler: callback)
+      })
+    guard case .loaded(let result) = await guarded.load(url("/framed")),
+      pollsAfterMutation >= 2, extractions == 2,
+      unresolved ? (result.quality == .incomplete && result.incompleteReason == "image did not load")
+        : (result.quality == .complete && result.textLines == ["synthetic framed edit"])
+    else { throw NSError(domain: "mutation during extraction, unresolved=\(unresolved)", code: 1) }
+  }
   let clock = ContinuousClock()
   let deadlineTiming = LoaderTiming(
     navigationTimeout: .seconds(1), tick: .milliseconds(100), stableTicks: 2,
@@ -343,8 +716,17 @@ final class FixtureServer: @unchecked Sendable {
     finalCallback(nil, error)
   }
   guard case .loaded(let settled) = await settling.value,
+    settled.quality == .incomplete, settled.incompleteReason == "page did not settle",
     settled.textLines.contains("synthetic final"), clock.now - settleStart < .seconds(4)
   else { throw NSError(domain: "settle capture", code: 1) }
+  let refusedDeadline = PageLoader(dataStore: dataStore, timing: settleTiming,
+    evaluate: { _, script, callback in
+      if !script.hasPrefix("window.scrollTo") {
+        callback(nil, NSError(domain: "failed after settle deadline", code: 1))
+      }
+    })
+  guard case .loaded(let partial) = await refusedDeadline.load(url("/refusal-body")),
+    partial.quality == .incomplete else { throw NSError(domain: "unsettled refusal", code: 1) }
   guard case .failed(.timeout) = await loader.load(url("/hang")) else {
     throw NSError(domain: "timeout", code: 1)
   }
@@ -370,6 +752,22 @@ final class FixtureServer: @unchecked Sendable {
   guard case .loaded(let afterCancellation) = await loader.load(url("/final")),
     afterCancellation.textLines.contains("synthetic final")
   else { throw NSError(domain: "stale cancellation", code: 1) }
+  for duringPoll in [true, false] {
+    var held: (@MainActor @Sendable (Any?, Error?) -> Void)?
+    let cancellable = PageLoader(dataStore: dataStore, timing: timing,
+      evaluate: { view, script, callback in
+        if duringPoll == script.hasPrefix("window.scrollTo") { held = callback }
+        else { view.evaluateJavaScript(script, completionHandler: callback) }
+      })
+    let task = Task { await cancellable.load(url("/final")) }
+    let start = clock.now
+    while held == nil && clock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(20)) }
+    task.cancel()
+    guard let held, case .failed(.timeout) = await task.value else {
+      throw NSError(domain: "cancel script", code: 1)
+    }
+    held(nil, nil)
+  }
   // Simultaneous loads: every hidden window renders, and paired loads get separate responses.
   let concurrentLoader = PageLoader(
     dataStore: dataStore,

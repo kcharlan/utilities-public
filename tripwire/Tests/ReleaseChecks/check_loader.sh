@@ -39,7 +39,7 @@ snapshot() {
 }
 snapshot > "$scratch/before"
 status=0
-/usr/bin/sandbox-exec -D "SCRATCH=$scratch" -D "PROTECTED=$scratch/protected" -f "$profile" env HOME="$scratch/home" TMPDIR="$scratch/tmp" "$scratch/Loader.app/Contents/MacOS/Loader" || status=$?
+/usr/bin/sandbox-exec -D "SCRATCH=$scratch" -D "PROTECTED=$scratch/protected" -f "$profile" env HOME="$scratch/home" TMPDIR="$scratch/tmp" "$scratch/Loader.app/Contents/MacOS/Loader" "$@" || status=$?
 snapshot > "$scratch/after"
 cmp "$scratch/before" "$scratch/after" || status=1
 exit "$status"

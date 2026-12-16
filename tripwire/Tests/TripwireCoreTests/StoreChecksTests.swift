@@ -44,7 +44,7 @@ import TripwireTestSupport
         outcome: .changed(current, d), observedLandingKey: current.locationKey, newNoise: Noise(),
         postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
       at: now)
-    try store.ignore(value: "new", kind: .text, pageID: page.id, at: now)
+    try store.ignore(value: "new", kind: .text, pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now)
     #expect(try store.page(page.id)?.openChange?.difference.addedLines.isEmpty == true)
     #expect(try store.noise(pageID: page.id).first?.source == .user)
   }
@@ -131,7 +131,7 @@ import TripwireTestSupport
     #expect(try store.page(page.id)?.revision == 3)
   }
 }
-@Test func seenPromotesLatestCaptureAndCascadeDeletes() throws {
+@Test func seenPromotesOnlyConfirmedCaptureAndCascadeDeletes() throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
     let now = Date(timeIntervalSince1970: 1000)
@@ -160,9 +160,9 @@ import TripwireTestSupport
         outcome: .stillChanged(latest), observedLandingKey: latest.locationKey, newNoise: Noise(),
         postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
       at: now.addingTimeInterval(5))
-    try store.markSeen(pageID: page.id, at: now.addingTimeInterval(6))
-    #expect(try store.page(page.id)?.baseline == latest)
-    #expect(try store.page(page.id)?.baselineAt == now.addingTimeInterval(5))
+    try store.markSeen(pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now.addingTimeInterval(6))
+    #expect(try store.page(page.id)?.baseline == first)
+    #expect(try store.page(page.id)?.baselineAt == now)
     #expect(try store.page(page.id)?.openChange == nil)
     try store.deletePage(pageID: page.id)
     #expect(try store.events(pageID: page.id).isEmpty)
@@ -352,12 +352,12 @@ import TripwireTestSupport
         outcome: .changed(current, d), observedLandingKey: current.locationKey, newNoise: Noise(),
         postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
       at: now)
-    try store.ignore(value: "a\u{0000}b", kind: .text, pageID: page.id, at: now)
+    try store.ignore(value: "a\u{0000}b", kind: .text, pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now)
     #expect(try store.noise(pageID: page.id).map(\.value) == ["a\u{0000}b"])
     #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["a"])
   }
 }
-@Test func automaticNoiseCapUsesKindValueAndInsertionOrder() throws {
+@Test func automaticNoiseCapUsesAgeThenKindAndValue() throws {
   try withScratchDirectory { home in
     let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
     let now = Date(timeIntervalSince1970: 1000)
@@ -366,6 +366,11 @@ import TripwireTestSupport
       phrase: nil, intervalSeconds: nil, at: now)
     let c = Capture.make(
       status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
+    let learned = Noise(text: ["a", "z"], images: ["image"])
+    // History now takes two consecutive disagreements to promote.
+    let split = CheckDecision(disputed: learned, outcome: .baselineCaptured(c),
+      observedLandingKey: c.locationKey, newNoise: learned, postFailureAlert: false, postRecoveryNotice: false)
+    _ = try store.apply(split, to: page.id, expectedRevision: 0, at: now)
     try store.transaction {
       for i in 0..<4999 {
         try store.run(
@@ -379,12 +384,9 @@ import TripwireTestSupport
         "UPDATE pages SET automatic_noise_location_key=? WHERE id=?",
         [.text(c.locationKey), .int(page.id)])
     }
-    let learned = Noise(text: ["a", "z"], images: ["image"])
-    _ = try store.apply(
-      CheckDecision(
-        outcome: .baselineCaptured(c), observedLandingKey: c.locationKey, newNoise: learned,
-        postFailureAlert: false, postRecoveryNotice: false), to: page.id, expectedRevision: 0,
-      at: now)
+    // Seed legacy rows only after probation so two agreements cannot retire them.
+    #expect(try store.noise(pageID: page.id).filter { $0.source == .auto }.count == 4999)
+    _ = try store.apply(split, to: page.id, expectedRevision: 0, at: now)
     let rows = try store.noise(pageID: page.id)
     #expect(rows.filter { $0.source == .auto }.count == 5000)
     #expect(rows.contains { $0.value == "z" && $0.source == .auto })
@@ -433,8 +435,8 @@ import TripwireTestSupport
     let movedPage = try #require(try store.page(page.id))
     #expect(movedPage.pendingSince == later && movedPage.pendingLocationKey == b.locationKey)
     #expect(movedPage.automaticNoiseLocationKey == b.locationKey)
-    #expect(
-      Set(try store.noise(pageID: page.id).map(\.value)) == ["manual", "rotate-a", "rotate-b"])
+    #expect(try store.noise(pageID: page.id).map(\.value) == ["manual"])
+    #expect(try store.observation(page.id).learning?.probation.count == 2)
     let confirmed = CheckEvaluator.evaluate(
       try snapshot(), first: .loaded(a), second: .loaded(b), beganAt: later.addingTimeInterval(60),
       failuresBeforeAlert: 3)
@@ -445,6 +447,7 @@ import TripwireTestSupport
     _ = try store.apply(
       confirmed, to: page.id, expectedRevision: 0, at: later.addingTimeInterval(60))
     #expect(try store.page(page.id)?.openChange != nil)
+    #expect(Set(try store.noise(pageID: page.id).map(\.value)) == ["manual", "rotate-a", "rotate-b"])
   }
 }
 @Test func ignoreDoesNotUseAutomaticNoiseFromAnotherLanding() throws {
@@ -475,7 +478,7 @@ import TripwireTestSupport
     try store.run(
       "INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','retained','auto',?)",
       [.int(page.id), .date(now)])
-    try store.ignore(value: "new", kind: .text, pageID: page.id, at: now)
+    try store.ignore(value: "new", kind: .text, pageID: page.id, changeID: #require(try store.page(page.id)?.openChange?.id), revision: 0, at: now)
     #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["retained"])
   }
 }
@@ -490,7 +493,7 @@ import TripwireTestSupport
       status: 200, finalURL: "https://example.invalid", rawText: "ok", rawImages: [])
     _ = try store.apply(
       CheckDecision(
-        outcome: .baselineCaptured(c), observedLandingKey: c.locationKey,
+        disputed: Noise(text: ["rotating"]), outcome: .baselineCaptured(c), observedLandingKey: c.locationKey,
         newNoise: Noise(text: ["rotating"]), postFailureAlert: false, postRecoveryNotice: false),
       to: page.id, expectedRevision: 0, at: now)
     // The old expectations counted from the last check and encoded drifting slots.
@@ -559,9 +562,419 @@ import TripwireTestSupport
     result = CheckEvaluator.evaluate(
       p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(updated),
       second: .loaded(updated), beganAt: now.addingTimeInterval(61), failuresBeforeAlert: 3)
+    #expect(result.outcome == .pending)
+    p = try #require(try store.apply(
+      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(61)))
+    var projected = current
+    projected.singleDocument = nil
+    #expect(p.openChange?.capture == projected)
+    result = CheckEvaluator.evaluate(
+      p.snapshot(noise: Noise(), userNoise: Noise()), first: .loaded(updated),
+      second: .loaded(updated), beganAt: now.addingTimeInterval(121), failuresBeforeAlert: 3)
     if case .changeUpdated = result.outcome {} else { Issue.record("expected open change update") }
     _ = try store.apply(
-      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(61))
+      result, to: page.id, expectedRevision: p.revision, at: now.addingTimeInterval(121))
     #expect(try store.page(page.id)?.openChange?.difference.addedLines == ["newer"])
+  }
+}
+
+@Test func confirmationTimingSurvivesRestartAndRespectsBudget() throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    func check(_ text: String, start: TimeInterval, duration: TimeInterval = 0) throws -> PageRecord {
+      let reopened = try Store.open(database, mode: .readWriteExisting)
+      let p = try #require(try reopened.page(page.id))
+      let load = LoadResult.loaded(.make(status: 200, finalURL: p.url.absoluteString,
+        rawText: "Heading\n" + text, rawImages: []))
+      let decision = CheckEvaluator.evaluate(p.snapshot(noise: Noise(), userNoise: Noise()),
+        first: load, second: load, beganAt: now.addingTimeInterval(start), failuresBeforeAlert: 3)
+      return try #require(try reopened.apply(decision, to: p.id, expectedRevision: p.revision,
+        at: now.addingTimeInterval(start + duration)))
+    }
+    _ = try check("", start: 0)
+    let initial = try check("A", start: 3600, duration: 70)
+    #expect(initial.pendingSince == now.addingTimeInterval(3670))
+    let early = try check("A", start: 3700)
+    #expect(early.nextCheckAt == now.addingTimeInterval(3730) && early.openChange == nil)
+    #expect(try check("B", start: 3730).nextCheckAt == now.addingTimeInterval(3790))
+    let exhausted = try check("C", start: 3790)
+    #expect(exhausted.nextCheckAt == now.addingTimeInterval(7200))
+    try store.setDefaultInterval(1800, at: now.addingTimeInterval(3800))
+    #expect(try store.page(page.id)?.nextCheckAt == exhausted.nextCheckAt)
+    try store.requestCheck(pageID: page.id, at: now.addingTimeInterval(3800))
+    try store.requestCheckAll(at: now.addingTimeInterval(3801))
+    #expect(try store.page(page.id)?.nextCheckAt == now.addingTimeInterval(3850))
+    let manual = try check("D", start: 3850)
+    #expect(manual.nextCheckAt == now.addingTimeInterval(5650))
+    let rollover = try check("E", start: 5650)
+    #expect(rollover.nextCheckAt == now.addingTimeInterval(5710))
+    #expect(try check("E", start: 5710).openChange?.difference.addedLines == ["E"])
+  }
+}
+
+@Test func missingAndCorruptOpenCapturesAreInvalid() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: Date(timeIntervalSince1970: 1000))
+    try store.run("INSERT INTO changes(page_id,detected_at,updated_at,difference) VALUES(?,1,1,?)",
+      [.int(page.id), .text(try StoreJSON.encode(Difference()))])
+    for payload in [SQLValue.null, .text("corrupt")] {
+      try store.run("UPDATE changes SET capture=?", [payload])
+      #expect(throws: StoreError.invalidData("Invalid open change")) { try store.page(page.id) }
+    }
+  }
+}
+
+@Test(arguments: [false, true])
+func stopIgnoringRequiresFreshProofBeforeAcceptingHiddenChanges(removal: Bool) throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    func visit(_ lines: String) throws -> PageRecord {
+      now.addTimeInterval(60)
+      let reopened = try Store.open(database, mode: .readWriteExisting)
+      let p = try #require(try reopened.page(page.id))
+      let load = LoadResult.loaded(.make(status: 200, finalURL: p.url.absoluteString,
+        rawText: "Heading\n" + lines, rawImages: []))
+      let rows = try reopened.noise(pageID: p.id)
+      let decision = CheckEvaluator.evaluate(
+        p.snapshot(noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true)),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+      return try #require(try reopened.apply(decision, to: p.id, expectedRevision: p.revision, at: now))
+    }
+    _ = try visit(removal ? "A" : "")
+    let changed = removal ? "B" : "A\nB"
+    _ = try visit(changed)
+    let first = try #require(try visit(changed).openChange)
+    try store.ignore(value: "A", kind: .text, pageID: page.id, changeID: first.id,
+      revision: first.revision, at: now)
+    let ignored = try #require(try store.page(page.id)?.openChange)
+    #expect(ignored.difference.addedLines == ["B"])
+    #expect(ignored.capture?.textLines.contains("A") == removal)
+    // Also exercise a legacy card which still contains the ignored delta.
+    if removal {
+      try store.run("UPDATE changes SET capture=? WHERE id=?",
+        [.text(try StoreJSON.encode(first.capture)), .int(first.id)])
+    }
+    try store.stopIgnoring(value: "A", kind: .text, pageID: page.id, at: now)
+    let pending = try visit(changed)
+    #expect(pending.pendingSince == now)
+    #expect(pending.openChange?.capture?.textLines.contains("A") == removal)
+    let confirmed = try #require(try visit(changed).openChange)
+    #expect(confirmed.id == first.id && confirmed.revision == first.revision + 2)
+    #expect(confirmed.difference.addedLines.sorted() == first.difference.addedLines.sorted())
+    #expect(confirmed.difference.removedLines == first.difference.removedLines)
+    try store.markSeen(pageID: page.id, changeID: confirmed.id, revision: confirmed.revision, at: now)
+    #expect(try store.page(page.id)?.baseline == confirmed.capture)
+    #expect(try store.page(page.id)?.baseline?.textLines.contains("A") == !removal)
+    #expect(try store.page(page.id)?.openChange == nil)
+  }
+}
+
+@Test func ignoreRejectsLegacyAmbiguityStaleRevisionAndClosedCardWithoutWriting() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let clipped = String(repeating: "X", count: Capture.maxLineLength)
+    let base = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: "Heading", rawImages: [])
+    let capture = Capture.make(status: 200, finalURL: page.url.absoluteString,
+      rawText: "Heading\nA\n\(clipped)", rawImages: [])
+    try store.saveBaseline(page.id, capture: base, at: now)
+    var legacy = Difference()
+    legacy.addedLines = ["A", clipped]
+    try store.run("INSERT INTO changes(page_id,detected_at,updated_at,capture,difference) VALUES(?,1,1,?,?)",
+      [.int(page.id), .text(try StoreJSON.encode(capture)), .text(try StoreJSON.encode(legacy))])
+    let card = try #require(try store.page(page.id)?.openChange)
+    func rejected(_ value: String, revision: Int) throws {
+      let before = try store.page(page.id)
+      let writes = try store.query("SELECT total_changes()") { $0.int(0) }
+      #expect(throws: StoreError.self) {
+        try store.ignore(value: value, kind: .text, pageID: page.id, changeID: card.id,
+          revision: revision, at: now)
+      }
+      #expect(try store.query("SELECT total_changes()") { $0.int(0) } == writes)
+      #expect(try store.page(page.id) == before)
+      #expect(try store.noise(pageID: page.id).isEmpty)
+    }
+    try rejected(clipped, revision: card.revision)
+    // A visible legacy preview cannot authorize Ignore, but must survive Stop ignoring.
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text',?,'auto',?)",
+      [.int(page.id), .text(clipped), .date(now)])
+    try store.stopIgnoring(value: clipped, kind: .text, pageID: page.id, at: now)
+    #expect(try store.noise(pageID: page.id).isEmpty)
+    #expect(try store.page(page.id)?.openChange == card)
+    try store.run("UPDATE changes SET revision=revision+1 WHERE id=?", [.int(card.id)])
+    try rejected("A", revision: card.revision)
+    try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision + 1, at: now)
+    #expect(try store.page(page.id)?.baseline == capture)
+    try rejected("A", revision: card.revision + 1)
+  }
+}
+
+@Test(arguments: [false, true], [false, true])
+func intermittentSlotPreservesIndependentEvidence(excluded: Bool, edit: Bool) throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let url = try #require(URL(string: "https://example.invalid"))
+    let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+      requiredText: nil, regions: .init(exclude: excluded ? [".slot"] : [])))
+    let ad = "https://example.invalid/ad.svg", genuine = "https://example.invalid/genuine.svg"
+    var now = Date(timeIntervalSince1970: 1000)
+    let additions = edit ? ["Available"] : []
+    func capture(_ slot: Bool, _ extra: [String], image: Bool = false) -> Capture {
+      let included = slot && !excluded
+      return Capture.make(status: 200, finalURL: url.absoluteString,
+        rawText: (["Heading"] + (included ? ["Sponsor"] : []) + extra).joined(separator: "\n"),
+        rawImages: (included ? [ad] : []) + (image ? [genuine] : []), options: options)
+    }
+    func check(_ id: Int64, _ first: Capture, _ second: Capture? = nil) throws -> PageRecord {
+      let store = try Store.open(database, mode: .readWrite)
+      let page = try #require(try store.page(id))
+      now.addTimeInterval(61)
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+        first: .loaded(first), second: .loaded(second ?? first), beganAt: now, failuresBeforeAlert: 3)
+      #expect(decision.newNoise == Noise())
+      let saved = try #require(try store.apply(decision, to: id, expectedRevision: page.revision, at: now))
+      #expect(saved.consecutiveFailures == 0)
+      #expect(try store.noise(pageID: id).isEmpty)
+      return saved
+    }
+    func start() throws -> Int64 {
+      let store = try Store.open(database, mode: .readWrite)
+      let id = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil,
+        intervalSeconds: nil, options: options, at: now).id
+      _ = try check(id, capture(true, []))
+      return id
+    }
+    let empty = capture(false, additions), filled = capture(true, additions)
+    for seen in [false, true] {
+      let id = try start()
+      #expect(try check(id, empty).openChange == nil)
+      let absent = try check(id, empty)
+      #expect((absent.openChange?.difference.removedLines ?? []) == (excluded ? [] : ["Sponsor"]))
+      #expect((absent.openChange?.difference.removedImages ?? []) == (excluded ? [] : [ad]))
+      #expect((absent.openChange?.difference.addedLines ?? []) == additions)
+      if seen, let card = absent.openChange {
+        try Store.open(database, mode: .readWrite).markSeen(pageID: id, changeID: card.id,
+          revision: card.revision, at: now)
+      }
+      let first = try check(id, filled)
+      #expect(first.openChange == (seen ? nil : absent.openChange))
+      let restored = try check(id, filled)
+      if seen && !excluded {
+        #expect(restored.openChange?.difference.addedImages == [ad])
+        #expect(restored.openChange?.difference.addedLines == ["Sponsor"])
+      } else if edit && !seen {
+        #expect(restored.openChange?.id == absent.openChange?.id)
+        #expect(restored.openChange?.difference.addedLines == additions)
+        #expect(restored.openChange?.difference.removedImages.isEmpty == true)
+      } else { #expect(restored.openChange == nil) }
+    }
+    let id = try start()
+    if excluded {
+      _ = try check(id, empty, filled)
+      let stable = try check(id, filled, empty)
+      #expect((stable.openChange?.difference.addedLines ?? []) == additions)
+      let late = capture(true, additions, image: true)
+      _ = try check(id, empty, late)
+      #expect(try check(id, late, empty).openChange?.difference.addedImages == [genuine])
+    } else {
+      // A repeated independent addition can accompany a common deletion
+      // even when the replacement itself rotates.
+      _ = try check(id, capture(false, additions + ["First"]))
+      let rotated = try check(id, capture(false, additions + ["Second"]))
+      #expect((rotated.openChange?.difference.removedLines ?? []) == (edit ? ["Sponsor"] : []))
+      #expect((rotated.openChange?.difference.addedLines ?? []) == additions)
+    }
+  }
+}
+
+@Test(arguments: ["A", "B", "C"], [false, true])
+func splitBaselineNeverSeedsUnprovenCopies(value: String, images: Bool) throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let id = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now).id
+    func visit(_ left: String, _ right: String) throws -> PageRecord {
+      now.addTimeInterval(61)
+      let s = try Store.open(database, mode: .readWriteExisting)
+      let p = try #require(try s.page(id))
+      func load(_ symbols: String) -> LoadResult {
+        if symbols == "!" { return .failed(.timeout) }
+        return .loaded(.make(status: 200, finalURL: p.url.absoluteString,
+          rawText: images ? "Home" : "Home\n" + symbols.map(String.init).joined(separator: "\n"),
+          rawImages: images ? symbols.map { "https://example.invalid/\($0)" } : []))
+      }
+      let rows = try s.noise(pageID: id)
+      let result = CheckEvaluator.evaluate(p.snapshot(noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true)),
+        first: load(left), second: load(right), beganAt: now, failuresBeforeAlert: 3)
+      return try #require(try s.apply(result, to: id, expectedRevision: p.revision, at: now))
+    }
+    let first = try visit("A", "B")
+    #expect(first.baseline?.textLines == ["Home"] && first.baseline?.imageURLs == [])
+    #expect(first.pendingSince == now)
+    #expect(try store.noise(pageID: id).isEmpty)
+    #expect(try visit("B", "A").pendingSince == nil)
+    #expect(try store.noise(pageID: id).count == 2)
+    _ = try visit("!", "!")
+    now.addTimeInterval(90_000)
+    #expect(try visit("", "").openChange == nil)
+    #expect(try store.noise(pageID: id).count == 2)
+    #expect(try visit(value, value).openChange == nil)
+    #expect(try store.noise(pageID: id).isEmpty)
+    let card = try #require(try visit(value, value).openChange)
+    #expect(card.difference.addedImages.count + card.difference.addedLines.count == 1)
+    try store.markSeen(pageID: id, changeID: card.id, revision: card.revision, at: now)
+    try store.sessionBoundary(at: now)
+    // One sample must still contain the accepted value. A/B both prove C absent.
+    for _ in 0..<2 { _ = try visit(value, value == "A" ? "B" : "A") }
+    #expect(try visit(value, value).openChange == nil)
+    #expect(try visit("", "").openChange == nil)
+    let removal = try #require(try visit("", "").openChange)
+    #expect(removal.difference.removedImages.count + removal.difference.removedLines.count == 1)
+    let kind: NoiseKind = images ? .image : .text
+    let key = images ? "https://example.invalid/A" : "A"
+    for _ in 0..<2 { _ = try visit("A", "B") }
+    #expect(try store.page(id)?.openChange?.id == removal.id)
+    try store.stopIgnoring(value: key, kind: kind, pageID: id, at: now)
+    try store.clearAutoNoise(pageID: id, at: now)
+    try store.sessionBoundary(at: now)
+    for _ in 0..<2 { _ = try visit("A", "B") }
+    #expect(try store.noise(pageID: id).map(\.value) == [images ? "https://example.invalid/B" : "B"])
+    try store.resetBaseline(pageID: id, at: now)
+    for _ in 0..<2 { _ = try visit("A", "B") }
+    #expect(try store.noise(pageID: id).count == 2)
+  }
+}
+
+@Test func probationAndOverridesHaveIndependentCaps() {
+  var learning = NoiseLearning()
+  let now = Date(timeIntervalSince1970: 1000)
+  let keys = (0...CheckEvaluator.automaticNoiseLimit).map { String($0) }
+  for key in keys.reversed() { learning.protect(.init(kind: "text", value: key), at: now) }
+  let variation = Noise(images: Set(keys))
+  #expect(learning.observe(variation, rows: []).promote.isEmpty)
+  #expect(learning.overrides.count == CheckEvaluator.automaticNoiseLimit)
+  #expect(learning.probation.count == CheckEvaluator.automaticNoiseLimit)
+  #expect(learning.overrides[.init(kind: "text", value: "0")] == nil)
+  #expect(!learning.probation.contains(.init(kind: "image", value: "0")))
+  learning.interrupt()
+  #expect(learning.observe(variation, rows: []).promote.isEmpty)
+  #expect(learning.observe(variation, rows: []).promote.count == CheckEvaluator.automaticNoiseLimit)
+}
+
+@Test(arguments: ["both", "ignore", "seen"])
+func ignoringOneCountdownRemovalKeepsTheOtherOnTheCard(action: String) throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    let store = try Store.open(db, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let id = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now).id
+    let first = "Ends in 01:00", second = "Ends in 02:00"
+    func visit(_ lines: [String]) throws -> PageRecord {
+      now.addTimeInterval(61)
+      let s = try Store.open(db, mode: .readWriteExisting)
+      let page = try #require(try s.page(id))
+      let rows = try s.noise(pageID: id)
+      let observation = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString,
+        rawText: (["Home"] + lines).joined(separator: "\n"), rawImages: []))
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(rows: rows),
+        userNoise: Noise(rows: rows, userOnly: true)), first: observation, second: observation,
+        beganAt: now, failuresBeforeAlert: 3)
+      return try #require(try s.apply(decision, to: id, expectedRevision: page.revision, at: now))
+    }
+    _ = try visit([first, second])
+    if action != "both" {
+      let survivor = action == "ignore" ? first : second
+      let removed = action == "ignore" ? second : first
+      _ = try visit([survivor])
+      let card = try #require(try visit([survivor]).openChange)
+      #expect(card.capture?.textLines == ["Home", survivor])
+      #expect(card.difference.removedLines == [removed])
+      if action == "ignore" {
+        try store.ignore(value: removed, kind: .text, pageID: id, changeID: card.id, revision: card.revision, at: now)
+      } else {
+        try store.markSeen(pageID: id, changeID: card.id, revision: card.revision, at: now)
+        #expect(try store.page(id)?.baseline?.textLines == ["Home", survivor])
+      }
+      #expect(try store.page(id)?.openChange == nil)
+      #expect(try visit([survivor]).openChange == nil)
+      #expect(try visit([survivor]).openChange == nil)
+      return
+    }
+    _ = try visit([])
+    let card = try #require(try visit([]).openChange)
+    #expect(Set(card.difference.removedLines) == [first, second])
+    try store.ignore(value: first, kind: .text, pageID: id, changeID: card.id, revision: card.revision, at: now)
+    let remaining = try #require(try store.page(id)?.openChange)
+    #expect(remaining.difference.removedLines == [second])
+    #expect(try visit([first]).openChange?.difference.removedLines == [second])
+    #expect(try visit(["Ends in 02:30"]).openChange?.id == card.id)
+    #expect(try visit(["Ends in 02:20"]).openChange == nil)
+    _ = try visit([])
+    let again = try #require(try visit([]).openChange)
+    #expect(again.difference.removedLines == [second])
+    #expect(again.capture?.textLines == ["Home", first])
+    // Start fresh keeps manual ignores. An ignored copy cannot establish an
+    // unignored copy even though the two readings have the same timer key.
+    try store.resetBaseline(pageID: id, at: now)
+    let reset = try #require(try store.page(id))
+    let rows = try store.noise(pageID: id)
+    func sample(_ line: String) -> LoadResult {
+      .loaded(.make(status: 200, finalURL: reset.url.absoluteString, rawText: "Home\n" + line, rawImages: []))
+    }
+    let decision = CheckEvaluator.evaluate(reset.snapshot(noise: Noise(rows: rows),
+      userNoise: Noise(rows: rows, userOnly: true)), first: sample(first), second: sample(second),
+      beganAt: now, failuresBeforeAlert: 3)
+    guard case .baselineCaptured(let fresh) = decision.outcome else {
+      Issue.record("Expected fresh baseline"); return
+    }
+    #expect(fresh.textLines == ["Home"])
+  }
+}
+
+@Test func acknowledgedFailureRecoversOnceAndOldAcceptanceCannotReplaceIt() throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    let now = Date(timeIntervalSince1970: 1000)
+    let store = try Store.open(db, mode: .readWrite)
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    func visit(_ load: LoadResult) throws {
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 1)
+      page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+    }
+    try visit(.failed(.timeout))
+    let old = try #require(store.noticeHeads().first)
+    try store.acknowledgeFailure(pageID: page.id, at: now)
+    #expect(try store.noticeHeads().isEmpty)
+    page = try #require(try store.page(page.id))
+    let success = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString, rawText: "Intro", rawImages: []))
+    try visit(success)
+    try visit(success)
+    let reopened = try Store.open(db, mode: .readWrite)
+    try reopened.acceptNotice(old)
+    let recovery = try #require(reopened.noticeHeads().first)
+    #expect(recovery.kind == .recovery && recovery.episode == old.episode && !recovery.accepted)
+    try reopened.acceptNotice(recovery)
+    #expect(try store.noticeHeads().first?.accepted == true)
+    try visit(.failed(.timeout))
+    #expect(try store.noticeHeads().first?.episode != old.episode)
+    try store.deletePage(pageID: page.id)
+    #expect(try reopened.noticeHeads().isEmpty)
   }
 }

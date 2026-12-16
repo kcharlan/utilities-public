@@ -1,3 +1,4 @@
+import JavaScriptCore
 import Testing
 
 @testable import TripwireCore
@@ -60,4 +61,95 @@ private func imageURL(_ name: String) -> String { "https://example.invalid/\(nam
   #expect(Comparison.restoringOmittedImages(from: same, into: same) == same)
   let superset = imageCapture(["a", "b", "c"])
   #expect(Comparison.restoringOmittedImages(from: imageCapture(["a"]), into: superset) == superset)
+}
+
+@Test func matchingUsesWholeDocumentsAndLegacyIgnoresRemainBroad() throws {
+  let preview = String(repeating: "x", count: Capture.maxLineLength)
+  let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: "Other label"))
+  func capture(_ docs: [String]) -> Capture {
+    .make(status: 200, finalURL: "https://example.invalid", documents: docs, rawImages: [],
+      policy: .init(options: options, phrase: "find me"))
+  }
+  let wrapped = capture([preview + " find\nME", "Other\nlabel"])
+  let frames = capture([preview + " find", "ME", "Other", "label"])
+  #expect(wrapped.textLines == frames.textLines)
+  #expect(wrapped.match("find me") == true && wrapped.match("Other label") == true)
+  #expect(frames.match("find me") == false && frames.match("Other label") == false)
+  #expect(frames.match("other definition") == nil)
+  let change = capture([preview + " lost\nME", "Other\nlabel"])
+  let diff = Comparison.difference(from: wrapped, to: change, noise: Noise())
+  #expect(diff.addedLines == [preview] && diff.removedLines == [preview])
+  #expect(Set(diff.keys(.text)).count == 2)
+  #expect(Comparison.difference(from: wrapped, to: change, noise: Noise(text: [preview])).isEmpty)
+}
+
+@Test func legacyPreviewAdoptionKeepsOtherValues() throws {
+  let preview = String(repeating: "x", count: Capture.maxLineLength)
+  let old = try StoreJSON.decode(Capture.self, from:
+    #"{"status":200,"finalURL":"https://example.invalid","textLines":["\#(preview)","Original"],"imageURLs":[]}"#)
+  #expect(old.recordedQuality == nil && old.match("Original") == nil)
+  func current(_ suffix: String) -> Capture {
+    .make(status: 200, finalURL: old.finalURL, rawText: preview + suffix + "\nNew", rawImages: [])
+  }
+  #expect(old.seedingPreviews(current("A"), current("B")) == nil)
+  let adopted = try #require(old.seedingPreviews(current("A"), current("A")))
+  #expect(adopted.textLines == old.textLines && adopted.digests == current("A").digests)
+  #expect(adopted.recordedQuality == nil && current("A").recordedQuality == .complete)
+  let duplicate = Capture(status: 200, finalURL: old.finalURL, textLines: [preview, preview], imageURLs: [])
+  let one = try #require(duplicate.seedingPreviews(current("A"), current("A")))
+  #expect(one.seedingPreviews(current("A"), current("A")) == one)
+  let removal = Comparison.difference(from: one, to: current("A"), noise: Noise())
+  #expect(removal.keys(.text).last == "")
+}
+
+@Test func projectionCannotAssertSingleDocumentProvenance() throws {
+  let frames = Capture.make(status: 200, finalURL: "https://example.invalid",
+    documents: ["first", "second"], rawImages: [], policy: .init(phrase: "first second"))
+  #expect(frames.match("first second") == false)
+  let projection = Capture.projected(status: frames.status, finalURL: frames.finalURL,
+    identities: frames.identities, images: [])
+  #expect(projection.match("first second") == nil)
+  let reopened = try StoreJSON.decode(Capture.self, from: StoreJSON.encode(projection))
+  #expect(reopened.match("first second") == nil)
+}
+
+@Test func timerGrammarMatchesJavaScriptAndKeepsRawSearch() throws {
+  let js = try #require(JSContext())
+  js.evaluateScript(Countdown.settlingScript)
+  let settle = try #require(js.objectForKeyedSubscript("settledText"))
+  for label in ["Ends in ", "TIME LEFT: ", "remaining:", "Countdown : "] {
+    for duration in ["01:59", "123:45:56", "1 hr 23 min 4 sec", "5 seconds", "3H 2m 1s",
+                     "1 hour 2 minutes 3 seconds", "3 hours 1 minute 1 second"] {
+      let line = "Qty 4 " + label + duration + " price 23.50"
+      let expected = "Qty 4 " + label + "⟨timer⟩ price 23.50"
+      #expect(Countdown.normalized(line) == expected)
+      #expect(settle.call(withArguments: [line])?.toString() == expected)
+      let c = Capture.make(status: 200, finalURL: "https://example.invalid", rawText: line, rawImages: [])
+      #expect(Comparison.contains(c, phrase: duration))
+      #expect(!Comparison.contains(c, phrase: "⟨timer⟩"))
+    }
+  }
+  for line in ["Ends in 60:00", "Remaining 12:60", "remaining 2 miles", "Ends in 12:10:99",
+               "Ends in 2030-01-02", "Remaining stock 2 min", "Duration 23 seconds",
+               "Pretime left 2 hr", "Remaining 2.5 hours", "Countdown expired"] {
+    #expect(Countdown.normalized(line) == line)
+    #expect(settle.call(withArguments: [line])?.toString() == line)
+  }
+  #expect(settle.call(withArguments: ["Show at 14:00"])?.toString() == "Show at ⟨clock⟩")
+  for (text, expected) in [("Clock:12:34", "Clock:⟨clock⟩"), ("Updated:01:02:03", "Updated:⟨clock⟩"),
+                           ("Broken:1:2:12:34", "Broken:1:2:12:34"), ("11:12:13:14", "11:12:13:14")] {
+    #expect(Countdown.normalized(text) == text)
+    #expect(settle.call(withArguments: [text])?.toString() == expected)
+  }
+  for prefix in ["", String(repeating: "Z", count: 501) + " "] {
+    func c(_ text: String) -> Capture {
+      .make(status: 200, finalURL: "https://example.invalid", rawText: prefix + text, rawImages: [])
+    }
+    for (a,b) in [("Show at 14:00", "Show at 15:00"), ("Duration 2 min", "Duration 3 min"),
+                  ("Ends in 00:01", "Expired"), ("Ends in 1 min price 5", "Ends in 2 min price 6"),
+                  ("Ends in 3 sec 2030-01-01", "Ends in 2 sec 2030-01-02")] {
+      #expect(!Comparison.difference(from: c(a), to: c(b), noise: Noise()).isEmpty)
+    }
+  }
 }

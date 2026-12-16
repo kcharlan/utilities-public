@@ -1,5 +1,81 @@
 # Lessons learned
 
+## 2026-12-16: Check scope and occurrence identity before updating Tripwire
+
+A refusal status cannot establish that a required root or frame loaded.
+Check that constraint at the shared fallback for both extraction failure
+and rotating content. When countdown readings share a label, pair exact
+copies first so the saved card and its removal list cannot claim the same
+copy. Test both Ignore and Seen after just one of two copies disappears.
+During notification reconciliation, keep a failed write visible for Retry
+and continue processing the other requests.
+
+## 2026-12-16: Track Tripwire notification delivery by revision
+
+Posting a banner after committing a check can lose the alert on interruption.
+Write the pending request with the check, reconcile pending and delivered IDs
+on launch, and record acceptance only for the matching request. Give every
+revision a distinct ID so withdrawing a late completion cannot remove its
+replacement. A recovery needs its own record after the failure has cleared.
+
+## 2026-12-16: Keep Tripwire pair variation separate from accepted counts
+
+One mismatched load could permanently hide the next real addition. At first
+capture accept only the common occurrences. Thereafter keep the previous
+count within the interval supported by the pair. Preserve the larger image
+inventory for simple omissions. Test a third value as well as each disputed
+value after reopening the store. A countdown beside a quantity needs its
+own identity before clipping, while search, display and pair diagnostics
+still need the original digits.
+
+Filter manual ignores before grouping countdowns. Two different readings
+can share a comparison identity, so hiding that identity can close a card
+whose other removal is still unacknowledged. Keep ignored baseline copies
+separate even when starting fresh. In the readiness hash, allow a colon
+after a label while rejecting clock fragments preceded by a digit and colon.
+
+## 2026-12-16: Filter Tripwire regions before sampling
+
+A recurring ad can disappear long enough to confirm a removal. Filtering
+only the final difference still lets churn block settling or teach the
+watch to ignore genuine copies elsewhere. Apply explicit exclusions before
+sampling layout, images and text. Preserve search boundaries at excluded
+gaps, and test both slot states alongside an independent edit. A trailing
+slot cannot split a phrase, so its presence must not change the readiness
+hash. Advance the scroll sweep even while a required row is missing so a
+lazy-loaded row can appear.
+
+## 2026-12-16: Separate Tripwire previews from comparison evidence
+
+Equal text length and page height can hide replacements. Sample the content
+and image readiness through the settle window and fail incomplete observations
+before interpreting absence. Search each document before clipping. A preview
+cannot identify a long line for confirmation or Ignore, and a flat legacy
+capture cannot establish whether a phrase crossed a frame boundary.
+
+## 2026-12-16: Validate both loads before interpreting a missing phrase
+
+A second load missing a phrase could confirm its disappearance even when the
+first still contained it. Two matching HTTP error pages could do the same.
+Check the destination, response, extraction quality and required label on both
+loads before interpreting text. Keep refusal fallbacks distinct from successful
+empty captures. Persist explicit completion so a verified empty refusal can
+later prove a phrase appeared. A failed retry must keep the last accepted
+destination and cannot move a saved landing key independently. Invalidate pending evidence before a shared browser can change
+cookies so an interrupted sign-in cannot confirm a pre-sign-in observation.
+
+## 2026-12-16: Confirm the same occurrence before changing a Tripwire card
+
+A matching address and a minute of elapsed time let a rotating banner confirm
+an unrelated edit. Preserve the direction and duplicate count of each change
+across checks. A repeated removal during replacement needs a common addition.
+Store the confirmed content separately from pending observations and bind
+actions to its revision so an old banner cannot accept a newer edit. Track the last observation's
+additions even when they just confirmed. When ignoring an identity, restore
+its accepted count in the card so watching it again requires fresh evidence.
+A clipped legacy line can still be visible even when its exact key is missing.
+Keep its confirmed content when removing an automatic exclusion.
+
 ## 2026-12-16: Keep cask display labels separate from release identity
 
 Brew Version uses the complete Homebrew version for saved releases, copying,

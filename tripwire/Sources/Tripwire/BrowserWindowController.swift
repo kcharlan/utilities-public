@@ -27,6 +27,45 @@ import TripwireCore
     address.stringValue = page.url.absoluteString
     load(webView, URLRequest(url: page.url))
   }
+  private let previewStatus = NSTextField(wrappingLabelWithString: "")
+  func enablePreview() {
+    guard let stack = window.contentView as? NSStackView else { return }
+    window.title = "Tripwire Preview"
+    let button = NSButton(title: "Run Preview", target: self, action: #selector(preview))
+    let row = NSStackView(views: [button, previewStatus])
+    stack.insertArrangedSubview(row, at: 1)
+    row.widthAnchor.constraint(equalTo: webView.widthAnchor).isActive = true
+    previewStatus.stringValue = "Run after loading. Green includes content. Magenta excludes it."
+  }
+
+  @objc private func preview() {
+    let policy = CapturePolicy(options: page.options, phrase: page.phrase)
+    let script = policy.options.regions.script("return capture();", preview: true, search: policy.needsSearch)
+    webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
+      guard let self else { return }
+      do {
+        let value = try result.get() as? [String: Any]
+        guard let lines = value?["documents"] as? [String], let images = value?["images"] as? [String],
+          let url = value?["url"] as? String, let included = value?["included"] as? Int,
+          let excluded = value?["excluded"] as? Int
+        else {
+          previewStatus.stringValue = value?["regionError"] as? String ??
+            (value?["overflow"] as? Bool == true ? "Capture exceeds 16 MiB." : "No readable page.")
+          return
+        }
+        let capture = Capture.make(status: 200, finalURL: url, documents: lines, rawImages: images,
+          policy: policy, searchSegments: value?["segments"] as? [String])
+        var summary = "\(included) included (green), \(excluded) excluded (magenta). \(capture.textLines.count) lines, \(capture.imageURLs.count) images."
+        if let required = page.options.requiredText, !Comparison.contains(capture, phrase: required) {
+          summary += " Required text missing."
+        }
+        if let phrase = page.phrase {
+          summary += Comparison.contains(capture, phrase: phrase) ? " Phrase found." : " Phrase missing."
+        }
+        previewStatus.stringValue = capture.incompleteReason ?? summary
+      } catch { previewStatus.stringValue = error.localizedDescription }
+    }
+  }
   func show() { window.center(); window.makeKeyAndOrderFront(nil) }
   func closeWithoutCheck() { suppressClose = true; window.close() }
   func windowWillClose(_ notification: Notification) { if !suppressClose { closed(self) } }

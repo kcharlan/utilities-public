@@ -6,7 +6,7 @@ import UserNotifications
 @testable import Tripwire
 
 @MainActor private struct CompositionLoader: PageLoading {
-  func load(_ url: URL) async -> LoadResult { .failed(.timeout) }
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult { .failed(.timeout) }
 }
 @MainActor private final class CompositionNotifications: NotificationService {
   var categories = 0
@@ -16,6 +16,7 @@ import UserNotifications
   func requestAuthorization() async throws -> Bool { true }
   func post(_ request: UNNotificationRequest) async throws {}
   func remove(identifiers: [String]) {}
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() { categories += 1; events.append("categories") }
 }
 @MainActor @Test func appCompositionConnectsInjectedNotificationAndBadgeServices() async throws {

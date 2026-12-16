@@ -3,7 +3,7 @@ public enum Copy {
     switch kind {
     case .network: detail
     case .timeout: "timed out"
-    case .unstable: "the page loaded differently twice in a row"
+    case .unstable: detail.isEmpty ? "the page loaded differently twice in a row" : detail
     case .redirected: "the page sent Tripwire to \(detail); it may need sign-in"
     case .http: "the site answered HTTP \(detail)"
     }
@@ -38,6 +38,10 @@ extension Copy {
     case .starting: return "First check pending"
     case .refused:
       let status = page.baseline?.status ?? 0
+      let reset = "The first normal response starts a new phrase baseline without an alert."
+      if page.mode != .any && page.baseline?.textLines.isEmpty == true {
+        return "The site answers HTTP \(status) with nothing to read. \(reset)"
+      }
       // A refusal page with text is read and watched like any other text.
       guard let baseline = page.baseline, !baseline.textLines.isEmpty else {
         return
@@ -47,7 +51,7 @@ extension Copy {
       if page.mode == .any {
         return "\(note) Tripwire reads it and alerts when it changes or the page loads normally."
       }
-      return "\(note) \(phraseSentence(page, baseline, relativeTime))"
+      return "\(note) \(phraseSentence(page, baseline, relativeTime)). \(reset)"
     case .watching:
       guard page.mode != .any, let baseline = page.baseline else {
         return "No change. Checked \(relativeTime)"
@@ -59,7 +63,9 @@ extension Copy {
     -> String
   {
     let phrase = page.phrase ?? ""
-    let contains = Comparison.contains(baseline, phrase: phrase)
+    guard let contains = baseline.match(phrase) else {
+      return "Waiting for two matching loads to start tracking the phrase in each document."
+    }
     if page.mode == .textDisappears {
       return (contains ? "Still says “\(phrase)”" : "“\(phrase)” isn't on the page")
         + ". Checked \(relativeTime)"

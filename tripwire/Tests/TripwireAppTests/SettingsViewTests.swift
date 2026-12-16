@@ -52,6 +52,7 @@ import UserNotifications
   var fail = true
   var requests: [UNNotificationRequest] = []
   func install(delegate: any UNUserNotificationCenterDelegate) {}
+  func requestIDs() async -> Set<String> { [] }
   func registerCategories() {}
   func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
   func requestAuthorization() async throws -> Bool { true }

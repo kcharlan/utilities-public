@@ -1,18 +1,69 @@
 import Foundation
 
+/// A single main-actor gate owns the scheduler across browser and data-store awaits.
 @MainActor final class SignInCleaner {
   private let scheduler: CheckScheduler
   private let closeWindows: () -> Void
   private let clearData: () async throws -> Void
-  private let requestChecks: () throws -> Void
-  init(scheduler: CheckScheduler, closeWindows: @escaping () -> Void, clearData: @escaping () async throws -> Void, requestChecks: @escaping () throws -> Void) {
-    self.scheduler = scheduler; self.closeWindows = closeWindows; self.clearData = clearData; self.requestChecks = requestChecks
+  private let preflight: () throws -> Void
+  private let hasWindows: () -> Bool
+  private let stateChanged: (Bool, Bool) -> Void
+  private var busy = false
+  private var terminated = false
+
+  init(scheduler: CheckScheduler, closeWindows: @escaping () -> Void,
+       clearData: @escaping () async throws -> Void, preflight: @escaping () throws -> Void,
+       hasWindows: @escaping () -> Bool = { false },
+       stateChanged: @escaping (Bool, Bool) -> Void = { _, _ in }) {
+    self.scheduler = scheduler
+    self.closeWindows = closeWindows
+    self.clearData = clearData
+    self.preflight = preflight
+    self.hasWindows = hasWindows
+    self.stateChanged = stateChanged
   }
+
+  func open(_ makeBrowser: () -> Void) async throws {
+    guard !busy, !terminated else { return }
+    if hasWindows() { makeBrowser(); return }
+    try await access { makeBrowser() }
+  }
+
   func clear() async throws {
+    try await access {
+      closeWindows()
+      try await clearData()
+    }
+  }
+
+  private func access(_ action: () async throws -> Void) async throws {
+    guard !busy, !terminated else { return }
+    busy = true
+    stateChanged(true, true)
+    defer {
+      busy = false
+      windowsChanged()
+    }
     await scheduler.stopAndDrain()
-    defer { scheduler.start() }
+    guard !terminated else { return }
+    try preflight()
+    try await action()
+  }
+
+  func closeAll() {
+    guard !busy else { return }
     closeWindows()
-    try await clearData()
-    try requestChecks()
+    windowsChanged()
+  }
+
+  func windowsChanged() {
+    guard !busy, !terminated else { return }
+    stateChanged(false, hasWindows())
+    if !hasWindows() { scheduler.start() }
+  }
+
+  func terminate() {
+    terminated = true
+    closeWindows()
   }
 }

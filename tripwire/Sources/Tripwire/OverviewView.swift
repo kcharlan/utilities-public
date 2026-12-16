@@ -6,17 +6,23 @@ struct DifferenceRow: Identifiable {
   let label: String
   let value: String
   let kind: NoiseKind?
+  let key: String?
 }
 extension Difference {
   var rows: [DifferenceRow] {
     var values: [(String, String, NoiseKind?)] = []
-    values += addedLines.map { ("Added", $0, .text) }
+    let suffixEdits = Set(addedLines).intersection(removedLines).filter { $0.count == Capture.maxLineLength }
+    values += addedLines.map { (suffixEdits.contains($0) ? "Changed beyond preview" : "Added", $0, .text) }
     values += removedLines.map { ("Removed", $0, .text) }
     values += addedImages.map { ("Image added", $0, .image) }
     values += removedImages.map { ("Image removed", $0, .image) }
     if let before = statusBefore, let after = statusAfter { values.append(("Status", "\(before) → \(after)", nil)) }
     if let phrase, let watchedText { values.append(("Text", "“\(watchedText)” \(phrase == .appeared ? "appeared" : "disappeared")", nil)) }
-    return values.enumerated().map { DifferenceRow(id: $0.offset, label: $0.element.0, value: $0.element.1, kind: $0.element.2) }
+    let identities = keys(.text) + keys(.image)
+    return values.enumerated().map { index, row in
+      let key = identities.indices.contains(index) ? identities[index] : nil
+      return DifferenceRow(id: index, label: row.0, value: row.1, kind: row.2, key: key)
+    }
   }
 }
 struct DifferenceList: View {
@@ -33,7 +39,7 @@ struct DifferenceList: View {
           Text(row.label).font(.caption.weight(.semibold)).foregroundStyle(removed ? Theme.dim : added ? Theme.wire : Theme.flag).padding(.horizontal, 7).padding(.vertical, 2).background(removed ? Theme.side : added ? Theme.addedBackground : Theme.modifiedBackground, in: RoundedRectangle(cornerRadius: 4)).frame(width: 90, alignment: .leading)
           Text(row.value).strikethrough(removed).foregroundStyle(removed ? Theme.dim : Theme.ink).textSelection(.enabled)
           Spacer()
-          if row.kind != nil, let ignore { Button("Ignore this line") { ignore(row) } }
+          if row.kind != nil, row.key?.isEmpty == false, let ignore { Button("Ignore this line") { ignore(row) } }
         }
       }
       if let limit, rows.count > limit { Text("and \(rows.count - limit) more").foregroundStyle(Theme.dim) }
@@ -63,7 +69,7 @@ struct OverviewView: View {
           if model.activity.isChecking(page.id) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
           if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
           if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
-          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page.id) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }; Button("Details") { model.selection = page.id } }
+          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }; Button("Details") { model.selection = page.id } }
         }.cardStyle(rail: Theme.flag)
       }
       ForEach(warnings) { page in

@@ -3,7 +3,9 @@ import Foundation
 import TripwireCore
 import WebKit
 
-@MainActor protocol PageLoading: Sendable { func load(_ url: URL) async -> LoadResult }
+@MainActor protocol PageLoading: Sendable {
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult
+}
 struct LoaderTiming: Sendable {
   var navigationTimeout: Duration = .seconds(30)
   var tick: Duration = .seconds(1)
@@ -18,7 +20,13 @@ struct LoaderTiming: Sendable {
   init(
     dataStore: WKWebsiteDataStore, timing: LoaderTiming = LoaderTiming(),
     evaluate: @escaping Evaluate = { view, script, callback in
-      view.evaluateJavaScript(script, completionHandler: callback)
+      // Keep per-navigation WeakMaps and the bridge byte check independent of page scripts.
+      view.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+        switch result {
+        case .success(let value): callback(value, nil)
+        case .failure(let error): callback(nil, error)
+        }
+      }
     }
   ) {
     self.dataStore = dataStore
@@ -31,11 +39,12 @@ struct LoaderTiming: Sendable {
     return configuration
   }
   /// Each call is its own load with its own window, so calls may overlap.
-  func load(_ url: URL) async -> LoadResult {
-    await PageLoad(configuration: makeConfiguration(), timing: timing, evaluate: evaluate).load(url)
+  func load(_ url: URL, policy: CapturePolicy = .init()) async -> LoadResult {
+    await PageLoad(policy: policy, configuration: makeConfiguration(), timing: timing, evaluate: evaluate).load(url)
   }
 }
 @MainActor private final class PageLoad: NSObject, WKNavigationDelegate {
+  private let policy: CapturePolicy
   private let configuration: WKWebViewConfiguration
   private let timing: LoaderTiming
   private let evaluate: PageLoader.Evaluate
@@ -51,13 +60,17 @@ struct LoaderTiming: Sendable {
   private var currentNavigation: WKNavigation?
   private var status: Int?
   private var responseURL: URL?
-  private var previous: [Int]?
+  private var previous: Int?
+  private var step = 0
+  private var waitingOnImage = false
+  private var settleExpired = false
   private var stable = 0
   private var capturing = false
   private var finishedNavigation = false
   init(
-    configuration: WKWebViewConfiguration, timing: LoaderTiming, evaluate: @escaping PageLoader.Evaluate
+    policy: CapturePolicy, configuration: WKWebViewConfiguration, timing: LoaderTiming, evaluate: @escaping PageLoader.Evaluate
   ) {
+    self.policy = policy
     self.configuration = configuration
     self.timing = timing
     self.evaluate = evaluate
@@ -130,12 +143,14 @@ struct LoaderTiming: Sendable {
   }
   private func finishAtDeadline(_ id: UUID) {
     guard id == loadID else { return }
-    if finishedNavigation, let status, CheckEvaluator.refusalStatuses.contains(status),
-      let url = responseURL
+    if settleExpired, finishedNavigation, let partial = incompleteCapture() {
+      finish(.loaded(partial), loadID: id)
+    } else if finishedNavigation, let status, CheckEvaluator.refusalStatuses.contains(status),
+      let url = view?.url ?? responseURL
     {
       finish(
         .loaded(
-          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [])),
+          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [], quality: .statusOnly)),
         loadID: id)
     } else {
       finish(.failed(.timeout), loadID: id)
@@ -169,13 +184,17 @@ struct LoaderTiming: Sendable {
     navigationDeadline?.cancel()
     navigationDeadline = nil
     finishedNavigation = true
+    step = 0
+    waitingOnImage = false
+    settleExpired = false
     previous = nil
     stable = 0
     let token = generation
     settleTask = Task { [weak self, timing] in
       try? await Task.sleep(for: timing.settleLimit)
       guard !Task.isCancelled else { return }
-      self?.capture(token)
+      self?.settleExpired = true
+      self?.capture(token, timedOut: true)
     }
     scheduleTick(token)
   }
@@ -194,23 +213,6 @@ struct LoaderTiming: Sendable {
     guard webView === view, navigation === currentNavigation else { return }
     finish(.failed(.network(error.localizedDescription)))
   }
-  /// Declares `shown(element, minimum)` and `readable(document)` for the settle and capture
-  /// scripts. `shown` is the rendered-visibility rule: a box larger than `minimum` CSS pixels,
-  /// computed visibility `visible`, and no `display: none` or zero opacity on the element or an
-  /// ancestor in its own document. `readable` returns the document followed, in document order,
-  /// by each shown iframe's same-origin document and its own frames. A cross-origin frame has no
-  /// readable `contentDocument` and is skipped.
-  private static let readableDocuments = """
-    const shown = (e, minimum) => { const view = e.ownerDocument.defaultView, r = e.getBoundingClientRect();
-      if (r.width <= minimum || r.height <= minimum || view.getComputedStyle(e).visibility !== 'visible') return false;
-      for (let n = e; n; n = n.parentElement) { const s = view.getComputedStyle(n); if (s.display === 'none' || Number(s.opacity) === 0) return false; }
-      return true; };
-    const readable = d => [d, ...Array.from(d.querySelectorAll('iframe')).flatMap(f => {
-      if (!shown(f, 0)) return [];
-      let inner = null;
-      try { inner = f.contentDocument; } catch (_) { return []; }
-      return inner && inner.body ? readable(inner) : []; })];
-    """
   private func scheduleTick(_ token: Int) {
     tickTask = Task { [weak self, timing] in
       try? await Task.sleep(for: timing.tick)
@@ -218,47 +220,111 @@ struct LoaderTiming: Sendable {
       self?.tick(token)
     }
   }
+  // Reuse the exact sampling inputs during extraction. A prior callback alone
+  // cannot establish readiness for a document that may since have changed.
+  private var sample: String {
+    """
+      const step = \(step), grace = \(timing.stableTicks);
+      const state = window.__tripwireSample ??= { frames: new WeakMap(), next: 0, hidden: new WeakMap() };
+      let hash = 2166136261, pending = false;
+      function add(value) {
+        const s = JSON.stringify(value);
+        for (let i = 0; i < s.length; ++i) hash = Math.imul(hash ^ s.charCodeAt(i), 16777619);
+      }
+      \(Countdown.settlingScript)
+      if (segments) add(segments.map(settledText));
+      for (const {d, root, text, images} of documents) {
+        const view = d.defaultView, box = root.getBoundingClientRect();
+        if (!state.frames.has(d)) state.frames.set(d, ++state.next);
+        const layout = root === d.body ? d.documentElement : root;
+        add([state.frames.get(d), d.URL, layout.scrollHeight, layout.scrollWidth,
+             view.frameElement?.getBoundingClientRect(), box.width, box.height, settledText(text)]);
+        images: for (const e of images) {
+          const source = e.currentSrc || e.getAttribute('src') || e.getAttribute('srcset');
+          if (!source || view.getComputedStyle(e).visibility !== 'visible') continue;
+          const r = e.getBoundingClientRect();
+          if ([r.width, r.height].some(n => n > 0 && n <= 40)) continue;
+          let hidden = !r.width || !r.height;
+          for (let n = e; n; n = n.parentElement) {
+            const style = view.getComputedStyle(n);
+            if (style.display === 'none') continue images;
+            if (!Number(style.opacity)) hidden = true;
+          }
+          if (hidden) {
+            if (!state.hidden.has(e)) state.hidden.set(e, Math.max(2, step));
+            if (step - state.hidden.get(e) < grace) pending = true;
+            continue;
+          }
+          state.hidden.delete(e);
+          add([source, r.x - box.x, r.y - box.y, r.width, r.height, e.complete, e.naturalWidth]);
+          if (!e.complete || !e.naturalWidth) pending = true;
+        }
+      }
+    """
+  }
   private func tick(_ token: Int) {
     guard token == generation, !capturing, let view else { return }
     evaluate(
       view,
       """
-      window.scrollTo(0, document.documentElement.scrollHeight);
-      (() => { \(Self.readableDocuments)
-        return [document.documentElement.scrollHeight, readable(document).reduce((n, d) => n + d.body.innerText.length, 0)]; })()
+      window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * \(min(step, 2)) / 2);
+      \(policy.options.regions.script(sample + "return [hash, Number(pending)];", search: policy.needsSearch))
       """
     ) { [weak self] value, error in
       guard let self, token == self.generation, !self.capturing else { return }
+      // Scroll through the page even when a required target is lazy-loaded.
+      let swept = self.step > 2
+      self.step += 1
+      if (value as? [String: String])?["regionError"] != nil {
+        self.previous = nil
+        self.stable = 0
+        self.scheduleTick(token)
+        return
+      }
       guard error == nil, let values = value as? [Int], values.count == 2 else {
         self.captureFailure(error)
         return
       }
-      self.stable = values == self.previous ? self.stable + 1 : 0
-      self.previous = values
-      if self.stable >= self.timing.stableTicks {
+      self.waitingOnImage = values[1] != 0
+      self.stable = swept && values[0] == self.previous ? self.stable + 1 : 0
+      self.previous = values[0]
+      if !self.waitingOnImage && self.stable >= self.timing.stableTicks {
         self.capture(token)
       } else {
         self.scheduleTick(token)
       }
     }
   }
-  private func capture(_ token: Int) {
+  private func capture(_ token: Int, timedOut: Bool = false) {
     guard token == generation, !capturing, let view else { return }
     capturing = true
     tickTask?.cancel()
-    settleTask?.cancel()
     evaluate(
       view,
-      """
-      (() => { if (!document.body) throw new Error('No readable body'); \(Self.readableDocuments)
-        const documents = readable(document);
-        return {text:documents.map(d => d.body.innerText).join('\\n'), url:location.href,
-          images:documents.flatMap(d => Array.from(d.images)).filter(e => e.complete && e.naturalWidth && shown(e, 40)).map(e=>e.currentSrc || e.src)}; })()
-      """
+      policy.options.regions.script(sample + """
+        if (!\(timedOut) && (pending || hash !== \(previous ?? 0))) return {retry:true, pending};
+        return capture();
+        """, search: policy.needsSearch)
     ) { [weak self] value, error in
       guard let self, token == self.generation else { return }
+      if let retry = value as? [String: Bool], retry["retry"] == true {
+        self.waitingOnImage = retry["pending"] == true
+        self.capturing = false
+        self.stable = 0
+        self.previous = nil
+        if self.settleExpired { self.capture(token, timedOut: true) }
+        else { self.scheduleTick(token) }
+        return
+      }
+      if let reason = (value as? [String: String])?["regionError"] ??
+        ((value as? [String: Bool])?["overflow"] == true ? "capture exceeds 16 MiB" : nil) {
+        self.finish(.loaded(Capture.make(status: self.status ?? 0,
+          finalURL: self.view?.url?.absoluteString ?? "", documents: [], rawImages: [],
+          policy: self.policy, reason: reason)))
+        return
+      }
       guard error == nil, let object = value as? [String: Any],
-        let text = object["text"] as? String,
+        let documents = object["documents"] as? [String],
         let url = object["url"] as? String, let images = object["images"] as? [String]
       else {
         self.captureFailure(error)
@@ -266,14 +332,27 @@ struct LoaderTiming: Sendable {
       }
       self.finish(
         .loaded(
-          Capture.make(status: self.status ?? 0, finalURL: url, rawText: text, rawImages: images)))
+          Capture.make(status: self.status ?? 0, finalURL: url, documents: documents,
+            rawImages: images, policy: self.policy, searchSegments: object["segments"] as? [String],
+            reason: self.settleExpired ? self.settleReason : nil)))
     }
   }
+  private var settleReason: String { waitingOnImage ? "image did not load" : "page did not settle" }
+  private func incompleteCapture() -> Capture? {
+    guard let status, CheckEvaluator.refusalStatuses.contains(status), let url = view?.url ?? responseURL
+    else { return nil }
+    return Capture.make(status: status, finalURL: url.absoluteString, documents: [], rawImages: [],
+      policy: policy, reason: settleReason)
+  }
   private func captureFailure(_ error: Error?) {
-    if let status, CheckEvaluator.refusalStatuses.contains(status), let url = responseURL {
+    if settleExpired, let partial = incompleteCapture() {
+      finish(.loaded(partial))
+      return
+    }
+    if let status, CheckEvaluator.refusalStatuses.contains(status), let url = view?.url ?? responseURL {
       finish(
         .loaded(
-          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [])))
+          Capture.make(status: status, finalURL: url.absoluteString, rawText: "", rawImages: [], quality: .statusOnly)))
     } else {
       finish(.failed(.network(error?.localizedDescription ?? "No readable page")))
     }
