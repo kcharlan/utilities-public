@@ -50,6 +50,7 @@ This applies the global test rule (full suite, every category) to a monorepo:
 - Native macOS: `brew_version` (Swift CLI and menu bar app; deliberate exception to UI Shapes), `anker_charge_monitor` and `telltale` (Swift menu bar apps), `tripwire` (Swift Dock app), and `colophon` (C command-line tool that writes a built page).
 - Python/CLI/local web tools: `tax2`, `data_format_converter`, `transcription`, `mls-tracker`, `apple-health-extract`, `md-json`, `doc_linearizer`, `div_conv`, etc.
 - Browser-first single-file apps: `web_games/gorilla`, `web_games/multibody_sim`, `web_games/rps_screen`, plus HTML calculators under `Calculation tools`.
+- Multi-file offline game: `web_games/the_last_legionary` (committed bundle and local assets).
 - Docker stacks and services: `docker/actual-data`, `docker/excalidraw`, `docker/llm_collector`, `docker/llm_proxy`, `docker/mermaid`, `docker/n8n-poc`, `docker/webserver`.
 
 ## Validation Matrix
@@ -121,6 +122,7 @@ Project-specific validation commands, applied with the Testing Scope above. A co
   - `zsh tests/test_local_config.zsh` and `node --test extension/test_*.js`.
   - Validate migration changes with `bash -n migrate.sh`; agents never run it, even with `--dry-run`.
 - `docker/llm_proxy` (from `docker/llm_proxy/`): `uv run --frozen --no-python-downloads --extra dev python -m pytest -q`.
+- `web_games/the_last_legionary`: run the [standalone and repository release checks](web_games/the_last_legionary/README.md#validation).
 - `web_games/multibody_sim`:
   - `npm test` (Playwright; config launches local `http-server` on `127.0.0.1:4173`)
 - `Calculation tools/backtest` (independent nested Market Atlas project):
@@ -134,6 +136,7 @@ Project-specific validation commands, applied with the Testing Scope above. A co
   - Changes to the checker also require the complete `brew_version`, `anker_charge_monitor` and `telltale` suites above.
 - Bash assertion guard: after editing any tracked Bash script, run `bash tools/tests/test_bash_assertions.sh` (fails on a standalone `[[ ... ]]` line in a `set -e` script, which macOS Bash 3.2 never treats as a failure).
 - Static deployment/fleet audit tooling:
+  - `node --test tools/tests/deploy_web_game.test.mjs tools/tests/deploy_rps_screen.test.mjs`
   - `zsh tools/tests/test_check_home_residue.zsh` (synthetic home residue audit cases).
   - `node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_calculator_pages.test.mjs tools/tests/deploy_copies.test.mjs tools/tests/transaction.test.mjs` (installer lifecycles and shared filesystem helpers).
   - `node --test tools/tests/check_static_deployments.test.mjs`
@@ -233,6 +236,11 @@ When this does **not** apply:
 - Libraries or packages meant for `pip install` distribution.
 
 ### UI Shapes
+The Last Legionary alone may keep its multi-file static page, local assets,
+plain JavaScript and Three.js, npm/esbuild build and Node Playwright checks
+with installed Chrome. This exception overrides only the conflicting Static
+page and Front-end stack requirements below.
+
 These rules govern **new projects** unless the user chooses otherwise. Existing projects keep their current shape and front-end stack until the user deliberately ports them; do not change either as part of unrelated work.
 
 Answer in order and stop at the first match:

@@ -1,0 +1,60 @@
+The Last Legionary
+
+Fighters
+
+MakeHuman core assets by Manuel Bastioni, Data Collection AB, Joel Palmius,
+Jonas Hauquier and contributors. Seven fitted body meshes use adult HM08
+targets and skin weights adapted to a 22-bone rig. CC0 1.0.
+https://github.com/makehumancommunity/makehuman/tree/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/makehuman/data
+https://static.makehumancommunity.org/about/license.html
+
+Infinite, 3D Head Scan by Lee Perry-Smith, Infinite-Realities, based on work
+at www.triplegangers.com. The Legionary uses a cropped, reshaped and
+recolored adaptation with added eyes, hair and facial hair. CC BY 3.0.
+https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/LeePerrySmith
+https://creativecommons.org/licenses/by/3.0/
+
+Digital Reality Lab (2025), HSRD-100: 100 High-Quality 3D Human Scans Dataset.
+The six fictional opponents use cropped, rotated and rescaled LOD1 heads
+with adjusted necks, smoothed normals and masked, compressed textures.
+Guard HSR0161-Body-015, duelist HSR0015-Body-032, bruiser HSR0042-Body-018,
+phantom HSR0102-Body-073, warden HSR0023-Body-017, marshal HSR0040-Body-004.
+https://huggingface.co/datasets/digitalrealitylab/HSRD-100
+https://humanscanrepository.com/
+https://creativecommons.org/licenses/by/4.0/
+
+The data used in this project was obtained from mocap.cs.cmu.edu.
+The database was created with funding from NSF EIA-0196217.
+Carnegie Mellon University Graphics Lab Motion Capture Database, clips
+17_10, 79_08 and 144_05, adapted for stance, jab and front kick with new
+orientation, scale, rig and timing. Bruce Hahne's MotionBuilder BVH
+conversion adds no restrictions to the database's permission for all uses.
+https://mocap.cs.cmu.edu/
+https://github.com/una-dinosauria/cmu-mocap/blob/09a07f54f3bbb58797325f009282d0b2048a2871/READMEFIRST.txt
+
+Materials and ships
+
+Poly Haven, CC0. Denim Fabric 03 by Rico Cilliers and colormass supplies
+the suit normal map. Identifying metadata was removed without recompression.
+https://polyhaven.com/a/denim_fabric_03
+Blue Metal Plate and Rusty Metal 02 by Rob Tuytel were combined with
+procedural panels, fasteners and vents for the hull maps.
+https://polyhaven.com/a/blue_metal_plate
+https://polyhaven.com/a/rusty_metal_02
+https://polyhaven.com/license
+
+Kenney, Space Kit 1.0. Satellite dish and pipe opening geometry was
+quantized and refitted with custom receivers, ducts and materials. CC0.
+https://opengameart.org/content/space-kit
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Interface and rendering
+
+Barlow Condensed by the Barlow Project Authors and Rajdhani by Indian
+Type Foundry, supplied by Fontsource under the SIL Open Font License 1.1.
+https://fontsource.org/fonts/barlow-condensed
+https://fontsource.org/fonts/rajdhani
+https://openfontlicense.org/open-font-license-official-text/
+Three.js by the three.js authors, bundled under the MIT license.
+https://github.com/mrdoob/three.js/blob/r187/LICENSE
+The original software, font, scan and hardware notices follow in Controls.

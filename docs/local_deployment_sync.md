@@ -709,6 +709,50 @@ and exact backup directory printed during installation. Repeat
 `--backup-root DIR` when restoring from a custom parent. Run the installer tests
 with `node --test tools/tests/deploy_web_game.test.mjs tools/tests/deploy_rps_screen.test.mjs`.
 
+## The Last Legionary static game deployment
+
+After editing the game, [rebuild and test it](../web_games/the_last_legionary/README.md#validation)
+and commit the rebuilt `game.js` with its sources and assets. The
+[selector](../tools/deploy_web_game.mjs) lists the runtime files. The installer
+requires those files in the index and working tree to match committed `main`.
+From the repository root on updated `main`, run
+
+```sh
+node tools/deploy_web_game.mjs the_last_legionary --dry-run
+node tools/deploy_web_game.mjs the_last_legionary
+node tools/deploy_web_game.mjs the_last_legionary --check
+```
+
+The preview makes no writes. The installer updates only the listed files in
+`~/webroot/games/the_last_legionary/`, preserving unrelated files and other games.
+Run the explicit check to compare bytes and modes. The fleet audit omits this game.
+Use `--repo DIR` for another checkout and `--webroot DIR` or `UTILITIES_WEBROOT_DIR`
+for another webroot. Repeat overrides when checking or restoring.
+
+Open [the game](http://localhost:7711/games/the_last_legionary/index.html)
+or [Outpost Nine](http://localhost:7711/games/the_last_legionary/Outpost%20Nine.html).
+Directory URLs open the file browser. Reload after updates. No restart is needed.
+
+Forward updates keep the two newest copies in
+`~/.utilities-deploy-backups/the_last_legionary/`. For rollback, replace
+`BACKUP` with the exact printed backup directory. Rollback saves the current
+files first and restores prior bytes, modes and absences without requiring
+the current game source.
+
+```sh
+node tools/deploy_web_game.mjs the_last_legionary --rollback "BACKUP"
+```
+
+For a custom backup parent, repeat the same parent when restoring a copy
+from its `the_last_legionary/` subdirectory.
+
+```sh
+node tools/deploy_web_game.mjs the_last_legionary --backup-root "$HOME/game-backups" --dry-run
+node tools/deploy_web_game.mjs the_last_legionary --backup-root "$HOME/game-backups"
+node tools/deploy_web_game.mjs the_last_legionary --backup-root "$HOME/game-backups" --check
+node tools/deploy_web_game.mjs the_last_legionary --backup-root "$HOME/game-backups" --rollback "BACKUP"
+```
+
 ## RPS Screen static game deployment
 
 Run `node tools/deploy_rps_screen.mjs` from updated `main` to install the
