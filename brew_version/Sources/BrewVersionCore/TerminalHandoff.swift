@@ -17,6 +17,7 @@ private struct TerminalResolutionRecord: Codable {
 }
 /// Hard-link resolution ensures that a helper and the app cannot both win.
 public struct TerminalHandoffStore: Sendable {
+    private static let byteLimit = 1_048_576
     public let directory: URL
     private let logStore: UpgradeLogStore?
     private let name: String
@@ -62,7 +63,7 @@ public struct TerminalHandoffStore: Sendable {
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
         var info = stat()
-        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(), (info.st_mode & 0o777) == 0o600, info.st_size > 0, info.st_size <= 1_048_576 else { throw POSIXError(.EINVAL) }
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(), (info.st_mode & 0o777) == 0o600, info.st_size > 0, info.st_size <= Self.byteLimit else { throw POSIXError(.EINVAL) }
         var data = Data(count: Int(info.st_size)), offset = 0
         try data.withUnsafeMutableBytes { bytes in
             while offset < bytes.count {
@@ -97,7 +98,7 @@ public struct TerminalHandoffStore: Sendable {
         var info = stat()
         guard fstat(pendingFD, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
               info.st_uid == getuid(), (info.st_mode & 0o777) == 0o600,
-              info.st_size >= 0, info.st_size <= 1_048_576 else { throw POSIXError(.EINVAL) }
+              info.st_size >= 0, info.st_size <= Self.byteLimit else { throw POSIXError(.EINVAL) }
         let malformed: Bool
         if info.st_size == 0 { malformed = true }
         else {
@@ -190,6 +191,7 @@ public struct TerminalHandoffStore: Sendable {
 }
 
 public enum TerminalStatusRecord: Codable, Equatable, Sendable {
+    case skipped(index: Int)
     case started(index: Int, pid: Int32, seconds: UInt64, micros: UInt64)
     case exited(index: Int, code: Int32, from: Int, to: Int)
     case launchFailed(index: Int, reason: String, from: Int, to: Int)
@@ -205,7 +207,9 @@ private struct TerminalStatusEnvelope: Codable {
     let record: TerminalStatusRecord
     let session: Int32?
     let group: Int32?
-    init(_ record: TerminalStatusRecord) {
+    let evidence: CaskStep?
+    init(_ record: TerminalStatusRecord, evidence: CaskStep?) {
+        self.evidence = evidence
         self.record = record
         if case .started(_, let pid, _, _) = record { session = pid; group = pid }
         else { session = nil; group = nil }
@@ -217,10 +221,10 @@ private struct TerminalStatusEnvelope: Codable {
 }
 
 extension TerminalHandoffStore {
-    private func statusRecords(_ fd: Int32) throws -> (records: [TerminalStatusRecord], partial: Bool) {
+    private func statusRecords(_ fd: Int32) throws -> (records: [TerminalStatusRecord], evidence: [Int: CaskStep], partial: Bool) {
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG, info.st_uid == getuid(),
-              (info.st_mode & 0o777) == 0o600, info.st_size >= 0, info.st_size <= 1_048_576 else { throw POSIXError(.EINVAL) }
+              (info.st_mode & 0o777) == 0o600, info.st_size >= 0, info.st_size <= Self.byteLimit else { throw POSIXError(.EINVAL) }
         guard lseek(fd, 0, SEEK_SET) >= 0 else { throw POSIXError(.EIO) }
         var bytes = Data(count: Int(info.st_size)), offset = 0
         try bytes.withUnsafeMutableBytes { buffer in
@@ -234,12 +238,26 @@ extension TerminalHandoffStore {
         let partial = !bytes.isEmpty && bytes.last != 10
         let lines = bytes.split(separator: 10, omittingEmptySubsequences: false)
         var records: [TerminalStatusRecord] = [], next = 0, active = false, terminal = false
+        var evidence: [Int: CaskStep] = [:]
+        var manifest: TerminalManifest?
         for line in lines.dropLast() {
             guard !line.isEmpty, !terminal else { throw POSIXError(.EINVAL) }
             let envelope = try JSONDecoder().decode(TerminalStatusEnvelope.self, from: Data(line))
             guard envelope.valid else { throw POSIXError(.EINVAL) }
             let record = envelope.record
+            if let step = envelope.evidence {
+                if manifest == nil { manifest = try readManifest() }
+                guard let contexts = manifest?.contexts, contexts.indices.contains(next), let context = contexts[next],
+                      context.accepts(step, skipped: record == .skipped(index: next)) else { throw POSIXError(.EINVAL) }
+                switch record {
+                case .skipped, .exited, .interrupted: evidence[next] = step
+                default: throw POSIXError(.EINVAL)
+                }
+            }
             switch record {
+            case .skipped(let index):
+                guard !active, index == next, envelope.evidence != nil else { throw POSIXError(.EINVAL) }
+                next += 1
             case .started(let index, let pid, let seconds, let micros):
                 guard !active, index == next, pid > 0, (seconds != 0 || micros != 0), micros < 1_000_000 else { throw POSIXError(.EINVAL) }
                 active = true
@@ -263,20 +281,25 @@ extension TerminalHandoffStore {
             }
             records.append(record)
         }
-        return (records, partial)
+        return (records, evidence, partial)
     }
-    public func status() throws -> [TerminalStatusRecord] {
+    public func status() throws -> [TerminalStatusRecord] { try parsedStatus().records }
+
+    private func parsedStatus() throws -> (records: [TerminalStatusRecord], evidence: [Int: CaskStep], partial: Bool) {
         let dir = try openDirectory(); defer { close(dir) }
         let fd = openat(dir, "status.jsonl", O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        if fd < 0 && errno == ENOENT { return [] }
+        if fd < 0 && errno == ENOENT { return ([], [:], false) }
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         defer { close(fd) }
-        return try statusRecords(fd).records
+        return try statusRecords(fd)
     }
     public func appendStatus(_ record: TerminalStatusRecord) throws {
         try appendStatus(record, syncSnapshot: nil)
     }
-    func appendStatus(_ record: TerminalStatusRecord, syncSnapshot: ((Int32) throws -> Void)?) throws {
+    package func appendStatus(_ record: TerminalStatusRecord, evidence: CaskStep?) throws {
+        try appendStatus(record, evidence: evidence, syncSnapshot: nil)
+    }
+    func appendStatus(_ record: TerminalStatusRecord, evidence: CaskStep? = nil, syncSnapshot: ((Int32) throws -> Void)?) throws {
         let dir = try openDirectory(); defer { close(dir) }
         let fd = openat(dir, "status.jsonl", O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
@@ -286,7 +309,7 @@ extension TerminalHandoffStore {
         let previous = try statusRecords(fd)
         guard !previous.partial else { throw POSIXError(.EINVAL) }
         // Validate the prospective record with the same parser before committing it.
-        let data = try JSONEncoder().encode(TerminalStatusEnvelope(record)) + Data([10])
+        let data = try JSONEncoder().encode(TerminalStatusEnvelope(record, evidence: evidence)) + Data([10])
         let scratch = ".status-\(UUID().uuidString)"
         var existing = Data()
         guard lseek(fd, 0, SEEK_SET) >= 0 else { throw POSIXError(.EIO) }
@@ -406,17 +429,106 @@ extension TerminalHandoffStore {
     }
 }
 
+/// Only the version, timestamp and filename identify the admitted caskfile.
+/// Compare them to the reader's verified result. Never open a supplied path.
+package struct TerminalCaskContext: Codable, Equatable, Sendable {
+    let name: PackageName
+    let managed: String
+    let timestamp: String
+    let filename: String
+    let app: String
+    let targetVersion: String
+
+    init?(binding: CaskBinding, target: UpgradeTarget) {
+        guard let version = target.baseline.managedVersion, let file = target.caskfile else { return nil }
+        name = target.id.name
+        managed = version
+        timestamp = file.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent
+        filename = file.lastPathComponent
+        app = binding.app
+        targetVersion = binding.listing.version
+        guard valid, file.path.hasSuffix("/" + relativeIdentity) else { return nil }
+    }
+
+    var valid: Bool {
+        CaskBinding.concrete(targetVersion) && CaskBinding.validApp(app) &&
+            [managed, timestamp, targetVersion].allSatisfy {
+                SudoClassifier.plainFileName($0) && !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                    $0.rangeOfCharacter(from: .controlCharacters) == nil
+            } && ["json", "internal.json", "rb"].contains { filename == "\(name.shortName).\($0)" }
+    }
+
+    private var listing: Listing {
+        Listing(name: name, kind: .cask, version: targetVersion, autoUpdates: true, appNames: [app])
+    }
+
+    private var relativeIdentity: String {
+        "Caskroom/\(name.shortName)/.metadata/\(managed)/\(timestamp)/Casks/\(filename)"
+    }
+
+    package func sample(root: URL, applications: URL, options: String?, launching: Bool) -> CaskSample {
+        guard let prefix = HomebrewPrefix.detectAll(candidates: [root]).first else {
+            return CaskSample(managed: .identityUnverified, app: nil, valid: false)
+        }
+        let reader = InstalledReader(prefixes: [prefix], applicationDirectories: [applications]) {
+            TapIndex.scan(prefixes: [prefix]).taps
+        }
+        let binding = CaskBinding(listing: listing, app: app)
+        let sample = binding.sample(prefix: prefix, applications: applications, options: options ?? "",
+                                    admission: nil, matchesAdmission: { evidence in
+            !launching || (evidence.observation.managedVersion == managed && evidence.caskfile?.path.hasSuffix("/" + relativeIdentity) == true)
+        }) { id in
+            reader.upgradeObservation(id.name, kind: id.kind, prefix: prefix)
+        }
+        return options == "" ? sample : CaskSample(managed: sample.managed, app: nil, valid: false)
+    }
+
+    package func skip(_ before: CaskSample) -> CaskStep? {
+        guard before.current(for: listing) else { return nil }
+        return CaskStep(listing: listing, before: before, after: nil, skipped: true)
+    }
+
+    package func command(_ before: CaskSample, _ after: CaskSample) -> CaskStep {
+        CaskStep(listing: listing, before: before, after: after, skipped: false)
+    }
+
+    func accepts(_ step: CaskStep, skipped: Bool) -> Bool {
+        guard step.listing == listing, step.skipped == skipped,
+              !step.before.valid || step.before.managed.managedVersion == managed else { return false }
+        for sample in [step.before, step.after].compactMap({ $0 }) {
+            guard sample.valid ? sample.managed.managedVersion != nil : sample.app == nil else { return false }
+            if sample.app?.validFields == false { return false }
+            if let id = sample.identifierOnly {
+                guard sample.valid, sample.app == nil, !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            }
+        }
+        return skipped ? step == skip(step.before) : step.after != nil
+    }
+}
+
 public struct TerminalManifest: Codable, Equatable, Sendable {
     public let executable: String
     public let prefix: String
     public let systemConfig: String
     public let log: String
     public let arguments: [[String]]
+    package let contexts: [TerminalCaskContext?]?
     public init(executable: String, prefix: String, systemConfig: String, log: String, arguments: [[String]]) {
+        self.init(executable: executable, prefix: prefix, systemConfig: systemConfig, log: log, arguments: arguments, contexts: nil)
+    }
+    package init(executable: String, prefix: String, systemConfig: String, log: String, arguments: [[String]], contexts: [TerminalCaskContext?]?) {
+        self.contexts = contexts
         self.executable = executable; self.prefix = prefix; self.systemConfig = systemConfig; self.log = log; self.arguments = arguments
     }
     fileprivate var valid: Bool {
-        [executable, prefix, systemConfig, log].allSatisfy { $0.hasPrefix("/") && !$0.utf8.contains(0) } && !arguments.isEmpty && arguments.allSatisfy {
+        if let contexts {
+            guard contexts.count == arguments.count else { return false }
+            for (args, context) in zip(arguments, contexts) {
+                guard let context else { continue }
+                guard context.valid, args == BrewCommandPolicy.upgradeArguments(kind: .cask, name: context.name) else { return false }
+            }
+        }
+        return [executable, prefix, systemConfig, log].allSatisfy { $0.hasPrefix("/") && !$0.utf8.contains(0) } && !arguments.isEmpty && arguments.allSatisfy {
             $0.count == 4 && $0[0] == "upgrade" && $0[1] == "--yes" && ["--formula", "--cask"].contains($0[2]) && !$0[3].isEmpty && !$0[3].utf8.contains(0)
         }
     }
@@ -425,7 +537,13 @@ extension TerminalHandoffStore {
     public func writeManifest(_ manifest: TerminalManifest) throws {
         guard manifest.valid else { throw POSIXError(.EINVAL) }
         let fd = try openDirectory(); defer { close(fd) }
-        try write(JSONEncoder().encode(manifest), name: "manifest.json", dir: fd)
+        var data = try JSONEncoder().encode(manifest)
+        if data.count > Self.byteLimit, manifest.contexts != nil {
+            data = try JSONEncoder().encode(TerminalManifest(executable: manifest.executable, prefix: manifest.prefix,
+                systemConfig: manifest.systemConfig, log: manifest.log, arguments: manifest.arguments))
+        }
+        guard data.count <= Self.byteLimit else { throw POSIXError(.EFBIG) }
+        try write(data, name: "manifest.json", dir: fd)
     }
     public func readManifest() throws -> TerminalManifest {
         let fd = try openDirectory(); defer { close(fd) }
@@ -477,6 +595,7 @@ public enum TerminalHandoffState: Equatable, Sendable { case pending, busy, comp
 public struct TerminalHandoffSnapshot: Sendable {
     public let state: TerminalHandoffState
     public let records: [TerminalStatusRecord]
+    var evidence: [Int: CaskStep] = [:]
 }
 
 public struct TerminalRecovery: Sendable {
@@ -511,14 +630,18 @@ extension TerminalHandoffStore {
         guard case .helper(let pid, let seconds, let micros) = winner else { throw POSIXError(.EINVAL) }
         let helper = OwnedBrewRunner.OwnedProcessIdentity(pid: pid, seconds: seconds, micros: micros)
         let helperState = try helperProbe(helper)
-        let records = try status()
+        let parsed = try parsedStatus()
+        let records = parsed.records
+        func result(_ state: TerminalHandoffState) -> TerminalHandoffSnapshot {
+            TerminalHandoffSnapshot(state: state, records: records, evidence: parsed.evidence)
+        }
         if !records.isEmpty {
             let count = try readManifest().arguments.count
             var closed = 0
             for record in records {
                 switch record {
                 case .started(let index, _, _, _): guard index < count else { throw POSIXError(.EINVAL) }
-                case .exited, .launchFailed, .interrupted: closed += 1
+                case .skipped, .exited, .launchFailed, .interrupted: closed += 1
                 case .completed: guard closed == count else { throw POSIXError(.EINVAL) }
                 default: break
                 }
@@ -526,7 +649,7 @@ extension TerminalHandoffStore {
         }
         do {
             switch helperState {
-            case .live, .unresolved: return TerminalHandoffSnapshot(state: .busy, records: records)
+            case .live, .unresolved: return result(.busy)
             case .settled: break
             }
             var active: OwnedBrewRunner.OwnedProcessIdentity?
@@ -539,15 +662,16 @@ extension TerminalHandoffStore {
             }
             if let active {
                 switch groupProbe(active) {
-                case .live, .unresolved: return TerminalHandoffSnapshot(state: .busy, records: records)
+                case .live, .unresolved: return result(.busy)
                 case .settled: break
                 }
             }
         }
+        if parsed.partial { return result(.incomplete) }
         switch records.last {
-        case .completed: return TerminalHandoffSnapshot(state: .completed, records: records)
-        case .stopped: return TerminalHandoffSnapshot(state: .stopped, records: records)
-        default: return TerminalHandoffSnapshot(state: .incomplete, records: records)
+        case .completed: return result(.completed)
+        case .stopped: return result(.stopped)
+        default: return result(.incomplete)
         }
     }
 }

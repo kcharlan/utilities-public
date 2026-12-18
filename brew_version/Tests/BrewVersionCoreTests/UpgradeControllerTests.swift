@@ -958,7 +958,7 @@ private final class SettledThrowRunner: OwnedCommandRunning, Sendable {
     }
 }
 
-private enum QueueScenario: CaseIterable { case mixed, blankPrimary, single, settledThrow, skipped, saveFailure, eventFailure, stop, appendFailure, syncFailure, commandSync, headerFailure }
+private enum QueueScenario: CaseIterable { case quitRetry, missingBefore, missingAfter, terminalMissingBefore, terminalMissingAfter, mixed, terminalMixed, terminalSkipped, blankPrimary, single, settledThrow, skipped, saveFailure, eventFailure, stop, appendFailure, syncFailure, commandSync, headerFailure }
 
 private final class CaskValidationGate: @unchecked Sendable {
     private let lock = NSLock()
@@ -979,6 +979,9 @@ private final class CaskValidationGate: @unchecked Sendable {
     let apps = root.appendingPathComponent("Applications"), prefix = HomebrewPrefix(root: root)
     let reader = InstalledReader(prefixes: [prefix], applicationDirectories: [apps])
     var state = AppState.initial, records: [String] = []
+    let terminal = [.terminalMixed, .terminalSkipped, .terminalMissingBefore, .terminalMissingAfter].contains(scenario)
+    let missingBefore = [.missingBefore, .terminalMissingBefore].contains(scenario)
+    let missingAfter = [.missingAfter, .terminalMissingAfter].contains(scenario)
     let names = ["synthetic-a", "synthetic-b", "synthetic-c"]
     func plist(_ version: String) throws -> Data {
         try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version, "CFBundleIdentifier": "example.synthetic"], format: .xml, options: 0)
@@ -994,10 +997,12 @@ private final class CaskValidationGate: @unchecked Sendable {
         let artifacts = #"[{"app":["\#(name).app"]}]"#
         try Data(#"{"artifacts":\#(artifacts)}"#.utf8).write(to: casks.appendingPathComponent("\(name).json"))
         try Data(#"{"source":{"tap":"homebrew/cask"},"uninstall_flight_blocks":false,"uninstall_artifacts":\#(artifacts)}"#.utf8).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
-        let behind = [.mixed, .settledThrow, .commandSync, .headerFailure].contains(scenario)
-        try plist(behind ? "1" : "2").write(to: contents.appendingPathComponent("Info.plist"))
+        let behind = missingBefore || missingAfter || [.quitRetry, .mixed, .terminalMixed, .settledThrow, .commandSync, .headerFailure].contains(scenario)
+        let initial = missingBefore && name == names.first ? "0.0" : (behind ? "1" : "2")
+        try plist(initial).write(to: contents.appendingPathComponent("Info.plist"))
         let fresh = scenario == .blankPrimary ? (name == "synthetic-a" ? ",42" : "  ,42") : "2"
-        records.append(#"{"token":"\#(name)","full_token":"\#(name)","tap":"homebrew/cask","version":"\#(fresh)","auto_updates":true,"old_tokens":[],"depends_on":{},"artifacts":\#(artifacts)}"#)
+        let definition = terminal && name == names.first ? String(artifacts.dropLast()) + #",{"pkg":["synthetic.pkg"]}]"# : artifacts
+        records.append(#"{"token":"\#(name)","full_token":"\#(name)","tap":"homebrew/cask","version":"\#(fresh)","auto_updates":true,"old_tokens":[],"depends_on":{},"artifacts":\#(definition)}"#)
         let listing = Listing(name: PackageName(name)!, kind: .cask, version: name == "synthetic-c" ? "2" : "3", autoUpdates: true, appNames: ["\(name).app"])
         var entry = baseline(listing, installed: .init(version: "1", source: .appBundle))
         entry.alertPendingSince = Date(timeIntervalSince1970: 1)
@@ -1009,19 +1014,30 @@ private final class CaskValidationGate: @unchecked Sendable {
     }
     try fixture.store.save(state)
     try plist("2").write(to: root.appendingPathComponent("current"))
+    var replacement = ["CFBundleIdentifier": "example.replacement"]
+    if !missingAfter { replacement["CFBundleShortVersionString"] = "2" }
+    try PropertyListSerialization.data(fromPropertyList: replacement, format: .xml, options: 0)
+        .write(to: root.appendingPathComponent("replacement"))
     let script = root.appendingPathComponent("synthetic-brew")
     try Data("""
     #!/bin/sh
     set -e
     cd "$HOME"
     case "$1" in
-      info) echo '{"casks":[\(records.joined(separator: ","))]}' ;;
+      info)
+        if [ -e hold ]; then
+          touch waiting
+          while [ -e hold ]; do sleep 0.02; done
+        fi
+        echo '{"casks":[\(records.joined(separator: ","))]}' ;;
       upgrade)
         echo "$4" >> calls
+        if [ "\(scenario == .quitRetry)" = true ]; then exit 1; fi
         echo "processed $4"
         case "$4" in
           synthetic-a)
             cp current Applications/synthetic-b.app/Contents/Info.plist
+            if [ "\(missingBefore || missingAfter)" = true ]; then cp replacement Applications/synthetic-a.app/Contents/Info.plist; fi
             cd Caskroom/synthetic-a
             mkdir -p 2 .metadata/2/0002
             cp -R .metadata/1/0001/Casks .metadata/2/0002/ ;;
@@ -1047,6 +1063,11 @@ private final class CaskValidationGate: @unchecked Sendable {
     let upgrader = LiveBrewUpgrader(executable: script, prefix: prefix, logStore: transcript, applications: apps, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), runnerFactory: {
         if scenario == .settledThrow { return SettledThrowRunner() }
         return OwnedBrewRunner()
+    }, terminalOpener: { command in
+        let store = TerminalHandoffStore(logStore: UpgradeLogStore(home: root), name: command.deletingLastPathComponent().lastPathComponent)
+        #expect(scenario != .quitRetry)
+        try await runSyntheticCaskHelper(store: store, root: root)
+        throw OwnedBrewError("Synthetic opener error after helper settlement.")
     }) {
         if gated, $0.name.rawValue == "synthetic-a" { gate.observe() }
         return reader.upgradeObservation($0.name, kind: $0.kind, prefix: prefix)
@@ -1075,8 +1096,42 @@ private final class CaskValidationGate: @unchecked Sendable {
     }
     await work.value
     let run = try #require(controller.upgradeRun)
-    try #require(run.route == .silent)
+    if terminal {
+        guard case .terminal = run.route else { Issue.record("Expected Terminal route"); return }
+        #expect(run.terminalState == .completed)
+        #expect(run.steps.count == 3 && run.problem == nil)
+        #expect(try transcript.terminalHandoffs().isEmpty)
+    } else { try #require(run.route == .silent) }
     let marker = root.appendingPathComponent("calls")
+    if missingBefore || missingAfter {
+        #expect(run.steps[ids[0]]?.cask?.after?.managed == .verified(version: "2"))
+        #expect(run.outcomes[ids[0]] == .completedUnverified)
+        #expect(run.decisionReasons[ids[0]] == "invalid-evidence")
+        return
+    }
+    if scenario == .quitRetry {
+        let scope = try #require(controller.retryScope)
+        let hold = root.appendingPathComponent("hold")
+        try Data().write(to: hold)
+        try FileManager.default.removeItem(at: marker)
+        let retry = Task { await controller.upgrade(scope) }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        let waiting = root.appendingPathComponent("waiting")
+        while !FileManager.default.fileExists(atPath: waiting.path) && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(FileManager.default.fileExists(atPath: waiting.path))
+        var quitFinished = false
+        let quit = Task { await controller.prepareForQuit(); quitFinished = true }
+        while controller.upgradeRun?.cancelled != true && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(controller.upgradeRun?.cancelled == true && !quitFinished && controller.upgradeNeedsQuitWait)
+        try FileManager.default.removeItem(at: hold)
+        await retry.value
+        await quit.value
+        #expect(quitFinished && controller.upgradeRun?.phase == .finished)
+        #expect(controller.upgradeRun?.terminalState == nil)
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        #expect(try transcript.terminalHandoffs().isEmpty)
+        return
+    }
     if scenario == .blankPrimary {
         let calls = try String(contentsOf: marker, encoding: .utf8)
         #expect(calls == "synthetic-a\nsynthetic-b\nsynthetic-c\n")
@@ -1085,7 +1140,7 @@ private final class CaskValidationGate: @unchecked Sendable {
         #expect(run.outcomes[ids[1]] == .nothingToUpgrade(nil))
         return
     }
-    if scenario != .mixed {
+    if scenario != .mixed && scenario != .terminalMixed {
         if scenario == .single {
             #expect(run.displayedSummary == "synthetic-c is already up to date.")
             #expect(controller.state.watched[0].skippedRelease != nil)
@@ -1141,7 +1196,7 @@ private final class CaskValidationGate: @unchecked Sendable {
     #expect(!skipped.started && skipped.seconds == nil && skipped.outputRange == nil && skipped.diagnostic == nil && skipped.exitCode == nil)
     for index in [0, 2] {
         let range = try #require(run.steps[ids[index]]?.outputRange)
-        #expect(String(decoding: bytes[range], as: UTF8.self) == "processed \(names[index])\n")
+        #expect(String(decoding: bytes[range], as: UTF8.self) == "processed \(names[index])" + (terminal ? "\r\n" : "\n"))
     }
     #expect(log.fields("upgrade.end")["upgraded"] == .int(1))
     #expect(log.fields("upgrade.end")["unchanged"] == .int(1))

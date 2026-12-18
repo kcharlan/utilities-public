@@ -20,12 +20,12 @@ func enqueueTerminalNotice(_ text: String, into queue: inout Data) {
     queue.append(contentsOf: ("\n" + text + "\n").utf8.prefix(4096))
 }
 
-func commitTerminalStep(index: Int, code: Int32, launchFailure: String?, outputStart: Int, outputEnd: Int, logs: UpgradeLogStore, log: URL, store: TerminalHandoffStore, interrupted: Bool = false, sync: ((URL) throws -> Void)? = nil) throws {
+func commitTerminalStep(index: Int, code: Int32, launchFailure: String?, outputStart: Int, outputEnd: Int, logs: UpgradeLogStore, log: URL, store: TerminalHandoffStore, interrupted: Bool = false, evidence: CaskStep? = nil, sync: ((URL) throws -> Void)? = nil) throws {
     _ = try logs.append(Data((launchFailure == nil ? "\n[exit \(code)]\n" : "\n[launch failed]\n").utf8), to: log)
     if let sync { try sync(log) } else { try logs.sync(log) }
     if let launchFailure { try store.appendStatus(.launchFailed(index: index, reason: launchFailure, from: outputStart, to: outputEnd)) }
-    else if interrupted { try store.appendStatus(.interrupted(index: index, code: code, from: outputStart, to: outputEnd)) }
-    else { try store.appendStatus(.exited(index: index, code: code, from: outputStart, to: outputEnd)) }
+    else if interrupted { try store.appendStatus(.interrupted(index: index, code: code, from: outputStart, to: outputEnd), evidence: evidence) }
+    else { try store.appendStatus(.exited(index: index, code: code, from: outputStart, to: outputEnd), evidence: evidence) }
 }
 
 /// Returns whether the queue was stopped.
@@ -44,14 +44,38 @@ func runTerminalQueue(manifest: TerminalManifest, store: TerminalHandoffStore, c
     }
 }
 
-func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: TerminalHandoffStore, logs: UpgradeLogStore, log: URL, inheritedEnvironment: [String: String]? = nil, readyWait: ((Int32) throws -> Data?)? = nil, cancellationRequested: () -> Bool = { bv_terminal_cancelled() != 0 }, afterPublication: () -> Void = {}, inspectMembers: (OwnedBrewRunner.OwnedProcessIdentity) throws -> [OwnedBrewRunner.OwnedProcessIdentity] = { try OwnedBrewRunner.ownedMembers(leader: $0) }, displayFD: Int32 = STDOUT_FILENO) throws -> Bool {
+func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: TerminalHandoffStore, logs: UpgradeLogStore, log: URL, inheritedEnvironment: [String: String]? = nil, readyWait: ((Int32) throws -> Data?)? = nil, cancellationRequested: () -> Bool = { bv_terminal_cancelled() != 0 }, afterPublication: () -> Void = {}, inspectMembers: (OwnedBrewRunner.OwnedProcessIdentity) throws -> [OwnedBrewRunner.OwnedProcessIdentity] = { try OwnedBrewRunner.ownedMembers(leader: $0) }, displayFD: Int32 = STDOUT_FILENO,
+             applications: URL = URL(fileURLWithPath: "/Applications"), inputFD: Int32 = STDIN_FILENO) throws -> Bool {
     let policy = BrewCommandPolicy(prefix: URL(fileURLWithPath: manifest.prefix), systemConfig: URL(fileURLWithPath: manifest.systemConfig))
-    let environment = try policy.environment(inheriting: BrewCommandSupport.environment(inheriting: inheritedEnvironment ?? ProcessInfo.processInfo.environment), afterUpdate: true, silent: false)
+    let inherited = BrewCommandSupport.environment(inheriting: inheritedEnvironment ?? ProcessInfo.processInfo.environment)
+    let resolved = try policy.resolvedEnvironment(inheriting: inherited, afterUpdate: true, silent: false)
     let argv = ([manifest.executable] + args).map { strdup($0) } + [nil]
-    let env = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]
+    let env = resolved.child.map { strdup("\($0.key)=\($0.value)") } + [nil]
     defer { argv.compactMap { $0 }.forEach { free($0) }; env.compactMap { $0 }.forEach { free($0) } }
     guard argv.dropLast().allSatisfy({ $0 != nil }), env.dropLast().allSatisfy({ $0 != nil }) else { throw POSIXError(.ENOMEM) }
     var master: Int32 = -1, ready: Int32 = -1, release: Int32 = -1, execError: Int32 = -1, pid: pid_t = 0
+    func validateActivation() throws {
+        if index == 0 {
+            let own = try TerminalProcessProbe.current()
+            guard try store.validateActivation(.helper(pid: own.pid, seconds: own.seconds, micros: own.micros), boot: TerminalProcessProbe.bootSession()) else { throw OwnedBrewError("Terminal handoff is no longer active.") }
+        }
+    }
+    let context = manifest.contexts?[index]
+    func sample(launching: Bool) -> CaskSample? {
+        guard let context else { return nil }
+        let environment = launching ? resolved.effective : try? policy.effectiveEnvironment(inheriting: inherited, afterUpdate: true, silent: false)
+        return context.sample(root: URL(fileURLWithPath: manifest.prefix), applications: applications,
+                        options: environment.map { $0["HOMEBREW_CASK_OPTS"] ?? "" }, launching: launching)
+    }
+    let before = sample(launching: true)
+    if let before, let skip = context?.skip(before) {
+        try validateActivation()
+        if cancellationRequested() { return true }
+        try store.appendStatus(.skipped(index: index), evidence: skip)
+        _ = try logs.append(Data("\n\(args[3]): Already up to date\n".utf8), to: log)
+        try logs.sync(log)
+        return false
+    }
     let result = argv.withUnsafeBufferPointer { a in env.withUnsafeBufferPointer { e in
         bv_pty_spawn(manifest.executable, UnsafeMutablePointer(mutating: a.baseAddress!), UnsafeMutablePointer(mutating: e.baseAddress!), &master, &ready, &release, &execError, &pid)
     } }
@@ -65,13 +89,13 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
         } catch { close(release); release = -1; _ = waitpid(pid, nil, 0); throw error }
     }
     while readyResult == 0 && !cancellationRequested() {
-        var fds = [pollfd(fd: ready, events: Int16(POLLIN | POLLHUP), revents: 0), pollfd(fd: STDIN_FILENO, events: Int16(POLLIN | POLLHUP), revents: 0)]
+        var fds = [pollfd(fd: ready, events: Int16(POLLIN | POLLHUP), revents: 0), pollfd(fd: inputFD, events: Int16(POLLIN | POLLHUP), revents: 0)]
         let count = poll(&fds, nfds_t(fds.count), 25)
         if count < 0 && errno != EINTR { readyResult = -1; break }
         if fds[0].revents != 0 { readyResult = read(ready, &byte, 1) == 1 ? 1 : -1 }
         if fds[1].revents & Int16(POLLIN) != 0 {
             var input = [UInt8](repeating: 0, count: 1024)
-            let n = read(STDIN_FILENO, &input, input.count)
+            let n = read(inputFD, &input, input.count)
             if n > 0 {
                 if input.prefix(n).contains(3) { close(release); release = -1; _ = waitpid(pid, nil, 0); return true }
                 if queued.count + n > 65_536 { close(release); release = -1; _ = waitpid(pid, nil, 0); throw OwnedBrewError("Too much input arrived before the Terminal child was ready.") }
@@ -93,10 +117,7 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
         outputStart = header.upperBound; outputEnd = outputStart
         try store.appendStatus(.started(index: index, pid: pid, seconds: identity.seconds, micros: identity.micros))
         afterPublication()
-        if index == 0 {
-            let own = try TerminalProcessProbe.current()
-            guard try store.validateActivation(.helper(pid: own.pid, seconds: own.seconds, micros: own.micros), boot: TerminalProcessProbe.bootSession()) else { throw OwnedBrewError("Terminal handoff is no longer active.") }
-        }
+        try validateActivation()
         bv_terminal_reset_size(); _ = bv_terminal_resize(master)
         if cancellationRequested() {
             close(release); release = -1; _ = waitpid(pid, nil, 0)
@@ -119,7 +140,7 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
         let canRead = !eof && (displayUnavailable || displayQueue.count < 65_536)
         let masterEvents: Int16 = (canRead ? Int16(POLLIN | POLLHUP) : 0) | (inputQueue.isEmpty || eof ? 0 : Int16(POLLOUT))
         let inputEvents: Int16 = inputQueue.count < 65_536 ? Int16(POLLIN | POLLHUP) : 0
-        var pollfds = [pollfd(fd: masterEvents == 0 ? -1 : master, events: masterEvents, revents: 0), pollfd(fd: STDIN_FILENO, events: inputEvents, revents: 0), pollfd(fd: displayQueue.isEmpty ? -1 : displayFD, events: Int16(POLLOUT), revents: 0)]
+        var pollfds = [pollfd(fd: masterEvents == 0 ? -1 : master, events: masterEvents, revents: 0), pollfd(fd: inputFD, events: inputEvents, revents: 0), pollfd(fd: displayQueue.isEmpty ? -1 : displayFD, events: Int16(POLLOUT), revents: 0)]
         let pollResult = poll(&pollfds, nfds_t(pollfds.count), 25)
         if pollResult < 0 && errno != EINTR && problem == nil { problem = POSIXError(.EIO) }
         if canRead && pollfds[0].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
@@ -170,7 +191,7 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
         if !canRead && pollfds[0].revents & Int16(POLLHUP) != 0 { inputQueue.removeAll() }
         if pollfds[1].revents & Int16(POLLIN) != 0 {
             var input = [UInt8](repeating: 0, count: min(4096, 65_536 - inputQueue.count))
-            let count = read(STDIN_FILENO, &input, input.count)
+            let count = read(inputFD, &input, input.count)
             if count > 0 {
                 let data = input.prefix(count)
                 if data.contains(3) { stopped = true }
@@ -201,7 +222,11 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
     guard collected == pid else { throw OwnedBrewError("Couldn't collect the Terminal child.") }
     if let problem { throw problem }
     let code = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
-    try commitTerminalStep(index: index, code: code, launchFailure: launchFailure, outputStart: outputStart, outputEnd: outputEnd, logs: logs, log: log, store: store, interrupted: stopped)
+    var evidence: CaskStep?
+    if launchFailure == nil, let before, let after = sample(launching: false) {
+        evidence = context?.command(before, after)
+    }
+    try commitTerminalStep(index: index, code: code, launchFailure: launchFailure, outputStart: outputStart, outputEnd: outputEnd, logs: logs, log: log, store: store, interrupted: stopped, evidence: evidence)
     return stopped
 }
 

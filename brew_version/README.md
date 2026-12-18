@@ -487,7 +487,7 @@ controlled in Terminal. **Try again** repeats still-installed targets when an
 attempt failed before package work. **Run in Terminal** retries still-installed
 casks that failed or refused without a password.
 
-**Self-updating apps.** For silent upgrades, Brew Version checks the app just
+**Self-updating apps.** For both silent and Terminal upgrades, Brew Version checks the app just
 before its turn when fresh Homebrew metadata and the selected installation's
 receipt identify one matching app in `/Applications`. A current or newer app
 shows **Already up to date**. Its command is skipped and Homebrew's record
@@ -500,6 +500,19 @@ Homebrew record alone leaves the result unverified. Missing bundle fields
 can instead require a comparison of the verified Homebrew records. Watches
 and Other updates refresh after the queue settles. A newer website listing
 can still show an available update.
+
+Terminal can open even when every app has already caught up. The helper
+checks each app independently, including after the menu bar app quits.
+It receives the app and receipt identity and target version only when
+Homebrew's cask options were empty at the metadata check. Nonempty options
+in Terminal invalidate that evidence, so the helper runs the command and
+cannot verify success from that app. A retry in Terminal gets fresh metadata.
+
+The private handoff records skipped packages and command observations.
+Older helpers ignore the extra context and report ordinary command results.
+Older apps cannot read a skipped step. Before switching back to an older
+build, let the matching app finish and retire any outstanding handoffs.
+On relaunch the app refreshes installed state without replaying results.
 
 **What runs without Terminal.** Formulae always upgrade silently. A cask does
 when both its new definition and its installed definition only place apps and

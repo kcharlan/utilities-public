@@ -77,7 +77,7 @@ public struct BrewCommandPolicyError: LocalizedError, Sendable {
     public var errorDescription: String? { message }
 }
 
-public enum UpgradeObservation: Equatable, Sendable {
+public enum UpgradeObservation: Codable, Equatable, Sendable {
     case absent, differentIdentity, identityUnverified
     case verified(version: String?)
 }
@@ -850,6 +850,7 @@ public struct UpgradeStepEvidence: Sendable {
         admissionInstalled = true
     }
     public let startedAt: Date
+    var cancelled = false
     public var phase: UpgradePhase = .preparing
     public var route: UpgradeRoute?
     public var outcomes: [PackageID: UpgradeOutcome]
@@ -1099,10 +1100,21 @@ public extension TerminalRecovering {
         let targets = run.targets.filter(\.isAdmitted)
         guard !targets.isEmpty else { throw OwnedBrewError("No target installation could be verified.") }
         guard let terminalOpener else { throw OwnedBrewError("Terminal isn't available.") }
+        let casks = targets.filter { $0.id.kind == .cask }
+        if !casks.isEmpty, bindings[run.id] == nil {
+            // A forced retry bypasses routing, but still needs fresh definitions.
+            _ = try await prepareCasks(casks, run: run)
+        }
+        guard !run.cancelled else { return }
+        let contexts = targets.map { target -> TerminalCaskContext? in
+            guard approvedCaskOptions[run.id] == "", let binding = bindings[run.id]?[target.id] else { return nil }
+            return TerminalCaskContext(binding: binding, target: target)
+        }
         let store = try logStore.createTerminalHandoff()
         var retired = false
         do {
-            let manifest = TerminalManifest(executable: executable.path, prefix: prefix.root.path, systemConfig: policy.systemConfig.path, log: log.path, arguments: targets.map { BrewCommandPolicy.upgradeArguments(kind: $0.id.kind, name: $0.id.name) })
+            let manifest = TerminalManifest(executable: executable.path, prefix: prefix.root.path, systemConfig: policy.systemConfig.path, log: log.path, arguments: targets.map { BrewCommandPolicy.upgradeArguments(kind: $0.id.kind, name: $0.id.name) },
+                                            contexts: contexts.contains { $0 != nil } ? contexts : nil)
             try store.writeManifest(manifest)
             let command = try store.writeCommand(helper: terminalHelper)
             let boot = try TerminalProcessProbe.bootSession()
@@ -1131,14 +1143,30 @@ public extension TerminalRecovering {
     public func terminalProgress(_ run: UpgradeRun) async throws {
         guard let store = terminals[run.id], let log = run.logURL else { throw OwnedBrewError("No Terminal handoff is active.") }
         let snapshot = try store.snapshot(boot: TerminalProcessProbe.bootSession())
-        run.terminalState = snapshot.state
         let records = snapshot.records, targets = run.targets.filter(\.isAdmitted)
+        for (index, step) in snapshot.evidence {
+            guard targets.indices.contains(index), targets[index].id.kind == .cask,
+                  targets[index].id.name == step.listing.name,
+                  bindings[run.id]?[targets[index].id]?.listing.version == step.listing.version,
+                  bindings[run.id]?[targets[index].id]?.app == step.listing.appNames.first else {
+                throw OwnedBrewError("Terminal evidence doesn't match the admitted package.")
+            }
+        }
+        run.terminalState = snapshot.state
         func diagnostic(_ range: Range<Int>) -> String? {
             do { return BrewCommandSupport.diagnosticLine(try logStore.diagnostic(at: log, range: range)) }
             catch { if run.problem == nil { run.problem = "Couldn't read the upgrade log: \(error.localizedDescription)" }; return nil }
         }
         for record in records {
             switch record {
+            case .skipped(let index):
+                guard targets.indices.contains(index), let cask = snapshot.evidence[index] else { throw OwnedBrewError("Invalid Terminal skip.") }
+                let target = targets[index]
+                var step = UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: nil)
+                step.cask = cask
+                run.currentIndex = run.targets.firstIndex { $0.id == target.id }
+                run.steps[target.id] = step
+                run.project(target, step: step, final: .init(observation: target.baseline), terminal: true)
             case .started(let index, _, _, _):
                 guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
                 let id = targets[index].id
@@ -1149,6 +1177,7 @@ public extension TerminalRecovering {
                 let id = targets[index].id
                 let line = diagnostic(from..<to)
                 run.steps[id] = UpgradeStepEvidence(started: true, exitCode: code, seconds: nil, outputRange: from..<to, interrupted: false, timedOut: false, diagnostic: line)
+                run.steps[id]?.cask = snapshot.evidence[index]
             case .launchFailed(let index, let reason, let from, let to):
                 guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
                 run.steps[targets[index].id] = UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: from..<to, interrupted: false, timedOut: false, diagnostic: reason)
@@ -1159,6 +1188,7 @@ public extension TerminalRecovering {
                 guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid interrupted Terminal step.") }
                 let line = diagnostic(from..<to)
                 run.steps[targets[index].id] = UpgradeStepEvidence(started: true, exitCode: code, seconds: nil, outputRange: from..<to, interrupted: true, timedOut: false, diagnostic: line)
+                run.steps[targets[index].id]?.cask = snapshot.evidence[index]
             case .stopped: break
             case .problem(let message), .notice(let message): run.problem = message
             case .completed: break
@@ -1262,7 +1292,7 @@ public extension TerminalRecovering {
                 if let binding {
                     let before = binding.sample(prefix: selected, applications: apps, options: resolved.effective["HOMEBREW_CASK_OPTS"] ?? "",
                                                 admission: admission, observe: read)
-                    if before.valid, before.app?.currency(binding.listing) == .reached {
+                    if before.current(for: binding.listing) {
                         throw CurrentApp(step: CaskStep(listing: binding.listing, before: before, after: nil, skipped: true))
                     }
                     progress.setLaunch(before)

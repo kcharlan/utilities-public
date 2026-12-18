@@ -841,3 +841,182 @@ func terminalFixture_terminalControlCBypassesFullInputQueue(useTermination: Bool
     do { _ = try await task.value; Issue.record("Expected inspection denial") } catch {}
     #expect(try logs.displayText(at: log).contains("synthetic-tail-after-denial"))
 }
+
+enum SyntheticHelperMode: Codable, CaseIterable {
+    case ordinary, options, cancelled, unreleased, interrupted, execFailure, appendFailure, syncFailure, inactive
+}
+
+// Isolate forkpty from the concurrent suite's open command pipes. The
+// helper must reconstruct everything from the same files as a real launch.
+func runSyntheticCaskHelper(store: TerminalHandoffStore, root: URL, mode: SyntheticHelperMode = .ordinary) async throws {
+    let name = store.directory.lastPathComponent
+    _ = try await #require(processExitsWith: .success) { [name = name as String, root = root as URL, mode = mode as SyntheticHelperMode] in
+        let persisted = TerminalHandoffStore(logStore: UpgradeLogStore(home: root), name: name)
+        let expectFailure = [.syncFailure, .appendFailure, .inactive].contains(mode)
+        do {
+            try runCaskQueue(store: persisted, root: root, mode: mode)
+        } catch {
+            guard expectFailure else { throw error }
+            return
+        }
+        if expectFailure { throw OwnedBrewError("Expected a synthetic helper failure.") }
+    }
+}
+
+private func runCaskQueue(store: TerminalHandoffStore, root: URL, mode: SyntheticHelperMode) throws {
+    let boot = try TerminalProcessProbe.bootSession(), own = try TerminalProcessProbe.current()
+    let identity = OwnedBrewRunner.OwnedProcessIdentity(pid: own.pid, seconds: own.seconds + (mode == .inactive ? 1 : 0), micros: own.micros)
+    try #require(try store.resolve(.helper(pid: identity.pid, seconds: identity.seconds, micros: identity.micros), at: Date(), boot: boot))
+    let manifest = try store.readManifest(), log = URL(fileURLWithPath: manifest.log)
+    var logs = UpgradeLogStore(home: root)
+    if mode == .syncFailure { logs.synchronize = { _ in throw POSIXError(.EIO) } }
+    if mode == .appendFailure { try FileManager.default.removeItem(at: log) }
+    let input = Pipe(), output = try FileHandle(forWritingTo: URL(fileURLWithPath: "/dev/null"))
+    defer { try? output.close() }
+    defer { try? input.fileHandleForWriting.close() }
+    var environment = ["HOME": root.path, "PATH": "/usr/bin:/bin"]
+    if mode == .options { environment["HOMEBREW_CASK_OPTS"] = "--language=synthetic" }
+    try runTerminalQueue(manifest: manifest, store: store, cancelled: { false }) { index, args in
+        var published = false, checks = 0
+        return try runStep(index, args: args, manifest: manifest, store: store, logs: logs, log: log,
+                           inheritedEnvironment: environment, cancellationRequested: {
+            if published { checks += 1 }
+            return mode == .cancelled || (mode == .unreleased && published) || (mode == .interrupted && checks > 1)
+        }, afterPublication: { published = true }, displayFD: output.fileDescriptor,
+                           applications: root.appendingPathComponent("Applications"), inputFD: input.fileHandleForReading.fileDescriptor)
+    }
+}
+
+struct TerminalCaskFixture {
+    let root: URL
+    let target: UpgradeTarget
+    let context: TerminalCaskContext
+    let arguments = ["upgrade", "--yes", "--cask", "synthetic-app"]
+
+    init(root: URL, current: Bool = true) throws {
+        self.root = root
+        let rack = root.appendingPathComponent("Caskroom/synthetic-app")
+        let metadata = rack.appendingPathComponent(".metadata")
+        let file = metadata.appendingPathComponent("1/0001/Casks/synthetic-app.json")
+        let contents = root.appendingPathComponent("Applications/Synthetic.app/Contents")
+        for directory in [file.deletingLastPathComponent(), rack.appendingPathComponent("1"), contents] {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        }
+        try Data("{}".utf8).write(to: file)
+        try Data(#"{"source":{"tap":"homebrew/cask"},"uninstall_artifacts":[{"app":["Synthetic.app"]}]}"#.utf8)
+            .write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "example.synthetic", "CFBundleShortVersionString": current ? "2" : "1"],
+                                           format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+        let listing = Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2", autoUpdates: true, appNames: ["Synthetic.app"])
+        let prefix = HomebrewPrefix(root: root)
+        let reader = InstalledReader(prefixes: [prefix], applicationDirectories: [])
+        let evidence = reader.upgradeObservation(listing.name, kind: .cask, prefix: prefix)
+        target = UpgradeTarget(listing: listing, baseline: evidence.observation, caskfile: evidence.caskfile)
+        context = TerminalCaskContext(binding: CaskBinding(listing: listing, app: "Synthetic.app"), target: target)!
+    }
+
+    func manifest(log: URL, executable: String = "/usr/bin/true", count: Int = 1) -> TerminalManifest {
+        TerminalManifest(executable: executable, prefix: root.path, systemConfig: root.appendingPathComponent("missing").path, log: log.path,
+                         arguments: Array(repeating: arguments, count: count), contexts: Array(repeating: context, count: count))
+    }
+}
+
+@Test(arguments: SyntheticHelperMode.allCases) func terminalCaskQueue(_ mode: SyntheticHelperMode) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-helper-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try TerminalCaskFixture(root: root, current: ![.unreleased, .interrupted, .execFailure].contains(mode))
+    let logs = UpgradeLogStore(home: root), log = try logs.reserve(), store = try logs.createTerminalHandoff()
+    let boot = try TerminalProcessProbe.bootSession()
+    try store.writeManifest(fixture.manifest(log: log, executable: mode == .execFailure ? root.appendingPathComponent("missing").path : "/usr/bin/true", count: 2))
+    try store.publish(.init(createdAt: Date(), boot: boot))
+    try await runSyntheticCaskHelper(store: store, root: root, mode: mode)
+    let snapshot = try store.snapshot(boot: boot)
+    let records = snapshot.records
+    switch mode {
+    case .ordinary:
+        #expect(snapshot.evidence[0]?.before.valid == true, "\(String(describing: snapshot.evidence[0]))")
+        #expect(records == [.skipped(index: 0), .skipped(index: 1), .completed])
+        #expect(snapshot.evidence.count == 2)
+    case .cancelled: #expect(records == [.stopped])
+    case .unreleased:
+        #expect(records.suffix(2) == [.notReleased(index: 0), .stopped])
+        #expect(snapshot.evidence.isEmpty)
+    case .execFailure:
+        #expect(records.filter { if case .launchFailed = $0 { true } else { false } }.count == 2)
+        #expect(snapshot.evidence.isEmpty)
+    case .interrupted:
+        #expect(records.last == .stopped && snapshot.evidence.count == 1)
+        #expect(records.contains { if case .interrupted = $0 { true } else { false } })
+    case .options:
+        #expect(snapshot.evidence.count == 2 && snapshot.evidence.values.allSatisfy { !$0.valid && !$0.skipped })
+    case .appendFailure, .syncFailure, .inactive:
+        #expect(snapshot.state == .incomplete)
+        #expect(snapshot.evidence.count == (mode == .inactive ? 0 : 1))
+        guard case .problem = records.last else { Issue.record("Missing problem"); return }
+    }
+}
+
+private func runSyntheticOwner(root: URL, name: String, log: URL) async throws {
+    _ = try await #require(processExitsWith: .success) { [root = root as URL, name = name as String, log = log as URL] in
+        let logs = UpgradeLogStore(home: root), store = TerminalHandoffStore(logStore: logs, name: name)
+        let fixture = try TerminalCaskFixture(root: root, current: false)
+        let boot = try TerminalProcessProbe.bootSession()
+        try store.writeManifest(fixture.manifest(log: log, executable: root.appendingPathComponent("synthetic-brew").path, count: 2))
+        try store.publish(.init(createdAt: Date(), boot: boot))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(15))
+        while ContinuousClock.now < deadline {
+            if case .helper(let pid, _, _) = try store.resolution(), pid != getpid(),
+               case .started = try store.status().first, try store.observe(boot: boot) == .busy {
+                return
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        throw OwnedBrewError("Synthetic owner never observed a live helper and its first child.")
+    }
+}
+
+@Test func terminalCaskHelperOutlivesItsOwner() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-owner-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let logs = UpgradeLogStore(home: root), log = try logs.reserve(), store = try logs.createTerminalHandoff()
+    let boot = try TerminalProcessProbe.bootSession()
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data(#"""
+    #!/bin/sh
+    set -e
+    cd "$HOME"
+    n=0
+    until [ -e owner-gone ]; do
+      n=$((n+1))
+      [ "$n" -lt 400 ] || exit 71
+      sleep 0.05
+    done
+    cp current Applications/Synthetic.app/Contents/Info.plist
+    """#.utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "example.synthetic", "CFBundleShortVersionString": "2"],
+                                       format: .xml, options: 0).write(to: root.appendingPathComponent("current"))
+
+    async let owner: Void = runSyntheticOwner(root: root, name: store.directory.lastPathComponent, log: log)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+    while try !store.hasPending(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+    try #require(try store.hasPending())
+    async let helper: Void = runSyntheticCaskHelper(store: store, root: root)
+    try await owner
+    let during = try store.snapshot(boot: boot)
+    #expect(during.state == .busy && during.records.count == 1 && during.evidence.isEmpty)
+    try Data().write(to: root.appendingPathComponent("owner-gone"))
+    try await helper
+
+    let reopened = TerminalHandoffStore(logStore: logs, name: store.directory.lastPathComponent)
+    let final = try reopened.snapshot(boot: boot)
+    try #require(final.state == .completed && final.records.count == 4)
+    guard case .exited(0, 0, _, _) = final.records[1] else { Issue.record("Expected settled first command"); return }
+    #expect(final.records.suffix(2) == [.skipped(index: 1), .completed])
+    #expect(final.evidence[0]?.before.app?.short == "1")
+    #expect(final.evidence[0]?.after?.app?.short == "2")
+    #expect(final.evidence[1]?.before.app?.short == "2")
+    #expect(final.evidence[1]?.skipped == true)
+    #expect(try reopened.snapshot(boot: boot).evidence == final.evidence)
+}

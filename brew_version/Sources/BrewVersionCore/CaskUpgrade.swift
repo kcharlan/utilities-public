@@ -1,27 +1,38 @@
 import Darwin
 import Foundation
 
-struct AppVersion: Equatable, Sendable {
+struct AppVersion: Codable, Equatable, Sendable {
     let identifier: String
     let short: String
     let build: String?
 
+    // Homebrew cask.rb AUTO_UPDATES_BAD_BUNDLE_VERSIONS (318b920).
+    private static func usable(_ value: String) -> Bool {
+        value != "0" && value != "0.0" && !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var validFields: Bool {
+        !identifier.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            Self.usable(short) && (build.map(Self.usable) ?? true)
+    }
+
     init?(_ data: Data) {
-        guard let fields = InstalledReader.bundleFields(data) else { return nil }
-        func string(_ key: String) -> String? {
-            guard let value = fields[key] as? String,
-                  !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return value
-        }
-        // Homebrew cask.rb AUTO_UPDATES_BAD_BUNDLE_VERSIONS (318b920).
-        func version(_ key: String) -> String? {
-            guard let value = string(key), value != "0", value != "0.0" else { return nil }
-            return value
-        }
-        guard let id = string("CFBundleIdentifier"), let short = version("CFBundleShortVersionString") else { return nil }
+        self.init(fields: InstalledReader.bundleFields(data) ?? [:])
+    }
+
+    static func identifier(in fields: [String: Any]) -> String? {
+        guard let id = fields["CFBundleIdentifier"] as? String,
+              !id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return id
+    }
+
+    init?(fields: [String: Any]) {
+        guard let id = Self.identifier(in: fields),
+              let short = fields["CFBundleShortVersionString"] as? String else { return nil }
         identifier = id
         self.short = short
-        build = version("CFBundleVersion")
+        build = (fields["CFBundleVersion"] as? String).flatMap { Self.usable($0) ? $0 : nil }
+        guard validFields else { return nil }
     }
 
     private static func numeric(_ value: String) -> Bool {
@@ -62,10 +73,17 @@ extension UpgradeObservation {
     }
 }
 
-struct CaskSample: Sendable {
+package struct CaskSample: Codable, Equatable, Sendable {
     let managed: UpgradeObservation
     let app: AppVersion?
     let valid: Bool
+    // Preserve identity even when no usable short version was present.
+    var identifierOnly: String? = nil
+    var identifier: String? { app?.identifier ?? identifierOnly }
+
+    func current(for listing: Listing) -> Bool {
+        valid && app?.currency(listing) == .reached
+    }
 }
 
 /// A fresh matched definition binds one package to one receipt artifact.
@@ -74,14 +92,28 @@ struct CaskBinding: Sendable {
     let listing: Listing
     let app: String
 
+    init(listing: Listing, app: String) {
+        self.listing = listing
+        self.app = app
+    }
+
+    static func concrete(_ version: String) -> Bool {
+        let primary = version.prefix { $0 != "," }.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !primary.isEmpty && primary != "latest"
+    }
+
+    static func validApp(_ name: String) -> Bool {
+        SudoClassifier.plainFileName(name) && name.hasSuffix(".app") && name.count > 4 &&
+            name.rangeOfCharacter(from: .controlCharacters) == nil
+    }
+
     static func artifact(_ data: Data, key: String, applications: URL) -> String? {
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let entries = object[key] as? [[String: Any]] else { return nil }
         let apps = entries.filter { $0["app"] != nil }
         guard apps.count == 1, let entry = apps.first, Set(entry.keys).isSubset(of: ["app", "target"]),
               let args = entry["app"] as? [String], args.count == 1, let name = args.first,
-              SudoClassifier.plainFileName(name), name.hasSuffix(".app"), name.count > 4,
-              name.rangeOfCharacter(from: .controlCharacters) == nil else { return nil }
+              validApp(name) else { return nil }
         if let target = entry["target"] {
             guard target as? String == applications.appendingPathComponent(name).path else { return nil }
         }
@@ -95,8 +127,7 @@ struct CaskBinding: Sendable {
               let name = Self.artifact(definition, key: "artifacts", applications: applications),
               let fresh = try? Listing.decode(definition, kind: .cask, name: target.id.name),
               fresh.autoUpdates, fresh.appNames == [name] else { return nil }
-        let primary = fresh.version.prefix { $0 != "," }.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !primary.isEmpty, primary != "latest" else { return nil }
+        guard Self.concrete(fresh.version) else { return nil }
         listing = fresh
         app = name
         guard matches(prefix, applications: applications, options: options) else { return nil }
@@ -141,24 +172,27 @@ struct CaskBinding: Sendable {
     }
 
     func sample(prefix: HomebrewPrefix, applications: URL, options: String, admission: UpgradeTarget?,
+                matchesAdmission: (UpgradeInstallationEvidence) -> Bool = { _ in true },
                 beforePlistRead: () throws -> Void = {}, observe: (PackageID) -> UpgradeInstallationEvidence) -> CaskSample {
         let id = PackageID(kind: .cask, name: listing.name)
         let first = observe(id)
         func invalid(_ managed: UpgradeObservation) -> CaskSample { .init(managed: managed, app: nil, valid: false) }
-        guard first.observation.managedVersion != nil, first.caskfile != nil,
+        guard first.observation.managedVersion != nil, first.caskfile != nil, matchesAdmission(first),
               admission.map({ $0.baseline == first.observation && $0.caskfile == first.caskfile }) ?? true,
               matches(prefix, applications: applications, options: options) else { return invalid(first.observation) }
         let data: Data?
         do { data = try readBundle(applications, beforeRead: beforePlistRead) }
         catch { return invalid(first.observation) }
-        let version = data.flatMap(AppVersion.init)
+        let fields = data.flatMap(InstalledReader.bundleFields) ?? [:]
+        let version = AppVersion(fields: fields)
         let last = observe(id)
         guard last.observation == first.observation, last.caskfile == first.caskfile else { return invalid(.identityUnverified) }
-        return .init(managed: first.observation, app: version, valid: true)
+        return .init(managed: first.observation, app: version, valid: true,
+                     identifierOnly: version == nil ? AppVersion.identifier(in: fields) : nil)
     }
 }
 
-struct CaskStep: Sendable {
+package struct CaskStep: Codable, Equatable, Sendable {
     let listing: Listing
     let before: CaskSample
     let after: CaskSample?
@@ -166,7 +200,7 @@ struct CaskStep: Sendable {
 
     var valid: Bool {
         guard before.valid, let after, after.valid else { return false }
-        if let old = before.app, let new = after.app { return old.identifier == new.identifier }
+        if let old = before.identifier, let new = after.identifier { return old == new }
         return true
     }
 }

@@ -1837,3 +1837,47 @@ private func syntheticCaskReason(_ artifacts: [[String: Any]], installed: [[Stri
     #expect(consulted.current["other"] == "no")
     try live.finishRun(run)
 }
+
+@Test(arguments: [false, true]) @MainActor func terminalCaskRetryPreparesFreshContextWithoutRoute(_ options: Bool) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-retry-context-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try TerminalCaskFixture(root: root)
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data(#"""
+    #!/bin/sh
+    echo "$1" >> "$HOME/calls"
+    if [ "$1" = info ]; then
+      echo '{"casks":[{"token":"synthetic-app","full_token":"synthetic-app","tap":"homebrew/cask","auto_updates":true,"version":"1","artifacts":[{"app":["Synthetic.app"]}]}]}'
+    fi
+    """#.utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let logs = UpgradeLogStore(home: root)
+    let prefix = HomebrewPrefix(root: root)
+    let reader = InstalledReader(prefixes: [prefix], applicationDirectories: [])
+    var env = ["HOME": root.path]
+    if options { env["HOMEBREW_CASK_OPTS"] = "--no-binaries" }
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: prefix, logStore: logs,
+                                   applications: root.appendingPathComponent("Applications"), environment: env,
+                                   systemConfig: root.appendingPathComponent("missing"), terminalOpener: { command in
+        let store = TerminalHandoffStore(logStore: logs, name: command.deletingLastPathComponent().lastPathComponent)
+        let manifest = try store.readManifest()
+        if options { #expect(manifest.contexts == nil) }
+        else { #expect(manifest.contexts?.first.flatMap { $0 }?.targetVersion == "1") }
+        try await runSyntheticCaskHelper(store: store, root: root)
+    }, observe: { reader.upgradeObservation($0.name, kind: $0.kind, prefix: prefix) })
+    let omitted = UpgradeTarget(listing: Listing(name: PackageName("synthetic-absent")!, kind: .formula, version: "1"), baseline: .absent)
+    let run = try await upgrader.beginRun(scope: .retry(UUID()), targets: [omitted, fixture.target])
+    _ = try await upgrader.update(run)
+    try await upgrader.startInTerminal(run)
+    for _ in 0..<2 {
+        try await upgrader.terminalProgress(run)
+        #expect(run.terminalState == .completed)
+        #expect(run.steps.count == 1 && run.steps[omitted.id] == nil)
+        if options { #expect(run.steps[fixture.target.id]?.exitCode == 0) }
+        else { #expect(run.outcomes[fixture.target.id] == .alreadyCurrent && run.currentIndex == 1) }
+    }
+    #expect(try String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8) == (options ? "update\ninfo\nupgrade\n" : "update\ninfo\n"))
+    #expect(try logs.terminalHandoffs().count == 1)
+    try await upgrader.finishTerminal(run)
+    #expect(try logs.terminalHandoffs().isEmpty)
+}

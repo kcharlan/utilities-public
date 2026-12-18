@@ -3261,3 +3261,24 @@ A no-follow read by full path still follows replaced parent directories.
 Open each directory relative to its parent and verify that each descriptor
 still names the same directory after reading. Keep alternate-prefix diagnostics
 at admission so a missing selected installation cannot trigger another search.
+
+In a Terminal handoff, compare the saved caskfile identity relative to the
+verified rack. Foundation can enumerate a file under a different spelling of
+the same temporary prefix. Let the selected-prefix reader verify the rack and
+choose its current file again. Never use a path from the handoff to open it.
+Publish a skip before writing its transcript line so a log failure cannot
+erase that decision or give the next package credit.
+
+Run the synthetic Terminal queue in a Swift Testing exit-test process.
+Its gated PTY child can otherwise inherit open pipe writers from concurrent
+info commands before exec, delaying EOF and making complete data look
+truncated. Separate owner and helper processes also let the test verify
+that a claimed queue still finishes after its owner exits.
+
+A forced Terminal retry can suspend for fresh metadata after the controller
+has checked for Quit. Check the run's cancellation flag again between that
+read and handoff publication. Keep waiting for the read to settle on Quit.
+
+An unusable short version does not erase a readable bundle identifier.
+Preserve the identifier through the helper status and compare identities
+before allowing receipt changes to establish progress on either route.
