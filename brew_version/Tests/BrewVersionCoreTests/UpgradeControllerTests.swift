@@ -944,3 +944,214 @@ extension UpgradeControllerTests {
         #expect((controller.state.watched[0].alertPendingSince != nil) == ambiguous)
     }
 }
+
+private final class SettledThrowRunner: OwnedCommandRunning, Sendable {
+    private let owned = OwnedBrewRunner()
+    func interrupt() { owned.interrupt() }
+    func run(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval?, validateEnvironment: @escaping @Sendable ([String: String]) throws -> [String: String], onProblem: @escaping @Sendable (String) -> Void, sink: @escaping @Sendable (ProcessBrewRunner.Stream, Data) throws -> Void) async throws -> OwnedBrewRunner.Result {
+        try await owned.run(executable: executable, arguments: arguments, environment: environment, timeout: timeout, validateEnvironment: validateEnvironment, onProblem: onProblem, sink: sink)
+    }
+    func run(executable: URL, arguments: [String], environment: [String: String], timeout: TimeInterval?, validateEnvironment: @escaping @Sendable ([String: String]) throws -> [String: String], onProblem: @escaping @Sendable (String) -> Void, progress: @escaping @Sendable (OwnedCommandProgress) -> Void, sink: @escaping @Sendable (ProcessBrewRunner.Stream, Data) throws -> Void) async throws -> OwnedBrewRunner.Result {
+        let result = try await owned.run(executable: executable, arguments: arguments, environment: environment, timeout: timeout, validateEnvironment: validateEnvironment, onProblem: onProblem, progress: progress, sink: sink)
+        if arguments.first == "upgrade" { throw POSIXError(.EIO) }
+        return result
+    }
+}
+
+private enum QueueScenario: CaseIterable { case mixed, blankPrimary, single, settledThrow, skipped, saveFailure, eventFailure, stop, appendFailure, syncFailure, commandSync, headerFailure }
+
+private final class CaskValidationGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    let release = DispatchSemaphore(value: 0)
+    var waiting: Bool { lock.withLock { count == 4 } }
+    func observe() {
+        // Admission, preparation, route preflight, then the launch guard.
+        let hold = lock.withLock { count += 1; return count == 4 }
+        if hold { _ = release.wait(timeout: .now() + 10) }
+    }
+}
+
+@Test(arguments: QueueScenario.allCases) @MainActor private func queuedSelfUpdatingCasksUseObservedProgress(_ scenario: QueueScenario) async throws {
+    let fixture = WatchFixture(); defer { fixture.clean() }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-self-update-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let apps = root.appendingPathComponent("Applications"), prefix = HomebrewPrefix(root: root)
+    let reader = InstalledReader(prefixes: [prefix], applicationDirectories: [apps])
+    var state = AppState.initial, records: [String] = []
+    let names = ["synthetic-a", "synthetic-b", "synthetic-c"]
+    func plist(_ version: String) throws -> Data {
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleShortVersionString": version, "CFBundleIdentifier": "example.synthetic"], format: .xml, options: 0)
+    }
+    for name in names {
+        let rack = root.appendingPathComponent("Caskroom/\(name)")
+        let metadata = rack.appendingPathComponent(".metadata")
+        let casks = metadata.appendingPathComponent("1/0001/Casks")
+        let contents = apps.appendingPathComponent("\(name).app/Contents")
+        for url in [casks, rack.appendingPathComponent("1"), contents] {
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        }
+        let artifacts = #"[{"app":["\#(name).app"]}]"#
+        try Data(#"{"artifacts":\#(artifacts)}"#.utf8).write(to: casks.appendingPathComponent("\(name).json"))
+        try Data(#"{"source":{"tap":"homebrew/cask"},"uninstall_flight_blocks":false,"uninstall_artifacts":\#(artifacts)}"#.utf8).write(to: metadata.appendingPathComponent("INSTALL_RECEIPT.json"))
+        let behind = [.mixed, .settledThrow, .commandSync, .headerFailure].contains(scenario)
+        try plist(behind ? "1" : "2").write(to: contents.appendingPathComponent("Info.plist"))
+        let fresh = scenario == .blankPrimary ? (name == "synthetic-a" ? ",42" : "  ,42") : "2"
+        records.append(#"{"token":"\#(name)","full_token":"\#(name)","tap":"homebrew/cask","version":"\#(fresh)","auto_updates":true,"old_tokens":[],"depends_on":{},"artifacts":\#(artifacts)}"#)
+        let listing = Listing(name: PackageName(name)!, kind: .cask, version: name == "synthetic-c" ? "2" : "3", autoUpdates: true, appNames: ["\(name).app"])
+        var entry = baseline(listing, installed: .init(version: "1", source: .appBundle))
+        entry.alertPendingSince = Date(timeIntervalSince1970: 1)
+        state.watched.append(entry)
+    }
+    if scenario == .single {
+        state.watched[0].skippedRelease = state.watched[0].lastListing.map(ReleaseID.init)
+        records = [records[2]]
+    }
+    try fixture.store.save(state)
+    try plist("2").write(to: root.appendingPathComponent("current"))
+    let script = root.appendingPathComponent("synthetic-brew")
+    try Data("""
+    #!/bin/sh
+    set -e
+    cd "$HOME"
+    case "$1" in
+      info) echo '{"casks":[\(records.joined(separator: ","))]}' ;;
+      upgrade)
+        echo "$4" >> calls
+        echo "processed $4"
+        case "$4" in
+          synthetic-a)
+            cp current Applications/synthetic-b.app/Contents/Info.plist
+            cd Caskroom/synthetic-a
+            mkdir -p 2 .metadata/2/0002
+            cp -R .metadata/1/0001/Casks .metadata/2/0002/ ;;
+          synthetic-c)
+            cp current Applications/synthetic-c.app/Contents/Info.plist
+            cp current Applications/synthetic-a.app/Contents/Info.plist ;;
+        esac ;;
+    esac
+    """.utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let gated = [.stop, .appendFailure, .headerFailure, .syncFailure, .commandSync].contains(scenario)
+    let gate = CaskValidationGate()
+    var transcript = UpgradeLogStore(home: root)
+    let synchronize = transcript.synchronize
+    if scenario == .syncFailure || scenario == .commandSync {
+        transcript.synchronize = { fd in
+            if gate.waiting || FileManager.default.fileExists(atPath: root.appendingPathComponent("fail-sync").path) {
+                throw POSIXError(.EIO)
+            }
+            try synchronize(fd)
+        }
+    }
+    let upgrader = LiveBrewUpgrader(executable: script, prefix: prefix, logStore: transcript, applications: apps, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), runnerFactory: {
+        if scenario == .settledThrow { return SettledThrowRunner() }
+        return OwnedBrewRunner()
+    }) {
+        if gated, $0.name.rawValue == "synthetic-a" { gate.observe() }
+        return reader.upgradeObservation($0.name, kind: $0.kind, prefix: prefix)
+    }
+    let log = FieldRecorder()
+    let failures = IOFailures()
+    if scenario == .saveFailure { failures.operation = "replace" }
+    let store = WatchStore(fileURL: fixture.file, io: failures.io)
+    let broken = scenario == .eventFailure ? EventLog(directory: script) : nil
+    let events: any EventLogging = broken.map { $0 as any EventLogging } ?? log
+    let controller = WatchController(transport: StubTransport([:]), installed: reader, store: store, notifier: RecordingNotifier(), log: events, upgrader: upgrader)
+    await controller.recoverTerminalHandoffs()
+    let ids = names.map { PackageID(kind: .cask, name: PackageName($0)!) }
+    let work = Task { await controller.upgrade(scenario == .single ? .package(ids[2]) : .all) }
+    if gated {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !gate.waiting && ContinuousClock.now < deadline { await Task.yield() }
+        defer { gate.release.signal() }
+        try #require(gate.waiting)
+        switch scenario {
+        case .stop: controller.stopUpgrade()
+        case .appendFailure, .headerFailure: try FileManager.default.removeItem(at: #require(controller.upgradeRun?.logURL))
+        case .syncFailure, .commandSync: try Data().write(to: root.appendingPathComponent("fail-sync"))
+        default: break
+        }
+    }
+    await work.value
+    let run = try #require(controller.upgradeRun)
+    try #require(run.route == .silent)
+    let marker = root.appendingPathComponent("calls")
+    if scenario == .blankPrimary {
+        let calls = try String(contentsOf: marker, encoding: .utf8)
+        #expect(calls == "synthetic-a\nsynthetic-b\nsynthetic-c\n")
+        #expect(run.steps.values.allSatisfy { $0.cask == nil })
+        #expect(run.outcomes[ids[0]] == .upgraded(to: "2"))
+        #expect(run.outcomes[ids[1]] == .nothingToUpgrade(nil))
+        return
+    }
+    if scenario != .mixed {
+        if scenario == .single {
+            #expect(run.displayedSummary == "synthetic-c is already up to date.")
+            #expect(controller.state.watched[0].skippedRelease != nil)
+            #expect(controller.state.watched[1].alertPendingSince != nil)
+            #expect(controller.state.watched[2].alertPendingSince == nil)
+            return
+        }
+        if scenario == .commandSync || scenario == .settledThrow {
+            #expect(run.problem != nil && run.steps.count == 1)
+            #expect(run.steps[ids[0]]?.cask?.after?.managed == .verified(version: "2"))
+            #expect(run.outcomes[ids[0]] == .completedUnverified)
+            return
+        }
+        #expect(!FileManager.default.fileExists(atPath: marker.path))
+        if scenario == .stop || scenario == .headerFailure {
+            #expect(run.steps.isEmpty && run.problem != nil)
+            #expect(run.outcomes[ids[0]] == .notAttempted)
+            return
+        }
+        #expect(run.outcomes[ids[0]] == .alreadyCurrent)
+        if scenario == .syncFailure || scenario == .appendFailure {
+            #expect(run.steps.count == 1 && run.problem != nil && run.preparationRetry)
+            #expect(controller.retryTargets.map(\.name) == ids.dropFirst().map(\.name))
+            #expect(run.outcomes[ids[1]] == .notAttempted)
+            return
+        }
+        #expect(run.steps.count == 3 && run.problem == nil)
+        #expect(run.displayedSummary == "Upgraded 0 of 3. 3 unchanged.")
+        if let broken {
+            await broken.flush()
+            #expect(broken.lastWriteError != nil)
+        } else {
+            #expect(log.fields("upgrade.end")["unchanged"] == .int(3))
+            #expect(log.fields("upgrade.step")["reason"] == .string("current-at-launch"))
+            #expect(log.fields("upgrade.step")["ms"] == nil && log.fields("upgrade.step")["exit"] == nil)
+        }
+        if scenario == .saveFailure {
+            #expect(controller.persistenceIssue == .saveFailure)
+            #expect(controller.state.watched[2].installed?.version == "1")
+        } else {
+            #expect(controller.state.watched[2].alertPendingSince == nil)
+            #expect(controller.state.watched[1].alertPendingSince != nil)
+            #expect(controller.state.watched[1].isAmber)
+        }
+        return
+    }
+    let calls = try String(contentsOf: marker, encoding: .utf8)
+    let bytes = try Data(contentsOf: #require(run.logURL))
+    let text = String(decoding: bytes, as: UTF8.self)
+    #expect(text.contains("synthetic-b: Already up to date"))
+    #expect(!text.contains("$ brew upgrade --yes --cask synthetic-b"))
+    let skipped = try #require(run.steps[ids[1]])
+    #expect(!skipped.started && skipped.seconds == nil && skipped.outputRange == nil && skipped.diagnostic == nil && skipped.exitCode == nil)
+    for index in [0, 2] {
+        let range = try #require(run.steps[ids[index]]?.outputRange)
+        #expect(String(decoding: bytes[range], as: UTF8.self) == "processed \(names[index])\n")
+    }
+    #expect(log.fields("upgrade.end")["upgraded"] == .int(1))
+    #expect(log.fields("upgrade.end")["unchanged"] == .int(1))
+    #expect(log.fields("upgrade.end")["unverified"] == .int(1))
+    #expect(log.fields("upgrade.step")["shortAfter"] == .string("2"))
+    #expect(run.steps[ids[0]]?.logFields()["managedOnly"] == .bool(true))
+    #expect(!calls.contains("synthetic-b"))
+    #expect(run.outcomes[ids[0]] != .upgraded(to: "2"))
+    #expect(calls == "synthetic-a\nsynthetic-c\n")
+    #expect(run.outcomes[ids[0]] == .completedUnverified)
+    #expect(run.outcomes[ids[1]]?.rowText == "Already up to date")
+    #expect(run.outcomes[ids[2]] == .upgraded(to: "2"))
+}

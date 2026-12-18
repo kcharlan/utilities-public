@@ -6,6 +6,25 @@ import Testing
 @testable import BrewVersion
 
 @MainActor struct UpgradePresentationTests {
+    @Test func currentCaskResultsAndRetryUseTheCommittedStep() {
+        let listing = Listing(name: PackageName("synthetic-cask")!, kind: .cask, version: "2,42")
+        let target = UpgradeTarget(listing: listing, baseline: .verified(version: "2,900"))
+        let run = UpgradeRun(scope: .all, targets: [target])
+        run.phase = .finished
+        var step = UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: nil)
+        step.cask = CaskStep(listing: listing, before: .init(managed: target.baseline, app: nil, valid: true), after: nil, skipped: true)
+        run.steps[target.id] = step
+        run.outcomes[target.id] = .alreadyCurrent
+        #expect(upgradeRowText(run, id: target.id) == "Already up to date")
+        #expect(upgradeStripText(run) == "synthetic-cask is already up to date.")
+        run.problem = "Synthetic log failure"
+        #expect(upgradeRetryTitle(run) == "Try again")
+        run.problem = nil
+        run.decisionReasons[target.id] = "app-build"
+        run.outcomes[target.id] = .upgraded(to: "2 (build 42)")
+        #expect(upgradeRowText(run, id: target.id) == "Upgraded to 2 (build 42)")
+        #expect(upgradeStripText(run) == "Upgraded synthetic-cask to 2 (build 42).")
+    }
     @Test func caskResultsKeepVerifiedVersions() {
         let listing = Listing(name: PackageName("synthetic-app")!, kind: .cask, version: "2.1,42")
         let target = UpgradeTarget(listing: listing, baseline: .verified(version: "2.1,41"))

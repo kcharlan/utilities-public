@@ -370,3 +370,97 @@ struct InstalledReaderTests {
         if case .absent = reader.verifiedDisplay(name, kind: kind, listing: nil) {} else { Issue.record("Expected only a different identity to be absent") }
     }
 }
+
+func syntheticAppVersion(_ short: String, build: Any? = nil, id: String = "example.synthetic") throws -> AppVersion? {
+    var fields: [String: Any] = ["CFBundleIdentifier": id, "CFBundleShortVersionString": short]
+    fields["CFBundleVersion"] = build
+    return AppVersion(try PropertyListSerialization.data(fromPropertyList: fields, format: .binary, options: 0))
+}
+
+@Test func bundleUpgradeRequiresIdentifierAndExcludesHomebrewSentinels() throws {
+    for value in ["", " ", "0", "0.0"] {
+        #expect(try syntheticAppVersion(value) == nil)
+        #expect(try syntheticAppVersion("1", build: value)?.build == nil)
+    }
+    #expect(try syntheticAppVersion("1", id: "  ") == nil)
+    #expect(try syntheticAppVersion("1", build: 7)?.build == nil)
+    #expect(AppVersion(Data("not a plist".utf8)) == nil)
+}
+
+@Test func bundleUpgradeRevalidatesReceiptPathsAndPrefix() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-bundle-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let prefix = HomebrewPrefix(root: root), other = HomebrewPrefix(root: root.appendingPathComponent("another"))
+    let apps = root.appendingPathComponent("Applications")
+    let bundle = apps.appendingPathComponent("Synthetic.app"), contents = bundle.appendingPathComponent("Contents")
+    let plist = contents.appendingPathComponent("Info.plist")
+    let name = PackageName("synthetic-app")!
+    let artifact = #"[{"app":["Synthetic.app"]}]"#
+    let definition = Data(#"{"auto_updates":true,"version":"2","artifacts":\#(artifact)}"#.utf8)
+    let receipt = Data(#"{"source":{"tap":"homebrew/cask"},"uninstall_artifacts":\#(artifact)}"#.utf8)
+    let metadata = root.appendingPathComponent("Caskroom/synthetic-app/.metadata")
+    for location in [prefix, other] {
+        let rack = location.root.appendingPathComponent("Caskroom/synthetic-app")
+        let casks = rack.appendingPathComponent(".metadata/1/0001/Casks")
+        try FileManager.default.createDirectory(at: casks, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rack.appendingPathComponent("1"), withIntermediateDirectories: true)
+        try definition.write(to: casks.appendingPathComponent("synthetic-app.json"))
+        try receipt.write(to: rack.appendingPathComponent(".metadata/INSTALL_RECEIPT.json"))
+    }
+    let reader = InstalledReader(prefixes: [other, prefix], applicationDirectories: [other.root, apps])
+    let first = reader.upgradeObservation(name, kind: .cask, prefix: prefix)
+    let target = UpgradeTarget(listing: Listing(name: name, kind: .cask, version: "3"), baseline: first.observation, caskfile: first.caskfile)
+    let binding = try #require(CaskBinding(target: target, definition: definition, prefix: prefix, applications: apps, options: "", observation: first))
+    for raw in [",42", "   ,42", "latest,42"] {
+        let malformed = Data(#"{"auto_updates":true,"version":"\#(raw)","artifacts":\#(artifact)}"#.utf8)
+        #expect(CaskBinding(target: target, definition: malformed, prefix: prefix, applications: apps, options: "", observation: first) == nil)
+    }
+    func sample(options: String = "") -> CaskSample {
+        binding.sample(prefix: prefix, applications: apps, options: options, admission: target) {
+            reader.upgradeObservation($0.name, kind: .cask, prefix: prefix)
+        }
+    }
+    try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+    let fields = ["CFBundleIdentifier": "example.synthetic", "CFBundleShortVersionString": "2"]
+    let data = try PropertyListSerialization.data(fromPropertyList: fields, format: .xml, options: 0)
+    try FileManager.default.createDirectory(at: other.root.appendingPathComponent("Synthetic.app/Contents"), withIntermediateDirectories: true)
+    try data.write(to: other.root.appendingPathComponent("Synthetic.app/Contents/Info.plist"))
+    #expect(sample().valid && sample().app == nil)
+    try data.write(to: plist)
+    #expect(sample().app?.short == "2")
+    #expect(!sample(options: "--appdir=/synthetic-other").valid)
+    for url in [bundle, contents, plist] {
+        let moved = root.appendingPathComponent("moved")
+        try FileManager.default.moveItem(at: url, to: moved)
+        try FileManager.default.createSymbolicLink(at: url, withDestinationURL: moved)
+        #expect(!sample().valid)
+        try FileManager.default.removeItem(at: url)
+        try FileManager.default.moveItem(at: moved, to: url)
+    }
+    for directory in [bundle, contents] {
+        let displaced = root.appendingPathComponent("displaced")
+        let replacement = other.root.appendingPathComponent(directory == bundle ? "Synthetic.app" : "Synthetic.app/Contents")
+        let replaced = binding.sample(prefix: prefix, applications: apps, options: "", admission: target, beforePlistRead: {
+            try FileManager.default.moveItem(at: directory, to: displaced)
+            try FileManager.default.createSymbolicLink(at: directory, withDestinationURL: replacement)
+        }, observe: { _ in first })
+        #expect(!replaced.valid && replaced.app == nil)
+        try FileManager.default.removeItem(at: directory)
+        try FileManager.default.moveItem(at: displaced, to: directory)
+    }
+    var calls = 0
+    let changed = binding.sample(prefix: prefix, applications: apps, options: "", admission: target) { _ in
+        calls += 1
+        return calls == 1 ? first : reader.upgradeObservation(name, kind: .cask, prefix: other)
+    }
+    #expect(!changed.valid && changed.managed == .identityUnverified)
+    let config = metadata.appendingPathComponent("config.json")
+    try Data(#"{"explicit":{"appdir":"/synthetic-elsewhere"}}"#.utf8).write(to: config)
+    #expect(!sample().valid)
+    try FileManager.default.removeItem(at: config)
+    let file = metadata.appendingPathComponent("INSTALL_RECEIPT.json")
+    try Data(#"{"source":{"tap":"homebrew/cask"},"uninstall_artifacts":[]}"#.utf8).write(to: file)
+    #expect(!sample().valid)
+    try Data(#"{"source":{"tap":"synthetic/other"}}"#.utf8).write(to: file)
+    #expect(!sample().valid)
+}

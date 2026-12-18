@@ -124,7 +124,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     public var retryTargets: [Listing] {
         guard let run = upgradeRun, run.phase == .finished else { return [] }
         let candidates: [UpgradeTarget]
-        if run.problem != nil && run.steps.isEmpty { candidates = run.targets }
+        if run.preparationRetry { candidates = run.targets.filter { run.steps[$0.id]?.cask?.skipped != true } }
         else { candidates = run.targets.filter { target in
             guard target.id.kind == .cask, let outcome = run.outcomes[target.id] else { return false }
             switch outcome { case .failed, .needsPassword: return true; default: return false }
@@ -300,7 +300,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             guard upgradeRun?.id == id, upgradeRun?.phase == .finished else { return }
             isRetry = true
         } else { isRetry = false }
-        let preparationRetry = upgradeRun.map { $0.problem != nil && $0.steps.isEmpty } ?? false
+        let preparationRetry = upgradeRun?.preparationRetry ?? false
         let terminalRetry = isRetry && !preparationRetry
         switch scope {
         case .all: selected = upgradeTargets
@@ -358,9 +358,11 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         for target in run.targets {
             var fields: [String: LogValue] = ["name": .string(target.id.name.rawValue), "kind": .string(target.id.kind.rawValue), "outcome": .string((run.outcomes[target.id] ?? .notAttempted).rowText)]
             if let step = run.steps[target.id] {
+                fields.merge(step.logFields()) { _, new in new }
                 if let exit = step.exitCode { fields["exit"] = .int(Int(exit)) }
                 if run.route == .silent, let seconds = step.seconds { fields["ms"] = .int(Int(seconds * 1000)) }
             }
+            fields["reason"] = .string(run.decisionReasons[target.id] ?? "no-step")
             log.record("upgrade.step", fields)
         }
         var end: [String: LogValue] = ["ms": .int(max(0, Int(now().timeIntervalSince(run.startedAt) * 1000))), "summary": .string(summary), "targets": .int(run.targets.count)]
@@ -372,7 +374,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             case .failed: key = "failed"
             case .needsPassword: key = "password"
             case .completedUnverified: key = "unverified"
-            case .nothingToUpgrade: key = "unchanged"
+            case .nothingToUpgrade, .alreadyCurrent: key = "unchanged"
             case .notAttempted: key = "notAttempted"
             }
             counts[key, default: 0] += 1
@@ -424,7 +426,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
                     run.steps[target.id] = step
                     if step.interrupted { upgradeCancelled = true }
                     let after = await upgrader.observe(target.id)
-                    run.outcomes[target.id] = UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: false, exitCode: step.exitCode, diagnostic: step.diagnostic, before: target.baseline, after: after.observation, noSudoRefusal: step.noSudoRefusal)
+                    run.project(target, step: step, final: after, terminal: false)
                 }
                 _ = await finalizeUpgradeEvidence(run, admitted: admitted, terminal: false, upgrader: upgrader)
                 try upgrader.finishRun(run)
@@ -456,7 +458,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         for target in admitted where target.isAdmitted {
             guard let step = run.steps[target.id] else { continue }
             let after = await upgrader.observe(target.id)
-            run.outcomes[target.id] = UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: terminal, exitCode: step.exitCode, diagnostic: step.diagnostic, before: target.baseline, after: after.observation, noSudoRefusal: step.noSudoRefusal)
+            run.project(target, step: step, final: after, terminal: terminal)
         }
         return await reconcileAfterUpgrade()
     }

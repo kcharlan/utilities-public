@@ -2,7 +2,7 @@ import SwiftUI
 import BrewVersionCore
 
 @MainActor func upgradeRetryTitle(_ run: UpgradeRun) -> String {
-    run.problem != nil && run.steps.isEmpty ? "Try again" : "Run in Terminal"
+    run.preparationRetry ? "Try again" : "Run in Terminal"
 }
 @MainActor func upgradeShowsOutput(_ run: UpgradeRun) -> Bool { run.phase != .preparing && run.logURL != nil }
 @MainActor func recoveryOutputAction(_ recovery: TerminalRecovery, show: @escaping (URL?) -> Void) -> (() -> Void)? {

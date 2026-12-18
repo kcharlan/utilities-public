@@ -487,6 +487,20 @@ controlled in Terminal. **Try again** repeats still-installed targets when an
 attempt failed before package work. **Run in Terminal** retries still-installed
 casks that failed or refused without a password.
 
+**Self-updating apps.** For silent upgrades, Brew Version checks the app just
+before its turn when fresh Homebrew metadata and the selected installation's
+receipt identify one matching app in `/Applications`. A current or newer app
+shows **Already up to date**. Its command is skipped and Homebrew's record
+stays as it was. **Try again** leaves completed skips out of the retry.
+
+If the command runs, Brew Version compares the app's short version and build
+before and after it. A successful upgrade reports the observed change, even
+when the app updated itself. If the app still trails the target, a changed
+Homebrew record alone leaves the result unverified. Missing bundle fields
+can instead require a comparison of the verified Homebrew records. Watches
+and Other updates refresh after the queue settles. A newer website listing
+can still show an available update.
+
 **What runs without Terminal.** Formulae always upgrade silently. A cask does
 when both its new definition and its installed definition only place apps and
 app suites, fonts, command-line tools, manual pages and shell completions (including
@@ -701,6 +715,12 @@ provides **Show log in Finder**. For example, read recent events with:
 ```sh
 jq . "$HOME/Library/Logs/Brew Version/events.jsonl"
 ```
+
+Each `upgrade.step` includes a decision reason. For a matched self-updating
+app, the event includes the target version and available short versions,
+builds and managed versions before and after the command. `managedOnly`
+marks a changed Homebrew version with identical readable app versions.
+A skipped step has no exit code or duration.
 
 For watched and installed casks, `version.compacted` records recognized
 compound formats and `version.unrecognized` records formats left intact.

@@ -3247,3 +3247,17 @@ and a 1 MiB minimum. Each wrapper's tests stage multibyte HTML that crosses
 the limit in bytes alone. They check installation and unchanged repeats,
 require the mismatch diagnostic for a one-byte edit, and verify that a
 shortened working copy also leaves the installed page and backups untouched.
+
+## 2026-12-18 — Check a self-updating app at its turn in the queue
+
+Brew Version could run a stale upgrade after an app caught up, then credit
+a Homebrew receipt change even when the app stayed behind. Bind the fresh
+definition to the selected receipt and sample the same app immediately
+before and after each command. Keep missing bundle fields distinct from
+contradictory identity evidence. Freeze results before transcript writes
+and later dependency changes, then reconcile the watch list independently.
+
+A no-follow read by full path still follows replaced parent directories.
+Open each directory relative to its parent and verify that each descriptor
+still names the same directory after reading. Keep alternate-prefix diagnostics
+at admission so a missing selected installation cannot trigger another search.

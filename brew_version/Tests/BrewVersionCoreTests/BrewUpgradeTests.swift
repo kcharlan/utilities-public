@@ -1732,3 +1732,108 @@ private func syntheticCaskReason(_ artifacts: [[String: Any]], installed: [[Stri
     reported[2]["target"] = prefix.appendingPathComponent("bin/synthetic").path
     #expect(try syntheticCaskReason(reported, installed: bundled, stage: stage, destinations: destinations) == nil)
 }
+
+@Test func boundCaskUsesOnlySimpleUnambiguousAppArtifacts() throws {
+    func artifact(_ entries: [[String: Any]]) throws -> String? {
+        CaskBinding.artifact(try JSONSerialization.data(withJSONObject: ["artifacts": entries]), key: "artifacts",
+                             applications: URL(fileURLWithPath: "/Applications"))
+    }
+    let good = ["app": ["Synthetic.app"]]
+    #expect(try artifact([good, ["binary": ["example"]]]) == "Synthetic.app")
+    #expect(try artifact([["app": ["Synthetic.app"], "target": "/Applications/Synthetic.app"]]) == "Synthetic.app")
+    #expect(try artifact([good, good]) == nil)
+    #expect(try artifact([good, ["app": 1]]) == nil)
+    #expect(try artifact([["app": ["Synthetic.app", ["target": "Other.app"]]]]) == nil)
+    #expect(try artifact([["app": ["Synthetic.app"], "target": "/Applications/Other.app"]]) == nil)
+    for name in ["", ".app", "Synthetic", "~/Synthetic.app", "../Synthetic.app", "Synthetic\n.app", "Synthetic\0.app"] {
+        #expect(try artifact([["app": [name]]]) == nil)
+    }
+}
+
+@Test func boundCaskCurrencyRequiresComparableComponents() throws {
+    let app = try #require(try syntheticAppVersion("2.1", build: "20"))
+    func compare(_ version: String, aligned: Bool = false) -> AppVersion.Currency {
+        app.currency(Listing(name: PackageName("synthetic")!, kind: .cask, version: version), managedAfter: aligned ? version : nil)
+    }
+    for value in ["2.1", "2.0,hash", "2.1,20", "2.1,21,19"] { #expect(compare(value) == .reached) }
+    for value in ["2.2,hash", "2.1,21,22"] { #expect(compare(value) == .behind) }
+    for value in ["2.1,", "2.1,20,", "2.1,19,abc", "2.1,10.0", "2.1.0", "2.１", "2..1", "v2.1"] {
+        #expect(compare(value, aligned: true) == .unknown)
+    }
+    #expect(compare("2.1,opaque") == .unknown)
+    #expect(compare("2.1,opaque", aligned: true) == .reached)
+}
+
+@Test func boundCaskDecisionFreezesBothObservations() throws {
+    let file = URL(fileURLWithPath: "/synthetic.json")
+    let name = PackageName("synthetic")!
+    let listing = Listing(name: name, kind: .cask, version: "2")
+    let target = UpgradeTarget(listing: listing, baseline: .verified(version: "1"), caskfile: file)
+    let final = UpgradeInstallationEvidence(observation: .verified(version: "9"), caskfile: file)
+    let one = try syntheticAppVersion("1"), two = try syntheticAppVersion("2")
+    func step(_ before: AppVersion?, _ after: AppVersion?, managed: UpgradeObservation = .verified(version: "2"),
+              valid: Bool = true, exit: Int32 = 0, timeout: Bool = false, skipped: Bool = false) -> UpgradeStepEvidence {
+        var evidence = UpgradeStepEvidence(started: !skipped, exitCode: skipped ? nil : exit, seconds: nil, outputRange: nil,
+                                           interrupted: false, timedOut: timeout, diagnostic: nil)
+        evidence.cask = CaskStep(listing: listing, before: .init(managed: target.baseline, app: before, valid: valid),
+                                 after: .init(managed: managed, app: after, valid: valid), skipped: skipped)
+        return evidence
+    }
+    func outcome(_ evidence: UpgradeStepEvidence, _ proof: UpgradeInstallationEvidence? = nil) -> UpgradeOutcome {
+        UpgradeDecision.decide(target: target, step: evidence, final: proof ?? final, terminal: false).outcome
+    }
+    for changed in [true, false] {
+        let managed = UpgradeObservation.verified(version: changed ? "2" : "1")
+        let expected = changed ? UpgradeOutcome.upgraded(to: "2") : .nothingToUpgrade(nil)
+        #expect(outcome(step(nil, two, managed: managed)) == expected)
+        #expect(outcome(step(one, nil, managed: managed)) == expected)
+        #expect(outcome(step(nil, nil, managed: managed)) == expected)
+        #expect(outcome(step(nil, one, managed: managed)) == .completedUnverified)
+    }
+    #expect(outcome(step(two, two)) == .alreadyCurrent)
+    #expect(outcome(step(one, one)) == .completedUnverified)
+    #expect(step(one, one).logFields()["managedOnly"] == .bool(true))
+    #expect(step(one, one, valid: false).logFields()["managedOnly"] == nil)
+    #expect(outcome(step(one, two)) == .upgraded(to: "2"))
+    #expect(outcome(step(one, two, valid: false)) == .completedUnverified)
+    #expect(outcome(step(one, two, timeout: true)) == .failed("Upgrade stopped"))
+    #expect(outcome(step(one, two, exit: 4)) == .failed("Homebrew exited with status 4."))
+    #expect(outcome(step(one, two, managed: .absent, valid: false)) == .failed("The installation is absent."))
+    #expect(outcome(step(one, two, managed: .differentIdentity, valid: false)) == .failed("The installation has a different identity."))
+    #expect(outcome(step(one, two), .init(observation: .verified(version: "9"))) == .completedUnverified)
+    #expect(outcome(step(two, nil, skipped: true), .init(observation: .absent)) == .alreadyCurrent)
+    #expect(outcome(step(one, try syntheticAppVersion("2", id: "example.other"))) == .completedUnverified)
+    #expect(outcome(step(try syntheticAppVersion("3"), two)) == .completedUnverified)
+    #expect(outcome(step(try syntheticAppVersion("1.0"), two)) == .completedUnverified)
+    #expect(outcome(step(one, try syntheticAppVersion("opaque"))) == .completedUnverified)
+    let build = try syntheticAppVersion("2", build: "42"), prior = try syntheticAppVersion("2", build: "41")
+    #expect(outcome(step(prior, build)) == .upgraded(to: "2 (build 42)"))
+    #expect(outcome(step(build, prior)) == .completedUnverified)
+    #expect(outcome(step(build, build)) == .alreadyCurrent)
+    #expect(outcome(step(two, build)) == .completedUnverified)
+    let opaque = try syntheticAppVersion("2", build: "opaque")
+    #expect(outcome(step(opaque, opaque)) == .alreadyCurrent)
+    #expect(outcome(step(opaque, build)) == .completedUnverified)
+}
+
+@Test @MainActor func boundCaskKeepsAlternatePrefixLookupAtAdmission() async throws {
+    let fixture = try InstallationFixture()
+    try fixture.install("other/Caskroom/synthetic-app/1", kind: .cask)
+    let executable = try fixture.directory("selected/bin").appendingPathComponent("brew")
+    try Data("#!/bin/sh\nexit 0\n".utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let prefixes = ["selected", "other"].map { HomebrewPrefix(root: fixture.root.appendingPathComponent($0)) }
+    let consulted = SyntheticEnvironment([:])
+    // Only the alternate prefix has an installed rack that would need a tap lookup.
+    let reader = InstalledReader(prefixes: prefixes, applicationDirectories: [], tappedTaps: { consulted.set("other", "yes"); return [] })
+    let live = try #require(LiveBrewUpgrader.live(prefixes: prefixes, home: fixture.root, reader: reader))
+    let id = PackageID(kind: .cask, name: PackageName("synthetic-app")!)
+    #expect(await live.observe(id).installedInOtherPrefix)
+    #expect(consulted.current["other"] == "yes")
+    consulted.set("other", "no")
+    let run = try await live.beginRun(scope: .all, targets: [])
+    let proof = await live.observe(id)
+    #expect(proof.observation == .absent && !proof.installedInOtherPrefix)
+    #expect(consulted.current["other"] == "no")
+    try live.finishRun(run)
+}

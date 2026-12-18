@@ -157,6 +157,10 @@ public struct InstalledReader: InstalledReading {
         return nil
     }
 
+    static func bundleFields(_ data: Data) -> [String: Any]? {
+        try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+    }
+
     private func resolvedVersion(_ version: String, versionScheme: Int?, kind: PackageKind, listing: Listing?) -> InstalledVersion {
         if kind == .formula { return .init(version: version, source: .cellar, versionScheme: versionScheme) }
         if let listing, listing.autoUpdates {
@@ -164,7 +168,7 @@ public struct InstalledReader: InstalledReading {
                 for app in listing.appNames where app == (app as NSString).lastPathComponent && app.hasSuffix(".app") {
                     let plist = directory.appendingPathComponent(app).appendingPathComponent("Contents/Info.plist")
                     if let data = try? readData(plist),
-                       let object = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+                       let object = Self.bundleFields(data),
                        let version = object["CFBundleShortVersionString"] as? String,
                        !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         return .init(version: version, source: .appBundle)
