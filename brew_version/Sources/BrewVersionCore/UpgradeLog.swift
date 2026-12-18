@@ -185,12 +185,16 @@ public struct UpgradeLogStore: Sendable {
         return start..<(start + data.count)
     }
 
+    var synchronize: @Sendable (Int32) throws -> Void = { fd in
+        guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+    }
+
     public func sync(_ url: URL) throws {
         let fd = try openLog(url, flags: O_WRONLY)
         defer { close(fd) }
         var info = stat()
         guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { throw POSIXError(.EINVAL) }
-        guard fsync(fd) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try synchronize(fd)
     }
 
     private static func clean(_ input: String) -> String {

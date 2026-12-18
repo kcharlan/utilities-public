@@ -64,7 +64,10 @@ extension UpgradeRun {
     public func displayedOutcome(for target: UpgradeTarget) -> UpgradeOutcome? {
         let outcome = outcomes[target.id]
         guard case .upgraded(let version) = outcome, case .verified(let before) = target.baseline else { return outcome }
-        let display = VersionPresentation(version: version, kind: target.id.kind, previous: before)
+        // App decisions already carry the observed short version and any build-only increase.
+        if decisionReasons[target.id] == "app-version" || decisionReasons[target.id] == "app-build" { return outcome }
+        let previous = steps[target.id]?.cask?.before.managed.managedVersion ?? before
+        let display = VersionPresentation(version: version, kind: target.id.kind, previous: previous)
         return .upgraded(to: display.available)
     }
 

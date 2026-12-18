@@ -77,13 +77,14 @@ public struct BrewCommandPolicyError: LocalizedError, Sendable {
     public var errorDescription: String? { message }
 }
 
-public enum UpgradeObservation: Equatable, Sendable {
+public enum UpgradeObservation: Codable, Equatable, Sendable {
     case absent, differentIdentity, identityUnverified
     case verified(version: String?)
 }
 
 public enum UpgradeOutcome: Equatable, Sendable {
     case upgraded(to: String)
+    case alreadyCurrent
     case completedUnverified
     case nothingToUpgrade(String?)
     case needsPassword
@@ -92,6 +93,7 @@ public enum UpgradeOutcome: Equatable, Sendable {
 
     public var rowText: String {
         switch self {
+        case .alreadyCurrent: return "Already up to date"
         case .upgraded(let version): return "Upgraded to \(version)"
         case .completedUnverified: return "Command finished. Version change couldn't be verified."
         case .nothingToUpgrade(let detail): return detail.map { "Nothing to upgrade: \($0)" } ?? "Nothing to upgrade"
@@ -152,6 +154,10 @@ public struct OwnedCancellationSchedule: Sendable {
         do { try signal(members, leader, wanted == 1 ? SIGINT : wanted == 2 ? SIGTERM : SIGKILL); stage = wanted }
         catch { disabled = true; throw error }
     }
+}
+
+private struct CurrentApp: Error {
+    let step: CaskStep
 }
 
 /// Owns one spawned session; the leader remains unreaped until its group is empty.
@@ -236,7 +242,13 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
         let argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
         defer { argv.compactMap { $0 }.forEach { free($0) } }
         guard argv.dropLast().allSatisfy({ $0 != nil }) else { throw POSIXError(.ENOMEM) }
-        let validated = try validateEnvironment(environment)
+        let validated: [String: String]
+        do { validated = try validateEnvironment(environment) }
+        catch let skip as CurrentApp {
+            // The check is the skip's commit point, just like the guarded spawn below.
+            guard !lock.withLock({ cancelled }) else { throw OwnedBrewError("Upgrade stopped before launch.") }
+            throw skip
+        }
         let env = validated.map { strdup("\($0.key)=\($0.value)") } + [nil]
         defer { env.compactMap { $0 }.forEach { free($0) } }
         guard env.dropLast().allSatisfy({ $0 != nil }) else { throw POSIXError(.ENOMEM) }
@@ -679,7 +691,7 @@ public struct SudoClassifier: Sendable {
         !path.isEmpty && path.split(separator: "/", omittingEmptySubsequences: false).allSatisfy { !$0.isEmpty && $0 != "." && $0 != ".." }
     }
     /// A single file name: non-empty, no `/`, not `.` or `..`, and not starting with `~`.
-    private static func plainFileName(_ name: String) -> Bool {
+    static func plainFileName(_ name: String) -> Bool {
         !name.isEmpty && !name.contains("/") && name != "." && name != ".." && !name.hasPrefix("~")
     }
     static func removableTree(_ root: URL) -> Bool {
@@ -765,11 +777,12 @@ public enum UpgradeSummary {
         if let problem { return problem }
         let upgraded = results.filter { if case .upgraded = $0.1 { true } else { false } }.count
         if results.count == 1, case .upgraded(let version) = results[0].1 { return "Upgraded \(results[0].0.rawValue) to \(version)." }
+        if results.count == 1, results[0].1 == .alreadyCurrent { return "\(results[0].0.rawValue) is already up to date." }
         var pieces = ["Upgraded \(upgraded) of \(results.count)."]
         let failed = results.filter { if case .failed = $0.1 { true } else { false } }.count
         let password = results.filter { if case .needsPassword = $0.1 { true } else { false } }.count
         let unverified = results.filter { if case .completedUnverified = $0.1 { true } else { false } }.count
-        let unchanged = results.filter { if case .nothingToUpgrade = $0.1 { true } else { false } }.count
+        let unchanged = results.filter { if case .nothingToUpgrade = $0.1 { true } else { $0.1 == .alreadyCurrent } }.count
         let unattempted = results.filter { if case .notAttempted = $0.1 { true } else { false } }.count
         if failed > 0 { pieces.append("\(failed) failed.") }
         if password > 0 { pieces.append("\(password) \(password == 1 ? "needs" : "need") your password.") }
@@ -818,6 +831,7 @@ public struct UpgradeStepEvidence: Sendable {
     public let interrupted: Bool
     public let timedOut: Bool
     public let diagnostic: String?
+    var cask: CaskStep?
     public let noSudoRefusal: Bool
     public init(started: Bool, exitCode: Int32?, seconds: TimeInterval?, outputRange: Range<Int>?, interrupted: Bool, timedOut: Bool, diagnostic: String?, noSudoRefusal: Bool = false) {
         self.started = started; self.exitCode = exitCode; self.seconds = seconds; self.outputRange = outputRange
@@ -836,10 +850,13 @@ public struct UpgradeStepEvidence: Sendable {
         admissionInstalled = true
     }
     public let startedAt: Date
+    var cancelled = false
     public var phase: UpgradePhase = .preparing
     public var route: UpgradeRoute?
     public var outcomes: [PackageID: UpgradeOutcome]
     public var steps: [PackageID: UpgradeStepEvidence] = [:]
+    var decisionReasons: [PackageID: String] = [:]
+    public var preparationRetry: Bool { problem != nil && steps.values.allSatisfy { $0.cask?.skipped == true } }
     public var currentIndex: Int?
     public var problem: String?
     public var logURL: URL?
@@ -924,12 +941,14 @@ public extension TerminalRecovering {
     private let logStore: UpgradeLogStore
     private let environmentProvider: @Sendable () -> [String: String]
     private let policy: BrewCommandPolicy
+    private var installedElsewhere: (@Sendable (PackageID) -> Bool)?
     private let readObservation: @Sendable (PackageID) -> UpgradeInstallationEvidence
     private let runnerFactory: @Sendable () -> any OwnedCommandRunning
     private var runners: [UUID: any OwnedCommandRunning] = [:]
     private var activeRuns: [UUID: UpgradeRun] = [:]
     private var prepared: Set<UUID> = []
     private var approvedRoutes: [UUID: UpgradeRoute] = [:]
+    private var bindings: [UUID: [PackageID: CaskBinding]] = [:]
     private var approvedCasks: [UUID: [PackageID: Data]] = [:]
     private var approvedCaskOptions: [UUID: String] = [:]
     private var inFlight: Set<UUID> = []
@@ -937,9 +956,10 @@ public extension TerminalRecovering {
     private var terminals: [UUID: TerminalHandoffStore] = [:]
     private let terminalOpener: (@MainActor @Sendable (URL) async throws -> Void)?
     private let terminalHelper: URL
+    private let applications: URL
 
-    public init(executable: URL, prefix: HomebrewPrefix, logStore: UpgradeLogStore, environment: [String: String]? = nil, environmentProvider: (@Sendable () -> [String: String])? = nil, systemConfig: URL = URL(fileURLWithPath: "/etc/homebrew/brew.env"), runnerFactory: @escaping @Sendable () -> any OwnedCommandRunning = { OwnedBrewRunner() }, terminalOpener: (@MainActor @Sendable (URL) async throws -> Void)? = nil, terminalHelper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/BrewVersionTerminal"), observe: @escaping @Sendable (PackageID) -> UpgradeInstallationEvidence) {
-        self.executable = executable; self.prefix = prefix; self.logStore = logStore
+    public init(executable: URL, prefix: HomebrewPrefix, logStore: UpgradeLogStore, applications: URL = URL(fileURLWithPath: "/Applications"), environment: [String: String]? = nil, environmentProvider: (@Sendable () -> [String: String])? = nil, systemConfig: URL = URL(fileURLWithPath: "/etc/homebrew/brew.env"), runnerFactory: @escaping @Sendable () -> any OwnedCommandRunning = { OwnedBrewRunner() }, terminalOpener: (@MainActor @Sendable (URL) async throws -> Void)? = nil, terminalHelper: URL = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/BrewVersionTerminal"), observe: @escaping @Sendable (PackageID) -> UpgradeInstallationEvidence) {
+        self.executable = executable; self.prefix = prefix; self.logStore = logStore; self.applications = applications
         self.terminalOpener = terminalOpener; self.terminalHelper = terminalHelper
         self.environmentProvider = environmentProvider ?? { environment ?? ProcessInfo.processInfo.environment }
         self.policy = BrewCommandPolicy(prefix: prefix.root, systemConfig: systemConfig); self.readObservation = observe; self.runnerFactory = runnerFactory
@@ -947,19 +967,25 @@ public extension TerminalRecovering {
     public static func live(prefixes: [HomebrewPrefix], home: URL, reader: InstalledReader, terminalOpener: (@MainActor @Sendable (URL) async throws -> Void)? = nil) -> LiveBrewUpgrader? {
         guard let executable = BrewCommandSupport.executable(in: prefixes),
               let prefix = prefixes.first(where: { $0.root.appendingPathComponent("bin/brew") == executable }) else { return nil }
-        return LiveBrewUpgrader(executable: executable, prefix: prefix, logStore: UpgradeLogStore(home: home), terminalOpener: terminalOpener, observe: { id in
-            let selected = reader.upgradeObservation(id.name, kind: id.kind, prefix: prefix)
-            guard selected.observation == .absent || selected.observation == .differentIdentity else { return selected }
-            let elsewhere = prefixes.filter { $0.root.resolvingSymlinksInPath().standardizedFileURL != prefix.root.resolvingSymlinksInPath().standardizedFileURL }.contains { other in
+        let upgrader = LiveBrewUpgrader(executable: executable, prefix: prefix, logStore: UpgradeLogStore(home: home), terminalOpener: terminalOpener) { id in
+            reader.upgradeObservation(id.name, kind: id.kind, prefix: prefix)
+        }
+        upgrader.installedElsewhere = { id in
+            prefixes.filter { $0.root.resolvingSymlinksInPath().standardizedFileURL != prefix.root.resolvingSymlinksInPath().standardizedFileURL }.contains { other in
                 if case .verified = reader.upgradeObservation(id.name, kind: id.kind, prefix: other).observation { return true }
                 return false
             }
-            return UpgradeInstallationEvidence(observation: selected.observation, installedInOtherPrefix: elsewhere)
-        })
+        }
+        return upgrader
     }
     public func observe(_ id: PackageID) async -> UpgradeInstallationEvidence {
-        let read = readObservation
-        return await Task.detached { read(id) }.value
+        // Only admission, before beginRun, needs the other-installation diagnostic.
+        let read = readObservation, elsewhere = activeRuns.isEmpty ? installedElsewhere : nil
+        return await Task.detached {
+            let selected = read(id)
+            guard let elsewhere, selected.observation == .absent || selected.observation == .differentIdentity else { return selected }
+            return UpgradeInstallationEvidence(observation: selected.observation, installedInOtherPrefix: elsewhere(id))
+        }.value
     }
     public func beginRun(scope: UpgradeScope, targets: [UpgradeTarget]) async throws -> UpgradeRun {
         let run = UpgradeRun(scope: scope, targets: targets)
@@ -977,43 +1003,63 @@ public extension TerminalRecovering {
         run.logURL = url; runners[run.id] = runnerFactory(); activeRuns[run.id] = run
     }
     public func update(_ run: UpgradeRun) async throws -> UpgradeStepEvidence {
-        prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id)
+        prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); bindings.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id)
         guard run.targets.contains(where: \.isAdmitted) else { throw OwnedBrewError("No target installation could be verified.") }
         let result = try await step(["update"], run: run, afterUpdate: false, timeout: 180).evidence
         guard runners[run.id] != nil else { throw OwnedBrewError("This upgrade run is no longer active.") }
         if result.started && result.exitCode == 0 && !result.interrupted && !result.timedOut { prepared.insert(run.id) }
         return result
     }
+    private func prepareCasks(_ casks: [UpgradeTarget], run: UpgradeRun) async throws -> [PackageName: Data] {
+        let result = try await step(["info", "--json=v2", "--cask"] + casks.map { $0.id.name.rawValue }, run: run, afterUpdate: true, timeout: 60)
+        guard prepared.contains(run.id), !result.evidence.interrupted else { throw OwnedBrewError("Upgrade stopped.") }
+        guard inFlight.insert(run.id).inserted else { throw OwnedBrewError("An upgrade command is already running.") }
+        defer { inFlight.remove(run.id) }
+        let options = result.effectiveEnvironment?["HOMEBREW_CASK_OPTS"] ?? ""
+        let read = readObservation, selected = prefix, apps = applications
+        let (matches, preparedBindings) = await Task.detached {
+            var bindings: [PackageID: CaskBinding] = [:]
+            var matches: [PackageName: Data] = [:]
+            if result.evidence.started, result.evidence.exitCode == 0, !result.evidence.timedOut, let output = result.output {
+                matches = CaskInfoMatcher.match(output.stdout, requested: casks.map { $0.id.name }, complete: output.stdoutComplete)
+                for target in casks {
+                    guard let record = matches[target.id.name] else { continue }
+                    bindings[target.id] = CaskBinding(target: target, definition: record, prefix: selected, applications: apps,
+                                                      options: options, observation: read(target.id))
+                }
+            }
+            return (matches, bindings)
+        }.value
+        guard prepared.contains(run.id), runners[run.id] != nil else { throw OwnedBrewError("Upgrade stopped.") }
+        bindings[run.id] = preparedBindings
+        approvedCaskOptions[run.id] = options
+        return matches
+    }
     public func route(_ run: UpgradeRun) async throws -> UpgradeRoute {
         guard runners[run.id] != nil, prepared.contains(run.id) else { throw OwnedBrewError("Homebrew preparation hasn't succeeded.") }
         let casks = run.targets.filter { $0.id.kind == .cask && $0.isAdmitted }
         if !casks.isEmpty {
-            let result = try await step(["info", "--json=v2", "--cask"] + casks.map { $0.id.name.rawValue }, run: run, afterUpdate: true, timeout: 60)
-            guard prepared.contains(run.id), !result.evidence.interrupted else { throw OwnedBrewError("Upgrade stopped.") }
-            let matches: [PackageName: Data]
-            if result.evidence.started, result.evidence.exitCode == 0, !result.evidence.timedOut, let output = result.output {
-                matches = CaskInfoMatcher.match(output.stdout, requested: casks.map { $0.id.name }, complete: output.stdoutComplete)
-            } else { matches = [:] }
+            let matches = try await prepareCasks(casks, run: run)
             guard inFlight.insert(run.id).inserted else { throw OwnedBrewError("An upgrade command is already running.") }
             defer { inFlight.remove(run.id) }
-            let commandPolicy = policy, environment = environmentProvider, read = readObservation, selectedPrefix = prefix
-            let infoOptions = result.effectiveEnvironment?["HOMEBREW_CASK_OPTS"] ?? ""
-            let checked = try await Task.detached { () throws -> (UpgradeRoute, [PackageID: Data], String) in
+            let commandPolicy = policy, environment = environmentProvider, read = readObservation, selectedPrefix = prefix, apps = applications
+            let infoOptions = approvedCaskOptions[run.id] ?? ""
+            let checked = try await Task.detached { () throws -> (UpgradeRoute, [PackageID: Data]) in
                 let effective = try commandPolicy.effectiveEnvironment(inheriting: BrewCommandSupport.environment(inheriting: environment()), afterUpdate: true, silent: true)
                 let options = effective["HOMEBREW_CASK_OPTS"] ?? ""
-                if options != infoOptions { return (.terminal(package: casks[0].id, reason: "Homebrew cask options changed during preflight."), [:], options) }
+                if options != infoOptions { return (.terminal(package: casks[0].id, reason: "Homebrew cask options changed during preflight."), [:]) }
                 var verified: [PackageID: Data] = [:]
                 for candidate in casks {
-                    guard let definition = matches[candidate.id.name] else { return (.terminal(package: candidate.id, reason: "Homebrew cask metadata couldn't be verified."), [:], options) }
-                    if let reason = CaskPreflight.reason(target: candidate, definition: definition, prefix: selectedPrefix, effectiveEnvironment: effective, observation: read(candidate.id)) {
-                        return (.terminal(package: candidate.id, reason: reason), [:], options)
+                    guard let definition = matches[candidate.id.name] else { return (.terminal(package: candidate.id, reason: "Homebrew cask metadata couldn't be verified."), [:]) }
+                    if let reason = CaskPreflight.reason(target: candidate, definition: definition, prefix: selectedPrefix, applications: apps, effectiveEnvironment: effective, observation: read(candidate.id)) {
+                        return (.terminal(package: candidate.id, reason: reason), [:])
                     }
                     verified[candidate.id] = definition
                 }
-                return (.silent, verified, options)
+                return (.silent, verified)
             }.value
             guard prepared.contains(run.id), runners[run.id] != nil else { throw OwnedBrewError("Upgrade stopped.") }
-            run.route = checked.0; approvedRoutes[run.id] = checked.0; approvedCasks[run.id] = checked.1; approvedCaskOptions[run.id] = checked.2
+            run.route = checked.0; approvedRoutes[run.id] = checked.0; approvedCasks[run.id] = checked.1
             return checked.0
         }
         run.route = .silent; approvedRoutes[run.id] = .silent; return .silent
@@ -1024,11 +1070,11 @@ public extension TerminalRecovering {
         guard prepared.contains(run.id), approvedRoutes[run.id] == .silent else { throw OwnedBrewError("The run isn't approved for silent execution.") }
         run.phase = .running
         let evidence: UpgradeStepEvidence
-        let definition = approvedCasks[run.id]?[selected.id], options = approvedCaskOptions[run.id], observer = readObservation, selectedPrefix = prefix
+        let definition = approvedCasks[run.id]?[selected.id], options = approvedCaskOptions[run.id], observer = readObservation, selectedPrefix = prefix, apps = applications
         if selected.id.kind == .cask && definition == nil { throw OwnedBrewError("The cask hasn't passed preflight.") }
-        do { evidence = try await step(BrewCommandPolicy.upgradeArguments(kind: selected.id.kind, name: selected.id.name), run: run, afterUpdate: true, timeout: nil, targetID: selected.id, extraValidation: { effective in
+        do { evidence = try await step(BrewCommandPolicy.upgradeArguments(kind: selected.id.kind, name: selected.id.name), run: run, afterUpdate: true, timeout: nil, targetID: selected.id, binding: bindings[run.id]?[selected.id], admission: selected, extraValidation: { effective in
             if definition != nil && options != (effective["HOMEBREW_CASK_OPTS"] ?? "") { throw BrewCommandPolicyError("Homebrew cask options changed after preflight.") }
-            if let definition, let reason = CaskPreflight.reason(target: selected, definition: definition, prefix: selectedPrefix, effectiveEnvironment: effective, observation: observer(selected.id)) {
+            if let definition, let reason = CaskPreflight.reason(target: selected, definition: definition, prefix: selectedPrefix, applications: apps, effectiveEnvironment: effective, observation: observer(selected.id)) {
                 throw BrewCommandPolicyError(reason)
             }
         }).evidence }
@@ -1041,11 +1087,11 @@ public extension TerminalRecovering {
         run.steps[selected.id] = evidence
         return evidence
     }
-    public func interrupt(_ run: UpgradeRun) { prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id); runners[run.id]?.interrupt() }
+    public func interrupt(_ run: UpgradeRun) { prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); bindings.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id); runners[run.id]?.interrupt() }
     public func finishRun(_ run: UpgradeRun) throws {
         guard !inFlight.contains(run.id) else { throw OwnedBrewError("The upgrade command is still running.") }
         guard terminals[run.id] == nil else { throw OwnedBrewError("The Terminal handoff is still active.") }
-        prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id)
+        prepared.remove(run.id); approvedRoutes.removeValue(forKey: run.id); bindings.removeValue(forKey: run.id); approvedCasks.removeValue(forKey: run.id); approvedCaskOptions.removeValue(forKey: run.id)
         runners.removeValue(forKey: run.id); activeRuns.removeValue(forKey: run.id)
         run.phase = .finished
     }
@@ -1054,10 +1100,21 @@ public extension TerminalRecovering {
         let targets = run.targets.filter(\.isAdmitted)
         guard !targets.isEmpty else { throw OwnedBrewError("No target installation could be verified.") }
         guard let terminalOpener else { throw OwnedBrewError("Terminal isn't available.") }
+        let casks = targets.filter { $0.id.kind == .cask }
+        if !casks.isEmpty, bindings[run.id] == nil {
+            // A forced retry bypasses routing, but still needs fresh definitions.
+            _ = try await prepareCasks(casks, run: run)
+        }
+        guard !run.cancelled else { return }
+        let contexts = targets.map { target -> TerminalCaskContext? in
+            guard approvedCaskOptions[run.id] == "", let binding = bindings[run.id]?[target.id] else { return nil }
+            return TerminalCaskContext(binding: binding, target: target)
+        }
         let store = try logStore.createTerminalHandoff()
         var retired = false
         do {
-            let manifest = TerminalManifest(executable: executable.path, prefix: prefix.root.path, systemConfig: policy.systemConfig.path, log: log.path, arguments: targets.map { BrewCommandPolicy.upgradeArguments(kind: $0.id.kind, name: $0.id.name) })
+            let manifest = TerminalManifest(executable: executable.path, prefix: prefix.root.path, systemConfig: policy.systemConfig.path, log: log.path, arguments: targets.map { BrewCommandPolicy.upgradeArguments(kind: $0.id.kind, name: $0.id.name) },
+                                            contexts: contexts.contains { $0 != nil } ? contexts : nil)
             try store.writeManifest(manifest)
             let command = try store.writeCommand(helper: terminalHelper)
             let boot = try TerminalProcessProbe.bootSession()
@@ -1086,14 +1143,30 @@ public extension TerminalRecovering {
     public func terminalProgress(_ run: UpgradeRun) async throws {
         guard let store = terminals[run.id], let log = run.logURL else { throw OwnedBrewError("No Terminal handoff is active.") }
         let snapshot = try store.snapshot(boot: TerminalProcessProbe.bootSession())
-        run.terminalState = snapshot.state
         let records = snapshot.records, targets = run.targets.filter(\.isAdmitted)
+        for (index, step) in snapshot.evidence {
+            guard targets.indices.contains(index), targets[index].id.kind == .cask,
+                  targets[index].id.name == step.listing.name,
+                  bindings[run.id]?[targets[index].id]?.listing.version == step.listing.version,
+                  bindings[run.id]?[targets[index].id]?.app == step.listing.appNames.first else {
+                throw OwnedBrewError("Terminal evidence doesn't match the admitted package.")
+            }
+        }
+        run.terminalState = snapshot.state
         func diagnostic(_ range: Range<Int>) -> String? {
             do { return BrewCommandSupport.diagnosticLine(try logStore.diagnostic(at: log, range: range)) }
             catch { if run.problem == nil { run.problem = "Couldn't read the upgrade log: \(error.localizedDescription)" }; return nil }
         }
         for record in records {
             switch record {
+            case .skipped(let index):
+                guard targets.indices.contains(index), let cask = snapshot.evidence[index] else { throw OwnedBrewError("Invalid Terminal skip.") }
+                let target = targets[index]
+                var step = UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: nil)
+                step.cask = cask
+                run.currentIndex = run.targets.firstIndex { $0.id == target.id }
+                run.steps[target.id] = step
+                run.project(target, step: step, final: .init(observation: target.baseline), terminal: true)
             case .started(let index, _, _, _):
                 guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
                 let id = targets[index].id
@@ -1104,6 +1177,7 @@ public extension TerminalRecovering {
                 let id = targets[index].id
                 let line = diagnostic(from..<to)
                 run.steps[id] = UpgradeStepEvidence(started: true, exitCode: code, seconds: nil, outputRange: from..<to, interrupted: false, timedOut: false, diagnostic: line)
+                run.steps[id]?.cask = snapshot.evidence[index]
             case .launchFailed(let index, let reason, let from, let to):
                 guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid Terminal step index.") }
                 run.steps[targets[index].id] = UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: from..<to, interrupted: false, timedOut: false, diagnostic: reason)
@@ -1114,6 +1188,7 @@ public extension TerminalRecovering {
                 guard targets.indices.contains(index) else { throw OwnedBrewError("Invalid interrupted Terminal step.") }
                 let line = diagnostic(from..<to)
                 run.steps[targets[index].id] = UpgradeStepEvidence(started: true, exitCode: code, seconds: nil, outputRange: from..<to, interrupted: true, timedOut: false, diagnostic: line)
+                run.steps[targets[index].id]?.cask = snapshot.evidence[index]
             case .stopped: break
             case .problem(let message), .notice(let message): run.problem = message
             case .completed: break
@@ -1140,10 +1215,10 @@ public extension TerminalRecovering {
 
     private final class OutputBoundary: @unchecked Sendable {
         private let lock = NSLock()
-        private var end: Int
-        init(_ start: Int) { end = start }
+        private var start = 0, end = 0
+        func begin(_ position: Int) { lock.withLock { start = position; end = position } }
         func update(_ position: Int) { lock.withLock { end = position } }
-        var current: Int { lock.withLock { end } }
+        var range: Range<Int> { lock.withLock { start..<end } }
     }
     private final class LaunchEnvironment: @unchecked Sendable {
         private let lock = NSLock()
@@ -1153,6 +1228,9 @@ public extension TerminalRecovering {
     }
     private final class StepProgress: @unchecked Sendable {
         private let lock = NSLock()
+        private var launch: CaskSample?
+        func setLaunch(_ value: CaskSample) { lock.withLock { launch = value } }
+        var before: CaskSample? { lock.withLock { launch } }
         private var started = false
         private var exitCode: Int32?
         private var seconds: TimeInterval?
@@ -1173,21 +1251,53 @@ public extension TerminalRecovering {
             }
         }
     }
-    private func step(_ arguments: [String], run: UpgradeRun, afterUpdate: Bool, timeout: TimeInterval?, targetID: PackageID? = nil, extraValidation: (@Sendable ([String: String]) throws -> Void)? = nil) async throws -> (evidence: UpgradeStepEvidence, output: OwnedBrewRunner.Result?, effectiveEnvironment: [String: String]?) {
+    private func step(_ arguments: [String], run: UpgradeRun, afterUpdate: Bool, timeout: TimeInterval?, targetID: PackageID? = nil, binding: CaskBinding? = nil, admission: UpgradeTarget? = nil, extraValidation: (@Sendable ([String: String]) throws -> Void)? = nil) async throws -> (evidence: UpgradeStepEvidence, output: OwnedBrewRunner.Result?, effectiveEnvironment: [String: String]?) {
         guard let runner = runners[run.id], let url = run.logURL else { throw OwnedBrewError("This upgrade run is no longer active.") }
         guard inFlight.insert(run.id).inserted else { throw OwnedBrewError("An upgrade command is already running.") }
         let stepID = UUID()
         activeSteps[run.id] = stepID
         defer { activeSteps.removeValue(forKey: run.id); inFlight.remove(run.id) }
-        let header = try logStore.append(Data("\n$ brew \(arguments.joined(separator: " "))\n".utf8), to: url)
-        let boundary = OutputBoundary(header.upperBound), store = logStore, launchEnvironment = LaunchEnvironment(), progress = StepProgress()
+        let header = Data("\n$ brew \(arguments.joined(separator: " "))\n".utf8)
+        let boundary = OutputBoundary(), store = logStore, launchEnvironment = LaunchEnvironment(), progress = StepProgress()
         let start = ProcessInfo.processInfo.systemUptime
         let commandPolicy = policy, inheritedEnvironment = environmentProvider
+        let selected = prefix, apps = applications, read = readObservation
+        func settle(_ step: UpgradeStepEvidence) async -> UpgradeStepEvidence {
+            guard let targetID else { return step }
+            var settled = step
+            if let binding {
+                let before = progress.before ?? CaskSample(managed: .identityUnverified, app: nil, valid: false)
+                var after: CaskSample?
+                if step.started, step.exitCode == 0, !step.interrupted, !step.timedOut {
+                    let options = launchEnvironment.value?["HOMEBREW_CASK_OPTS"] ?? ""
+                    after = await Task.detached {
+                        let sample = binding.sample(prefix: selected, applications: apps, options: options, admission: nil, observe: read)
+                        guard let effective = try? commandPolicy.effectiveEnvironment(inheriting: BrewCommandSupport.environment(inheriting: inheritedEnvironment()), afterUpdate: true, silent: true),
+                              (effective["HOMEBREW_CASK_OPTS"] ?? "") == options else {
+                            return CaskSample(managed: sample.managed, app: nil, valid: false)
+                        }
+                        return sample
+                    }.value
+                }
+                settled.cask = CaskStep(listing: binding.listing, before: before, after: after, skipped: false)
+            }
+            run.steps[targetID] = settled
+            return settled
+        }
         let result: OwnedBrewRunner.Result
         do {
             result = try await runner.run(executable: executable, arguments: arguments, environment: [:], timeout: timeout, validateEnvironment: { _ in
                 let resolved = try commandPolicy.resolvedEnvironment(inheriting: BrewCommandSupport.environment(inheriting: inheritedEnvironment()), afterUpdate: afterUpdate, silent: true)
                 try extraValidation?(resolved.effective)
+                if let binding {
+                    let before = binding.sample(prefix: selected, applications: apps, options: resolved.effective["HOMEBREW_CASK_OPTS"] ?? "",
+                                                admission: admission, observe: read)
+                    if before.current(for: binding.listing) {
+                        throw CurrentApp(step: CaskStep(listing: binding.listing, before: before, after: nil, skipped: true))
+                    }
+                    progress.setLaunch(before)
+                }
+                boundary.begin(try store.append(header, to: url).upperBound)
                 launchEnvironment.set(resolved.effective)
                 return resolved.child
             }, onProblem: { [weak self, weak run] message in
@@ -1205,6 +1315,14 @@ public extension TerminalRecovering {
             }, sink: { _, bytes in
                 let range = try store.append(bytes, to: url); boundary.update(range.upperBound)
             })
+        } catch let skip as CurrentApp {
+            guard let targetID else { throw skip }
+            var evidence = UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: nil)
+            evidence.cask = skip.step
+            run.steps[targetID] = evidence
+            _ = try store.append(Data("\n\(targetID.name.rawValue): Already up to date\n".utf8), to: url)
+            try store.sync(url)
+            return (evidence, nil, nil)
         } catch let failure as OwnedBrewLaunchError {
             let message = failure.localizedDescription
             _ = try logStore.append(Data("[\(message)]\n".utf8), to: url)
@@ -1212,19 +1330,21 @@ public extension TerminalRecovering {
             return (UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: message), nil, launchEnvironment.value)
         } catch {
             let original = error
-            if let targetID, let evidence = progress.evidence(diagnostic: original.localizedDescription) { run.steps[targetID] = evidence }
+            if let evidence = progress.evidence(diagnostic: original.localizedDescription) { _ = await settle(evidence) }
             _ = try logStore.append(Data("[command failed: \(original.localizedDescription)]\n".utf8), to: url)
             try logStore.sync(url)
             throw original
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - start
-        if let targetID, let evidence = progress.evidence() { run.steps[targetID] = evidence }
-        let range = header.upperBound..<boundary.current
+        let range = boundary.range
+        let settled = await settle(UpgradeStepEvidence(started: true, exitCode: result.exitCode, seconds: elapsed, outputRange: range, interrupted: result.interrupted, timedOut: result.timedOut, diagnostic: nil))
         _ = try logStore.append(Data("\n[exit \(result.exitCode)\(result.timedOut ? ", timed out" : "")]\n".utf8), to: url)
         try logStore.sync(url)
         let text = try logStore.diagnostic(at: url, range: range)
         let diagnostic = BrewCommandSupport.diagnosticLine(text)
-        return (UpgradeStepEvidence(started: true, exitCode: result.exitCode, seconds: elapsed, outputRange: range, interrupted: result.interrupted, timedOut: result.timedOut, diagnostic: diagnostic, noSudoRefusal: BrewCommandSupport.isNoSudoRefusal(text)), result, launchEnvironment.value)
+        var evidence = UpgradeStepEvidence(started: true, exitCode: result.exitCode, seconds: elapsed, outputRange: range, interrupted: result.interrupted, timedOut: result.timedOut, diagnostic: diagnostic, noSudoRefusal: BrewCommandSupport.isNoSudoRefusal(text))
+        evidence.cask = settled.cask
+        return (evidence, result, launchEnvironment.value)
     }
 }
 
@@ -1297,7 +1417,7 @@ public enum CaskConfiguration {
 }
 
 public enum CaskPreflight {
-    public static func reason(target: UpgradeTarget, definition: Data, prefix: HomebrewPrefix, effectiveEnvironment: [String: String], observation: UpgradeInstallationEvidence) -> String? {
+    public static func reason(target: UpgradeTarget, definition: Data, prefix: HomebrewPrefix, applications: URL = URL(fileURLWithPath: "/Applications"), effectiveEnvironment: [String: String], observation: UpgradeInstallationEvidence) -> String? {
         guard case .verified(let baseline?) = target.baseline,
               case .verified(let current?) = observation.observation, baseline == current,
               let selected = observation.caskfile, let frozen = target.caskfile,
@@ -1326,7 +1446,7 @@ public enum CaskPreflight {
         catch { return "The saved cask configuration couldn't be read." }
         guard let rawHome = effectiveEnvironment["HOME"], !rawHome.isEmpty else { return "The Homebrew home directory couldn't be verified." }
         let home = rawHome.hasPrefix("/") ? rawHome : "/" + rawHome
-        let defaults = ["appdir": "/Applications", "fontdir": URL(fileURLWithPath: home).appendingPathComponent("Library/Fonts").path]
+        let defaults = ["appdir": applications.path, "fontdir": URL(fileURLWithPath: home).appendingPathComponent("Library/Fonts").path]
         let definitions = [definition, saved, receipt].compactMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
         var kinds: Set<String> = []
         for object in definitions {
@@ -1349,10 +1469,10 @@ public enum CaskPreflight {
         ]
         return SudoClassifier().reason(newDefinition: definition, savedDefinition: saved, receipt: receipt, stagedDirectory: stage, destinations: destinations)
     }
-    private static func readOptionalRegular(_ url: URL) throws -> Data? {
+    static func readOptionalRegular(_ url: URL) throws -> Data? {
         try BoundedRegularFile.read(url, followSymlinks: false)
     }
-    private static func readRegular(_ url: URL) throws -> Data {
+    static func readRegular(_ url: URL) throws -> Data {
         guard let data = try BoundedRegularFile.read(url, followSymlinks: false) else { throw POSIXError(.ENOENT) }
         return data
     }
@@ -1360,11 +1480,14 @@ public enum CaskPreflight {
 
 enum BoundedRegularFile {
     static func read(_ url: URL, followSymlinks: Bool) throws -> Data? {
-        let fd = open(url.path, O_RDONLY | O_NONBLOCK | (followSymlinks ? 0 : O_NOFOLLOW))
+        try read(url.path, relativeTo: AT_FDCWD, followSymlinks: followSymlinks)
+    }
+    static func read(_ path: String, relativeTo directory: Int32, followSymlinks: Bool) throws -> Data? {
+        let fd = openat(directory, path, O_RDONLY | O_CLOEXEC | O_NONBLOCK | (followSymlinks ? 0 : O_NOFOLLOW))
         if fd < 0 {
             if errno == ENOENT {
                 var link = stat()
-                if lstat(url.path, &link) != 0 && errno == ENOENT { return nil }
+                if fstatat(directory, path, &link, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT { return nil }
             }
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }

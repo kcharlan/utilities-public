@@ -105,7 +105,6 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     private let terminalRecovery: (any TerminalRecovering)?
     private let upgradePoll: @Sendable () async -> Void
     public private(set) var upgradeRun: UpgradeRun?
-    private var upgradeCancelled = false
     private var upgradeBusy = false
     private var quitWaiters: [CheckedContinuation<Void, Never>] = []
     public private(set) var panelVisible = false
@@ -124,7 +123,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     public var retryTargets: [Listing] {
         guard let run = upgradeRun, run.phase == .finished else { return [] }
         let candidates: [UpgradeTarget]
-        if run.problem != nil && run.steps.isEmpty { candidates = run.targets }
+        if run.preparationRetry { candidates = run.targets.filter { run.steps[$0.id]?.cask?.skipped != true } }
         else { candidates = run.targets.filter { target in
             guard target.id.kind == .cask, let outcome = run.outcomes[target.id] else { return false }
             switch outcome { case .failed, .needsPassword: return true; default: return false }
@@ -264,12 +263,12 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     }
     public func stopUpgrade() {
         guard let run = upgradeRun, run.phase == .running else { return }
-        upgradeCancelled = true
+        run.cancelled = true
         upgrader?.interrupt(run)
     }
     public func prepareForQuit() async {
         guard upgradeNeedsQuitWait else { return }
-        if let run = upgradeRun, run.phase != .inTerminal { upgradeCancelled = true }
+        if let run = upgradeRun, run.phase != .inTerminal { run.cancelled = true }
         await withCheckedContinuation { quitWaiters.append($0) }
     }
     public var upgradeNeedsQuitWait: Bool {
@@ -300,7 +299,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             guard upgradeRun?.id == id, upgradeRun?.phase == .finished else { return }
             isRetry = true
         } else { isRetry = false }
-        let preparationRetry = upgradeRun.map { $0.problem != nil && $0.steps.isEmpty } ?? false
+        let preparationRetry = upgradeRun?.preparationRetry ?? false
         let terminalRetry = isRetry && !preparationRetry
         switch scope {
         case .all: selected = upgradeTargets
@@ -324,7 +323,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         }
         notifier.invalidateUpgradeResult()
         let run = UpgradeRun(scope: scope, targets: selected.map { UpgradeTarget(listing: $0, baseline: .identityUnverified) }, startedAt: now())
-        upgradeRun = run; upgradeCancelled = false
+        upgradeRun = run
         var admitted: [UpgradeTarget] = []
         var otherPrefix: Set<PackageID> = []
         for listing in selected {
@@ -350,7 +349,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         if isRetry && admitted.allSatisfy({ $0.baseline == .absent && !otherPrefix.contains($0.id) }) {
             run.problem = "No selected packages are still installed."
             run.phase = .finished
-        } else if !upgradeCancelled, admitted.contains(where: \.isAdmitted) {
+        } else if !run.cancelled, admitted.contains(where: \.isAdmitted) {
             await executeUpgrade(run, admitted: admitted, terminalRetry: terminalRetry, upgrader: upgrader)
         } else { run.phase = .finished }
         let results = run.targets.map { ($0.id.name, run.outcomes[$0.id] ?? .notAttempted) }
@@ -358,9 +357,11 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         for target in run.targets {
             var fields: [String: LogValue] = ["name": .string(target.id.name.rawValue), "kind": .string(target.id.kind.rawValue), "outcome": .string((run.outcomes[target.id] ?? .notAttempted).rowText)]
             if let step = run.steps[target.id] {
+                fields.merge(step.logFields()) { _, new in new }
                 if let exit = step.exitCode { fields["exit"] = .int(Int(exit)) }
                 if run.route == .silent, let seconds = step.seconds { fields["ms"] = .int(Int(seconds * 1000)) }
             }
+            fields["reason"] = .string(run.decisionReasons[target.id] ?? "no-step")
             log.record("upgrade.step", fields)
         }
         var end: [String: LogValue] = ["ms": .int(max(0, Int(now().timeIntervalSince(run.startedAt) * 1000))), "summary": .string(summary), "targets": .int(run.targets.count)]
@@ -372,7 +373,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             case .failed: key = "failed"
             case .needsPassword: key = "password"
             case .completedUnverified: key = "unverified"
-            case .nothingToUpgrade: key = "unchanged"
+            case .nothingToUpgrade, .alreadyCurrent: key = "unchanged"
             case .notAttempted: key = "notAttempted"
             }
             counts[key, default: 0] += 1
@@ -394,14 +395,14 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         var stage = "Couldn't create the upgrade log"
         do {
             try await upgrader.beginRun(run)
-            guard !upgradeCancelled else { try upgrader.finishRun(run); return }
+            guard !run.cancelled else { try upgrader.finishRun(run); return }
             stage = "Couldn't update Homebrew"
             let update = try await upgrader.update(run)
             guard update.started, update.exitCode == 0, !update.interrupted, !update.timedOut else {
                 run.problem = "Couldn't update Homebrew: \(update.diagnostic ?? "Homebrew did not complete successfully.")"
                 try upgrader.finishRun(run); return
             }
-            guard !upgradeCancelled else { try upgrader.finishRun(run); return }
+            guard !run.cancelled else { try upgrader.finishRun(run); return }
             let route: UpgradeRoute = terminalRetry ? .terminal(package: nil, reason: nil) : try await upgrader.route(run)
             run.route = route
             var fields: [String: LogValue] = [:]
@@ -413,24 +414,25 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
                 if let reason { fields["reason"] = .string(reason) }
             }
             log.record("upgrade.route", fields)
-            guard !upgradeCancelled else { try upgrader.finishRun(run); return }
+            guard !run.cancelled else { try upgrader.finishRun(run); return }
             if route == .silent {
                 stage = "Couldn't complete the upgrade"
                 run.phase = .running
                 for (index, target) in admitted.enumerated() where target.isAdmitted {
-                    guard !upgradeCancelled, run.problem == nil else { break }
+                    guard !run.cancelled, run.problem == nil else { break }
                     run.currentIndex = index
                     let step = try await upgrader.upgrade(target, in: run)
                     run.steps[target.id] = step
-                    if step.interrupted { upgradeCancelled = true }
+                    if step.interrupted { run.cancelled = true }
                     let after = await upgrader.observe(target.id)
-                    run.outcomes[target.id] = UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: false, exitCode: step.exitCode, diagnostic: step.diagnostic, before: target.baseline, after: after.observation, noSudoRefusal: step.noSudoRefusal)
+                    run.project(target, step: step, final: after, terminal: false)
                 }
                 _ = await finalizeUpgradeEvidence(run, admitted: admitted, terminal: false, upgrader: upgrader)
                 try upgrader.finishRun(run)
             } else {
                 stage = "Couldn't open Terminal"
                 try await upgrader.startInTerminal(run)
+                if run.cancelled && run.phase != .inTerminal { try upgrader.finishRun(run); return }
                 resumeQuitWaitersIfSafe()
                 while true {
                     if let state = run.terminalState, ![TerminalHandoffState.pending, .busy, .unresolved].contains(state) {
@@ -456,7 +458,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         for target in admitted where target.isAdmitted {
             guard let step = run.steps[target.id] else { continue }
             let after = await upgrader.observe(target.id)
-            run.outcomes[target.id] = UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: terminal, exitCode: step.exitCode, diagnostic: step.diagnostic, before: target.baseline, after: after.observation, noSudoRefusal: step.noSudoRefusal)
+            run.project(target, step: step, final: after, terminal: terminal)
         }
         return await reconcileAfterUpgrade()
     }

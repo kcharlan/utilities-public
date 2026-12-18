@@ -516,3 +516,74 @@ private func cancelledHandoffRetiresFixture() throws {
     #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("pending.json").path))
     #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
 }
+
+@Test func terminalCaskManifestAndStatusBoundaries() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-extension-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try TerminalCaskFixture(root: root)
+    let logs = UpgradeLogStore(home: root), log = try logs.reserve(), store = try logs.createTerminalHandoff()
+    let manifest = fixture.manifest(log: log)
+    let sample = fixture.context.sample(root: root, applications: root.appendingPathComponent("Applications"), options: "", launching: true)
+    let skip = try #require(fixture.context.skip(sample))
+    let command = fixture.context.command(sample, sample)
+    let changed = root.appendingPathComponent("Caskroom/synthetic-app/.metadata/1/0002")
+    try FileManager.default.moveItem(at: changed.deletingLastPathComponent().appendingPathComponent("0001"), to: changed)
+    for launching in [true, false] {
+        let replaced = fixture.context.sample(root: root, applications: root.appendingPathComponent("Applications"), options: "", launching: launching)
+        #expect(replaced.valid == !launching)
+    }
+    func modified(_ args: [[String]], _ contexts: [TerminalCaskContext?]?) -> TerminalManifest {
+        TerminalManifest(executable: manifest.executable, prefix: root.path, systemConfig: manifest.systemConfig, log: log.path,
+                         arguments: args, contexts: contexts)
+    }
+    #expect(throws: (any Error).self) { try store.writeManifest(modified(manifest.arguments, [])) }
+    for args in [["upgrade", "--yes", "--formula", "synthetic-app"], ["upgrade", "--yes", "--cask", "synthetic-other"]] {
+        #expect(throws: (any Error).self) { try store.writeManifest(modified([args], manifest.contexts)) }
+    }
+    let encoded = try JSONEncoder().encode(manifest)
+    for key in ["timestamp", "managed", "filename", "app", "targetVersion"] {
+        var json = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        var contexts = try #require(json["contexts"] as? [[String: Any]])
+        contexts[0][key] = "../synthetic.app"
+        json["contexts"] = contexts
+        let malformed = try JSONDecoder().decode(TerminalManifest.self, from: JSONSerialization.data(withJSONObject: json))
+        #expect(throws: (any Error).self) { try store.writeManifest(malformed) }
+    }
+    let base = modified(manifest.arguments, nil)
+    let limit = 1_048_576 - (try JSONEncoder().encode(base)).count
+    func padded(_ n: Int) -> TerminalManifest {
+        fixture.manifest(log: log, executable: manifest.executable + String(repeating: "x", count: n))
+    }
+    #expect(throws: (any Error).self) { try store.writeManifest(padded(limit + 1)) }
+    try store.writeManifest(padded(limit))
+    #expect(try store.readManifest().contexts == nil)
+    #expect(throws: (any Error).self) { try store.appendStatus(.skipped(index: 0), evidence: skip) }
+    let extended = try logs.createTerminalHandoff()
+    try extended.writeManifest(manifest)
+    #expect(throws: (any Error).self) { try extended.appendStatus(.skipped(index: 0)) }
+    #expect(throws: (any Error).self) { try extended.appendStatus(.skipped(index: 0), evidence: command) }
+    #expect(throws: (any Error).self) { try extended.appendStatus(.skipped(index: 0), evidence: skip, syncSnapshot: { _ in throw POSIXError(.EIO) }) }
+    #expect(try extended.status().isEmpty)
+    let invalid = CaskStep(listing: skip.listing, before: .init(managed: .verified(version: "3"), app: sample.app, valid: true), after: nil, skipped: true)
+    #expect(throws: (any Error).self) { try extended.appendStatus(.skipped(index: 0), evidence: invalid) }
+    var conflicting = sample
+    conflicting.identifierOnly = "example.other"
+    #expect(throws: (any Error).self) { try extended.appendStatus(.skipped(index: 0), evidence: fixture.context.skip(conflicting)) }
+    try extended.appendStatus(.skipped(index: 0), evidence: skip)
+    #expect(throws: (any Error).self) { try extended.appendStatus(.skipped(index: 1), evidence: skip) }
+    let legacy = try logs.createTerminalHandoff()
+    try legacy.writeManifest(manifest)
+    try legacy.appendStatus(.started(index: 0, pid: 12, seconds: 101, micros: 4))
+    let exit = TerminalStatusRecord.exited(index: 0, code: 0, from: 0, to: 0)
+    #expect(throws: (any Error).self) { try legacy.appendStatus(.skipped(index: 0), evidence: skip) }
+    #expect(throws: (any Error).self) { try legacy.appendStatus(exit, evidence: skip) }
+    #expect(throws: (any Error).self) { try legacy.appendStatus(exit, evidence: command, syncSnapshot: { _ in throw POSIXError(.EIO) }) }
+    try legacy.appendStatus(exit)
+    #expect(try legacy.status().last == exit)
+    let status = extended.directory.appendingPathComponent("status.jsonl")
+    let data = try Data(contentsOf: status)
+    try data.dropLast(2).write(to: status)
+    #expect(try extended.status().isEmpty)
+    try (data.dropLast(2) + Data([10])).write(to: status)
+    #expect(throws: (any Error).self) { try extended.status() }
+}
