@@ -4,7 +4,8 @@ import BrewVersionCore
 
 func copyText(_ value: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(value, forType: .string) }
 func packageCommand(_ listing: Listing, installed: InstalledVersion?) -> String {
-    "brew \(installed == nil ? "install" : "upgrade") " + (listing.kind == .cask ? "--cask " : "") + listing.name.rawValue
+    if installed?.needsReinstall(for: listing) == true { return "brew reinstall --cask " + listing.name.rawValue }
+    return "brew \(installed == nil ? "install" : "upgrade") " + (listing.kind == .cask ? "--cask " : "") + listing.name.rawValue
 }
 func statusText(_ listing: Listing, installed: InstalledVersion?, announced: Bool = false) -> String {
     let display = VersionPresentation(listing, previous: installed?.version)
@@ -52,7 +53,9 @@ struct PackageRow: View {
     var accessibilityName: String { name.rawValue }
     var upgradeControl: PackageUpgradeControl? { upgrade.map { PackageUpgradeControl(enabled: upgradeEnabled, action: $0) } }
     private var actionsVisible: Bool { hovering || selected }
-    private var commandTitle: String { installed == nil ? "Copy install command" : "Copy upgrade command" }
+    var reinstall: Bool { listing.map { installed?.needsReinstall(for: $0) == true } ?? false }
+    private var actionTitle: String { reinstall ? "Reinstall" : "Upgrade" }
+    private var commandTitle: String { reinstall ? "Copy reinstall command" : installed == nil ? "Copy install command" : "Copy upgrade command" }
     var body: some View {
         HStack(alignment: .top, spacing: 7) {
             Circle().fill(amber ? Color(nsColor: .systemOrange) : .clear).overlay(Circle().strokeBorder(announced ? Color.secondary : .clear, lineWidth: 1)).frame(width: 7, height: 7).padding(.top, 5).accessibilityHidden(true)
@@ -85,14 +88,21 @@ struct PackageRow: View {
                         else if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                         else if compact { Text((kind?.rawValue ?? "Package") + (suggestionInstalled ? " · Installed" : "")).foregroundStyle(.secondary) }
                         else if let listing { Text(statusText(listing, installed: installed, announced: announced)).foregroundStyle(.secondary) }
+                        if reinstall && !compact {
+                            Text("App is older than Homebrew’s record.").foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
                         if let note = installedSourceNote(installed), !compact { Text(note).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
                     }.font(.system(size: 11)).frame(maxWidth: .infinity, alignment: .leading)
+                    if reinstall, let control = upgradeControl {
+                        Button(actionTitle, action: control.perform).controlSize(.small).disabled(!control.enabled)
+                            .help("Reinstall this app in Terminal. Homebrew may quit and replace it.")
+                    }
                     if let watched {
                         if watched { Label("Watching", systemImage: "checkmark").font(.system(size: 11)).foregroundStyle(.secondary) }
                         else if let watch { Button("Watch", action: watch).buttonStyle(.bordered).controlSize(.small).buttonBorderShape(.capsule).clipShape(Capsule()).contentShape(Capsule()).disabled(!canSave) }
                     } else if !compact {
                         HStack(spacing: 8) {
-                            if let control = upgradeControl { Button("Upgrade", action: control.perform).disabled(!control.enabled) }
+                            if !reinstall, let control = upgradeControl { Button(actionTitle, action: control.perform).disabled(!control.enabled) }
                             if let listing, amber {
                                 Button { copyText(packageCommand(listing, installed: installed)) } label: { Image(systemName: "doc.on.doc") }
                                     .help(commandTitle).accessibilityLabel(commandTitle)
@@ -117,7 +127,7 @@ struct PackageRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 6)).onHover { hovering = $0 }.contextMenu { actions }
     }
     @ViewBuilder private var actions: some View {
-        if let control = upgradeControl { Button("Upgrade", action: control.perform).disabled(!control.enabled) }
+        if let control = upgradeControl { Button(actionTitle, action: control.perform).disabled(!control.enabled) }
         if let listing {
             if !announced { Button(commandTitle) { copyText(packageCommand(listing, installed: installed)) } }
             if let homepage = listing.homepage, HomepageAction.isAvailable(homepage) { Button("Open homepage") { HomepageAction().open(homepage) } }
@@ -137,11 +147,12 @@ struct WatchRowView: View {
     var showsUpgrade: Bool {
         guard controller.upgradeAvailable, !controller.brewBusy, let id = upgradeID,
               !(controller.upgradeRun.map { $0.phase != .finished } ?? false) else { return false }
-        return controller.upgradeTargets.contains { $0.kind == id.kind && $0.name == id.name }
+        return (controller.upgradeTargets + controller.reinstallTargets).contains { $0.kind == id.kind && $0.name == id.name }
     }
     var upgradeAction: (() -> Void)? {
         guard showsUpgrade, let id = upgradeID else { return nil }
-        return { Task { await controller.upgrade(.package(id)) } }
+        let repair = entry.lastListing.map { entry.installed?.needsReinstall(for: $0) == true } ?? false
+        return { Task { await controller.upgrade(repair ? .reinstall(id) : .package(id)) } }
     }
     var packageRow: PackageRow {
         let id = upgradeID

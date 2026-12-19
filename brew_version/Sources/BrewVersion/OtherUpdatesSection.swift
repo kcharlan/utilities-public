@@ -40,11 +40,15 @@ struct OtherUpdatesSection: View {
                         .font(.system(size: 11)).foregroundStyle(.secondary).padding(.vertical, 4)
                 }
                 ForEach(Array(controller.others.enumerated()), id: \.offset) { _, row in
+                    let id = PackageID(kind: row.listing.kind, name: row.listing.name)
+                    let repair = controller.upgradeAvailable && row.installed.needsReinstall(for: row.listing)
                     PackageRow(name: row.listing.name, kind: row.listing.kind, listing: row.listing, installed: row.installed,
                                amber: true, watched: false, canSave: controller.canSave,
                                watch: { Task { await undo.watch(row.listing.name, kind: row.listing.kind, controller: controller) } },
-                               upgradeResult: upgradeRowText(controller.upgradeRun, id: PackageID(kind: row.listing.kind, name: row.listing.name)),
-                               upgradeFailed: upgradeRowFailed(controller.upgradeRun, id: PackageID(kind: row.listing.kind, name: row.listing.name)))
+                               upgrade: repair ? { Task { await controller.upgrade(.reinstall(id)) } } : nil,
+                               upgradeEnabled: controller.canStartUpgrade,
+                               upgradeResult: upgradeRowText(controller.upgradeRun, id: id),
+                               upgradeFailed: upgradeRowFailed(controller.upgradeRun, id: id))
                 }
                 if controller.hiddenSelfUpdatingCount > 0 {
                     Text(hiddenText(controller.hiddenSelfUpdatingCount))

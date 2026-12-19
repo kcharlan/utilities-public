@@ -43,9 +43,26 @@ struct AppVersion: Codable, Equatable, Sendable {
         return VersionOrder.compare(left, right)
     }
 
+    // Some apps encode the cask's numeric comma build as part of the short version.
+    static func components(_ value: String, for listing: Listing) -> (primary: String, build: String?) {
+        let parts = value.components(separatedBy: "+")
+        let target = listing.version.components(separatedBy: ",")
+        guard parts.count == 2, target.count == 2, numeric(parts[0]), numeric(parts[1]),
+              numeric(target[1]) else { return (value, nil) }
+        return (parts[0], parts[1])
+    }
+
+    static func needsReinstall(short: String, managed: String?, listing: Listing) -> Bool {
+        guard listing.kind == .cask, listing.autoUpdates, listing.appNames.count == 1,
+              managed == listing.version, let primary = listing.version.components(separatedBy: ",").first else { return false }
+        return compare(components(short, for: listing).primary, primary) == .orderedAscending
+    }
+
     enum Currency { case reached, behind, unknown }
     func currency(_ listing: Listing, managedAfter: String? = nil) -> Currency {
         let parts = listing.version.components(separatedBy: ",")
+        let components = Self.components(short, for: listing)
+        let short = components.primary
         guard Self.compare(short, parts[0]) != nil else { return .unknown }
         switch updateStatus(listing: listing, installed: .init(version: short, source: .appBundle)) {
         case .ahead: return .reached
@@ -56,7 +73,7 @@ struct AppVersion: Codable, Equatable, Sendable {
         if parts.count == 1 { return .reached }
         if parts.count == 2, parts[1].contains(where: { !$0.isNumber && $0 != "." && !$0.isWhitespace }),
            managedAfter == listing.version { return .reached }
-        guard let build else { return .unknown }
+        guard let build = components.build ?? build else { return .unknown }
         var reached = false
         for candidate in parts.dropFirst() {
             guard let order = Self.compare(build, candidate) else { return .unknown }
@@ -237,7 +254,8 @@ struct UpgradeDecision {
             return Self(.completedUnverified, "target-unverified")
         }
         guard let old = cask.before.app, let new = after.app else { return Self(fallback, "managed-fallback") }
-        switch AppVersion.compare(old.short, new.short) {
+        switch AppVersion.compare(AppVersion.components(old.short, for: cask.listing).primary,
+                                  AppVersion.components(new.short, for: cask.listing).primary) {
         case .orderedAscending: return Self(.upgraded(to: new.short), "app-version")
         case .orderedDescending, nil: return Self(.completedUnverified, "app-progress-unverified")
         case .orderedSame: break
@@ -274,6 +292,13 @@ extension UpgradeStepEvidence {
 extension UpgradeRun {
     func project(_ target: UpgradeTarget, step: UpgradeStepEvidence, final: UpgradeInstallationEvidence, terminal: Bool) {
         let decision = UpgradeDecision.decide(target: target, step: step, final: final, terminal: terminal)
+        // Reinstall cannot be proved by a receipt change alone.
+        if isReinstall, case .upgraded = decision.outcome,
+           step.cask?.after?.app == nil || final.observation.managedVersion != target.listing.version {
+            outcomes[target.id] = .completedUnverified
+            decisionReasons[target.id] = "reinstall-unverified"
+            return
+        }
         outcomes[target.id] = decision.outcome
         decisionReasons[target.id] = decision.reason
     }

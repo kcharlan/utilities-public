@@ -580,6 +580,10 @@ private func cancelledHandoffRetiresFixture() throws {
         TerminalManifest(executable: manifest.executable, prefix: root.path, systemConfig: manifest.systemConfig, log: log.path,
                          arguments: args, contexts: contexts)
     }
+    let repair = fixture.context.reinstallArguments
+    // This receipt trails the target. Even a matching name cannot authorize repair.
+    #expect(throws: (any Error).self) { try store.writeManifest(modified([repair], manifest.contexts)) }
+    #expect(throws: (any Error).self) { try store.writeManifest(modified([repair], nil)) }
     #expect(throws: (any Error).self) { try store.writeManifest(modified(manifest.arguments, [])) }
     for args in [["upgrade", "--yes", "--formula", "synthetic-app"], ["upgrade", "--yes", "--cask", "synthetic-other"]] {
         #expect(throws: (any Error).self) { try store.writeManifest(modified([args], manifest.contexts)) }

@@ -148,6 +148,13 @@ import BrewVersionCore
             entry.pendingRelease = ReleaseID(listing)
             saved.watched.append(entry)
         }
+        if state == "upgrade-result" {
+            let listing = Listing(name: PackageName("synthetic-repair")!, kind: .cask, version: "8.7.6,4",
+                                  autoUpdates: true, appNames: ["Synthetic.app"])
+            var installed = InstalledVersion(version: "8.7.2+3", source: .appBundle)
+            installed.caskVersion = listing.version
+            saved.watched.insert(WatchEntry(name: listing.name, kind: .cask, lastListing: listing, installed: installed), at: 1)
+        }
         if state == "tap-watching" {
             let name = PackageName("synthetic-owner/synthetic-tap/synthetic-tool")!
             let listing = Listing(name: name, kind: .formula, version: "4.5.6")

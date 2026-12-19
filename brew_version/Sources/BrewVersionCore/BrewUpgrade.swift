@@ -738,6 +738,7 @@ public struct PackageID: Hashable, Sendable {
 public enum UpgradeScope: Equatable, Sendable {
     case all
     case package(PackageID)
+    case reinstall(PackageID)
     case retry(UUID)
 }
 public struct UpgradeTarget: Sendable {
@@ -778,6 +779,10 @@ public struct UpgradeStepEvidence: Sendable {
 @Observable @MainActor public final class UpgradeRun {
     public let id: UUID
     public let scope: UpgradeScope
+    public var isReinstall: Bool {
+        if case .reinstall = scope { return true }
+        return false
+    }
     public private(set) var targets: [UpgradeTarget]
     private var admissionInstalled = false
     public func installAdmission(_ admitted: [UpgradeTarget]) {
@@ -1057,10 +1062,22 @@ public extension TerminalRecovering {
             guard approvedCaskOptions[run.id] == "", let binding = bindings[run.id]?[target.id] else { return nil }
             return TerminalCaskContext(binding: binding, target: target)
         }
+        let arguments: [[String]]
+        if case .reinstall(let id) = run.scope {
+            guard targets.count == 1, targets[0].id == id, id.kind == .cask,
+                  let context = contexts[0], context.managed == context.targetVersion,
+                  context.targetVersion == targets[0].listing.version,
+                  targets[0].listing.appNames == [context.app] else {
+                throw OwnedBrewError("The cask or its app changed. Refresh before reinstalling.")
+            }
+            arguments = [context.reinstallArguments]
+        } else {
+            arguments = targets.map { BrewCommandPolicy.upgradeArguments(kind: $0.id.kind, name: $0.id.name) }
+        }
         let store = try logStore.createTerminalHandoff()
         var retired = false
         do {
-            let manifest = TerminalManifest(executable: executable.path, prefix: prefix.root.path, systemConfig: policy.systemConfig.path, log: log.path, arguments: targets.map { BrewCommandPolicy.upgradeArguments(kind: $0.id.kind, name: $0.id.name) },
+            let manifest = TerminalManifest(executable: executable.path, prefix: prefix.root.path, systemConfig: policy.systemConfig.path, log: log.path, arguments: arguments,
                                             contexts: contexts.contains { $0 != nil } ? contexts : nil)
             try store.writeManifest(manifest)
             let command = try store.writeCommand(helper: terminalHelper)

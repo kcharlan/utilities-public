@@ -483,6 +483,13 @@ package struct TerminalCaskContext: Codable, Equatable, Sendable {
         return options == "" ? sample : CaskSample(managed: sample.managed, app: nil, valid: false)
     }
 
+    var reinstallArguments: [String] { ["reinstall", "--cask", name.rawValue] }
+
+    package func permitsReinstall(_ before: CaskSample) -> Bool {
+        guard before.valid, before.managed.managedVersion == managed, let app = before.app else { return false }
+        return AppVersion.needsReinstall(short: app.short, managed: managed, listing: listing)
+    }
+
     package func skip(_ before: CaskSample) -> CaskStep? {
         guard before.current(for: listing) else { return nil }
         return CaskStep(listing: listing, before: before, after: nil, skipped: true)
@@ -521,6 +528,12 @@ public struct TerminalManifest: Codable, Equatable, Sendable {
         self.executable = executable; self.prefix = prefix; self.systemConfig = systemConfig; self.log = log; self.arguments = arguments
     }
     fileprivate var valid: Bool {
+        guard [executable, prefix, systemConfig, log].allSatisfy({ $0.hasPrefix("/") && !$0.utf8.contains(0) }) else { return false }
+        if arguments.first?.first == "reinstall" {
+            guard let contexts, contexts.count == 1, let context = contexts[0], context.valid,
+                  context.managed == context.targetVersion else { return false }
+            return arguments == [context.reinstallArguments]
+        }
         if let contexts {
             guard contexts.count == arguments.count else { return false }
             for (args, context) in zip(arguments, contexts) {
@@ -528,7 +541,7 @@ public struct TerminalManifest: Codable, Equatable, Sendable {
                 guard context.valid, args == BrewCommandPolicy.upgradeArguments(kind: .cask, name: context.name) else { return false }
             }
         }
-        return [executable, prefix, systemConfig, log].allSatisfy { $0.hasPrefix("/") && !$0.utf8.contains(0) } && !arguments.isEmpty && arguments.allSatisfy {
+        return !arguments.isEmpty && arguments.allSatisfy {
             $0.count == 4 && $0[0] == "upgrade" && $0[1] == "--yes" && ["--formula", "--cask"].contains($0[2]) && !$0[3].isEmpty && !$0[3].utf8.contains(0)
         }
     }

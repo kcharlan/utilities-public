@@ -23,6 +23,7 @@ import BrewVersionCore
         }
         return "Checking with brew…"
     case .inTerminal:
+        if run.isReinstall { return "Reinstalling in Terminal. Close the Terminal window to stop." }
         if case .terminal(let package?, let reason?) = run.route {
             let punctuation = reason.hasSuffix(".") ? "" : "."
             return "Running in Terminal because \(package.name.rawValue) may need your password: \(reason)\(punctuation) Close the Terminal window to stop."
@@ -46,6 +47,7 @@ import BrewVersionCore
         if !step.started, let diagnostic = step.diagnostic { return UpgradeOutcome.failed(diagnostic).rowText }
         if step.exitCode != nil || step.interrupted { return "Checking installed version…" }
     }
+    if run.isReinstall && run.phase == .inTerminal { return "Reinstalling…" }
     return run.currentIndex == index ? "Upgrading…" : "Waiting…"
 }
 @MainActor func upgradeRowFailed(_ run: UpgradeRun?, id: PackageID) -> Bool {

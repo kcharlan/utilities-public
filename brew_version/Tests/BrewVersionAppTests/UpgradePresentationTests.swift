@@ -311,6 +311,23 @@ import Testing
         try #require(enabled.upgradeControl).perform()
         #expect(calls == 1)
     }
+    @Test func reinstallRowUsesFullReceiptAndComparableAppVersions() throws {
+        let name = PackageName("synthetic-repair")!
+        let listing = Listing(name: name, kind: .cask, version: "8.7.6,4", autoUpdates: true, appNames: ["Synthetic.app"])
+        var installed = InstalledVersion(version: "8.7.2+3", source: .appBundle)
+        #expect(!installed.needsReinstall(for: listing))
+        installed.caskVersion = "8.7.6,3"
+        #expect(!installed.needsReinstall(for: listing))
+        installed.caskVersion = listing.version
+        let row = PackageRow(name: name, kind: .cask, listing: listing, installed: installed, upgrade: {})
+        #expect(row.reinstall && row.upgradeControl?.enabled == true)
+        #expect(packageCommand(listing, installed: installed) == "brew reinstall --cask synthetic-repair")
+        for value in ["8.7.6+4", "8.7.7+1", "8.7", "8.7.2+preview"] {
+            installed.version = value
+            #expect(!installed.needsReinstall(for: listing))
+        }
+    }
+
     @Test func watchedActionTargetsItsPackageAndHidesDuringRun() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-synthetic-row-action-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: home) }

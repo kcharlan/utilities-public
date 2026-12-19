@@ -1069,7 +1069,7 @@ private func terminalMonitoredQueue(_ mode: MonitorCase) async throws {
         #expect(UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: true, exitCode: step.exitCode,
                                         diagnostic: step.diagnostic, before: .verified(version: "1"), after: .verified(version: "1")) == .failed("The Terminal run ended early"))
     } else {
-        #expect(step.cask?.before.valid == true)
+        #expect(step.cask?.before.valid == true, "Before: \(String(describing: step.cask?.before)). Transcript: \(text)")
         #expect(step.interrupted == mode.cancelling)
         if mode != .stop && mode != .delayedStop {
             let range = try #require(step.outputRange)
@@ -1087,11 +1087,11 @@ enum SyntheticHelperMode: Codable, CaseIterable {
 
 // Isolate forkpty from the concurrent suite's open command pipes. The
 // helper must reconstruct everything from the same files as a real launch.
-func runSyntheticCaskHelper(store: TerminalHandoffStore, root: URL, mode: SyntheticHelperMode = .ordinary) async throws {
+func runSyntheticCaskHelper(store: TerminalHandoffStore, root: URL, mode: SyntheticHelperMode = .ordinary, expectRefusal: Bool = false) async throws {
     let name = store.directory.lastPathComponent
-    _ = try await #require(processExitsWith: .success) { [name = name as String, root = root as URL, mode = mode as SyntheticHelperMode] in
+    _ = try await #require(processExitsWith: .success) { [name = name as String, root = root as URL, mode = mode as SyntheticHelperMode, expectRefusal = expectRefusal as Bool] in
         let persisted = TerminalHandoffStore(logStore: UpgradeLogStore(home: root), name: name)
-        let expectFailure = [.syncFailure, .appendFailure, .inactive].contains(mode)
+        let expectFailure = expectRefusal || [.syncFailure, .appendFailure, .inactive].contains(mode)
         do {
             try runCaskQueue(store: persisted, root: root, mode: mode)
         } catch {
@@ -1132,13 +1132,13 @@ struct TerminalCaskFixture {
     let context: TerminalCaskContext
     let arguments = ["upgrade", "--yes", "--cask", "synthetic-app"]
 
-    init(root: URL, current: Bool = true) throws {
+    init(root: URL, current: Bool = true, managed: String = "1") throws {
         self.root = root
         let rack = root.appendingPathComponent("Caskroom/synthetic-app")
         let metadata = rack.appendingPathComponent(".metadata")
-        let file = metadata.appendingPathComponent("1/0001/Casks/synthetic-app.json")
+        let file = metadata.appendingPathComponent("\(managed)/0001/Casks/synthetic-app.json")
         let contents = root.appendingPathComponent("Applications/Synthetic.app/Contents")
-        for directory in [file.deletingLastPathComponent(), rack.appendingPathComponent("1"), contents] {
+        for directory in [file.deletingLastPathComponent(), rack.appendingPathComponent(managed), contents] {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         }
         try Data("{}".utf8).write(to: file)
