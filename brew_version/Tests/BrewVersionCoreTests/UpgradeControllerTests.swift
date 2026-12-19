@@ -3,6 +3,73 @@ import Testing
 @testable import BrewVersionCore
 
 @MainActor struct UpgradeControllerTests {
+    // Each case launches its own Swift Testing helper and PTY. Avoid a burst of
+    // simultaneous helper launches alongside the process-monitoring suite.
+    @Test(.serialized, arguments: ["repair", "caught-up", "changed", "missing", "unchanged"])
+    func reinstallRequiresCurrentReceiptAndOlderApp(_ scenario: String) async throws {
+        let fixture = WatchFixture(); defer { fixture.clean() }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-repair-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cask = try TerminalCaskFixture(root: root, current: false, managed: "2")
+        let listing = cask.target.listing, id = cask.target.id
+        let prefix = HomebrewPrefix(root: root), apps = root.appendingPathComponent("Applications")
+        let reader = InstalledReader(prefixes: [prefix], applicationDirectories: [apps])
+        let local = try #require(reader.installed(id.name, kind: .cask, listing: listing))
+        #expect(local.needsReinstall(for: listing))
+        var state = AppState.initial
+        state.watched = [baseline(listing, installed: local)]
+        try fixture.store.save(state)
+        let script = root.appendingPathComponent("synthetic-brew")
+        let current = root.appendingPathComponent("current")
+        let plist = apps.appendingPathComponent("Synthetic.app/Contents/Info.plist")
+        try PropertyListSerialization.data(fromPropertyList: ["CFBundleIdentifier": "example.synthetic", "CFBundleShortVersionString": "2"],
+                                            format: .xml, options: 0).write(to: current)
+        let fresh = scenario == "changed" ? "3" : "2"
+        try Data("""
+        #!/bin/sh
+        set -e
+        cd "$HOME"
+        case "$1" in
+          update) ;;
+          info) echo '{"casks":[{"token":"synthetic-app","full_token":"synthetic-app","tap":"homebrew/cask","version":"\(fresh)","auto_updates":true,"artifacts":[{"app":["Synthetic.app"]}]}]}' ;;
+          reinstall)
+            echo "$*" >> calls
+            if [ "\(scenario)" = repair ]; then cp current Applications/Synthetic.app/Contents/Info.plist; fi ;;
+          *) exit 1 ;;
+        esac
+        """.utf8).write(to: script)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+        let upgrader = LiveBrewUpgrader(executable: script, prefix: prefix, logStore: UpgradeLogStore(home: root),
+            applications: apps, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"),
+            terminalOpener: { command in
+                if scenario == "caught-up" { try Data(contentsOf: current).write(to: plist) }
+                if scenario == "missing" { try FileManager.default.removeItem(at: plist) }
+                let store = TerminalHandoffStore(logStore: UpgradeLogStore(home: root), name: command.deletingLastPathComponent().lastPathComponent)
+                try await runSyntheticCaskHelper(store: store, root: root, expectRefusal: scenario == "missing")
+            }) { reader.upgradeObservation($0.name, kind: $0.kind, prefix: prefix) }
+        let controller = WatchController(transport: StubTransport([:]), installed: reader, store: fixture.store,
+                                         notifier: RecordingNotifier(), upgrader: upgrader)
+        await controller.recoverTerminalHandoffs()
+        #expect(controller.upgradeTargets.isEmpty)
+        #expect(controller.reinstallTargets == [listing])
+        await controller.upgrade(.all)
+        await controller.upgrade(.package(id))
+        #expect(controller.upgradeRun == nil)
+        await controller.upgrade(.reinstall(id))
+        let run = try #require(controller.upgradeRun)
+        let calls = try? String(contentsOf: root.appendingPathComponent("calls"), encoding: .utf8)
+        #expect(calls == (["repair", "unchanged"].contains(scenario) ? "reinstall --cask synthetic-app\n" : nil))
+        #expect(controller.retryScope == nil)
+        switch scenario {
+        case "repair":
+            #expect(run.outcomes[id] == .upgraded(to: "2"))
+            #expect(controller.reinstallTargets.isEmpty)
+        case "caught-up": #expect(run.outcomes[id] == .alreadyCurrent)
+        case "unchanged": #expect(run.outcomes[id] == .completedUnverified)
+        default: #expect(run.problem != nil)
+        }
+    }
+
     @Test func selectsOnlyInstalledAmberWatchesInKindAndNameOrder() throws {
         let fixture = WatchFixture(); defer { fixture.clean() }
         let installed = InstalledVersion(version: "1", source: .cellar)

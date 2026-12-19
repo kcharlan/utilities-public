@@ -85,9 +85,14 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
         try validateActivation()
         if cancellationRequested() { return true }
         try store.appendStatus(.skipped(index: index), evidence: skip)
-        _ = try logs.append(Data("\n\(args[3]): Already up to date\n".utf8), to: log)
+        _ = try logs.append(Data("\n\(args.last ?? ""): Already up to date\n".utf8), to: log)
         try logs.sync(log)
         return false
+    }
+    if args.first == "reinstall" {
+        guard let before, context?.permitsReinstall(before) == true else {
+            throw OwnedBrewError("Couldn’t confirm that the app is older than its Homebrew record. Reinstall stopped.")
+        }
     }
     let result = argv.withUnsafeBufferPointer { a in env.withUnsafeBufferPointer { e in
         bv_pty_spawn(manifest.executable, UnsafeMutablePointer(mutating: a.baseAddress!), UnsafeMutablePointer(mutating: e.baseAddress!), &master, &ready, &release, &execError, &pid)

@@ -1,5 +1,14 @@
 # Lessons learned
 
+## 2026-12-19: Compare an adopted app with its cask record
+
+Homebrew can adopt an older self-updating app and record the latest cask
+version. A subsequent upgrade can exit zero without touching the bundle.
+Keep both versions when checking for a mismatch. Offer a single-app
+reinstall only on explicit selection, recheck the evidence at launch and
+verify the resulting bundle. Tests need a current receipt with an older
+app as well as the usual older receipt.
+
 ## 2026-12-16: Verify Tripwire delivery controls before suppressing a change
 
 A historical disagreement cannot distinguish a rotating header from an item

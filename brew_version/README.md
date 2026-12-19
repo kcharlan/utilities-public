@@ -487,6 +487,21 @@ controlled in Terminal. **Try again** repeats still-installed targets when an
 attempt failed before package work. **Run in Terminal** retries still-installed
 casks that failed or refused without a password.
 
+**Reinstall an older app.** Homebrew can record the current cask release while
+keeping an older app, for example when it adopts an existing installation.
+A normal upgrade can then exit successfully without replacing anything.
+For a self-updating cask with one app, Brew Version offers **Reinstall** on
+the watched or Other updates row when the full Homebrew record matches the
+listing and the app's comparable numeric version is older. A numeric build
+such as `8.7.2+3` is recognized for a listing such as `8.7.6,4`.
+**Upgrade all** excludes these rows. Check now to refresh older saved rows.
+
+**Reinstall** runs `brew reinstall --cask` for that one app in Terminal.
+Homebrew may quit and replace the app. Brew Version checks the current
+definition and installed record again. The Terminal helper skips an app that
+has caught up and stops if it cannot verify the mismatch. A successful command
+still needs an observed app update. To retry, use the row again.
+
 **When a helper changes process groups.** Silent and Terminal upgrades check
 the command itself while it runs. When it exits or cancellation starts, Brew
 Version checks the group for remaining work. If a helper moved between those

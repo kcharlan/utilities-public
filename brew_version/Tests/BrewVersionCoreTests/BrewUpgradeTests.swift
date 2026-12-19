@@ -2172,6 +2172,20 @@ private func syntheticCaskReason(_ artifacts: [[String: Any]], installed: [[Stri
     #expect(compare("2.1,opaque", aligned: true) == .reached)
 }
 
+@Test func reinstallRecognizesNumericPlusBuilds() throws {
+    let listing = Listing(name: PackageName("synthetic")!, kind: .cask, version: "8.7.6,4", autoUpdates: true, appNames: ["Synthetic.app"])
+    let old = try #require(try syntheticAppVersion("8.7.2+3", build: "8.7.2+3"))
+    let new = try #require(try syntheticAppVersion("8.7.6+4", build: "8.7.6+4"))
+    #expect(old.currency(listing) == .behind)
+    #expect(new.currency(listing) == .reached)
+    let proof = UpgradeInstallationEvidence(observation: .verified(version: listing.version), caskfile: URL(fileURLWithPath: "/synthetic.json"))
+    let target = UpgradeTarget(listing: listing, baseline: proof.observation, caskfile: proof.caskfile)
+    var step = UpgradeStepEvidence(started: true, exitCode: 0, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: nil)
+    step.cask = CaskStep(listing: listing, before: .init(managed: proof.observation, app: old, valid: true),
+                         after: .init(managed: proof.observation, app: new, valid: true), skipped: false)
+    #expect(UpgradeDecision.decide(target: target, step: step, final: proof, terminal: true).outcome == .upgraded(to: new.short))
+}
+
 @Test func boundCaskDecisionFreezesBothObservations() throws {
     let file = URL(fileURLWithPath: "/synthetic.json")
     let name = PackageName("synthetic")!

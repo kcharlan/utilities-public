@@ -14,6 +14,11 @@ public enum InstalledSource: String, Codable, Sendable { case cellar, caskroom, 
 public struct InstalledVersion: Equatable, Codable, Sendable {
     public var version: String
     public var source: InstalledSource
+    // Only retain a matching Caskroom record for a confirmed older app.
+    package var caskVersion: String?
+    public func needsReinstall(for listing: Listing) -> Bool {
+        source == .appBundle && AppVersion.needsReinstall(short: version, managed: caskVersion, listing: listing)
+    }
     public var versionScheme: Int?
     public init(version: String, source: InstalledSource, versionScheme: Int? = nil) { self.version = version; self.source = source; self.versionScheme = versionScheme }
 }
@@ -72,7 +77,7 @@ public struct InstalledReader: InstalledReading {
         for prefix in prefixes {
             guard let installation = admittedVersion(name, kind: kind, prefix: prefix, taps: taps),
                   installation.name == name else { continue }
-            return resolvedVersion(installation.version, versionScheme: installation.versionScheme, kind: kind, listing: listing)
+            return resolvedVersion(installation.version, prefix: prefix, versionScheme: installation.versionScheme, kind: kind, listing: listing)
         }
         return nil
     }
@@ -98,12 +103,12 @@ public struct InstalledReader: InstalledReading {
                   verified.name == ordinary.name, verified.version == ordinary.version,
                   verified.versionScheme == ordinary.versionScheme else { return .unknown }
             guard verified.name == name else { continue }
-            let display = resolvedVersion(verified.version, versionScheme: verified.versionScheme, kind: kind, listing: listing)
+            let display = resolvedVersion(verified.version, prefix: prefix, versionScheme: verified.versionScheme, kind: kind, listing: listing)
             if kind == .cask && display.source != .appBundle {
                 let evidence = upgradeObservation(name, kind: kind, prefix: prefix)
                 guard case .verified(let managed?) = evidence.observation, evidence.caskfile != nil,
                       isDirectory(prefix.root.appendingPathComponent("Caskroom").appendingPathComponent(name.shortName).appendingPathComponent(managed)) else { return .unknown }
-                return .installed(resolvedVersion(managed, versionScheme: nil, kind: kind, listing: listing))
+                return .installed(resolvedVersion(managed, prefix: prefix, versionScheme: nil, kind: kind, listing: listing))
             }
             return .installed(display)
         }
@@ -161,9 +166,10 @@ public struct InstalledReader: InstalledReading {
         try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 
-    private func resolvedVersion(_ version: String, versionScheme: Int?, kind: PackageKind, listing: Listing?) -> InstalledVersion {
+    private func resolvedVersion(_ version: String, prefix: HomebrewPrefix, versionScheme: Int?, kind: PackageKind, listing: Listing?) -> InstalledVersion {
         if kind == .formula { return .init(version: version, source: .cellar, versionScheme: versionScheme) }
         if let listing, listing.autoUpdates {
+            let managed = version
             for directory in applicationDirectories {
                 for app in listing.appNames where app == (app as NSString).lastPathComponent && app.hasSuffix(".app") {
                     let plist = directory.appendingPathComponent(app).appendingPathComponent("Contents/Info.plist")
@@ -171,7 +177,13 @@ public struct InstalledReader: InstalledReading {
                        let object = Self.bundleFields(data),
                        let version = object["CFBundleShortVersionString"] as? String,
                        !version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        return .init(version: version, source: .appBundle)
+                        var installed = InstalledVersion(version: version, source: .appBundle)
+                        if AppVersion(fields: object) != nil,
+                           AppVersion.needsReinstall(short: version, managed: managed, listing: listing),
+                           upgradeObservation(listing.name, kind: kind, prefix: prefix).observation.managedVersion == managed {
+                            installed.caskVersion = managed
+                        }
+                        return installed
                     }
                 }
             }
@@ -198,7 +210,7 @@ public struct InstalledReader: InstalledReading {
                           let installation = admittedVersion(shortName, kind: kind, prefix: prefix, taps: taps),
                           result.versions[kind]?[installation.name] == nil else { continue }
                     let name = installation.name
-                    result.versions[kind, default: [:]][name] = resolvedVersion(installation.version, versionScheme: installation.versionScheme, kind: kind, listing: byKind[kind]?[name])
+                    result.versions[kind, default: [:]][name] = resolvedVersion(installation.version, prefix: prefix, versionScheme: installation.versionScheme, kind: kind, listing: byKind[kind]?[name])
                 }
             }
         }

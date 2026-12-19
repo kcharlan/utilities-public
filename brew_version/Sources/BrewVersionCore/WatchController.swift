@@ -57,13 +57,17 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     }
     public private(set) var catalog: Catalog?
     public private(set) var others: [OtherUpdate] = []
-    public var upgradeTargets: [Listing] {
+    public var upgradeTargets: [Listing] { targets(reinstall: false) }
+    public var reinstallTargets: [Listing] { targets(reinstall: true) }
+    private func targets(reinstall: Bool) -> [Listing] {
         let watched = state.watched.compactMap { entry -> Listing? in
-            guard entry.isAmber, entry.installed != nil else { return nil }
-            return entry.lastListing
+            guard entry.isAmber, let installed = entry.installed, let listing = entry.lastListing,
+                  installed.needsReinstall(for: listing) == reinstall else { return nil }
+            return listing
         }
         var seen = Set<PackageID>()
-        return (watched + others.map(\.listing)).filter {
+        let otherTargets = others.filter { $0.installed.needsReinstall(for: $0.listing) == reinstall }
+        return (watched + otherTargets.map(\.listing)).filter {
             seen.insert(PackageID(kind: $0.kind, name: $0.name)).inserted
         }.sorted {
             if $0.kind != $1.kind { return $0.kind == .formula }
@@ -122,6 +126,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
     public var brewBusy: Bool { upgradeBusy || upgradeRecoveryPending }
     public var retryTargets: [Listing] {
         guard let run = upgradeRun, run.phase == .finished else { return [] }
+        if case .reinstall = run.scope { return [] }
         let candidates: [UpgradeTarget]
         if run.preparationRetry { candidates = run.targets.filter { run.steps[$0.id]?.cask?.skipped != true } }
         else { candidates = run.targets.filter { target in
@@ -304,6 +309,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
         switch scope {
         case .all: selected = upgradeTargets
         case .package(let id): selected = upgradeTargets.filter { $0.kind == id.kind && $0.name == id.name }
+        case .reinstall(let id): selected = reinstallTargets.filter { $0.kind == id.kind && $0.name == id.name }
         case .retry: selected = retryTargets
         }
         guard !selected.isEmpty else {
@@ -344,7 +350,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
             run.outcomes[target.id] = .failed(reason)
         }
         let scopeName: String
-        switch scope { case .all: scopeName = "all"; case .package: scopeName = "package"; case .retry: scopeName = "retry" }
+        switch scope { case .all: scopeName = "all"; case .reinstall: scopeName = "reinstall"; case .package: scopeName = "package"; case .retry: scopeName = "retry" }
         log.record("upgrade.start", ["scope": .string(scopeName), "packages": .list(admitted.map { "\($0.id.kind.rawValue):\($0.id.name.rawValue)" })])
         if isRetry && admitted.allSatisfy({ $0.baseline == .absent && !otherPrefix.contains($0.id) }) {
             run.problem = "No selected packages are still installed."
@@ -403,7 +409,7 @@ public enum AutomaticCheckSchedule: Equatable, Sendable {
                 try upgrader.finishRun(run); return
             }
             guard !run.cancelled else { try upgrader.finishRun(run); return }
-            let route: UpgradeRoute = terminalRetry ? .terminal(package: nil, reason: nil) : try await upgrader.route(run)
+            let route: UpgradeRoute = terminalRetry || run.isReinstall ? .terminal(package: nil, reason: nil) : try await upgrader.route(run)
             run.route = route
             var fields: [String: LogValue] = [:]
             switch route {
