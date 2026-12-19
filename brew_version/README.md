@@ -487,6 +487,19 @@ controlled in Terminal. **Try again** repeats still-installed targets when an
 attempt failed before package work. **Run in Terminal** retries still-installed
 casks that failed or refused without a password.
 
+**When a helper changes process groups.** Silent and Terminal upgrades check
+the command itself while it runs. When it exits or cancellation starts, Brew
+Version checks the group for remaining work. If a helper moved between those
+checks, Brew Version discards the snapshot and checks again without rerunning
+the command. The next package waits for the group to settle and output to drain.
+
+Three or more consecutive inconsistent snapshots spanning at least a second,
+or a failure to verify ownership, stops the queue. Brew Version reports the
+problem immediately, stops sending signals and stays busy until it can verify
+that the group has settled. The private log summarizes discarded snapshots
+and monitoring failures. A collected exit still counts toward the package
+result when recording succeeds.
+
 **Self-updating apps.** For both silent and Terminal upgrades, Brew Version checks the app just
 before its turn when fresh Homebrew metadata and the selected installation's
 receipt identify one matching app in `/Applications`. A current or newer app

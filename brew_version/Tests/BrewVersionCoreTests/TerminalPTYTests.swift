@@ -405,13 +405,15 @@ func terminalFixture_terminalBoundarySyncFailureRecordsProblemAndStopsQueue() th
     defer { try? FileManager.default.removeItem(at: root) }
     let logs = UpgradeLogStore(directory: root.appendingPathComponent("logs")), log = try logs.reserve(), store = try logs.createTerminalHandoff()
     let manifest = TerminalManifest(executable: "/synthetic/brew", prefix: "/synthetic", systemConfig: "/synthetic/env", log: log.path, arguments: [["upgrade", "--yes", "--formula", "synthetic-first"], ["upgrade", "--yes", "--formula", "synthetic-second"]])
+    var failingLogs = logs
+    failingLogs.synchronize = { _ in throw OwnedBrewError("synthetic sync failure") }
     var started: [Int] = []
     #expect(throws: (any Error).self) {
         try runTerminalQueue(manifest: manifest, store: store, cancelled: { false }, step: { index, _ in
             started.append(index)
             try store.appendStatus(.started(index: index, pid: 12, seconds: 123, micros: 4))
             _ = try logs.append(Data("synthetic partial output".utf8), to: log)
-            try commitTerminalStep(index: index, code: 0, launchFailure: nil, outputStart: 0, outputEnd: 24, logs: logs, log: log, store: store, sync: { _ in throw OwnedBrewError("synthetic sync failure") })
+            try commitTerminalStep(index: index, code: 0, launchFailure: nil, outputStart: 0, outputEnd: 24, logs: failingLogs, log: log, store: store)
             return false
         })
     }
@@ -811,13 +813,15 @@ func terminalFixture_terminalControlCBypassesFullInputQueue(useTermination: Bool
     let displayWrite = display[1]
     let task = Task {
         try await runBlockingPTY {
-            try runStep(0, args: arguments, manifest: manifest, store: store, logs: logs, log: log, inheritedEnvironment: ["HOME": root.path, "PATH": "/usr/bin:/bin"], readyWait: { fd in
-                var byte: UInt8 = 0; guard read(fd, &byte, 1) == 1 else { throw POSIXError(.EIO) }; return Data()
-            }, inspectMembers: { leader in
+            var operations = TerminalStepOperations()
+            operations.monitor.probe = { leader in
                 let first = once.lock.withLock { if once.denied { return false }; once.denied = true; return true }
                 if first { throw OwnedBrewError("synthetic inspection denied") }
-                return try OwnedBrewRunner.ownedMembers(leader: leader)
-            }, displayFD: displayWrite)
+                return try OwnedBrewRunner.probe(leader)
+            }
+            let input = Pipe()
+            defer { try? input.fileHandleForWriting.close() }
+            return try runStep(0, args: arguments, manifest: manifest, store: store, logs: logs, log: log, inheritedEnvironment: ["HOME": root.path, "PATH": "/usr/bin:/bin"], operations: operations, displayFD: displayWrite, inputFD: input.fileHandleForReading.fileDescriptor)
         }
     }
     var notice = false
@@ -840,6 +844,241 @@ func terminalFixture_terminalControlCBypassesFullInputQueue(useTermination: Bool
     try Data().write(to: release)
     do { _ = try await task.value; Issue.record("Expected inspection denial") } catch {}
     #expect(try logs.displayText(at: log).contains("synthetic-tail-after-denial"))
+    #expect(try store.status().contains { if case .exited(index: 0, code: 0, from: _, to: _) = $0 { true } else { false } })
+    #expect(try logs.displayText(at: log).contains("[monitor fatal category=leader "))
+}
+
+private enum MonitorCase: String, CaseIterable, Codable {
+    case recovered, denied, refusedNotice, recording, append, sync, closing, collection, deniedCollection, stop, signal
+    case delayedStop
+    var controlC: Bool { self == .stop || self == .signal }
+    var cancelling: Bool { controlC || self == .delayedStop }
+    var collectFails: Bool { self == .collection || self == .deniedCollection }
+    var deniedProbe: Bool { !cancelling && self != .recovered && self != .collection }
+    var expectedError: String? {
+        switch self {
+        case .recovered, .stop, .delayedStop: nil
+        case .collection, .deniedCollection: "Couldn't collect the Terminal child."
+        case .signal, .append, .sync, .closing: "synthetic \(rawValue)"
+        default: "synthetic inspection"
+        }
+    }
+}
+
+// All callbacks execute synchronously on the isolated PTY thread.
+private final class MonitorTrace: @unchecked Sendable {
+    var probes = 0, scans = 0, proofs = 0, signals = 0, trailers = 0, syncs = 0
+    var exited = false, recordingFailed = false
+}
+
+private func monitoredQueue(root: URL, name: String, mode: MonitorCase) throws {
+    let logs = UpgradeLogStore(home: root), store = TerminalHandoffStore(logStore: logs, name: name)
+    let manifest = try store.readManifest(), log = URL(fileURLWithPath: manifest.log)
+    let own = try TerminalProcessProbe.current(), boot = try TerminalProcessProbe.bootSession()
+    try #require(try store.resolve(.helper(pid: own.pid, seconds: own.seconds, micros: own.micros), at: Date(), boot: boot))
+    let input = Pipe(), output = Pipe(), trace = MonitorTrace()
+    defer { try? input.fileHandleForWriting.close() }
+    let gate = root.appendingPathComponent("release")
+    var operations = TerminalStepOperations()
+    var stopRequested = false, clock: TimeInterval = 0
+    if mode == .delayedStop {
+        operations.uptime = {
+            // Simulate eleven seconds of PTY service between observing Stop and scanning.
+            defer { if stopRequested { clock = 11 } }
+            return clock
+        }
+    }
+    operations.monitor.probe = { leader in
+        trace.probes += 1
+        trace.exited = try OwnedBrewRunner.probe(leader)
+        if trace.probes == 1 {
+            #expect(!trace.exited)
+            #expect(try store.observe(boot: boot) == .busy)
+            if mode.deniedProbe { throw OwnedBrewError("synthetic inspection") }
+        }
+        if mode.controlC && trace.scans == 0 && FileManager.default.fileExists(atPath: root.appendingPathComponent("ready").path) {
+            try input.fileHandleForWriting.write(contentsOf: Data([3]))
+        }
+        if trace.probes == 3 && !mode.cancelling {
+            #expect(trace.scans == 0)
+            try Data().write(to: gate)
+        }
+        return trace.exited
+    }
+    operations.monitor.scan = { leader in
+        trace.scans += 1
+        #expect(trace.exited || mode.cancelling || trace.recordingFailed)
+        if trace.scans <= 2 && (mode == .recovered || mode.controlC) {
+            #expect(trace.proofs == 0 && trace.signals == 0)
+            return .inconsistent(pid: 42, group: 43)
+        }
+        return try OwnedBrewRunner.scan(leader: leader)
+    }
+    operations.monitor.proof = { leader in
+        trace.proofs += 1
+        if trace.proofs <= 3 {
+            #expect(try store.observe(boot: boot) == .busy)
+            #expect(try store.status().filter { if case .started = $0 { true } else { false } }.count == 2)
+            return false
+        }
+        return try OwnedBrewRunner.ownedProof(leader: leader)
+    }
+    operations.monitor.signal = { members, leader, signal in
+        trace.signals += 1
+        if mode == .delayedStop {
+            #expect(trace.scans == 1 && signal == SIGTERM)
+        } else {
+            #expect(mode.cancelling && trace.scans >= 3)
+        }
+        if mode == .signal {
+            try Data().write(to: gate)
+            throw OwnedBrewError("synthetic signal")
+        }
+        try OwnedBrewRunner.signalMembers(members, leader: leader, signal: signal)
+    }
+    if mode.collectFails {
+        operations.collect = { pid, status, flags in
+            let result = waitpid(pid, status, flags)
+            if result != pid { return result }
+            errno = ECHILD
+            return -1
+        }
+    }
+    operations.append = { logs, bytes, url in
+        if String(decoding: bytes, as: UTF8.self).contains("[monitor ") {
+            trace.trailers += 1
+            if mode == .append { throw OwnedBrewError("synthetic append") }
+        } else if mode == .recording {
+            trace.recordingFailed = true
+            throw OwnedBrewError("synthetic recording")
+        }
+        return try logs.append(bytes, to: url)
+    }
+    operations.status = { store, record, evidence in
+        if case .notice = record {
+            if mode == .refusedNotice { throw OwnedBrewError("synthetic notice") }
+        } else {
+            #expect(trace.syncs == 1 && trace.proofs > 3)
+            if mode == .closing { throw OwnedBrewError("synthetic closing") }
+        }
+        try store.appendStatus(record, evidence: evidence)
+    }
+    var middleLogs = logs
+    middleLogs.synchronize = { fd in
+        trace.syncs += 1
+        if mode == .sync { throw OwnedBrewError("synthetic sync") }
+        try logs.synchronize(fd)
+    }
+    do {
+        try runTerminalQueue(manifest: manifest, store: store, cancelled: { false }) { index, args in
+            if index == 2 {
+                #expect(trace.proofs > 3 && trace.syncs == 1)
+                #expect(try logs.displayText(at: log).contains("synthetic-tail"))
+            }
+            return try runStep(index, args: args, manifest: manifest, store: store, logs: index == 1 ? middleLogs : logs,
+                               log: log, inheritedEnvironment: ["HOME": root.path, "PATH": "/usr/bin:/bin"],
+                               cancellationRequested: {
+                if index == 1 && mode == .delayedStop {
+                    stopRequested = FileManager.default.fileExists(atPath: root.appendingPathComponent("ready").path)
+                }
+                return stopRequested
+            },
+                               operations: index == 1 ? operations : .init(), displayFD: output.fileHandleForWriting.fileDescriptor,
+                               applications: root.appendingPathComponent("Applications"), inputFD: input.fileHandleForReading.fileDescriptor)
+        }
+        #expect(mode.expectedError == nil)
+    } catch {
+        fail(error.localizedDescription)
+        #expect(error.localizedDescription == mode.expectedError)
+    }
+    try output.fileHandleForWriting.close()
+    let display = String(decoding: try output.fileHandleForReading.readToEnd() ?? Data(), as: UTF8.self)
+    #expect(display.contains("synthetic inspection") == mode.deniedProbe)
+    #expect(!display.contains("Couldn't collect"))
+    #expect(trace.trailers == ([.recording, .delayedStop].contains(mode) ? 0 : 1))
+    #expect(trace.syncs == ([.recording, .append].contains(mode) ? 0 : 1))
+    #expect(trace.signals == (mode.cancelling ? 1 : 0))
+}
+
+@Test(arguments: MonitorCase.allCases) @MainActor
+private func terminalMonitoredQueue(_ mode: MonitorCase) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-monitor-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = try TerminalCaskFixture(root: root, current: false)
+    let executable = root.appendingPathComponent("synthetic-brew")
+    try Data(#"""
+    #!/bin/sh
+    case "$1" in
+      info) echo '{"casks":[{"token":"synthetic-app","full_token":"synthetic-app","tap":"homebrew/cask","auto_updates":true,"version":"2","artifacts":[{"app":["Synthetic.app"]}]}]}' ;;
+      upgrade)
+        echo "$4" >> "$HOME/launches"
+        if [ "$4" = synthetic-app ]; then
+          touch "$HOME/ready"
+          n=0
+          while [ ! -f "$HOME/release" ] && [ "$n" -lt 250 ]; do sleep 0.02; n=$((n+1)); done
+          printf synthetic-tail
+          exit 7
+        fi
+        printf "$4" ;;
+    esac
+    """#.utf8).write(to: executable)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+    let logs = UpgradeLogStore(home: root), prefix = HomebrewPrefix(root: root)
+    let reader = InstalledReader(prefixes: [prefix], applicationDirectories: [])
+    let upgrader = LiveBrewUpgrader(executable: executable, prefix: prefix, logStore: logs, applications: root.appendingPathComponent("Applications"),
+                                    environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), terminalOpener: { command in
+        let name = command.deletingLastPathComponent().lastPathComponent
+        let result = try await #require(processExitsWith: .success, observing: [\.standardErrorContent]) { [name = name as String, root = root as URL, mode = mode as MonitorCase] in
+            try await runBlockingPTY { try monitoredQueue(root: root, name: name, mode: mode) }
+        }
+        if let error = mode.expectedError { #expect(String(decoding: result.standardErrorContent, as: UTF8.self).contains(error)) }
+    }, observe: { reader.upgradeObservation($0.name, kind: $0.kind, prefix: prefix) })
+    func formula(_ name: String) -> UpgradeTarget {
+        UpgradeTarget(listing: Listing(name: PackageName(name)!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    }
+    let first = formula("synthetic-first"), last = formula("synthetic-last")
+    let run = try await upgrader.beginRun(scope: .all, targets: [first, fixture.target, last])
+    _ = try await upgrader.update(run)
+    try await upgrader.startInTerminal(run)
+    try await upgrader.terminalProgress(run)
+    let store = try #require(logs.terminalHandoffs().first)
+    let records = try store.status()
+    let launches = try String(contentsOf: root.appendingPathComponent("launches"), encoding: .utf8)
+    #expect(launches == "synthetic-first\nsynthetic-app\n" + (mode == .recovered ? "synthetic-last\n" : ""))
+    #expect(run.problem == mode.expectedError)
+    #expect(records.last == (mode.expectedError.map(TerminalStatusRecord.problem) ?? (mode.cancelling ? .stopped : .completed)))
+    #expect(records.filter { if case .notice = $0 { true } else { false } }.count == ((mode.deniedProbe && mode != .refusedNotice) || mode == .signal ? 1 : 0))
+    let log = try #require(run.logURL), text = try logs.displayText(at: log)
+    let step = try #require(run.steps[fixture.target.id])
+    #expect(run.steps[first.id]?.exitCode == 0)
+    #expect(run.steps[last.id]?.exitCode == (mode == .recovered ? 0 : nil))
+    if mode == .recovered {
+        #expect(run.terminalState == .completed)
+        #expect(text.contains("discarded=2 recovered=1 max=2 member=42 expected="))
+        #expect(text.contains("observed=43 phase=settling]"))
+    }
+    if mode.collectFails {
+        #expect(text.contains("[command failed: Couldn't collect the Terminal child.]"))
+        #expect(text.contains(mode == .collection ? "fatal category=collection" : "fatal category=leader"))
+        #expect(!text.contains("[exit 7]"))
+    }
+    if mode.controlC { #expect(text.contains("phase=cancelling]")) }
+    if mode == .signal { #expect(text.contains("fatal category=signal")) }
+    if mode.collectFails || [.recording, .append, .sync, .closing].contains(mode) {
+        #expect(step.started && step.exitCode == nil && step.outputRange == nil)
+        #expect(UpgradeOutcome.classify(started: step.started, interrupted: step.interrupted, terminal: true, exitCode: step.exitCode,
+                                        diagnostic: step.diagnostic, before: .verified(version: "1"), after: .verified(version: "1")) == .failed("The Terminal run ended early"))
+    } else {
+        #expect(step.cask?.before.valid == true)
+        #expect(step.interrupted == mode.cancelling)
+        if mode != .stop && mode != .delayedStop {
+            let range = try #require(step.outputRange)
+            #expect(step.exitCode == 7)
+            #expect(try Data(contentsOf: log).subdata(in: range) == Data("synthetic-tail".utf8))
+            #expect(!((step.diagnostic ?? "").contains("[monitor")))
+        }
+    }
+    try await upgrader.finishTerminal(run)
 }
 
 enum SyntheticHelperMode: Codable, CaseIterable {
