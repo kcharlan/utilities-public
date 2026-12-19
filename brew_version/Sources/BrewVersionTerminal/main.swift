@@ -20,12 +20,25 @@ func enqueueTerminalNotice(_ text: String, into queue: inout Data) {
     queue.append(contentsOf: ("\n" + text + "\n").utf8.prefix(4096))
 }
 
-func commitTerminalStep(index: Int, code: Int32, launchFailure: String?, outputStart: Int, outputEnd: Int, logs: UpgradeLogStore, log: URL, store: TerminalHandoffStore, interrupted: Bool = false, evidence: CaskStep? = nil, sync: ((URL) throws -> Void)? = nil) throws {
-    _ = try logs.append(Data((launchFailure == nil ? "\n[exit \(code)]\n" : "\n[launch failed]\n").utf8), to: log)
-    if let sync { try sync(log) } else { try logs.sync(log) }
-    if let launchFailure { try store.appendStatus(.launchFailed(index: index, reason: launchFailure, from: outputStart, to: outputEnd)) }
-    else if interrupted { try store.appendStatus(.interrupted(index: index, code: code, from: outputStart, to: outputEnd), evidence: evidence) }
-    else { try store.appendStatus(.exited(index: index, code: code, from: outputStart, to: outputEnd), evidence: evidence) }
+struct TerminalStepOperations {
+    var monitor = OwnedMonitorOperations()
+    var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    var collect: (pid_t, UnsafeMutablePointer<Int32>, Int32) -> pid_t = waitpid
+    var append: (UpgradeLogStore, Data, URL) throws -> Range<Int> = { try $0.append($1, to: $2) }
+    var status: (TerminalHandoffStore, TerminalStatusRecord, CaskStep?) throws -> Void = { try $0.appendStatus($1, evidence: $2) }
+
+    func trailer(_ text: String, summary: String?, logs: UpgradeLogStore, log: URL) throws {
+        let prefix = summary.map { "\n\($0)\n" } ?? ""
+        _ = try append(logs, Data((prefix + text).utf8), log)
+    }
+}
+
+func commitTerminalStep(index: Int, code: Int32, launchFailure: String?, outputStart: Int, outputEnd: Int, logs: UpgradeLogStore, log: URL, store: TerminalHandoffStore, interrupted: Bool = false, evidence: CaskStep? = nil, summary: String? = nil, operations: TerminalStepOperations = .init()) throws {
+    try operations.trailer(launchFailure == nil ? "\n[exit \(code)]\n" : "\n[launch failed]\n", summary: summary, logs: logs, log: log)
+    try logs.sync(log)
+    if let launchFailure { try operations.status(store, .launchFailed(index: index, reason: launchFailure, from: outputStart, to: outputEnd), nil) }
+    else if interrupted { try operations.status(store, .interrupted(index: index, code: code, from: outputStart, to: outputEnd), evidence) }
+    else { try operations.status(store, .exited(index: index, code: code, from: outputStart, to: outputEnd), evidence) }
 }
 
 /// Returns whether the queue was stopped.
@@ -44,7 +57,7 @@ func runTerminalQueue(manifest: TerminalManifest, store: TerminalHandoffStore, c
     }
 }
 
-func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: TerminalHandoffStore, logs: UpgradeLogStore, log: URL, inheritedEnvironment: [String: String]? = nil, readyWait: ((Int32) throws -> Data?)? = nil, cancellationRequested: () -> Bool = { bv_terminal_cancelled() != 0 }, afterPublication: () -> Void = {}, inspectMembers: (OwnedBrewRunner.OwnedProcessIdentity) throws -> [OwnedBrewRunner.OwnedProcessIdentity] = { try OwnedBrewRunner.ownedMembers(leader: $0) }, displayFD: Int32 = STDOUT_FILENO,
+func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: TerminalHandoffStore, logs: UpgradeLogStore, log: URL, inheritedEnvironment: [String: String]? = nil, readyWait: ((Int32) throws -> Data?)? = nil, cancellationRequested: () -> Bool = { bv_terminal_cancelled() != 0 }, afterPublication: () -> Void = {}, operations: TerminalStepOperations = .init(), displayFD: Int32 = STDOUT_FILENO,
              applications: URL = URL(fileURLWithPath: "/Applications"), inputFD: Int32 = STDIN_FILENO) throws -> Bool {
     let policy = BrewCommandPolicy(prefix: URL(fileURLWithPath: manifest.prefix), systemConfig: URL(fileURLWithPath: manifest.systemConfig))
     let inherited = BrewCommandSupport.environment(inheriting: inheritedEnvironment ?? ProcessInfo.processInfo.environment)
@@ -127,22 +140,31 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
         guard write(release, &byte, 1) == 1 else { throw POSIXError(.EIO) }
         close(release); release = -1
     } catch { close(release); release = -1; _ = waitpid(pid, nil, 0); throw error }
-    var eof = false, stopped = false, problem: (any Error)?, startedCancel: TimeInterval?
-    var cancellation = OwnedCancellationSchedule()
-    var inputQueue = queued, displayQueue = Data(), displayUnavailable = false, recordingFailure = false, noticePublished = false
+    var eof = false, stopped = false, problem: (any Error)?
+    var monitor = OwnedCommandMonitor(pid: pid, leader: identity, operations: operations.monitor)
+    var ioFailed = false
+    func stop() {
+        monitor.requestCancellation(at: operations.uptime())
+        stopped = true
+    }
+    func ioFailure(_ error: any Error) {
+        monitor.requestCancellation(at: operations.uptime())
+        ioFailed = true
+        if problem == nil { problem = error }
+    }
+    var inputQueue = queued, displayQueue = Data(), displayUnavailable = false, recordingFailure = false
     var checkedExec = false, launchFailure: String?
     var lastSizeCheck: TimeInterval = 0
     while true {
         let now = ProcessInfo.processInfo.systemUptime
         if now - lastSizeCheck > 0.2 { _ = bv_terminal_resize(master); lastSizeCheck = now }
-        if cancellationRequested() { stopped = true }
-        if (stopped || problem != nil) && startedCancel == nil { startedCancel = now }
+        if cancellationRequested() { stop() }
         let canRead = !eof && (displayUnavailable || displayQueue.count < 65_536)
         let masterEvents: Int16 = (canRead ? Int16(POLLIN | POLLHUP) : 0) | (inputQueue.isEmpty || eof ? 0 : Int16(POLLOUT))
         let inputEvents: Int16 = inputQueue.count < 65_536 ? Int16(POLLIN | POLLHUP) : 0
         var pollfds = [pollfd(fd: masterEvents == 0 ? -1 : master, events: masterEvents, revents: 0), pollfd(fd: inputFD, events: inputEvents, revents: 0), pollfd(fd: displayQueue.isEmpty ? -1 : displayFD, events: Int16(POLLOUT), revents: 0)]
         let pollResult = poll(&pollfds, nfds_t(pollfds.count), 25)
-        if pollResult < 0 && errno != EINTR && problem == nil { problem = POSIXError(.EIO) }
+        if pollResult < 0 && errno != EINTR { ioFailure(POSIXError(.EIO)) }
         if canRead && pollfds[0].revents & Int16(POLLIN | POLLHUP | POLLERR) != 0 {
             var bytes = [UInt8](repeating: 0, count: 8192)
             var passes = 0
@@ -155,24 +177,24 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
                     let data = Data(bytes.prefix(count))
                     do {
                         if !recordingFailure {
-                            let range = try logs.append(data, to: log)
+                            let range = try operations.append(logs, data, log)
                             guard range.lowerBound == outputEnd else { throw OwnedBrewError("Terminal transcript changed during recording.") }
                             outputEnd = range.upperBound
                         }
-                    } catch { recordingFailure = true; if problem == nil { problem = error } }
+                    } catch { recordingFailure = true; ioFailure(error) }
                     if !displayUnavailable { displayQueue.append(data) }
                 } else if count == 0 || (count < 0 && errno == EIO) { eof = true; break }
                 else if errno == EINTR { continue }
                 else if errno == EAGAIN || errno == EWOULDBLOCK { break }
-                else { if problem == nil { problem = POSIXError(.EIO) }; eof = true; break }
+                else { ioFailure(POSIXError(.EIO)); eof = true; break }
             }
         }
         if !displayQueue.isEmpty && pollfds[2].revents != 0 {
             let count = displayQueue.withUnsafeBytes { Darwin.write(displayFD, $0.baseAddress, $0.count) }
             if count > 0 { displayQueue.removeFirst(count) }
             else if count == 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
-                if count == 0 || errno == EIO || errno == EPIPE { stopped = true }
-                else if problem == nil { problem = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                if count == 0 || errno == EIO || errno == EPIPE { stop() }
+                else { ioFailure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)) }
                 displayUnavailable = true; displayQueue.removeAll()
             }
         }
@@ -181,12 +203,12 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
             let count = read(execError, &failure, MemoryLayout<Int32>.size)
             if count == MemoryLayout<Int32>.size { let message = "Couldn't start Homebrew: \(String(cString: strerror(failure)))."; launchFailure = message; fail(message); checkedExec = true }
             else if count == 0 { checkedExec = true }
-            else if count > 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) { problem = POSIXError(.EIO); checkedExec = true }
+            else if count > 0 || (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) { ioFailure(POSIXError(.EIO)); checkedExec = true }
         }
         if !eof && !inputQueue.isEmpty && pollfds[0].revents & Int16(POLLOUT) != 0 {
             let count = inputQueue.withUnsafeBytes { Darwin.write(master, $0.baseAddress, $0.count) }
             if count > 0 { inputQueue.removeFirst(count) }
-            else if count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR, problem == nil { problem = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            else if count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR { ioFailure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)) }
         }
         if !canRead && pollfds[0].revents & Int16(POLLHUP) != 0 { inputQueue.removeAll() }
         if pollfds[1].revents & Int16(POLLIN) != 0 {
@@ -194,39 +216,36 @@ func runStep(_ index: Int, args: [String], manifest: TerminalManifest, store: Te
             let count = read(inputFD, &input, input.count)
             if count > 0 {
                 let data = input.prefix(count)
-                if data.contains(3) { stopped = true }
+                if data.contains(3) { stop() }
                 else { inputQueue.append(contentsOf: data) }
-            } else if count == 0 { stopped = true }
-        } else if pollfds[1].revents & Int16(POLLHUP) != 0 { stopped = true }
-        do {
-            let members = try inspectMembers(identity)
-            if let cancel = startedCancel {
-                try cancellation.apply(elapsed: now - cancel, members: members, leader: identity, signal: { members, leader, signal in
-                    try OwnedBrewRunner.signalMembers(members, leader: leader, signal: signal)
-                })
-            }
-            if try OwnedBrewRunner.ownedGroupSettled(leader: identity), eof, displayQueue.isEmpty { break }
-        } catch {
+            } else if count == 0 { stop() }
+        } else if pollfds[1].revents & Int16(POLLHUP) != 0 { stop() }
+        let settled = monitor.poll(now: operations.uptime()) { error in
             if problem == nil { problem = error }
-            cancellation.disable()
-            if !noticePublished {
-                noticePublished = true; try? store.appendStatus(.notice(error.localizedDescription))
-                if !displayUnavailable {
-                    enqueueTerminalNotice(error.localizedDescription, into: &displayQueue)
-                }
-            }
+            try? operations.status(store, .notice(error.localizedDescription), nil)
+            if !displayUnavailable { enqueueTerminalNotice(error.localizedDescription, into: &displayQueue) }
         }
+        if settled && eof && displayQueue.isEmpty { break }
     }
     var status: Int32 = 0, collected: pid_t
-    repeat { collected = waitpid(pid, &status, 0) } while collected < 0 && errno == EINTR
-    guard collected == pid else { throw OwnedBrewError("Couldn't collect the Terminal child.") }
-    if let problem { throw problem }
+    repeat { collected = operations.collect(pid, &status, 0) } while collected < 0 && errno == EINTR
+    guard collected == pid else {
+        let error = OwnedBrewError("Couldn't collect the Terminal child.")
+        monitor.collectionFailed(error)
+        if !ioFailed {
+            try operations.trailer("\n[command failed: \(error.localizedDescription)]\n", summary: monitor.summary, logs: logs, log: log)
+            try logs.sync(log)
+        }
+        throw error
+    }
+    if ioFailed, let problem { throw problem }
     let code = (status & 0x7f) == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
     var evidence: CaskStep?
     if launchFailure == nil, let before, let after = sample(launching: false) {
         evidence = context?.command(before, after)
     }
-    try commitTerminalStep(index: index, code: code, launchFailure: launchFailure, outputStart: outputStart, outputEnd: outputEnd, logs: logs, log: log, store: store, interrupted: stopped, evidence: evidence)
+    try commitTerminalStep(index: index, code: code, launchFailure: launchFailure, outputStart: outputStart, outputEnd: outputEnd, logs: logs, log: log, store: store, interrupted: stopped, evidence: evidence, summary: monitor.summary, operations: operations)
+    if let failure = monitor.failure { throw failure }
     return stopped
 }
 

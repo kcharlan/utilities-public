@@ -3282,3 +3282,19 @@ read and handoff publication. Keep waiting for the read to settle on Quit.
 An unusable short version does not erase a readable bundle identifier.
 Preserve the identifier through the helper status and compare identities
 before allowing receipt changes to establish progress on either route.
+
+## Brew Version upgrade helpers can change groups during inspection
+
+Darwin's group roster and per-PID reads happen at different times. A valid
+nonleader can move between them. Check the bound leader while it runs and
+scan the group on exit or cancellation. Discard the entire inconsistent
+sample, including any apparent signal targets. Retry inspection on the next
+I/O poll without restarting the command or resetting cancellation escalation.
+Fail closed on a hard error anywhere in the scan or on three or more
+consecutive mismatches spanning at least one second. Keep draining and
+retain the unreaped leader until stable proof. Record a collected exit
+before reporting the final monitoring failure.
+
+Latch the cancellation time as soon as Stop or an I/O failure is observed.
+PTY service can delay the next scan. Use the scan's own monotonic timestamp
+for membership retries and count the intervening time toward escalation.

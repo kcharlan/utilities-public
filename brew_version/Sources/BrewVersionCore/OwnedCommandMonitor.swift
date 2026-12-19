@@ -53,10 +53,15 @@ package struct OwnedCommandMonitor {
 
     package mutating func collectionFailed(_ error: any Error) { fail(error, during: .collection) }
 
+    /// PTY service can delay the next poll after a stop or I/O failure.
+    package mutating func requestCancellation(at now: TimeInterval) {
+        if cancelAt == nil { cancelAt = now }
+    }
+
     /// True only after a fresh owned proof. A due deadline gets one chance
     /// to prove settlement before it becomes a latched cancellation.
-    package mutating func poll(now: TimeInterval, cancelling: Bool, onProblem: (any Error) -> Void) -> Bool {
-        if cancelling && cancelAt == nil { cancelAt = now }
+    package mutating func poll(now: TimeInterval, cancelling: Bool = false, onProblem: (any Error) -> Void) -> Bool {
+        if cancelling { requestCancellation(at: now) }
         let due = deadline.map { now >= $0 } ?? false
         var operation = Category.leader
         do {
@@ -105,7 +110,7 @@ package struct OwnedCommandMonitor {
     private mutating func latchTimeout(due: Bool, now: TimeInterval) {
         guard due else { return }
         timedOut = true
-        if cancelAt == nil { cancelAt = now }
+        requestCancellation(at: now)
     }
 }
 
