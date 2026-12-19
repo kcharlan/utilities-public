@@ -798,6 +798,16 @@ public struct UpgradeStepEvidence: Sendable {
     public var problem: String?
     public var logURL: URL?
     public var terminalState: TerminalHandoffState?
+    // A completed queue can include failed commands, failed admission or a log read error.
+    var shouldCloseTerminal: Bool {
+        guard phase == .finished, terminalState == .completed, !cancelled, problem == nil, !targets.isEmpty else { return false }
+        return targets.allSatisfy { target in
+            switch outcomes[target.id] {
+            case .upgraded, .alreadyCurrent, .nothingToUpgrade: true
+            case .failed, .notAttempted, .needsPassword, .completedUnverified, nil: false
+            }
+        }
+    }
     public init(scope: UpgradeScope, targets: [UpgradeTarget], startedAt: Date = Date()) {
         id = UUID(); self.scope = scope; self.targets = targets; self.startedAt = startedAt
         outcomes = Dictionary(targets.map { ($0.id, UpgradeOutcome.notAttempted) }, uniquingKeysWith: { first, _ in first })
@@ -1138,7 +1148,7 @@ public extension TerminalRecovering {
         if state == .cancelled && run.problem == nil { run.problem = "Terminal launch timed out before the upgrade started." }
         if state == .incomplete && run.problem == nil { run.problem = "The Terminal run ended early." }
         try finishRun(run)
-        try? store.remove()
+        try? store.retireCommand(closeWindow: run.shouldCloseTerminal)
     }
     public func recoverTerminalHandoffs() async throws -> [TerminalRecovery] {
         try await LiveTerminalRecovery(logStore: logStore).recoverTerminalHandoffs()

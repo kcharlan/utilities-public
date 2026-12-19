@@ -278,7 +278,7 @@ func execute() throws -> Bool {
 // Every `defer` in `execute()` has run, so the terminal is back in its original mode.
 do {
     let stopped = try execute()
-    writeClosingLine(stopped ? "Brew Version: upgrade run stopped. You can close this window." : "Brew Version: upgrades finished. You can close this window.", to: STDOUT_FILENO)
+    writeClosingLine(stopped ? "Brew Version: upgrade run stopped. You can close this window." : "Brew Version: commands finished. Checking results…", to: STDOUT_FILENO)
 } catch {
     fail(error.localizedDescription)
     writeClosingLine("You can close this window.", to: STDERR_FILENO)

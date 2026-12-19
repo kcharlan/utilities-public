@@ -554,8 +554,15 @@ upgrade output**. The newest five logs are retained under `~/Library/Logs/Brew
 Version/upgrades`, with active runs protected. They can contain package names
 and Homebrew output. Silent commands inherit the app's launch environment.
 Terminal uses its own inherited shell environment. Homebrew's configuration is
-checked for conflicting overrides before commands run. When a Terminal run ends,
-the helper prints that the window can be closed.
+checked for conflicting overrides before commands run. After the commands finish,
+the launcher waits up to 15 seconds for the app to check the results. It closes
+its own single-tab Terminal window when every package upgraded or was already
+current and the log is intact. Failed, interrupted or unverified runs, logging
+errors and missing results leave the session open. Press Return to end it.
+If the app quits before checking the results, the window stays open too.
+The launcher uses Terminal's scripting interface to identify its own session
+by device and recheck the window ID and a unique tab title after the shell exits.
+It skips automatic closure if scripting is unavailable or the window is shared.
 
 The synthetic acceptance app offers **Upgrades succeed**, **Next upgrade fails**,
 **Next upgrade needs password** and **Next run needs Terminal**. Its invented
