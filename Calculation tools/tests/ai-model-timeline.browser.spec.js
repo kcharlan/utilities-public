@@ -39,6 +39,7 @@ const december06 = require('../docs/ai_model_timeline_update_sources_2026_12_06.
 const december09 = require('../docs/ai_model_timeline_update_sources_2026_12_09.json');
 const december11 = require('../docs/ai_model_timeline_update_sources_2026_12_11.json');
 const december16 = require('../docs/ai_model_timeline_update_sources_2026_12_16.json');
+const december19 = require('../docs/ai_model_timeline_update_sources_2026_12_19.json');
 
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
@@ -108,7 +109,7 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Next period' }).click();
       await expect(page.locator('#period-label')).toHaveText('December 2026');
-      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions, ...december11.additions, ...december16.additions]
+      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions, ...december11.additions, ...december16.additions, ...december19.additions]
         .map(row => december04.corrections.find(({before}) =>
           before.model === row.model && before.lab === row.lab && before.date === row.date)?.after ?? row)
         .filter(row => row.date.startsWith('2026-12'));
