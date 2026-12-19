@@ -286,6 +286,34 @@ private struct SyntheticLogFailure: Error {}
     #expect(UpgradeSummary.format([(a, .failed("synthetic"))], problem: "Synthetic run problem.") == "Synthetic run problem.")
 }
 
+@Test @MainActor func terminalClosesOnlyAfterEveryResultIsSuccessful() {
+    let targets = ["synthetic-first", "synthetic-last"].map {
+        UpgradeTarget(listing: Listing(name: PackageName($0)!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    }
+    let run = UpgradeRun(scope: .all, targets: targets)
+    run.phase = .finished
+    run.terminalState = .completed
+    run.outcomes[targets[1].id] = .upgraded(to: "2")
+    for outcome: UpgradeOutcome in [.failed("synthetic failure"), .notAttempted, .needsPassword, .completedUnverified] {
+        run.outcomes[targets[0].id] = outcome
+        #expect(!run.shouldCloseTerminal)
+    }
+    for outcome: UpgradeOutcome in [.upgraded(to: "2"), .alreadyCurrent, .nothingToUpgrade(nil)] {
+        run.outcomes[targets[0].id] = outcome
+        #expect(run.shouldCloseTerminal)
+    }
+    run.problem = "Synthetic transcript read failure"
+    #expect(!run.shouldCloseTerminal)
+    run.problem = nil
+    run.cancelled = true
+    #expect(!run.shouldCloseTerminal)
+    run.cancelled = false
+    for state: TerminalHandoffState in [.pending, .busy, .stopped, .cancelled, .incomplete, .unresolved] {
+        run.terminalState = state
+        #expect(!run.shouldCloseTerminal)
+    }
+}
+
 @Test @MainActor func upgradeRunPreservesKindQualifiedTargetsAndAdmissionFailures() {
     let name = PackageName("synthetic-tool")!
     let formula = Listing(name: name, kind: .formula, version: "2")

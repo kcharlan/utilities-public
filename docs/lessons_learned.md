@@ -3298,3 +3298,11 @@ before reporting the final monitoring failure.
 Latch the cancellation time as soon as Stop or an I/O failure is observed.
 PTY service can delay the next scan. Use the scan's own monotonic timestamp
 for membership retries and count the intervening time toward escalation.
+
+## Brew Version launcher tests must read prompts without waiting for EOF
+
+The Terminal launcher keeps its session open while waiting for Return. In a
+synthetic test, a buffered read larger than its prompt waited for more bytes
+while the shell waited for input. Blocking Swift workers also delayed other
+tests. Use the existing blocking executor, poll with a deadline and read the
+available bytes before checking that the shell is still running.

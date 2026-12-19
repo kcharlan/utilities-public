@@ -142,7 +142,7 @@ func terminalFixture_terminalHelperRunsEverySyntheticCommandAndRecordsOutput() t
     #expect(reaped == pid)
     #expect(status == 0)
     drainPTY(master, into: &kept)
-    #expect(normalizedPTYText(kept).hasSuffix("\nBrew Version: upgrades finished. You can close this window."))
+    #expect(normalizedPTYText(kept).hasSuffix("\nBrew Version: commands finished. Checking results…"))
     let records = try store.status()
     #expect(records.count == 5)
     if case .exited(let index, let code, _, _) = records.dropFirst().first { #expect(index == 0 && code == 7) }

@@ -258,6 +258,50 @@ import Testing
     #expect(!FileManager.default.fileExists(atPath: handoff.directory.path))
 }
 
+@Test(arguments: [true, false])
+func terminalLauncherWaitsForAppVerdictAcrossRetirement(closeWindow: Bool) async throws {
+    try await runBlockingPTY { try exerciseLauncher(closeWindow: closeWindow) }
+}
+
+private func exerciseLauncher(closeWindow: Bool) throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-launch-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = try UpgradeLogStore(directory: root).createTerminalHandoff()
+    let helper = root.appendingPathComponent("synthetic helper's command")
+    try Data("#!/bin/sh\nprintf ready\n".utf8).write(to: helper)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: helper.path)
+    let command = try store.writeCommand(helper: helper)
+    // Exercise the generated shell and real decision file without controlling Terminal.
+    let script = try String(contentsOf: command, encoding: .utf8)
+        .replacingOccurrences(of: "/usr/bin/tty", with: "/bin/echo synthetic-device")
+        .replacingOccurrences(of: "/usr/bin/osascript", with: "/bin/echo")
+    let process = Process(), output = Pipe(), input = Pipe()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = ["-c", script]
+    process.standardOutput = output
+    process.standardInput = input
+    try process.run()
+    defer { if process.isRunning { process.terminate() }; process.waitUntilExit() }
+    func readMessage() throws -> String {
+        var source = pollfd(fd: output.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+        try #require(poll(&source, 1, 5000) == 1)
+        var bytes = [UInt8](repeating: 0, count: 128)
+        let count = Darwin.read(source.fd, &bytes, bytes.count)
+        try #require(count > 0)
+        return String(decoding: bytes.prefix(count), as: UTF8.self)
+    }
+    try #require(readMessage() == "ready")
+    try store.retireCommand(closeWindow: closeWindow)
+    #expect(!FileManager.default.fileExists(atPath: store.directory.path))
+    if !closeWindow {
+        #expect(try readMessage().contains("Press Return"))
+        #expect(process.isRunning)
+    }
+    try input.fileHandleForWriting.close()
+    process.waitUntilExit()
+    #expect(process.terminationStatus == (closeWindow ? 0 : 1))
+}
+
 @Test func terminalManifestPreservesArgumentsAndQuotesHelperPath() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-manifest-\(UUID())")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

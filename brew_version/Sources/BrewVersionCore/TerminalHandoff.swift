@@ -400,7 +400,7 @@ extension TerminalHandoffStore {
         }
         let failure = errno; closedir(stream)
         guard failure == 0 else { throw POSIXError(POSIXErrorCode(rawValue: failure) ?? .EIO) }
-        let known = Set(["pending.json", "resolution.json", "status.jsonl", "manifest.json", "run.command"])
+        let known = Set(["pending.json", "resolution.json", "status.jsonl", "manifest.json", "run.command", "window-result"])
         func knownScratch(_ name: String) -> Bool {
             for prefix in [".pending-", ".resolution-", ".status-"] where name.hasPrefix(prefix) {
                 return UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
@@ -550,11 +550,89 @@ extension TerminalHandoffStore {
         guard let manifest = try read(TerminalManifest.self, name: "manifest.json", dir: fd), manifest.valid else { throw POSIXError(.EINVAL) }
         return manifest
     }
+    // The launcher holds the read end across retirement. Only the app has the final
+    // installation results. Recovery, timeout and failed retirement never authorize a close.
+    func retireCommand(closeWindow: Bool) throws {
+        let dir = try openDirectory()
+        defer { close(dir) }
+        let fd = openat(dir, "window-result", O_WRONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        defer { if fd >= 0 { close(fd) } }
+        try remove()
+        var info = stat()
+        guard fd >= 0, fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_uid == getuid(), info.st_nlink == 0, info.st_size == 0 else { return }
+        let result = closeWindow ? "close\n" : "keep\n"
+        _ = result.withCString { Darwin.write(fd, $0, result.utf8.count) }
+    }
+
     public func writeCommand(helper: URL) throws -> URL {
         guard helper.path.hasPrefix("/"), !helper.path.utf8.contains(0), !directory.path.utf8.contains(0) else { throw POSIXError(.EINVAL) }
         func quote(_ text: String) -> String { "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'" }
-        let script = "#!/bin/sh\numask 077\nexec " + quote(helper.path) + " " + quote(directory.path) + "\n"
+        let script = """
+        #!/bin/sh
+        umask 077
+        run=\(quote(directory.path))
+        result=keep
+        trap 'result=keep; interrupted=1' INT
+        interrupted=0
+        exec 3< "$run/window-result"
+        if \(quote(helper.path)) "$run" 3<&-; then
+            tries=0
+            while [ "$tries" -lt 150 ]; do
+                if IFS= read -r result <&3; then break; fi
+                tries=$((tries + 1))
+                /bin/sleep 0.1
+            done
+            if [ "$interrupted" = 0 ] && [ "$result" = close ] && device=$(/usr/bin/tty); then
+                marker='Brew Version \(UUID().uuidString)'
+                window=$(/usr/bin/osascript - "$device" "$marker" <<'BIND'
+        on run argv
+            set deviceName to item 1 of argv
+            set runTitle to item 2 of argv
+            tell application id "com.apple.Terminal"
+                repeat with w in windows
+                    if (count of tabs of w) is 1 and tty of tab 1 of w is deviceName then
+                        set custom title of tab 1 of w to runTitle
+                        return id of w
+                    end if
+                end repeat
+            end tell
+        end run
+        BIND
+                ) || exit 0
+                [ -n "$window" ] || exit 0
+                [ "$interrupted" = 0 ] || exit 1
+                # Wait outside the session so Terminal has no live shell to terminate.
+                trap '' HUP
+                /usr/bin/osascript - "$window" "$marker" 3<&- >/dev/null 2>&1 <<'CLOSE' &
+        on run argv
+            set windowID to (item 1 of argv) as integer
+            set runTitle to item 2 of argv
+            repeat 50 times
+                delay 0.1
+                if application id "com.apple.Terminal" is not running then return
+                tell application id "com.apple.Terminal"
+                    set w to window id windowID
+                    if (count of tabs of w) is not 1 then return
+                    if custom title of tab 1 of w is not runTitle then return
+                    if (count of processes of tab 1 of w) is 0 then
+                        close w
+                        return
+                    end if
+                end tell
+            end repeat
+        end run
+        CLOSE
+                exit 0
+            fi
+        fi
+        echo 'Press Return to end this session.'
+        IFS= read -r answer
+        exit 1
+
+        """
         let dir = try openDirectory(); defer { close(dir) }
+        try write(Data(), name: "window-result", dir: dir)
         try write(Data(script.utf8), name: "run.command", dir: dir)
         let fd = openat(dir, "run.command", O_WRONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
