@@ -675,13 +675,341 @@ private final class SequencedCaskEnvironment: @unchecked Sendable {
     #expect(!BrewCommandSupport.isNoSudoRefusal(message))
 }
 
+
+@Test func ownedScannerDiscardsAHelperThatChangesGroups() async throws {
+    try await runBlockingPTY {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-roster-\(UUID())")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("fixture.c"), binary = root.appendingPathComponent("fixture")
+        try Data("""
+        #include <stdio.h>
+        #include <unistd.h>
+        #include <sys/wait.h>
+        int main(int argc, char **argv) {
+            if (chdir(argv[1]) || getpgrp() != getpid()) return 1;
+            pid_t child = fork();
+            if (child < 0) return 2;
+            if (child == 0) {
+                alarm(15);
+                while (access("move", F_OK)) usleep(10000);
+                if (setpgid(0, 0) || !fopen("moved", "w")) _exit(3);
+                while (access("release", F_OK)) usleep(10000);
+                _exit(0);
+            }
+            alarm(20);
+            FILE *file = fopen("ready", "w");
+            if (file) { fprintf(file, "%d", child); fclose(file); }
+            int status;
+            return waitpid(child, &status, 0) != child || status != 0;
+        }
+        """.utf8).write(to: source)
+        let compiler = Process()
+        compiler.executableURL = URL(fileURLWithPath: "/usr/bin/clang")
+        compiler.arguments = [source.path, "-o", binary.path]
+        try compiler.run(); compiler.waitUntilExit(); try #require(compiler.terminationStatus == 0)
+        var attr: posix_spawnattr_t?
+        try #require(posix_spawnattr_init(&attr) == 0)
+        defer { posix_spawnattr_destroy(&attr) }
+        try #require(posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT)) == 0)
+        var pid: pid_t = 0, args = [strdup(binary.path), strdup(root.path), nil]
+        defer { args.compactMap { $0 }.forEach { free($0) } }
+        let spawn = posix_spawn(&pid, binary.path, nil, &attr, &args, nil)
+        try #require(spawn == 0)
+        let move = root.appendingPathComponent("move"), ready = root.appendingPathComponent("ready")
+        defer {
+            try? Data().write(to: move)
+            try? Data().write(to: root.appendingPathComponent("release"))
+            var status: Int32 = 0, collected: pid_t
+            repeat { collected = waitpid(pid, &status, 0) } while collected < 0 && errno == EINTR
+            #expect(collected == pid && status == 0)
+        }
+        func awaitMarker(_ check: () -> Bool) throws {
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while !check() && ContinuousClock.now < deadline { usleep(10_000) }
+            try #require(check())
+        }
+        try awaitMarker { (try? Data(contentsOf: ready).isEmpty) == false }
+        let helper = try #require(pid_t(try String(contentsOf: ready, encoding: .utf8)))
+        let leader = try OwnedBrewRunner.captureOwnedLeader(pid)
+        let stale = try OwnedBrewRunner.scan(leader: leader, roster: {
+            let pids = try OwnedBrewRunner.groupPIDs(pid)
+            try #require(pids.contains(helper))
+            try Data().write(to: move)
+            try awaitMarker { FileManager.default.fileExists(atPath: root.appendingPathComponent("moved").path) }
+            return pids
+        })
+        #expect(stale == .inconsistent(pid: helper, group: UInt32(helper)))
+        #expect(try OwnedBrewRunner.scan(leader: leader) == .complete([leader]))
+        #expect(getpgid(helper) == helper)
+    }
+}
+
+private typealias Leader = OwnedBrewRunner.OwnedProcessIdentity
+private let bound = Leader(pid: 11, seconds: 10, micros: 3)
+
+private func record(_ pid: pid_t, group: UInt32 = 11, zombie: Bool = false) -> proc_bsdinfo {
+    var info = proc_bsdinfo()
+    info.pbi_pid = UInt32(pid); info.pbi_pgid = group
+    info.pbi_start_tvsec = 10; info.pbi_start_tvusec = 3
+    info.pbi_status = zombie ? UInt32(SZOMB) : UInt32(SRUN)
+    return info
+}
+
+@Test func ownedScannerRejectsMixedAndInvalidSamples() throws {
+    for roster: [pid_t] in [[12, 13, 14, 11], [14, 13, 11], [12, 13]] {
+        var reads: [pid_t] = []
+        #expect(throws: OwnedBrewError.self) {
+            try OwnedBrewRunner.scan(leader: bound, roster: { roster }, read: { pid in
+                reads.append(pid)
+                if pid == 14 { throw OwnedBrewError("denied") }
+                return record(pid, group: pid == 13 ? 77 : 11)
+            })
+        }
+        #expect(reads.first == (roster.contains(11) ? 11 : nil))
+        if roster.contains(14) { #expect(reads.last == 14) }
+    }
+    var invalid = record(12, group: 77)
+    invalid.pbi_start_tvsec = 0; invalid.pbi_start_tvusec = 0
+    for bad in [invalid, record(13, group: 77)] {
+        #expect(throws: OwnedBrewError.self) {
+            try OwnedBrewRunner.scan(leader: bound, roster: { [11, 12] }, read: { $0 == 11 ? record(11) : bad })
+        }
+    }
+    var replaced = record(11); replaced.pbi_start_tvusec += 1
+    #expect(throws: OwnedBrewError.self) {
+        try OwnedBrewRunner.scan(leader: bound, roster: { [11] }, read: { _ in replaced })
+    }
+    #expect(try OwnedBrewRunner.scan(leader: bound, roster: { [11, 12, 13] }, read: {
+        $0 == 12 ? nil : record($0, zombie: $0 == 13)
+    }) == .complete([bound]))
+    #expect(try OwnedBrewRunner.scan(leader: bound, roster: { [11, 12, 13, 14] }, read: {
+        record($0, group: $0 < 13 ? 11 : 99)
+    }) == .inconsistent(pid: 14, group: 99))
+}
+
+@Test func ownedProofRequiresTheSameZombieThroughout() throws {
+    for pass in [1, 2] {
+        for bad: [pid_t] in [[], [12]] {
+            var calls = 0
+            #expect(throws: OwnedBrewError.self) {
+                try OwnedBrewRunner.ownedProof(leader: bound, roster: { calls += 1; return calls == pass ? bad : [11] },
+                                               read: { record($0, zombie: true) })
+            }
+        }
+    }
+    for index in 1...4 {
+        var calls = 0
+        #expect(throws: OwnedBrewError.self) {
+            try OwnedBrewRunner.ownedProof(leader: bound, roster: { [11] }, read: { pid in
+                calls += 1
+                var info = record(pid, zombie: true)
+                if calls == index { info.pbi_start_tvsec += 1 }
+                return info
+            })
+        }
+    }
+    var pass = 0
+    #expect(try !OwnedBrewRunner.ownedProof(leader: bound, roster: { pass += 1; return pass == 1 ? [11] : [12, 11] },
+                                            read: { record($0, zombie: $0 == 11) }))
+    pass = 0
+    #expect(try OwnedBrewRunner.ownedProof(leader: bound, roster: { pass += 1; return pass == 1 ? [12, 11] : [11] },
+                                           read: { record($0, zombie: true) }))
+}
+
+// Each trace is confined to its runner's synchronous callbacks until both runs finish.
+private final class MonitorTrace: @unchecked Sendable {
+    var scans = 0, problems = 0
+    var summaries: [String] = []
+    var signals: [Int32] = []
+    var pid: pid_t = 0
+
+    func run(_ operations: OwnedMonitorOperations, executable: String, arguments: [String]) async throws -> OwnedBrewRunner.Result {
+        let runner = OwnedBrewRunner(operations: operations)
+        return try await runner.run(executable: URL(fileURLWithPath: executable), arguments: arguments,
+                                    environment: [:], timeout: nil, validateEnvironment: { $0 },
+                                    onProblem: { _ in self.problems += 1 }, progress: { event in
+            switch event {
+            case .started: runner.interrupt()
+            case .monitoring(let summary): self.summaries.append(summary)
+            case .exited: break
+            }
+        }, sink: { _, _ in })
+    }
+}
+
+@Test func ownedMonitorIsolatesOverlappingCancellationAndFaults() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-overlap-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let release = root.appendingPathComponent("release")
+    let stale = DispatchSemaphore(value: 0), denied = DispatchSemaphore(value: 0)
+    let failing = MonitorTrace(), recovering = MonitorTrace()
+    var first = OwnedMonitorOperations(), second = OwnedMonitorOperations()
+    first.scan = { leader in
+        failing.scans += 1
+        if failing.scans == 1 {
+            failing.pid = leader.pid
+            #expect(stale.wait(timeout: .now() + 5) == .success)
+            throw OwnedBrewError("Synthetic concurrent denial")
+        }
+        let sample = try OwnedBrewRunner.scan(leader: leader)
+        if failing.scans == 2 {
+            #expect(failing.problems == 1)
+            if case .complete(let members) = sample { #expect(members.contains(leader)) }
+            else { Issue.record("Expected a fresh live roster after denial") }
+            denied.signal()
+        }
+        return sample
+    }
+    first.signal = { _, _, signal in failing.signals.append(signal) }
+    second.scan = { leader in
+        recovering.scans += 1
+        if recovering.scans == 1 {
+            recovering.pid = leader.pid
+            stale.signal()
+            return .inconsistent(pid: 77, group: 88)
+        }
+        if recovering.scans == 2 { #expect(denied.wait(timeout: .now() + 5) == .success) }
+        return try OwnedBrewRunner.scan(leader: leader)
+    }
+    second.signal = { members, leader, signal in
+        recovering.signals.append(signal)
+        #expect(members == [leader])
+        try OwnedBrewRunner.signalMembers(members, leader: leader, signal: signal)
+    }
+    let hold = #"n=0; while [ ! -e "$1" ] && [ "$n" -lt 600 ]; do /bin/sleep 0.02; n=$((n + 1)); done"#
+    let firstOps = first, secondOps = second
+    let held = Task {
+        try await failing.run(firstOps, executable: "/bin/sh", arguments: ["-c", hold, "fixture", release.path])
+    }
+    let other = Task { try await recovering.run(secondOps, executable: "/bin/sleep", arguments: ["12"]) }
+    let recovered = await other.result
+    // Keep the denied command alive through the other command's complete recovery.
+    try? Data().write(to: release)
+    let failure = await held.result
+    #expect(failing.pid != recovering.pid && failing.pid > 0 && recovering.pid > 0)
+    #expect(failing.problems == 1 && failing.signals.isEmpty && failing.scans > 1)
+    #expect(failing.summaries == ["[monitor fatal category=membership leader=\(failing.pid) discarded=0 recovered=0 max=0]"])
+    if case .failure(let error) = failure { #expect(error.localizedDescription == "Synthetic concurrent denial") }
+    else { Issue.record("Expected the held command's inspection failure") }
+    let result = try recovered.get()
+    #expect(result.interrupted && result.exitCode == 128 + SIGINT)
+    #expect(recovering.problems == 0 && recovering.signals == [SIGINT])
+    #expect(recovering.summaries == ["[monitor recovered leader=\(recovering.pid) discarded=1 recovered=1 max=1 member=77 expected=\(recovering.pid) observed=88 phase=cancelling]"])
+}
+
+// Confined to one synchronous monitor. The script supplies each poll's monotonic time.
+private final class PollScript: @unchecked Sendable {
+    var exited = true, proved = true, denied = "", scans = 0
+    var sample = OwnedMembership.complete([])
+    var signals: [Int32] = []
+    var problems: [String] = []
+    func check(_ phase: String) throws {
+        if denied == phase { throw OwnedBrewError("synthetic fault") }
+    }
+    func monitor(deadline: TimeInterval? = nil) -> OwnedCommandMonitor {
+        var ops = OwnedMonitorOperations()
+        ops.capture = { _ in try self.check("capture"); return bound }
+        ops.probe = { _ in try self.check("leader"); return self.exited }
+        ops.scan = { _ in self.scans += 1; try self.check("membership"); return self.sample }
+        ops.proof = { _ in try self.check("proof"); return self.proved }
+        ops.signal = { members, _, signal in
+            self.signals.append(signal)
+            #expect(members.first == bound)
+            try self.check("signal")
+        }
+        return OwnedCommandMonitor(pid: 11, deadline: deadline, operations: ops)
+    }
+    func poll(_ monitor: inout OwnedCommandMonitor, _ now: Double, stop: Bool = false) -> Bool {
+        monitor.poll(now: now, cancelling: stop) { self.problems.append($0.localizedDescription) }
+    }
+}
+
+@Test func ownedMonitorTracksConsecutiveScansAndDeadline() throws {
+    for times in [[0.0, 0.5, 1], [0, 0.1, 0.2, 1.1], [0, 1.1, 1.2]] {
+        let s = PollScript()
+        var monitor = s.monitor(deadline: times.last)
+        s.exited = false
+        #expect(!s.poll(&monitor, 0) && s.scans == 0)
+        for (i, t) in times.enumerated() {
+            if i == 1 {
+                s.exited = false
+                #expect(!s.poll(&monitor, t / 2) && s.scans == 1)
+            }
+            s.exited = true
+            s.sample = .inconsistent(pid: pid_t(20 + i), group: 88)
+            #expect(monitor.failure == nil)
+            #expect(!s.poll(&monitor, t))
+        }
+        #expect(monitor.timedOut && s.signals.isEmpty && s.problems.count == 1)
+        let summary = try #require(monitor.summary)
+        #expect(summary == "[monitor fatal category=unstable leader=11 discarded=\(times.count) recovered=0 max=\(times.count) member=\(19 + times.count) expected=11 observed=88 phase=cancelling]")
+        s.sample = .complete([bound])
+        #expect(!s.poll(&monitor, 20))
+        s.sample = .complete([])
+        #expect(s.poll(&monitor, 21))
+        monitor.collectionFailed(OwnedBrewError("later"))
+        #expect(monitor.summary == summary && s.signals.isEmpty)
+    }
+}
+
+@Test func ownedMonitorRecoversAndEscalatesOnlyFromFreshSamples() {
+    let s = PollScript()
+    var monitor = s.monitor()
+    for t in [0.0, 4] {
+        s.sample = .inconsistent(pid: 12, group: 88)
+        for delta in [0.0, 0.1, 0.2] { #expect(!s.poll(&monitor, t + delta, stop: true)) }
+        s.sample = .complete([bound])
+        #expect(!s.poll(&monitor, t + 0.3))
+    }
+    #expect(monitor.summary == "[monitor recovered leader=11 discarded=6 recovered=2 max=3 member=12 expected=11 observed=88 phase=cancelling]")
+    s.sample = .inconsistent(pid: 18, group: 88)
+    #expect(!s.poll(&monitor, 10))
+    #expect(s.signals == [SIGINT])
+    s.sample = .complete([bound])
+    #expect(!s.poll(&monitor, 10.1))
+    #expect(!s.poll(&monitor, 15))
+    #expect(s.signals == [SIGINT, SIGTERM, SIGKILL])
+}
+
+@Test func ownedMonitorPrioritizesProofAtDeadlineAndLatchesFirstFault() {
+    let s = PollScript()
+    var monitor = s.monitor(deadline: 1)
+    #expect(s.poll(&monitor, 1))
+    #expect(!monitor.timedOut && monitor.summary == nil)
+    monitor.collectionFailed(OwnedBrewError("synthetic"))
+    #expect(monitor.summary == "[monitor fatal category=collection leader=11 discarded=0 recovered=0 max=0]")
+    monitor = s.monitor(deadline: 1)
+    s.proved = false
+    #expect(!s.poll(&monitor, 1) && monitor.timedOut)
+    s.proved = true
+    #expect(s.poll(&monitor, 2) && monitor.timedOut)
+    for phase in ["capture", "leader", "membership", "proof", "signal"] {
+        let script = PollScript()
+        var command = script.monitor(deadline: 1)
+        script.denied = phase
+        if phase == "signal" { script.sample = .complete([bound, Leader(pid: 12, seconds: 1, micros: 0)]) }
+        #expect(!script.poll(&command, 1))
+        #expect(command.timedOut && script.problems.count == 1)
+        let category = phase == "capture" ? "leader" : phase
+        #expect(command.summary == "[monitor fatal category=\(category) leader=11 discarded=0 recovered=0 max=0]")
+        script.denied = ""
+        script.sample = .complete([bound])
+        #expect(!script.poll(&command, 20))
+        #expect(script.signals == (phase == "signal" ? [SIGINT] : []))
+        script.sample = .complete([])
+        #expect(script.poll(&command, 21))
+    }
+}
+
 private final class SyntheticInspectionDenial: @unchecked Sendable {
     private let lock = NSLock()
     private var first = true
-    func inspect(_ leader: OwnedBrewRunner.OwnedProcessIdentity) throws -> [OwnedBrewRunner.OwnedProcessIdentity] {
+    func inspect(_ leader: OwnedBrewRunner.OwnedProcessIdentity) throws -> Bool {
         let deny = lock.withLock { let current = first; first = false; return current }
         if deny { throw OwnedBrewError("Synthetic inspection denied.") }
-        return try OwnedBrewRunner.ownedMembers(leader: leader)
+        return try OwnedBrewRunner.probe(leader)
     }
 }
 private final class ProblemTime: @unchecked Sendable {
@@ -698,7 +1026,9 @@ private final class ProblemTime: @unchecked Sendable {
     try Data("#!/bin/sh\nprintf 'ready'\nexec sleep 1\n".utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
     let denial = SyntheticInspectionDenial()
-    let runner = OwnedBrewRunner(termDelay: 0.1, killDelay: 0.2, inspect: { try denial.inspect($0) })
+    var operations = OwnedMonitorOperations()
+    operations.probe = { try denial.inspect($0) }
+    let runner = OwnedBrewRunner(termDelay: 0.1, killDelay: 0.2, operations: operations)
     let start = Date()
     let uptime = ProcessInfo.processInfo.systemUptime, problem = ProblemTime()
     do { _ = try await runner.run(executable: executable, arguments: [], environment: [:], onProblem: { _ in problem.record() }, sink: { _, _ in runner.interrupt() }); Issue.record("Expected inspection failure") }
@@ -782,11 +1112,60 @@ private final class LaunchGate: @unchecked Sendable {
     let executable = root.appendingPathComponent("synthetic-brew")
     try Data("#!/bin/sh\nprintf ready\nexec sleep 1\n".utf8).write(to: executable)
     try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
-    let runner = OwnedBrewRunner(termDelay: 0.1, killDelay: 0.2, signal: { _, _, _ in throw OwnedBrewError("Synthetic signal denied.") })
+    var operations = OwnedMonitorOperations()
+    operations.signal = { _, _, _ in throw OwnedBrewError("Synthetic signal denied.") }
+    let runner = OwnedBrewRunner(termDelay: 0.1, killDelay: 0.2, operations: operations)
     let start = Date(), problem = ProblemTime()
     do { _ = try await runner.run(executable: executable, arguments: [], environment: [:], onProblem: { _ in problem.record() }, sink: { _, _ in runner.interrupt() }); Issue.record("Expected signaling failure") }
     catch { #expect(error.localizedDescription.contains("Synthetic signal denied")) }
     #expect(Date().timeIntervalSince(start) >= 1 && problem.value != nil)
+}
+
+@Test @MainActor func ownedMonitorKeepsDrainedBytesWhenFailureTrailerCannotBeWritten() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-failed-trailer-\(UUID())")
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: root) }
+    let script = root.appendingPathComponent("synthetic-brew"), saved = root.appendingPathComponent("saved")
+    try Data("""
+    #!/bin/sh
+    if [ "$1" = upgrade ]; then
+      n=0
+      while [ ! -e "$HOME/release" ] && [ "$n" -lt 500 ]; do /bin/sleep 0.02; n=$((n + 1)); done
+      [ -e "$HOME/release" ] || exit 1
+      printf 'recorded after denial'
+      exit 7
+    fi
+    """.utf8).write(to: script)
+    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: script.path)
+    let state = SyntheticEnvironment([:]), denial = SyntheticInspectionDenial()
+    var operations = OwnedMonitorOperations()
+    operations.probe = { leader in
+        if state.current["log"] != nil {
+            do { return try denial.inspect(leader) }
+            catch { try Data().write(to: root.appendingPathComponent("release")); throw error }
+        }
+        return try OwnedBrewRunner.probe(leader)
+    }
+    let runner = OwnedBrewRunner(operations: operations, collect: { pid, status in
+        let collected = waitpid(pid, &status, 0)
+        if collected == pid, let log = state.current["log"] {
+            try? FileManager.default.moveItem(at: URL(fileURLWithPath: log), to: saved)
+        }
+        return collected
+    })
+    let target = UpgradeTarget(listing: Listing(name: PackageName("synthetic-package")!, kind: .formula, version: "2"), baseline: .verified(version: "1"))
+    let upgrader = LiveBrewUpgrader(executable: script, prefix: HomebrewPrefix(root: root), logStore: UpgradeLogStore(home: root),
+                                    environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"),
+                                    runnerFactory: { runner }, observe: { _ in .init(observation: .verified(version: "1")) })
+    let run = try await upgrader.beginRun(scope: .all, targets: [target])
+    _ = try await upgrader.update(run); _ = try await upgrader.route(run)
+    state.set("log", try #require(run.logURL).path)
+    do { _ = try await upgrader.upgrade(target, in: run); Issue.record("Expected missing transcript") }
+    catch { #expect((error as? POSIXError)?.code == .ENOENT) }
+    let step = try #require(run.steps[target.id])
+    #expect(step.exitCode == 7 && step.diagnostic == "Synthetic inspection denied.")
+    let range = try #require(step.outputRange)
+    #expect(try Data(contentsOf: saved).subdata(in: range) == Data("recorded after denial".utf8))
 }
 
 @Test @MainActor func missingRunLogStopsBeforeHomebrewLaunch() async throws {
@@ -870,6 +1249,7 @@ private final class SyntheticEnvironment: @unchecked Sendable {
     #expect(run.steps[target.id]?.started == true)
     #expect(run.steps[target.id]?.exitCode == 0)
     #expect(run.steps[target.id]?.seconds != nil)
+    #expect(run.steps[target.id]?.outputRange?.isEmpty == true)
 }
 
 @Test @MainActor func runningPackagePublishesStartedEvidenceBeforeExit() async throws {

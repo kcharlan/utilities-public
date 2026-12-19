@@ -972,7 +972,57 @@ private final class CaskValidationGate: @unchecked Sendable {
     }
 }
 
+
+private struct MonitorCase: Sendable {
+    enum Fault: Sendable { case scan, collection, both }
+    let command: Int
+    let fault: Fault?
+    let status: Int
+}
+
+// One instance per serial runner. Fail collection only after actually reaping the fixture.
+private final class QueueMonitorScript: @unchecked Sendable {
+    var command = 0, scanned = false
+    func runner(_ test: MonitorCase) -> OwnedBrewRunner {
+        var operations = OwnedMonitorOperations()
+        operations.capture = { pid in
+            self.command += 1; self.scanned = false
+            return try OwnedBrewRunner.captureOwnedLeader(pid)
+        }
+        operations.scan = { leader in
+            if !self.scanned {
+                self.scanned = true
+                if test.fault == nil && [1, 2, 4].contains(self.command) {
+                    return .inconsistent(pid: 77, group: 88)
+                }
+                if self.command == test.command && (test.fault == .scan || test.fault == .both) {
+                    throw OwnedBrewError("Synthetic member denial")
+                }
+            }
+            return try OwnedBrewRunner.scan(leader: leader)
+        }
+        return OwnedBrewRunner(operations: operations, collect: { pid, status in
+            let result = waitpid(pid, &status, 0)
+            if result == pid && self.command == test.command && (test.fault == .collection || test.fault == .both) {
+                errno = ECHILD; return -1
+            }
+            return result
+        })
+    }
+}
+
+@Test(arguments: [1, 2, 4], [0, 7]) @MainActor
+private func monitoredSilentQueue(_ command: Int, _ status: Int) async throws {
+    for fault: MonitorCase.Fault? in [.scan, .collection, .both, nil] where fault != nil || command == 4 {
+        try await exerciseCaskQueue(.mixed, monitoring: MonitorCase(command: command, fault: fault, status: status))
+    }
+}
+
 @Test(arguments: QueueScenario.allCases) @MainActor private func queuedSelfUpdatingCasksUseObservedProgress(_ scenario: QueueScenario) async throws {
+    try await exerciseCaskQueue(scenario)
+}
+
+@MainActor private func exerciseCaskQueue(_ scenario: QueueScenario, monitoring: MonitorCase? = nil) async throws {
     let fixture = WatchFixture(); defer { fixture.clean() }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("brew-version-self-update-\(UUID())")
     defer { try? FileManager.default.removeItem(at: root) }
@@ -1015,7 +1065,7 @@ private final class CaskValidationGate: @unchecked Sendable {
     try fixture.store.save(state)
     try plist("2").write(to: root.appendingPathComponent("current"))
     var replacement = ["CFBundleIdentifier": "example.replacement"]
-    if !missingAfter { replacement["CFBundleShortVersionString"] = "2" }
+    if !missingAfter && monitoring == nil { replacement["CFBundleShortVersionString"] = "2" }
     try PropertyListSerialization.data(fromPropertyList: replacement, format: .xml, options: 0)
         .write(to: root.appendingPathComponent("replacement"))
     let script = root.appendingPathComponent("synthetic-brew")
@@ -1023,6 +1073,13 @@ private final class CaskValidationGate: @unchecked Sendable {
     #!/bin/sh
     set -e
     cd "$HOME"
+    if [ "\(monitoring != nil)" = true ]; then
+      echo "$*" >> commands
+      if [ "\(monitoring?.fault != nil)" = true ] && [ "$(wc -l < commands)" -eq \(monitoring?.command ?? 0) ]; then
+        if [ "\(monitoring?.status ?? 0)" != 0 ]; then printf partial; fi
+        exit \(monitoring?.status ?? 0)
+      fi
+    fi
     case "$1" in
       info)
         if [ -e hold ]; then
@@ -1036,11 +1093,17 @@ private final class CaskValidationGate: @unchecked Sendable {
         echo "processed $4"
         case "$4" in
           synthetic-a)
-            cp current Applications/synthetic-b.app/Contents/Info.plist
+            if [ "\(monitoring != nil)" = true ]; then cp replacement Applications/synthetic-a.app/Contents/Info.plist
+            else cp current Applications/synthetic-b.app/Contents/Info.plist; fi
             if [ "\(missingBefore || missingAfter)" = true ]; then cp replacement Applications/synthetic-a.app/Contents/Info.plist; fi
             cd Caskroom/synthetic-a
             mkdir -p 2 .metadata/2/0002
             cp -R .metadata/1/0001/Casks .metadata/2/0002/ ;;
+          synthetic-b)
+            if [ "\(monitoring != nil)" = true ]; then
+              if [ "\(monitoring?.status ?? 0)" != 0 ]; then exit \(monitoring?.status ?? 0); fi
+              cp current Applications/synthetic-b.app/Contents/Info.plist
+            fi ;;
           synthetic-c)
             cp current Applications/synthetic-c.app/Contents/Info.plist
             cp current Applications/synthetic-a.app/Contents/Info.plist ;;
@@ -1062,6 +1125,7 @@ private final class CaskValidationGate: @unchecked Sendable {
     }
     let upgrader = LiveBrewUpgrader(executable: script, prefix: prefix, logStore: transcript, applications: apps, environment: ["HOME": root.path], systemConfig: root.appendingPathComponent("missing"), runnerFactory: {
         if scenario == .settledThrow { return SettledThrowRunner() }
+        if let monitoring { return QueueMonitorScript().runner(monitoring) }
         return OwnedBrewRunner()
     }, terminalOpener: { command in
         let store = TerminalHandoffStore(logStore: UpgradeLogStore(home: root), name: command.deletingLastPathComponent().lastPathComponent)
@@ -1078,7 +1142,8 @@ private final class CaskValidationGate: @unchecked Sendable {
     let store = WatchStore(fileURL: fixture.file, io: failures.io)
     let broken = scenario == .eventFailure ? EventLog(directory: script) : nil
     let events: any EventLogging = broken.map { $0 as any EventLogging } ?? log
-    let controller = WatchController(transport: StubTransport([:]), installed: reader, store: store, notifier: RecordingNotifier(), log: events, upgrader: upgrader)
+    let notifier = SyntheticUpgradeNotifier()
+    let controller = WatchController(transport: StubTransport([:]), installed: reader, store: store, notifier: notifier, log: events, upgrader: upgrader)
     await controller.recoverTerminalHandoffs()
     let ids = names.map { PackageID(kind: .cask, name: PackageName($0)!) }
     let work = Task { await controller.upgrade(scenario == .single ? .package(ids[2]) : .all) }
@@ -1096,6 +1161,59 @@ private final class CaskValidationGate: @unchecked Sendable {
     }
     await work.value
     let run = try #require(controller.upgradeRun)
+    if let monitoring {
+        let data = try Data(contentsOf: #require(run.logURL))
+        let text = String(decoding: data, as: UTF8.self)
+        let calls = try String(contentsOf: root.appendingPathComponent("commands"), encoding: .utf8)
+        let ordered = ["update", "info --json=v2 --cask synthetic-a synthetic-b synthetic-c"] + names.map { "upgrade --yes --cask \($0)" }
+        let fatal = monitoring.fault != nil
+        let expected = Array(ordered.prefix(fatal ? monitoring.command : ordered.count))
+        #expect(calls.split(separator: "\n").map(String.init) == expected)
+        #expect((run.problem != nil) == fatal)
+        let sections = text.components(separatedBy: "$ brew ").dropFirst()
+        try #require(sections.count == expected.count)
+        for (index, section) in sections.enumerated() {
+            let number = index + 1
+            #expect(section.hasPrefix(expected[index] + "\n"))
+            let failing = fatal && number == monitoring.command
+            let lost = failing && monitoring.fault != .scan
+            let code = number == monitoring.command && fatal || number == 4 && !fatal ? monitoring.status : 0
+            #expect(section.contains("[exit ") == !lost)
+            if !lost { #expect(section.contains("[exit \(code)]")) }
+            if failing {
+                let category = monitoring.fault == .collection ? "collection" : "membership"
+                #expect(section.contains("[monitor fatal category=\(category) "))
+                #expect(section.contains("[command failed:"))
+            } else if !fatal && [1, 2, 4].contains(number) {
+                #expect(section.contains("[monitor recovered leader="))
+                #expect(section.contains("discarded=1 recovered=1 max=1 member=77"))
+            } else { #expect(!section.contains("[monitor ")) }
+            if number > 2 {
+                let step = try #require(run.steps[ids[number - 3]])
+                #expect(step.exitCode == (lost ? nil : Int32(code)))
+                let range = try #require(step.outputRange)
+                let output = number == 4 && fatal ? (code == 0 ? "" : "partial") : "processed \(names[number - 3])\n"
+                #expect(data.subdata(in: range) == Data(output.utf8))
+            }
+        }
+        #expect(run.steps.count == max(0, expected.count - 2))
+        if !fatal {
+            #expect(run.outcomes[ids[0]] == .completedUnverified)
+            #expect(run.outcomes[ids[2]] == .upgraded(to: "2"))
+            #expect(log.fields("upgrade.end")["upgraded"] == .int(monitoring.status == 0 ? 2 : 1))
+            #expect(log.fields("upgrade.step")["exit"] == .int(0))
+            if monitoring.status != 0 {
+                // Plain process output is not an Error: or Warning: diagnostic.
+                #expect(run.outcomes[ids[1]] == .failed("Homebrew exited with status 7."))
+            } else { #expect(run.outcomes[ids[1]] == .upgraded(to: "2")) }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+            while notifier.results.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+            #expect(notifier.results.count == 1)
+            #expect(notifier.results.first?.0 == run.displayedSummary)
+            #expect(notifier.results.first?.1 == (monitoring.status != 0))
+        }
+        return
+    }
     if terminal {
         guard case .terminal = run.route else { Issue.record("Expected Terminal route"); return }
         #expect(run.terminalState == .completed)

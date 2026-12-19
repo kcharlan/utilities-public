@@ -122,6 +122,7 @@ public enum UpgradeOutcome: Equatable, Sendable {
 
 public enum OwnedCommandProgress: Sendable {
     case started
+    case monitoring(String)
     case exited(code: Int32, seconds: TimeInterval, interrupted: Bool, timedOut: Bool)
 }
 public protocol OwnedCommandRunning: AnyObject, Sendable {
@@ -181,12 +182,14 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
     private var running = false
     private let termDelay: TimeInterval
     private let killDelay: TimeInterval
-    private let inspect: @Sendable (OwnedProcessIdentity) throws -> [OwnedProcessIdentity]
-    private let signal: @Sendable ([OwnedProcessIdentity], OwnedProcessIdentity, Int32) throws -> Void
+    private let operations: OwnedMonitorOperations
+    private let collect: @Sendable (pid_t, inout Int32) -> pid_t
 
-    public init() { termDelay = 10; killDelay = 15; inspect = { try Self.ownedMembers(leader: $0) }; signal = { try Self.signalMembers($0, leader: $1, signal: $2) } }
-    init(termDelay: TimeInterval, killDelay: TimeInterval, inspect: @escaping @Sendable (OwnedProcessIdentity) throws -> [OwnedProcessIdentity] = { try OwnedBrewRunner.ownedMembers(leader: $0) }, signal: @escaping @Sendable ([OwnedProcessIdentity], OwnedProcessIdentity, Int32) throws -> Void = { try OwnedBrewRunner.signalMembers($0, leader: $1, signal: $2) }) {
-        self.termDelay = termDelay; self.killDelay = killDelay; self.inspect = inspect; self.signal = signal
+    public convenience init() { self.init(operations: .init()) }
+    init(termDelay: TimeInterval = 10, killDelay: TimeInterval = 15, operations: OwnedMonitorOperations = .init(),
+         collect: @escaping @Sendable (pid_t, inout Int32) -> pid_t = { waitpid($0, &$1, 0) }) {
+        self.termDelay = termDelay; self.killDelay = killDelay; self.collect = collect
+        self.operations = operations
     }
     public func interrupt() { lock.withLock { cancelled = true } }
 
@@ -267,13 +270,9 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
         }
         progress(.started)
         var capture = BrewProcessCapture()
-        var cancelAt: TimeInterval?, cancellation = OwnedCancellationSchedule(termDelay: termDelay, killDelay: killDelay), inspectionFailure: (any Error)?
-        var timedOut = false
+        var monitor = OwnedCommandMonitor(pid: pid, deadline: timeout.map { start + $0 }, operations: operations,
+                                          schedule: .init(termDelay: termDelay, killDelay: killDelay))
         var reportedSinkFailure = false
-        var leaderIdentity: OwnedProcessIdentity?
-        func reportInspection(_ error: any Error) {
-            if inspectionFailure == nil { inspectionFailure = error; onProblem(error.localizedDescription) }
-        }
         func drain() -> Bool {
             let reachedLimit = capture.drain([outPipe[0], errPipe[0]], sink: sink)
             if let failure = capture.failure {
@@ -284,49 +283,26 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
         }
         while true {
             _ = drain()
-            if leaderIdentity == nil {
-                do { leaderIdentity = try Self.captureOwnedLeader(pid) }
-                catch {
-                    reportInspection(OwnedBrewError("Couldn't establish the owned process identity."))
-                    Thread.sleep(forTimeInterval: 0.01); continue
-                }
-            }
-            let event: siginfo_t
-            do { event = try Self.childEvent(pid) }
-            catch {
-                reportInspection(error)
-                Thread.sleep(forTimeInterval: 0.01); continue
-            }
-            let members: [OwnedProcessIdentity]
-            do { members = try inspect(leaderIdentity!) }
-            catch {
-                reportInspection(error)
-                Thread.sleep(forTimeInterval: 0.01); continue
-            }
-            if event.si_pid == pid && members.isEmpty {
-                do { if try Self.settlementProof(group: pid) { break } }
-                catch { reportInspection(error) }
-            }
-            let now = ProcessInfo.processInfo.systemUptime
-            if let timeout, now - start >= timeout { timedOut = true }
-            if (lock.withLock({ cancelled }) || timedOut) && cancelAt == nil { cancelAt = now }
-            if let cancelAt {
-                if inspectionFailure == nil {
-                    do { try cancellation.apply(elapsed: now - cancelAt, members: members, leader: leaderIdentity!, signal: signal) }
-                    catch { reportInspection(error) }
-                }
-            }
+            if monitor.poll(now: ProcessInfo.processInfo.systemUptime, cancelling: lock.withLock({ cancelled }),
+                            onProblem: { onProblem($0.localizedDescription) }) { break }
             Thread.sleep(forTimeInterval: 0.01)
         }
         while drain() {}
         var exitStatus: Int32 = 0
         var collected: pid_t
-        repeat { collected = waitpid(pid, &exitStatus, 0) } while collected < 0 && errno == EINTR
-        guard collected == pid else { throw OwnedBrewError("Couldn't collect the owned child.") }
+        repeat { collected = collect(pid, &exitStatus) } while collected < 0 && errno == EINTR
+        guard collected == pid else {
+            let error = OwnedBrewError("Couldn't collect the owned child.")
+            monitor.collectionFailed(error)
+            if let summary = monitor.summary { progress(.monitoring(summary)) }
+            throw error
+        }
+        if let summary = monitor.summary { progress(.monitoring(summary)) }
+        let timedOut = monitor.timedOut
         let code = (exitStatus & 0x7f) == 0 ? (exitStatus >> 8) & 0xff : 128 + (exitStatus & 0x7f)
         progress(.exited(code: code, seconds: ProcessInfo.processInfo.systemUptime - start, interrupted: lock.withLock { cancelled }, timedOut: timedOut))
         if let failure = capture.failure { throw failure }
-        if let inspectionFailure { throw inspectionFailure }
+        if let failure = monitor.failure { throw failure }
         return Result(exitCode: code, stdout: capture.data[0], stderr: capture.data[1], stdoutComplete: capture.complete[0] && capture.eof[0], stderrComplete: capture.complete[1] && capture.eof[1], interrupted: lock.withLock { cancelled }, timedOut: timedOut)
     }
 
@@ -360,63 +336,24 @@ public final class OwnedBrewRunner: OwnedCommandRunning, @unchecked Sendable {
             return OwnedProcessIdentity(pid: pid, seconds: info.pbi_start_tvsec, micros: info.pbi_start_tvusec)
         })
     }
-    private static func childEvent(_ pid: pid_t) throws -> siginfo_t {
+    static func childEvent(_ pid: pid_t) throws -> siginfo_t {
         var event = siginfo_t(), status: Int32
         repeat { status = waitid(P_PID, id_t(pid), &event, WEXITED | WNOHANG | WNOWAIT) } while status != 0 && errno == EINTR
         guard status == 0 else { throw OwnedBrewError("Couldn't verify the owned child.") }
         return event
     }
-    public static func captureOwnedLeader(_ pid: pid_t) throws -> OwnedProcessIdentity {
-        var info = proc_bsdinfo()
-        guard pid > 0, (try? childEvent(pid)) != nil,
-              proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, Int32(MemoryLayout<proc_bsdinfo>.size)) == MemoryLayout<proc_bsdinfo>.size,
-              info.pbi_pgid == UInt32(pid), info.pbi_start_tvsec != 0 || info.pbi_start_tvusec != 0 else {
-            throw OwnedBrewError("Couldn't establish the owned process identity.")
-        }
-        return OwnedProcessIdentity(pid: pid, seconds: info.pbi_start_tvsec, micros: info.pbi_start_tvusec)
-    }
-    public static func ownedMembers(leader: OwnedProcessIdentity) throws -> [OwnedProcessIdentity] {
-        let pid = leader.pid
-        guard pid > 0 else { throw OwnedBrewError("Couldn't verify the owned leader.") }
-        _ = try childEvent(pid)
-        let pids = try groupPIDs(pid)
-        var members: [OwnedProcessIdentity] = [], foundLeader = false
-        for member in pids where member > 0 {
-            var info = proc_bsdinfo()
-            let length = proc_pidinfo(member, PROC_PIDTBSDINFO, 1, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
-            if length != MemoryLayout<proc_bsdinfo>.size {
-                if member != pid && errno == ESRCH { continue }
-                throw OwnedBrewError("Couldn't identify an owned process.")
-            }
-            guard info.pbi_pgid == UInt32(pid) else { throw OwnedBrewError("Owned process group changed during inspection.") }
-            if member == pid {
-                guard info.pbi_start_tvsec == leader.seconds, info.pbi_start_tvusec == leader.micros else { throw OwnedBrewError("Owned leader identity changed.") }
-                foundLeader = true
-            }
-            if info.pbi_status != UInt32(SZOMB) {
-                guard info.pbi_start_tvsec != 0 || info.pbi_start_tvusec != 0 else { throw OwnedBrewError("An owned process has no verifiable start identity.") }
-                members.append(OwnedProcessIdentity(pid: member, seconds: info.pbi_start_tvsec, micros: info.pbi_start_tvusec))
-            }
-        }
-        guard foundLeader else { throw OwnedBrewError("Owned leader is unavailable.") }
-        return members
-    }
-    /// The direct child stays unreaped until a stable all-zombie group is proved.
-    public static func ownedGroupSettled(leader: OwnedProcessIdentity) throws -> Bool {
-        let event = try childEvent(leader.pid)
-        guard try captureOwnedLeader(leader.pid) == leader else { throw OwnedBrewError("Owned leader identity changed.") }
-        guard event.si_pid == leader.pid, try ownedMembers(leader: leader).isEmpty else { return false }
-        return try settlementProof(group: leader.pid)
-    }
-    private static func groupPIDs(_ pid: pid_t) throws -> [pid_t] {
-        var size = max(64, Int(proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(pid), nil, 0)) / MemoryLayout<pid_t>.size + 32)
+    static func groupPIDs(_ pid: pid_t) throws -> [pid_t] {
+        var size = 64
         var pids: [pid_t]
         while true {
             pids = [pid_t](repeating: 0, count: size)
-            errno = 0
-            let bytes = pids.withUnsafeMutableBytes { proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(pid), $0.baseAddress, Int32($0.count)) }
-            if bytes == 0 && errno == 0 { return [] }
-            guard bytes > 0 else { throw OwnedBrewError("Couldn't enumerate the owned process group.") }
+            let (bytes, code) = pids.withUnsafeMutableBytes { buffer in
+                errno = 0
+                let count = proc_listpids(UInt32(PROC_PGRP_ONLY), UInt32(pid), buffer.baseAddress, Int32(buffer.count))
+                return (count, errno)
+            }
+            if bytes == 0 && code == 0 { return [] }
+            guard bytes > 0, Int(bytes).isMultiple(of: MemoryLayout<pid_t>.size) else { throw OwnedBrewError("Couldn't enumerate the owned process group.") }
             if Int(bytes) < size * MemoryLayout<pid_t>.size { return Array(pids.prefix(Int(bytes) / MemoryLayout<pid_t>.size)) }
             size *= 2
             guard size < 1_000_000 else { throw OwnedBrewError("Owned process group is too large to inspect.") }
@@ -1235,19 +1172,27 @@ public extension TerminalRecovering {
         private var exitCode: Int32?
         private var seconds: TimeInterval?
         private var interrupted = false, timedOut = false
+        private var monitoring: String?
+        func trailer(code: Int32?, timedOut: Bool, failure: String? = nil) -> Data {
+            var text = lock.withLock { monitoring.map { "\n\($0)\n" } ?? "" }
+            if let code { text += "\n[exit \(code)\(timedOut ? ", timed out" : "")]\n" }
+            if let failure { text += "[command failed: \(failure)]\n" }
+            return Data(text.utf8)
+        }
         func record(_ event: OwnedCommandProgress) {
             lock.withLock {
                 switch event {
                 case .started: started = true
+                case .monitoring(let summary): monitoring = summary
                 case .exited(let code, let elapsed, let stopped, let timeout):
                     started = true; exitCode = code; seconds = elapsed; interrupted = stopped; timedOut = timeout
                 }
             }
         }
-        func evidence(diagnostic: String? = nil) -> UpgradeStepEvidence? {
+        func evidence(diagnostic: String? = nil, outputRange: Range<Int>? = nil) -> UpgradeStepEvidence? {
             lock.withLock {
                 guard started else { return nil }
-                return UpgradeStepEvidence(started: true, exitCode: exitCode, seconds: seconds, outputRange: nil, interrupted: interrupted, timedOut: timedOut, diagnostic: diagnostic)
+                return UpgradeStepEvidence(started: true, exitCode: exitCode, seconds: seconds, outputRange: outputRange, interrupted: interrupted, timedOut: timedOut, diagnostic: diagnostic)
             }
         }
     }
@@ -1308,6 +1253,7 @@ public extension TerminalRecovering {
                 }
             }, progress: { [weak self, weak run] event in
                 progress.record(event)
+                if case .monitoring = event { return }
                 Task { @MainActor in
                     guard let self, let run, let targetID, self.activeSteps[run.id] == stepID, let evidence = progress.evidence() else { return }
                     run.steps[targetID] = evidence
@@ -1330,15 +1276,17 @@ public extension TerminalRecovering {
             return (UpgradeStepEvidence(started: false, exitCode: nil, seconds: nil, outputRange: nil, interrupted: false, timedOut: false, diagnostic: message), nil, launchEnvironment.value)
         } catch {
             let original = error
-            if let evidence = progress.evidence(diagnostic: original.localizedDescription) { _ = await settle(evidence) }
-            _ = try logStore.append(Data("[command failed: \(original.localizedDescription)]\n".utf8), to: url)
+            let evidence = progress.evidence(diagnostic: original.localizedDescription, outputRange: boundary.range)
+            if let evidence { _ = await settle(evidence) }
+            _ = try logStore.append(progress.trailer(code: evidence?.exitCode, timedOut: evidence?.timedOut ?? false,
+                                                     failure: original.localizedDescription), to: url)
             try logStore.sync(url)
             throw original
         }
         let elapsed = ProcessInfo.processInfo.systemUptime - start
         let range = boundary.range
         let settled = await settle(UpgradeStepEvidence(started: true, exitCode: result.exitCode, seconds: elapsed, outputRange: range, interrupted: result.interrupted, timedOut: result.timedOut, diagnostic: nil))
-        _ = try logStore.append(Data("\n[exit \(result.exitCode)\(result.timedOut ? ", timed out" : "")]\n".utf8), to: url)
+        _ = try logStore.append(progress.trailer(code: result.exitCode, timedOut: result.timedOut), to: url)
         try logStore.sync(url)
         let text = try logStore.diagnostic(at: url, range: range)
         let diagnostic = BrewCommandSupport.diagnosticLine(text)
