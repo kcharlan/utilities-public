@@ -105,7 +105,7 @@ struct SimilarLinesView: View {
             }
             Text("Letters, spaces and internal apostrophes, periods or hyphens. Numbers stay fixed.")
           } else {
-            Text("One to six words followed by five digits, up to 80 characters in total.")
+            Text("One to six words followed by five digits, up to 80 characters in total. The last word can end in an ellipsis (… or ...).")
           }
           if let template { TemplateText(template: template).font(.headline) }
           switch result {

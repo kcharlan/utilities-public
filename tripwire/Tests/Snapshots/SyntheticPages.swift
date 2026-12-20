@@ -7,7 +7,7 @@ import TripwireCore
     var date = Date().addingTimeInterval(-300)
     var page = try store.addPage(name: "Synthetic delivery", url: URL(string: "https://example.invalid/navigation")!,
       mode: .any, phrase: nil, intervalSeconds: nil, at: date)
-    let tokens = scene == "preview" ? ["Alpha", "Beta", "Beta"] : ["Alpha", "Beta", "Gamma"]
+    let tokens = scene == "preview" ? ["Alpha", "Be...", "Be..."] : ["Alpha", "Beta", "Gamma"]
     for token in tokens + (scene == "suspended" ? ["Missing"] : []) {
       let key = "Deliver to Synthetic" + token + " " + String(repeating: "0", count: 5)
       let hint = DeliveryHint(line: key, index: 0, path: ["nav:1:nav", "button:1:"])
