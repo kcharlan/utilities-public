@@ -64,6 +64,11 @@ public struct LineTemplate: Codable, Hashable, Sendable {
       guard let digits = words.popLast(), digits.utf8.count == 5,
             digits.utf8.allSatisfy({ (48...57).contains($0) }), (1...6).contains(words.count)
       else { return false }
+      // A site may shorten the final location word just before the postal code.
+      let last = words.count - 1
+      if let marker = ["...", "…"].first(where: { words[last].hasSuffix($0) }) {
+        words[last] = words[last].dropLast(marker.count)
+      }
     }
     return !words.isEmpty && words.allSatisfy(Self.word)
   }

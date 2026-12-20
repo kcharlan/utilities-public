@@ -34,6 +34,42 @@ import Testing
 }
 
 
+@Test(arguments: ["...", "…"])
+func deliveryEllipsisOnlyEndsTheLastLocationWord(marker: String) throws {
+  let digits = String(repeating: "0", count: 5)
+  let rule = try #require(LineTemplate.delivery("Delivering to Synthetic Alpha " + digits))
+  let short = "Delivering to Synthetic Al" + marker + " " + digits
+  #expect(LineTemplate.delivery(short) == rule)
+  #expect(rule.matches(short))
+  #expect(!rule.matches("Deliver to Synthetic Al" + marker + " " + digits))
+  #expect(!rule.matches(short + "0"))
+  #expect(LineTemplate.words(short, range: 2...3) == nil)
+  for invalid in [marker, "Alpha " + marker, "Al" + marker + " Beta", "Al" + marker + "pha",
+                  "Al." + marker, "Al" + marker + marker, "Al-" + marker, "A B C D E F G" + marker] {
+    #expect(!rule.matches("Delivering to " + invalid + " " + digits))
+  }
+  let limit = String(repeating: "A", count: 74 - marker.count) + marker + " " + digits
+  #expect(rule.matches("Delivering to " + limit))
+  #expect(!rule.matches("Delivering to A" + limit))
+}
+
+@Test(arguments: ["...", "…"])
+func existingDeliveryRuleFiltersTruncatedAdditionsAndRemovals(marker: String) throws {
+  let full = deliverySample("Alpha", body: ["Stable"])
+  let short = deliverySample("Be" + marker, body: ["Stable"])
+  #expect(short.hasDeliveryProof)
+  let key = full.textLines[0]
+  let rule = LineRule(id: .init(), landing: full.locationKey, source: .card(key: key, id: 1, revision: 0),
+                      template: try #require(LineTemplate.delivery(key)))
+  for (baseline, current) in [(full, short), (short, full)] {
+    var page = PageSnapshot(addressKey: full.locationKey, mode: .any, baseline: baseline)
+    page.lineRules.manual = [rule]
+    let check = CheckEvaluator.evaluate(page, first: .loaded(current), second: .loaded(current),
+                                        beganAt: .init(timeIntervalSince1970: 1000), failuresBeforeAlert: 3)
+    #expect(check.outcome == .unchanged(rebaseline: nil))
+  }
+}
+
 @Test(arguments: [true, false])
 func similarLineGuardAndScope(delivery: Bool) throws {
   let digits = String(repeating: "0", count: 5)

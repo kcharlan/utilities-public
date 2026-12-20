@@ -1,5 +1,13 @@
 # Lessons learned
 
+## 2026-12-19: Check both sides of a shortened Tripwire delivery label
+
+A site can include a literal ellipsis in a complete delivery line. Rejecting
+that punctuation hid the delivery option in the editor and let the removal
+of a shortened name trigger an alert under an existing rule. Recognize one
+ellipsis only on the last location word before the digits. Check both forms
+in both directions and keep ordinary word rules strict.
+
 ## 2026-12-19: Compare an adopted app with its cask record
 
 Homebrew can adopt an older self-updating app and record the latest cask
