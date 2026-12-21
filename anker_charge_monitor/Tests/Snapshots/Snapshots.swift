@@ -66,8 +66,10 @@ import PrimeMonitorCore
                             let start = HistoryReading(at: now.addingTimeInterval(-400), powerCenti: 1200, gapLimit: 500, afterBreak: false)
                             try store.apply([.open(active, "synthetic-charger", .c1, UUID(), nil, 50, start, nil, nil, false)])
                             if state != "history-short" {
-                                for index in 1...4 {
-                                    try store.apply([.append(active, HistoryReading(at: now.addingTimeInterval(Double(index - 4) * 100), powerCenti: 1200 - index * 200, gapLimit: 500, afterBreak: index == 2))])
+                                // Include all three charging bands in the filled panel.
+                                let powers = state == "history-filled" ? [1000, 800, 40, 20] : [1000, 800, 600, 400]
+                                for (offset, power) in powers.enumerated() {
+                                    try store.apply([.append(active, HistoryReading(at: now.addingTimeInterval(Double(offset - 3) * 100), powerCenti: power, gapLimit: 500, afterBreak: offset == 1))])
                                 }
                             }
                             _ = try store.createAndAssign(name: "Synthetic Device", session: active, at: now)

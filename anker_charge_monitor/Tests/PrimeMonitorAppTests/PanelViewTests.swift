@@ -1187,7 +1187,21 @@ extension PanelViewTests {
         #expect(text.contains("Highest reading") && text.contains("Median"))
         #expect(text.contains("uncovered beginning") && text.contains("uncovered end") && text.contains("interrupted intervals"))
         #expect(text.contains("10.00 W") && text.contains("Holding full"))
+        #expect(text.hasSuffix("Full speed 3 min, Tapering 3 min, Holding full 0 s"))
         model.close(); await recorder.finish(); await rig.finish()
+    }
+
+    @Test func chargingBandsFollowChargeOrder() {
+        let readings = [(0, 1000), (360, 1000), (540, 0), (600, 0), (660, 0)].map { time, power in
+            HistoryReading(at: Date(timeIntervalSinceReferenceDate: Double(time)),
+                           powerCenti: power, gapLimit: 360, afterBreak: false)
+        }
+        let stats = HistoryStats.compute(readings: readings, threshold: 20, leadingBreak: false, trailingBreak: false)
+        let view = HistoryBandsView(stats: stats)
+        #expect(view.bands.map(\.seconds) == [360, 180, 120])
+        #expect(view.bands.map(\.color) == [Color.accentColor, Color.accentColor.opacity(0.4), Color.green])
+        #expect(view.legend == "Full speed: 6 min · Tapering: 3 min · Holding full: 2 min")
+        #expect(view.spokenSummary == "Full speed 6 min, Tapering 3 min, Holding full 2 min")
     }
 }
 
