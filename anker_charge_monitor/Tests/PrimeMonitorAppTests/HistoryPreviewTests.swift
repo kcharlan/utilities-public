@@ -151,3 +151,42 @@ extension HistoryPreviewTests {
         await recorder.finish()
     }
 }
+
+extension HistoryPreviewTests {
+    @MainActor @Test(arguments: [0, 1])
+    func splitPagesPartitionAtNewestAndKeepContext(_ remainder: Int) throws {
+        let now = Date(timeIntervalSinceReferenceDate: 900_000.125), limit = HistoryPolicy.curveReadBatchLimit
+        let store = try HistoryStore.memory(clock: { now })
+        let session = try syntheticSplitSession(store, end: now, count: 2 * limit + remainder + 1, interruption: limit + 3)
+        let all = try store.readings(session: session.id)
+        func page(_ cursor: SplitCursor) throws -> SplitPage {
+            try store.splitPage(charger: "synthetic-charger", expected: session, cursor: cursor)
+        }
+        var current = try page(.older(nil))
+        var bodies = [[HistoryReading]]()
+        #expect(current.newer == nil)
+        #expect(current.preview.segments.count == 2)
+        while true {
+            let rows = current.points, context = rows[0].at
+            #expect(current.preview.segments.flatMap { $0 } == rows)
+            #expect(current.nearest(context) == nil)
+            #expect(current.nearest(context.addingTimeInterval(-1)) == nil)
+            #expect(current.nearest(context.addingTimeInterval(1)) == 1)
+            if rows.count > 2 { #expect(current.nearest(context.addingTimeInterval(15)) == 2) }
+            let curve = HistoryCurveView(preview: current.preview, capture: session, choose: { _ in })
+            let expected = [session.started, session.lastSample].filter { $0 == context || $0 == rows.last?.at }
+            #expect(curve.visibleEdges == expected)
+            bodies.append(Array(rows.dropFirst()))
+            guard let cursor = current.older else { break }
+            current = try page(cursor)
+            #expect(current.points.last?.at == context)
+        }
+        #expect(bodies.count == 2 + remainder)
+        #expect(bodies.reversed().flatMap { $0 } == Array(all.dropFirst()))
+        for body in bodies.reversed() {
+            #expect(Array(current.points.dropFirst()) == body)
+            if let cursor = current.newer { current = try page(cursor) }
+        }
+        #expect(current.newer == nil)
+    }
+}

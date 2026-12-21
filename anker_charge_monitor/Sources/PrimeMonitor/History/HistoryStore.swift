@@ -182,13 +182,15 @@ extension HistoryStore {
                         threshold = Int(sqlite3_column_int64(row, 0)); leading = sqlite3_column_int(row, 1) != 0; trailing = sqlite3_column_int(row, 2) != 0
                     }
                     let stats = HistoryStats.compute(readings: try readings(session: id), threshold: threshold, leadingBreak: leading, trailingBreak: trailing)
-                    let data = try JSONEncoder().encode(stats)
-                    guard let json = String(data: data, encoding: .utf8) else { throw HistoryStoreError.invalidDatabase }
+                    let json = try encodedStats(stats)
                     try database.statement("UPDATE sessions SET ended_at=last_sample,end_reason=?,closed_stats=? WHERE id=? AND ended_at IS NULL", [.text(reason.rawValue), .text(json), .text(id.uuidString)])
                     guard sqlite3_changes(database.db) == 1 else { throw HistoryStoreError.invalidDatabase }
                 }
             }
         }
+    }
+    private func encodedStats(_ stats: HistoryStats) throws -> String {
+        String(decoding: try JSONEncoder().encode(stats), as: UTF8.self)
     }
     private func append(_ id: UUID, _ point: HistoryReading) throws {
         var prior: HistoryReading?
@@ -230,18 +232,23 @@ extension HistoryStore {
         lastPrune = now
     }
     private func write<T>(pruneAge: Bool = true, enforceCap: Bool = false, _ body: () throws -> T) throws -> T {
-        let now = clock()
-        let ageDue = pruneAge && (now.timeIntervalSince(lastPrune) >= 3600 || now < lastPrune)
+        try write(pruneAge: pruneAge, enforceCap: enforceCap) { _ in try body() }
+    }
+    private func write<T>(pruneAge: Bool, enforceCap: Bool, _ body: (Date) throws -> T) throws -> T {
+        var prunedAt: Date?
         let result = try database.transaction {
+            let now = clock()
+            let ageDue = pruneAge && (now.timeIntervalSince(lastPrune) >= 3600 || now < lastPrune)
+            if ageDue { prunedAt = now }
             if ageDue { try pruneAgeWithinTransaction(now: now) }
-            let value = try body()
+            let value = try body(now)
             // A control event can close a long-idle session at its old last
             // sample time, making it eligible only after the pre-write pass.
             if ageDue && enforceCap { try pruneAgeWithinTransaction(now: now) }
             if enforceCap { try enforceCapWithinTransaction(readingCap: readingCap) }
             return value
         }
-        if ageDue { lastPrune = now }
+        if let prunedAt { lastPrune = prunedAt }
         return result
     }
     private func pruneAgeWithinTransaction(now: Date) throws {
@@ -404,11 +411,185 @@ extension HistoryStore {
         if let through { values.append(.number(through.timeIntervalSinceReferenceDate)) }
         if let before { values.append(.number(before.timeIntervalSinceReferenceDate)) }
         values.append(.integer(limit))
+        return try curveRows(sql, values)
+    }
+    private func curveRows(_ sql: String, _ values: [HistorySQLite.Value]) throws -> [HistoryReading] {
         var result: [HistoryReading] = []
         try database.statement(sql, values) { row in
             result.append(HistoryReading(at: Date(timeIntervalSinceReferenceDate: sqlite3_column_double(row, 0)), powerCenti: Int(sqlite3_column_int64(row, 1)), gapLimit: sqlite3_column_double(row, 2), afterBreak: sqlite3_column_int(row, 3) != 0))
         }
         return result
+    }
+}
+
+enum SplitSide: String, CaseIterable, Sendable { case earlier = "Earlier", later = "Later" }
+
+enum SplitProblem: String, Error, Sendable {
+    case changed = "Session changed. Select it again."
+    case active = "Wait until this session ends."
+    case short = "At least two readings are needed."
+    case missing = "The complete curve is no longer available."
+    case predecessor = "This session continues an earlier recording."
+    case successor = "This session has a continuation."
+    case limit = "Sessions closed at the reading limit cannot be split."
+    case reason = "The session end reason is unknown."
+    case stats = "The closed summary is missing."
+    case key = "The stored USB ID is invalid."
+    case inferred = "The inferred name has no USB ID."
+    case placement = "Choose which session keeps the USB ID."
+    case expired = "This session is outside the retention period."
+    case earlierExpired = "The earlier part would already have expired. Choose a later reading."
+    case endpoints = "The curve endpoints disagree with the session."
+    case boundary = "Choose a stored reading after the first."
+}
+
+extension HistoryCapture {
+    func splitProblem(now: Date, earlierEnd: Date? = nil) -> SplitProblem? {
+        guard let ended else { return .active }
+        guard let reason else { return .reason }
+        guard reason != .readingLimit else { return .limit }
+        guard predecessor == nil else { return .predecessor }
+        guard closedStats != nil else { return .stats }
+        guard readingCount >= 2 else { return .short }
+        guard curveRetained else { return .missing }
+        guard firstStored == started, lastSample == ended, started < ended else { return .endpoints }
+        switch assignment {
+        case .automatic, .guessed: if key == nil { return .inferred }
+        default: break
+        }
+        let cutoff = max(now.addingTimeInterval(-HistoryPolicy.readingRetention),
+                         now.addingTimeInterval(-HistoryPolicy.sessionRetention))
+        if ended < cutoff { return .expired }
+        if let earlierEnd, earlierEnd < cutoff { return .earlierExpired }
+        return nil
+    }
+
+    func splitAssignment(for side: SplitSide, placement: SplitSide?) -> HistoryAssignment {
+        switch assignment {
+        case .automatic, .guessed: side == placement ? assignment : .untouched
+        default: side == .earlier ? assignment : .untouched
+        }
+    }
+}
+
+extension HistoryStore {
+    // Capture normally tolerates an unrecognized key. An edit must never silently erase one.
+    private func checkSplitRows(charger: String, expected: HistoryCapture) throws {
+        var found = false
+        try database.statement("""
+            SELECT catalog_key, predecessor IS NOT NULL OR predecessor_at IS NOT NULL OR
+                predecessor_power IS NOT NULL OR predecessor_gap IS NOT NULL OR predecessor_break IS NOT NULL,
+                EXISTS(SELECT 1 FROM sessions s WHERE s.predecessor=sessions.id),
+                retained_count=reading_count AND retained_count=(SELECT count(*) FROM readings WHERE session_id=sessions.id),
+                last_sample=(SELECT max(at) FROM readings WHERE session_id=sessions.id), end_reason
+            FROM sessions WHERE charger=? AND id=?
+            """, [.text(charger), .text(expected.id.uuidString)]) { row in
+            found = true
+            func fullText(_ column: Int32) -> String? {
+                guard sqlite3_column_type(row, column) == SQLITE_TEXT,
+                      let text = sqlite3_column_text(row, column) else { return nil }
+                return String(bytes: UnsafeBufferPointer(start: text, count: Int(sqlite3_column_bytes(row, column))), encoding: .utf8)
+            }
+            if sqlite3_column_type(row, 0) != SQLITE_NULL {
+                guard let raw = fullText(0), DeviceKey(catalogKey: raw) != nil else { throw SplitProblem.key }
+            }
+            guard sqlite3_column_int(row, 1) == 0 else { throw SplitProblem.predecessor }
+            guard sqlite3_column_int(row, 2) == 0 else { throw SplitProblem.successor }
+            guard sqlite3_column_int(row, 3) != 0 else { throw SplitProblem.missing }
+            guard sqlite3_column_int(row, 4) != 0 else { throw SplitProblem.endpoints }
+            guard let raw = fullText(5), HistoryCloseReason(rawValue: raw) != nil else { throw SplitProblem.reason }
+        }
+        guard found else { throw SplitProblem.changed }
+    }
+
+    func splitEligibility(charger: String, expected: HistoryCapture, now: Date) throws -> SplitProblem? {
+        if let problem = expected.splitProblem(now: now) { return problem }
+        do { try checkSplitRows(charger: charger, expected: expected) }
+        catch let problem as SplitProblem { return problem }
+        return nil
+    }
+
+    func splitPage(charger: String, expected: HistoryCapture, cursor: SplitCursor) throws -> SplitPage {
+        if let problem = try splitEligibility(charger: charger, expected: expected, now: clock()) { throw problem }
+        guard try capture(session: expected.id, charger: charger) == expected else { throw SplitProblem.changed }
+        let limit = HistoryPolicy.curveReadBatchLimit
+        let points: [HistoryReading]
+        switch cursor {
+        case .older(let before):
+            points = try curvePage(session: expected.id, before: before, limit: limit + 1).reversed()
+        case .newer(let after):
+            // The last body point of the older page is context, never a new candidate.
+            points = try curveRows("""
+                SELECT at,power,gap_limit,after_break FROM readings
+                WHERE session_id=? AND at>=? AND at<=? ORDER BY at LIMIT ?
+                """, [.text(expected.id.uuidString), .number(after.timeIntervalSinceReferenceDate),
+                      .number(expected.lastSample.timeIntervalSinceReferenceDate), .integer(limit + 1)])
+            guard points.count == limit + 1, points.first?.at == after else { throw SplitProblem.changed }
+        }
+        guard points.count >= 2 else { throw SplitProblem.changed }
+        return SplitPage(points: points, capture: expected)
+    }
+
+    private func checkedUpdate(_ sql: String, _ values: [HistorySQLite.Value], count: Int = 1) throws {
+        try database.statement(sql, values)
+        guard sqlite3_changes(database.db) == count else { throw HistoryStoreError.invalidDatabase }
+    }
+
+    func split(charger: String, expected: HistoryCapture, boundary: Date, placement: SplitSide?) throws -> UUID {
+        try write(pruneAge: false, enforceCap: false) { now in
+            if let problem = try splitEligibility(charger: charger, expected: expected, now: now) { throw problem }
+            guard try capture(session: expected.id, charger: charger) == expected,
+                  let reason = expected.reason else { throw SplitProblem.changed }
+            guard (expected.key == nil) == (placement == nil) else { throw SplitProblem.placement }
+            let rows = try readings(session: expected.id)
+            guard rows.count == expected.readingCount, rows.first?.at == expected.started,
+                  rows.last?.at == expected.ended else { throw SplitProblem.endpoints }
+            guard let index = rows.firstIndex(where: { $0.at == boundary }), index > 0 else { throw SplitProblem.boundary }
+            let prior = rows[index - 1], first = rows[index]
+            if let problem = expected.splitProblem(now: now, earlierEnd: prior.at) { throw problem }
+            let gap = HistoryStats.interval(prior, first) == nil
+            let later = UUID()
+            let source = HistorySQLite.Value.text(expected.id.uuidString), destination = HistorySQLite.Value.text(later.uuidString)
+            let cut = HistorySQLite.Value.number(boundary.timeIntervalSinceReferenceDate)
+            try checkedUpdate("""
+                INSERT INTO sessions(id,charger,port,connection_id,threshold,started_at,last_sample)
+                SELECT ?,charger,port,?,threshold,?,last_sample FROM sessions WHERE id=?
+                """, [destination, .text(UUID().uuidString), cut, source])
+            try checkedUpdate("UPDATE readings SET session_id=? WHERE session_id=? AND at>=?",
+                              [destination, source, cut], count: rows.count - index)
+            try checkedUpdate("UPDATE readings SET after_break=0 WHERE session_id=? AND at=?", [destination, cut])
+            var suffix = Array(rows[index...])
+            suffix[0] = HistoryReading(at: boundary, powerCenti: first.powerCenti, gapLimit: first.gapLimit, afterBreak: false)
+            try summarizeSplit(expected, .earlier, source, Array(rows[..<index]), expected.leadingBreak, gap, .manualSplit, placement)
+            try summarizeSplit(expected, .later, destination, suffix, gap, expected.trailingBreak, reason, placement)
+            return later
+        }
+    }
+
+    private func summarizeSplit(_ original: HistoryCapture, _ side: SplitSide, _ id: HistorySQLite.Value,
+                                _ rows: [HistoryReading], _ leading: Bool, _ trailing: Bool,
+                                _ reason: HistoryCloseReason, _ placement: SplitSide?) throws {
+        guard let first = rows.first, let last = rows.last else { throw SplitProblem.boundary }
+        let stats = HistoryStats.compute(readings: rows, threshold: original.threshold, leadingBreak: leading, trailingBreak: trailing)
+        let gap = zip(rows, rows.dropFirst()).contains { HistoryStats.interval($0, $1) == nil }
+        let label: HistorySQLite.Value, time: HistorySQLite.Value, source: String
+        switch original.splitAssignment(for: side, placement: placement) {
+        case .untouched: (label, time, source) = (.null, .null, "untouched")
+        case .unassigned: (label, time, source) = (.null, .null, "unassigned")
+        case .manual(let device, let date): (label, time, source) = (.text(device.uuidString), .number(date.timeIntervalSinceReferenceDate), "manual")
+        case .automatic(let device): (label, time, source) = (.text(device.uuidString), .null, "automatic")
+        case .guessed(let device): (label, time, source) = (.text(device.uuidString), .null, "guessed")
+        }
+        let end = HistorySQLite.Value.number(last.at.timeIntervalSinceReferenceDate)
+        try checkedUpdate("""
+            UPDATE sessions SET started_at=?,last_sample=?,ended_at=?,end_reason=?,leading_break=?,trailing_break=?,
+                reading_count=?,retained_count=?,interval_gap=?,energy=?,closed_stats=?,catalog_key=?,
+                label_id=?,assignment_time=?,assignment_source=? WHERE id=?
+            """, [.number(first.at.timeIntervalSinceReferenceDate), end, end, .text(reason.rawValue),
+                  .integer(leading ? 1 : 0), .integer(trailing ? 1 : 0), .integer(rows.count), .integer(rows.count),
+                  .integer(gap ? 1 : 0), .number(stats.energyCentiwattSeconds), .text(try encodedStats(stats)),
+                  placement == side ? original.key.map { .text($0.catalogKey) } ?? .null : .null,
+                  label, time, .text(source), id])
     }
 }
 

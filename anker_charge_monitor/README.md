@@ -53,7 +53,7 @@ under `tools/check_no_temp_leaks.sh --sweep-only`, which removes the build's
 empty per-user markers and fails if it leaves any Anker entry other than a
 directory in either temporary directory.
 The maintained captures include History's Ports, Devices, compact Devices, month, interrupted-curve,
-unselected coverage and summary-only views in both appearances.
+unselected coverage, summary-only and Split Session views in both appearances.
 Remove the directory once you have reviewed the images.
 Signing commands are synthetic only inside isolated release tests; these tests
 cannot establish real certificate trust, vault access, physical input delivery,
@@ -306,6 +306,29 @@ The timeline clips marks to the visible range. The keyboard-selectable list and 
 share a selection. Create a name from a selected session, assign an existing name
 or None, and rename, merge or delete names from Devices. Merge and delete affect
 the shared names across chargers. Enter commits a name and Escape discards its draft.
+
+### Split a session
+
+If two devices shared one port between readings, select the completed session
+in **Ports** or **Devices** and choose **Split Session**. The full curve must
+still be available, with at least two readings. Sessions linked by the recording
+length limit are excluded. Finish any name edit first.
+
+Click the curve or use the left and right arrow keys to choose the **first
+reading of the later session**. Older and Newer move through long curves and
+clear the selection. Each page starts with one point for context. Check the
+times and watts on either side. A cut that would immediately expire the earlier
+curve is unavailable. If the session has a USB ID, choose which part keeps it.
+Manual names and an explicit None stay on the earlier part. Automatic and
+guessed names follow the ID. Only a manual name paired with its USB ID can
+teach the app to reuse that name.
+
+Cancel or press Escape to leave the session unchanged. **Confirm Split** saves
+both parts permanently. There is no undo or session merge. Every reading is
+kept once, and the interval between parts contributes no energy. Each part
+ages independently and can be split again while eligible.
+
+### Port history and estimates
 
 Expand a port to see its current charging curve, estimated energy and recent
 sessions. The curve and charging bands describe observed time; interrupted

@@ -104,6 +104,30 @@ identity and link interruptions independently of alert notifications. Shutdown
 drains the recorder and closes its database before releasing the lease. The
 live-check path does not construct the recorder or open a history database.
 
+### Manual history splits
+
+HistoryBrowserModel owns one editor for the rendered session, charger, dataset
+and browser context. Each indexed page covers up to 1,024 selectable readings
+counted back from the newest end. The preceding point supplies context for the
+first cut. Editor and request identities fence delayed reads. Confirmation
+consumes the displayed cut and USB choice before queuing a recorder mutation.
+
+Inside BEGIN IMMEDIATE, HistoryStore checks the raw USB key, rollover links,
+retained rows and endpoints against a fresh charger-scoped capture. One clock
+sample governs both retention cutoffs even between pruning passes. The later
+part gets a new connection and session ID and the original close reason. The
+earlier part keeps its IDs and ends with manualSplit. The suffix moves by exact
+reference-date timestamp. A rejected crossing interval becomes two uncovered
+edges and the new first sample loses its after-break flag. Both summaries are
+recomputed from their own rows, excluding the crossing interval. Any failed
+row-count check or write rolls back the whole edit.
+
+An explicit assignment stays with the earlier session, including its original
+manual timestamp. An inferred assignment follows the selected USB placement.
+The other part starts untouched. Neither half runs assignment learning during
+the edit. A successful mutation advances the normal recorder revision so the
+panel and browser can discard stale summaries and curves.
+
 ### Charging alerts
 
 `MonitorController` owns the in-memory `ChargeAlertTracker` and feeds each

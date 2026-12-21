@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 import PrimeMonitorCore
 @testable import PrimeMonitor
@@ -304,5 +306,96 @@ extension ChargeHistoryRecorderTests {
         } catch { }
         #expect(recorder.revision == successful)
         await recorder.finish()
+    }
+}
+
+extension ChargeHistoryRecorderTests {
+    private func readySplitWithWriteGate() async throws -> (ControllerRig, ChargeHistoryRecorder, HistoryBrowserModel, HistorySplitEditor, HistoryWriteGate, HistoryFailureSwitch) {
+        let now = Date(), gate = HistoryWriteGate(), armed = HistoryFailureSwitch()
+        let rig = try ControllerRig(); await rig.start()
+        let recorder = ChargeHistoryRecorder(makeStore: {
+            try HistoryStore.memory(clock: {
+                if armed.active { armed.set(false); gate.wait() }
+                return now
+            })
+        })
+        recorder.start(recording: true); await recorder.idle()
+        let source = try await recorder.mutate { try syntheticSplitSession($0, end: now) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: source.id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        let editor = try beginSyntheticSplit(model, rig, recorder)
+        try await waitForSplit(editor)
+        return (rig, recorder, model, editor, gate, armed)
+    }
+
+    @Test(arguments: ["close", "clear", "charger", "selection"])
+    func splitAdmittedBeforeContextChangeRemainsScoped(_ change: String) async throws {
+        let (rig, recorder, model, editor, gate, armed) = try await readySplitWithWriteGate()
+        let source = editor.expected
+        editor.step(false)
+        armed.set(true)
+        defer { gate.release() }
+        let revision = recorder.revision
+        let task = try #require(model.confirmSplit(editor, boundary: source.lastSample, placement: nil))
+        // The injected clock runs inside the split transaction, after recorder admission.
+        for _ in 0..<1000 where !gate.started { try await Task.sleep(for: .milliseconds(1)) }
+        try #require(gate.started)
+        switch change {
+        case "clear": recorder.clear()
+        case "charger": await rig.controller.select(ChargerInfo(serial: "synthetic-other", model: "Synthetic", alias: "", name: "Synthetic"))
+        case "selection": model.clearSelection()
+        default: model.close()
+        }
+        model.mutationError = "Synthetic replacement"
+        gate.release(); await task.value; await recorder.idle()
+        #expect(model.mutationError == "Synthetic replacement")
+        #expect(!editor.valid && !model.mutationPending)
+        #expect(recorder.revision == revision + (change == "clear" ? 2 : 1))
+        let sessions = try await recorder.read { try $0.sessions(charger: "synthetic-charger", before: nil) }
+        #expect(sessions.count == (change == "clear" ? 0 : 2))
+        model.close(); await recorder.finish(); await rig.finish()
+    }
+}
+
+extension ChargeHistoryRecorderTests {
+    @Test func hostedSplitArrowsAnnounceSelectionWithoutFalseLimitsDuringSave() async throws {
+        await HostedFieldLock.shared.acquire(); defer { HostedFieldLock.shared.release() }
+        let (rig, recorder, model, editor, gate, armed) = try await readySplitWithWriteGate()
+        let now = editor.expected.lastSample
+        var announcements: [String] = []
+        let sheet = HistorySplitSheet(model: model, editor: editor, announce: { announcements.append($0) })
+        let hosting = NSHostingController(rootView: sheet)
+        let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 680, height: 620), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false; window.contentViewController = hosting
+        defer { window.orderOut(nil); window.contentViewController = nil }
+        window.makeKeyAndOrderFront(nil); await pumpRunLoop()
+        func arrow(_ forward: Bool) async throws {
+            let key = String(UnicodeScalar(forward ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey)!)
+            let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 1, windowNumber: window.windowNumber, context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: forward ? 124 : 123))
+            #expect(hosting.view.performKeyEquivalent(with: event))
+            await pumpRunLoop()
+        }
+        try await arrow(false)
+        #expect(editor.index == 4 && announcements.last?.contains("Last possible cut") == true)
+        try await arrow(false); try await arrow(false); try await arrow(false)
+        #expect(editor.index == 1 && announcements.last?.contains("First possible cut") == true)
+        try await arrow(true)
+        let cut = now.addingTimeInterval(-20)
+        #expect(editor.index == 2 && editor.pair?.later.at == cut)
+        let spoken = try #require(announcements.last)
+        #expect(spoken.contains("Later starts") && spoken.contains(HistorySplitSheet.timestamp(cut)))
+        #expect(!spoken.contains("possible cut"))
+        let prior = announcements
+        armed.set(true); defer { gate.release() }
+        let task = try #require(model.confirmSplit(editor, boundary: cut, placement: nil))
+        for _ in 0..<1000 where !gate.started { try await Task.sleep(for: .milliseconds(1)) }
+        try #require(gate.started)
+        await pumpRunLoop()
+        #expect(!editor.canStep(false) && !editor.canStep(true))
+        #expect(!sheet.limits.contains("possible cut"))
+        #expect(announcements == prior)
+        gate.release(); await task.value
+        #expect(model.capture?.reason == .manualSplit)
+        model.close(); await recorder.finish(); await rig.finish()
     }
 }

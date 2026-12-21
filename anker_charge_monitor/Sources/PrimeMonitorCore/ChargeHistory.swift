@@ -95,7 +95,7 @@ public struct HistoryPortInput: Equatable, Sendable {
         self.switchedOn = switchedOn; self.powerCenti = powerCenti; self.threshold = threshold
     }
 }
-public enum HistoryCloseReason: String, Equatable, Sendable { case unplugged, gap, readingLimit, monitoringReset, recordingOff }
+public enum HistoryCloseReason: String, Equatable, Sendable { case unplugged, gap, readingLimit, monitoringReset, recordingOff, manualSplit, suspectedSwap }
 public enum HistoryAction: Equatable, Sendable {
     case open(UUID, String, PortID, UUID, DeviceKey?, Int, HistoryReading, UUID?, HistoryReading?, Bool)
     case append(UUID, HistoryReading)

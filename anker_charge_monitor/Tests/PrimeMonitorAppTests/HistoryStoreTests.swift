@@ -962,3 +962,185 @@ extension HistoryStoreTests {
         #expect(try store.capture(session: id, charger: "synthetic-charger") == nil)
     }
 }
+
+private let splitCharger = "synthetic-charger"
+private let splitKey = DeviceKey(vendorID: 0xFFFF, productID: 0xFFFF)
+
+@discardableResult
+func syntheticSplitSession(_ store: HistoryStore, end: Date, count: Int = 5, key: DeviceKey? = nil,
+                           interruption: Int? = nil, reason: HistoryCloseReason? = .unplugged) throws -> HistoryCapture {
+    let id = UUID()
+    var actions: [HistoryAction] = []
+    for i in 0..<count {
+        let reading = HistoryReading(at: end.addingTimeInterval(Double(i - count + 1) * 10),
+                                     powerCenti: 100 * (i % 10 + 1), gapLimit: 10, afterBreak: i == interruption)
+        actions.append(i == 0 ? .open(id, splitCharger, .c1, UUID(), key, 70, reading, nil, nil, true) : .append(id, reading))
+    }
+    if let reason { actions += [.interrupt(id), .close(id, reason)] }
+    try store.apply(actions)
+    return try #require(try store.capture(session: id, charger: splitCharger))
+}
+
+extension HistoryStoreTests {
+    @Test(arguments: [1, 2, 3, 4], [true, false])
+    func splitPreservesIntervalsAndOuterEdges(_ cut: Int, _ interrupted: Bool) throws {
+        let end = Date(timeIntervalSinceReferenceDate: 900_000.1234567)
+        let store = try HistoryStore.memory(clock: { end })
+        let original = try syntheticSplitSession(store, end: end, interruption: interrupted ? 2 : nil)
+        let rows = try store.readings(session: original.id)
+        let id = try store.split(charger: splitCharger, expected: original, boundary: rows[cut].at, placement: nil)
+        let gap = interrupted && cut == 2
+        var total = 0.0
+        for (session, range, leading, trailing) in [(original.id, 0..<cut, true, gap), (id, cut..<5, gap, true)] {
+            let part = try #require(try store.capture(session: session, charger: splitCharger))
+            let points = range.map { i in
+                HistoryReading(at: rows[i].at, powerCenti: rows[i].powerCenti, gapLimit: 10, afterBreak: interrupted && i == 2 && i != cut)
+            }
+            #expect(try store.readings(session: session) == points)
+            #expect(part.started == points.first?.at && part.lastSample == points.last?.at && part.ended == part.lastSample)
+            #expect(part.reason == (session == id ? .unplugged : .manualSplit))
+            #expect(part.leadingBreak == leading && part.trailingBreak == trailing && part.readingCount == points.count)
+            #expect(part.predecessor == nil && part.threshold == 70 && part.port == .c1)
+            #expect(part.intervalGap == (interrupted && range.contains(1) && range.contains(2)))
+            #expect(part.closedStats == HistoryStats.compute(readings: points, threshold: 70, leadingBreak: leading, trailingBreak: trailing))
+            var energy = 0.0
+            for i in range.dropFirst() where !interrupted || i != 2 { energy += Double(i * 100 + 50) * 10 }
+            #expect(part.energyCentiwattSeconds == energy)
+            total += energy
+        }
+        #expect(original.energyCentiwattSeconds - total == (gap ? 0 : Double(cut * 100 + 50) * 10))
+        #expect(throws: SplitProblem.self) { try store.split(charger: splitCharger, expected: original, boundary: rows[cut].at, placement: nil) }
+        let repeatID = cut == 1 ? id : original.id
+        let again = try #require(try store.capture(session: repeatID, charger: splitCharger))
+        _ = try store.split(charger: splitCharger, expected: again, boundary: again.lastSample, placement: nil)
+        #expect(try store.aggregate(charger: splitCharger).sessionCount == 3)
+    }
+
+    @Test(arguments: SplitSide.allCases, ["manual", "guessed", "automatic", "untouched", "unassigned"])
+    func splitAttributionAndFutureLearning(_ placement: SplitSide, _ source: String) throws {
+        let now = Date(timeIntervalSinceReferenceDate: 900_000.25)
+        let store = try HistoryStore.memory(clock: { now })
+        let name = try store.createDevice(name: "Synthetic Device")
+        if source == "guessed" {
+            let seed = try syntheticSplitSession(store, end: now.addingTimeInterval(-200), key: splitKey)
+            _ = try store.createAndAssign(name: "Synthetic Other", session: seed.id, at: seed.lastSample)
+        }
+        if source == "guessed" || source == "automatic" {
+            let seed = try syntheticSplitSession(store, end: now.addingTimeInterval(-100), key: splitKey)
+            try store.assign(session: seed.id, device: name.id, at: seed.lastSample)
+        }
+        let session = try syntheticSplitSession(store, end: now, key: splitKey)
+        if source == "manual" { try store.assign(session: session.id, device: name.id, at: now) }
+        if source == "unassigned" { try store.clearAssignment(session: session.id) }
+        let original = try #require(try store.capture(session: session.id, charger: splitCharger))
+        let assignments: [String: HistoryAssignment] = ["manual": .manual(name.id, now), "guessed": .guessed(name.id),
+            "automatic": .automatic(name.id), "unassigned": .unassigned, "untouched": .untouched]
+        #expect(original.assignment == assignments[source])
+        #expect(throws: SplitProblem.placement) { try store.split(charger: splitCharger, expected: original, boundary: now, placement: nil) }
+        let id = try store.split(charger: splitCharger, expected: original, boundary: now, placement: placement)
+        let moved = placement == .later && (source == "automatic" || source == "guessed")
+        for (side, sessionID) in [(SplitSide.earlier, session.id), (.later, id)] {
+            let part = try #require(try store.capture(session: sessionID, charger: splitCharger))
+            #expect(part.key == (placement == side ? splitKey : nil))
+            #expect(part.assignment == ((side == .later) == moved ? original.assignment : .untouched))
+        }
+        let next = try syntheticSplitSession(store, end: now.addingTimeInterval(100), key: splitKey)
+        let trained = source == "manual" && placement == .earlier || source == "automatic"
+        #expect(next.assignment == (source == "guessed" ? .guessed(name.id) : trained ? .automatic(name.id) : .untouched))
+    }
+
+    @Test func splitRefusesExpiredAndInvalidBoundariesWithoutPruning() throws {
+        let end = Date(timeIntervalSinceReferenceDate: 900_000.5)
+        var clock = end.addingTimeInterval(HistoryPolicy.readingRetention - 40)
+        let store = try HistoryStore.memory(clock: { clock })
+        let source = try syntheticSplitSession(store, end: end)
+        func split(_ boundary: Date, charger: String = splitCharger, placement: SplitSide? = nil) throws -> UUID {
+            try store.split(charger: charger, expected: source, boundary: boundary, placement: placement)
+        }
+        #expect(throws: SplitProblem.changed) { try split(end, charger: "synthetic-other") }
+        #expect(throws: SplitProblem.placement) { try split(end, placement: .earlier) }
+        for date in [source.started, end.addingTimeInterval(-0.01), end.addingTimeInterval(1)] {
+            #expect(throws: SplitProblem.boundary) { try split(date) }
+        }
+        clock = end.addingTimeInterval(HistoryPolicy.readingRetention + 0.01)
+        #expect(throws: SplitProblem.expired) { try split(end) }
+        clock = end.addingTimeInterval(HistoryPolicy.readingRetention)
+        #expect(throws: SplitProblem.earlierExpired) { try split(end) }
+        #expect(try store.capture(session: source.id, charger: splitCharger) == source)
+        clock = clock.addingTimeInterval(-10)
+        _ = try split(end)
+        var segmenter = HistorySegmenter()
+        try store.clearAll(segmenter: &segmenter)
+        #expect(throws: SplitProblem.changed) { try split(end) }
+    }
+
+    @Test func splitValidatesRawColumnsRollsBackAndReopensAcrossMonths() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "history.sqlite")
+        let calendar = Calendar(identifier: .gregorian)
+        let month = HistoryMonth(year: 2026, month: 2)
+        let cut = month.start(calendar: calendar), end = cut.addingTimeInterval(20)
+        let original: HistoryCapture, later: UUID
+        do {
+            let store = try HistoryStore.open(at: url, clock: { end })
+            let source = try syntheticSplitSession(store, end: end)
+            let device = try store.createAndAssign(name: "Synthetic Device", session: source.id, at: cut)
+            original = try #require(try store.capture(session: source.id, charger: splitCharger))
+            let rows = try store.readings(session: original.id)
+            let db = try HistorySQLite(path: url.path(percentEncoded: false), flags: SQLITE_OPEN_READWRITE)
+            for (set, expected) in [("catalog_key='bad'", SplitProblem.key), ("catalog_key=x'464646463A46464646'", .key),
+                ("catalog_key=CAST(x'464646463A4646464600FF' AS TEXT)", .key), ("catalog_key='FFFF:FFFF'||char(0)||'bad'", .key),
+                ("retained_count=1", .missing), ("predecessor_gap=1", .predecessor), ("end_reason='unexpected'", .reason),
+                ("last_sample=0", .endpoints), ("closed_stats=NULL", .stats), ("assignment_source='automatic',assignment_time=NULL", .inferred)] {
+                try db.exec("CREATE TEMP TABLE backup AS SELECT * FROM sessions; UPDATE sessions SET " + set)
+                let current = try #require(try store.capture(session: source.id, charger: splitCharger))
+                #expect(throws: expected) { try store.split(charger: splitCharger, expected: current, boundary: cut, placement: nil) }
+                try db.exec("DELETE FROM sessions; INSERT INTO sessions SELECT * FROM backup; DROP TABLE backup")
+            }
+            try db.exec("CREATE TEMP TABLE saved AS SELECT * FROM readings; DELETE FROM readings WHERE at=(SELECT min(at) FROM readings)")
+            #expect(throws: SplitProblem.missing) { try store.split(charger: splitCharger, expected: original, boundary: cut, placement: nil) }
+            try db.exec("DELETE FROM readings; INSERT INTO readings SELECT * FROM saved; DROP TABLE saved")
+            try db.exec("CREATE TRIGGER fail_split BEFORE UPDATE OF closed_stats ON sessions BEGIN SELECT RAISE(ABORT,'synthetic'); END")
+            #expect(throws: HistoryStoreError.self) { try store.split(charger: splitCharger, expected: original, boundary: cut, placement: nil) }
+            #expect(try store.capture(session: source.id, charger: splitCharger) == original)
+            #expect(try store.readings(session: source.id) == rows)
+            #expect(try store.aggregate(charger: splitCharger).sessionCount == 1)
+            try db.exec("DROP TRIGGER fail_split")
+            later = try store.split(charger: splitCharger, expected: original, boundary: cut, placement: nil)
+            let earlierWindow = HistoryRange.month(month.previous).window(now: end, earliest: nil, calendar: calendar)
+            let laterWindow = HistoryRange.thisMonth.window(now: end, earliest: nil, calendar: calendar)
+            #expect(try store.aggregate(charger: splitCharger, device: device.id, window: earlierWindow).energyCentiwattSeconds == 1500)
+            #expect(try store.aggregate(charger: splitCharger, unassigned: true, window: laterWindow).energyCentiwattSeconds == 8000)
+        }
+        let reopened = try HistoryStore.open(at: url, clock: { end })
+        #expect(try reopened.readings(session: original.id).count == 2)
+        #expect(try reopened.readings(session: later).count == 3)
+        #expect(try reopened.closedStats(session: later)?.energyCentiwattSeconds == 8000)
+    }
+}
+
+extension HistoryStoreTests {
+    @Test func splitRequiresCompleteClosedStandaloneSession() throws {
+        let end = Date(timeIntervalSinceReferenceDate: 900_000)
+        let store = try HistoryStore.memory(clock: { end })
+        let active = try syntheticSplitSession(store, end: end, reason: nil)
+        let short = try syntheticSplitSession(store, end: end, count: 1)
+        let limit = try syntheticSplitSession(store, end: end, reason: .readingLimit)
+        let source = try syntheticSplitSession(store, end: end)
+        let last = try #require(try store.readings(session: source.id).last)
+        let child = UUID(), next = HistoryReading(at: end.addingTimeInterval(1), powerCenti: 100, gapLimit: 10, afterBreak: false)
+        try store.apply([.open(child, splitCharger, .c1, UUID(), nil, 70, next, source.id, last, false), .close(child, .gap)])
+        let successor = try #require(try store.capture(session: child, charger: splitCharger))
+        for (capture, problem) in [(active, SplitProblem.active), (short, .short), (limit, .limit), (source, .successor), (successor, .predecessor)] {
+            #expect(try store.splitEligibility(charger: splitCharger, expected: capture, now: end) == problem)
+            #expect(throws: problem) { try store.split(charger: splitCharger, expected: capture, boundary: end, placement: nil) }
+        }
+        let expiry = end.addingTimeInterval(HistoryPolicy.sessionRetention)
+        try store.prune(now: expiry)
+        let summary = try #require(try store.capture(session: source.id, charger: splitCharger))
+        #expect(summary.splitProblem(now: expiry) == .missing)
+        try store.prune(now: expiry.addingTimeInterval(0.125))
+        #expect(try store.capture(session: source.id, charger: splitCharger) == nil)
+    }
+}

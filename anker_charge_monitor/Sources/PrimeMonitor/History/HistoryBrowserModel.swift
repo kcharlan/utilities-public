@@ -16,7 +16,7 @@ struct HistoryConfirmationRequest: Identifiable {
     var title: String { action.title }
 }
 @MainActor @Observable final class HistoryBrowserModel {
-    private let recorder: ChargeHistoryRecorder
+    fileprivate let recorder: ChargeHistoryRecorder
     private let calendar: Calendar
     private let beforeDeepLinkSelection: @MainActor () async -> Void
     private let beforeDeepLinkValidation: @MainActor () async -> Void
@@ -37,6 +37,8 @@ struct HistoryConfirmationRequest: Identifiable {
     var deviceFilter: HistoryDeviceFilter = .all
     var digest: [HistoryDeviceDigest] = []
     var devices: [HistoryDevice] = []
+    private(set) var splitEditor: HistorySplitEditor?
+    private(set) var splitExclusion: SplitProblem?
     var capture: HistoryCapture?
     var preview: HistoryCurvePreview?
     var stats: HistoryStats?
@@ -159,7 +161,7 @@ struct HistoryConfirmationRequest: Identifiable {
     func refresh() async {
         guard let charger else { sessions = []; return }
         refreshSerial &+= 1
-        let serial = refreshSerial
+        let serial = refreshSerial, inspected = capture?.ended == nil ? nil : capture
         let token = request, currentRange = range, time = now, calendar = calendar, port = mode == .ports ? port : nil
         let includeDigest = mode == .devices
         let filter = mode == .devices ? deviceFilter : .all
@@ -172,12 +174,15 @@ struct HistoryConfirmationRequest: Identifiable {
                 let page = try store.sessions(charger: charger, port: port, device: device, unassigned: filter == .unassigned, window: interval, before: anchor)
                 let groups = includeDigest ? try store.deviceDigest(charger: charger, window: interval) : []
                 let names = try store.devices()
-                return (first, page, groups, names)
+                let changed = try inspected.map { try store.capture(session: $0.id, charger: charger) != $0 } ?? false
+                return (first, page, groups, names, changed)
             }
             guard token == request, serial == refreshSerial else { return }
-            let (first, page, groups, names) = result
+            let (first, page, groups, names, changed) = result
+            if changed, capture == inspected { invalidateClosedDetail() }
             sessions = page; digest = groups; devices = names; earliest = first
             if let selectedSession, !page.contains(where: { $0.id == selectedSession }) { clearSelection() }
+            else if changed, capture == nil, let selectedSession { await select(selectedSession) }
         } catch { if token == request, serial == refreshSerial { sessions = [] } }
     }
     func changeFilters(mode: HistoryMode? = nil, port: PortID? = nil, device: HistoryDeviceFilter? = nil, range: HistoryRange? = nil, now: Date) async {
@@ -188,6 +193,7 @@ struct HistoryConfirmationRequest: Identifiable {
         clearSelection(); await refresh()
     }
     func clearSelection() {
+        splitEditor = nil; splitExclusion = nil
         contextRevision = UUID(); renameRequest = nil
         detailRequest = UUID(); captureRequest = UUID(); selectedSession = nil; focusNewDevice = false; focusRequest = nil
         capture = nil; preview = nil; stats = nil; mutationError = nil
@@ -293,7 +299,11 @@ struct HistoryConfirmationRequest: Identifiable {
         captureRequest = UUID()
         let token = detailRequest, capturedRequest = captureRequest
         do {
-            let current = try await recorder.read { try $0.capture(session: id, charger: charger) }
+            let time = now
+            let (current, problem) = try await recorder.read { store in
+                let value = try store.capture(session: id, charger: charger)
+                return (value, try value.flatMap { try store.splitEligibility(charger: charger, expected: $0, now: time) })
+            }
             guard token == detailRequest, capturedRequest == captureRequest, selectedSession == id else { return }
             guard let current else { clearSelection(); return }
             switch range {
@@ -301,6 +311,8 @@ struct HistoryConfirmationRequest: Identifiable {
                 guard overlaps(current, range: range, now: now) else { clearSelection(); return }
             default: break
             }
+            if capture?.ended != nil && capture != current { invalidateClosedDetail() }
+            splitExclusion = problem
             capture = current; focusNewDevice = focus; if focus { focusRequest = UUID() }; stats = current.closedStats ?? stats
             if current.ended != nil { pendingStats = nil }
             guard current.curveRetained else { preview = nil; return }
@@ -329,6 +341,56 @@ struct HistoryConfirmationRequest: Identifiable {
             }
         } catch { if token == detailRequest, capturedRequest == captureRequest { clearSelection() } }
     }
+    private func invalidateClosedDetail() {
+        captureRequest = UUID(); previewTask?.cancel()
+        splitEditor = nil; capture = nil; stats = nil; preview = nil
+    }
+
+    func beginSplit(_ expected: HistoryCapture, authority: HistoryView.SessionAuthority,
+                    monitor: MonitorController) {
+        guard splitEditor == nil, !mutationPending, confirmationAuthority == nil, renameRequest == nil,
+              capture == expected, splitExclusion == nil, expected.splitProblem(now: now) == nil,
+              authority.valid(monitor: monitor, model: self, recorder: recorder) else { return }
+        let editor = HistorySplitEditor(expected: expected, authority: authority, monitor: monitor, model: self)
+        mutationError = nil
+        splitEditor = editor
+        editor.load(.older(nil))
+    }
+
+    func dismissSplit(_ editor: HistorySplitEditor) {
+        if splitEditor === editor { splitEditor = nil }
+    }
+
+    @discardableResult
+    func confirmSplit(_ editor: HistorySplitEditor, boundary: Date?, placement: SplitSide?) -> Task<Void, Never>? {
+        guard editor.canSubmit, let boundary, editor.pair?.later.at == boundary, editor.placement == placement else { return nil }
+        mutationPending = true
+        return Task {
+            defer { mutationPending = false }
+            guard editor.valid, editor.problem == nil, editor.pair?.later.at == boundary,
+                  editor.placement == placement else { dismissSplit(editor); return }
+            await commitSplit(editor, boundary: boundary, placement: placement)
+        }
+    }
+
+    private func commitSplit(_ editor: HistorySplitEditor, boundary: Date, placement: SplitSide?) async {
+        let expected = editor.expected, charger = editor.authority.charger
+        do {
+            _ = try await recorder.mutate {
+                try $0.split(charger: charger, expected: expected, boundary: boundary, placement: placement)
+            }
+        } catch {
+            guard editor.valid else { dismissSplit(editor); return }
+            editor.failed(error, writing: true)
+            return
+        }
+        guard editor.valid else { dismissSplit(editor); return }
+        invalidateClosedDetail()
+        await refresh()
+        if selectedSession == expected.id, self.charger == charger, contextRevision == editor.authority.context,
+           recorder.datasetGeneration == editor.authority.dataset { await select(expected.id) }
+    }
+
     private func overlaps(_ capture: HistoryCapture, range: HistoryRange, now: Date) -> Bool {
         return range.window(now: now, earliest: earliest, calendar: calendar).contains(started: capture.started, lastSample: capture.lastSample)
     }
@@ -348,5 +410,114 @@ enum HistoryTimeline {
         let first = max(start, range.start), last = min(end, range.end)
         guard first <= last else { return nil }
         return DateInterval(start: first, end: last)
+    }
+}
+
+enum SplitCursor: Sendable { case older(Date?), newer(Date) }
+
+struct SplitPage: Sendable {
+    let points: [HistoryReading] // Index zero supplies context for the first selectable reading.
+    let older: SplitCursor?
+    let newer: SplitCursor?
+    let preview: HistoryCurvePreview
+
+    init(points: [HistoryReading], capture: HistoryCapture) {
+        precondition(points.count >= 2)
+        self.points = points
+        older = points[0].at == capture.started ? nil : .older(points[1].at)
+        newer = points.last!.at == capture.lastSample ? nil : .newer(points.last!.at)
+        preview = HistoryCurvePreview.reduce(points, omittedPrefix: older != nil, pointLimit: points.count)
+    }
+
+    func nearest(_ date: Date) -> Int? {
+        guard date > points[0].at else { return nil }
+        return points.indices.dropFirst().reversed().min {
+            abs(points[$0].at.timeIntervalSince(date)) < abs(points[$1].at.timeIntervalSince(date))
+        }
+    }
+}
+
+@MainActor @Observable final class HistorySplitEditor: Identifiable {
+    let id = UUID()
+    let expected: HistoryCapture
+    let authority: HistoryView.SessionAuthority
+    private weak var monitor: MonitorController?
+    private weak var model: HistoryBrowserModel?
+    private(set) var page: SplitPage?
+    private(set) var index: Int?
+    private(set) var request: UUID?
+    private(set) var error: String?
+    var placement: SplitSide?
+
+    init(expected: HistoryCapture, authority: HistoryView.SessionAuthority, monitor: MonitorController, model: HistoryBrowserModel) {
+        self.expected = expected; self.authority = authority; self.monitor = monitor; self.model = model
+    }
+    var valid: Bool {
+        guard let model, let monitor, model.splitEditor === self, model.capture == expected else { return false }
+        return authority.valid(monitor: monitor, model: model, recorder: model.recorder)
+    }
+    var busy: Bool { request != nil || model?.mutationPending == true }
+    var pair: (earlier: HistoryReading, later: HistoryReading)? {
+        guard let page, let index else { return nil }
+        return (page.points[index - 1], page.points[index])
+    }
+    var problem: SplitProblem? {
+        guard let model else { return .changed }
+        return expected.splitProblem(now: model.now, earlierEnd: pair?.earlier.at)
+    }
+    var canSubmit: Bool {
+        valid && !busy && error == nil && problem == nil && pair != nil && (expected.key == nil) == (placement == nil)
+    }
+    func load(_ cursor: SplitCursor, stepping: Bool = false) {
+        guard valid, model?.mutationPending == false, let recorder = model?.recorder else { return }
+        let token = UUID(), charger = authority.charger, expected = expected
+        request = token; index = nil; page = nil; error = nil
+        Task { [weak self] in
+            do {
+                let result = try await recorder.read { try $0.splitPage(charger: charger, expected: expected, cursor: cursor) }
+                guard let self, self.request == token else { return }
+                guard self.valid else { self.model?.dismissSplit(self); return }
+                self.request = nil; self.page = result
+                if stepping {
+                    switch cursor {
+                    case .older: self.index = result.points.count - 1
+                    case .newer: self.index = 1
+                    }
+                }
+            } catch {
+                guard let self, self.request == token else { return }
+                guard self.valid else { self.model?.dismissSplit(self); return }
+                self.failed(error, writing: false)
+            }
+        }
+    }
+    func failed(_ failure: Error, writing: Bool) {
+        request = nil; index = nil; page = nil; placement = nil
+        if let problem = failure as? SplitProblem {
+            model?.dismissSplit(self)
+            model?.mutationError = problem.rawValue
+            Task { [weak model, authority] in
+                guard let model, model.contextRevision == authority.context else { return }
+                await model.refresh()
+            }
+        } else {
+            error = writing ? "Couldn’t split the session. Reload and choose the cut again." : "Couldn’t read this curve. Try again."
+        }
+    }
+    func choose(_ date: Date) {
+        guard valid, !busy, let selected = page?.nearest(date) else { return }
+        index = selected
+    }
+    func canStep(_ forward: Bool) -> Bool { valid && !busy && hasStep(forward) }
+    func hasStep(_ forward: Bool) -> Bool {
+        guard let page else { return false }
+        guard let index else { return true }
+        return forward ? index < page.points.count - 1 || page.newer != nil : index > 1 || page.older != nil
+    }
+    func step(_ forward: Bool) {
+        guard canStep(forward), let page else { return }
+        let next = index.map { $0 + (forward ? 1 : -1) } ?? (forward ? 1 : page.points.count - 1)
+        if next > 0 && next < page.points.count { index = next }
+        else if let cursor = forward ? page.newer : page.older { load(cursor, stepping: true) }
     }
 }

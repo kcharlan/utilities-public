@@ -1,4 +1,5 @@
 import AppKit
+import SQLite3
 import Foundation
 import SwiftUI
 import PrimeMonitorCore
@@ -271,6 +272,81 @@ extension HistoryWindowTests {
         #expect(action == nil)
         #expect(try await recorder.read { try $0.device(id: device.id) } == device)
         await recorder.finish(); await rig.finish()
+    }
+}
+
+extension HistoryWindowTests {
+    @Test(arguments: ["close", "charger", "selection", "clear", "replace"])
+    func splitReadCannotReviveRetiredEditor(_ change: String) async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let now = Date(), gate = HistoryWindowGate()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { now }) })
+        recorder.start(recording: true); await recorder.idle()
+        let source = try await recorder.mutate { try syntheticSplitSession($0, end: now) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: source.id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        let blocked = Task { try await recorder.read { _ in gate.wait() } }
+        while !gate.started { await Task.yield() }
+        defer { gate.release() }
+        let old = try beginSyntheticSplit(model, rig, recorder)
+        switch change {
+        case "close": model.close()
+        case "charger": await rig.controller.select(ChargerInfo(serial: "synthetic-other", model: "Synthetic", alias: "", name: "Synthetic"))
+        case "selection": model.clearSelection()
+        case "clear": recorder.clear()
+        default:
+            model.dismissSplit(old)
+            _ = try beginSyntheticSplit(model, rig, recorder)
+        }
+        gate.release(); try await blocked.value; await recorder.idle()
+        if let replacement = model.splitEditor, replacement !== old { try await waitForSplit(replacement) }
+        #expect(!old.valid && old.page == nil && !old.canSubmit)
+        if change == "replace" { #expect(model.splitEditor?.page != nil) }
+        #expect(model.mutationError == nil)
+        model.close(); await recorder.finish(); await rig.finish()
+    }
+
+    @Test func splitRejectsCompetingNameAndRecoversFromStorageFailure() async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "history.sqlite"), now = Date()
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.open(at: url, clock: { now }) })
+        recorder.start(recording: true); await recorder.idle()
+        let source = try await recorder.mutate { try syntheticSplitSession($0, end: now) }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(.session(id: source.id, fallbackPort: nil, focusNewDevice: false), charger: "synthetic-charger", now: now)
+        let db = try HistorySQLite(path: url.path(percentEncoded: false), flags: SQLITE_OPEN_READWRITE)
+        try db.exec("BEGIN EXCLUSIVE")
+        let editor = try beginSyntheticSplit(model, rig, recorder)
+        try await waitForSplit(editor)
+        #expect(editor.error != nil && !editor.canSubmit)
+        try db.exec("ROLLBACK")
+        editor.load(.older(nil)); try await waitForSplit(editor)
+        editor.step(false)
+        try db.exec("BEGIN IMMEDIATE")
+        let failed = try #require(model.confirmSplit(editor, boundary: source.lastSample, placement: nil))
+        await failed.value
+        #expect(editor.error != nil && !editor.canSubmit && editor.page == nil)
+        try db.exec("ROLLBACK")
+        editor.load(.older(nil)); try await waitForSplit(editor)
+        #expect(editor.index == nil && editor.error == nil)
+        editor.step(false)
+        try await recorder.mutate { try $0.clearAssignment(session: source.id) }
+        let stale = try #require(model.confirmSplit(editor, boundary: source.lastSample, placement: nil))
+        await stale.value
+        #expect(model.splitEditor == nil && model.mutationError == SplitProblem.changed.rawValue)
+        await model.refresh()
+        #expect(model.sessions.count == 1 && model.capture?.assignment == .unassigned)
+        let retry = try beginSyntheticSplit(model, rig, recorder)
+        try await waitForSplit(retry)
+        #expect(model.mutationError == nil)
+        retry.step(false)
+        let success = try #require(model.confirmSplit(retry, boundary: source.lastSample, placement: nil))
+        await success.value
+        #expect(model.mutationError == nil && model.splitEditor == nil)
+        #expect(model.capture?.id == source.id && model.capture?.reason == .manualSplit && model.sessions.count == 2)
+        model.close(); await recorder.finish(); await rig.finish()
     }
 }
 

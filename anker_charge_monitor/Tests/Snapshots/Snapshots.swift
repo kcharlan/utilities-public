@@ -9,7 +9,7 @@ import PrimeMonitorCore
     static let menuStates: [(String, MenuBarTextSize)] = [("live", .default), ("stale", .default), ("error", .default), ("not-set-up", .default), ("live", .pt10), ("done", .default)]
     static let appearances = [false, true]
     static let settingsPositions: [(String, CGFloat, Bool)] = [("top", 0, false), ("alerts", 0.30, false), ("devices", 0.47, false), ("profiles", 0.62, false), ("history", 0.85, false), ("history-warning", 0.85, true), ("bottom", 1, false)]
-    static let historyStates = ["ports", "devices", "devices-compact", "month", "gap", "gap-overview", "summary"]
+    static let historyStates = ["ports", "devices", "devices-compact", "month", "gap", "gap-overview", "summary", "split"]
     /// "details": invented faults, over-temperature, identity support 2 beside
     /// a resolved, a no-device and an unresolved port, and a catalog problem.
     /// "switches-off": invented switch states, C2 and the shared USB-A switch off,
@@ -123,10 +123,13 @@ import PrimeMonitorCore
                                      .append(old, HistoryReading(at: now.addingTimeInterval(-60_000), powerCenti: 100, gapLimit: 8_000, afterBreak: false)), .close(old, .unplugged),
                                      .open(id, "synthetic-charger", .c1, UUID(), nil, 50, recent, nil, nil, false),
                                      .append(id, HistoryReading(at: now.addingTimeInterval(-32_000), powerCenti: 1200, gapLimit: 10_000, afterBreak: false)),
-                                     .append(id, HistoryReading(at: now.addingTimeInterval(-24_000), powerCenti: 500, gapLimit: 10_000, afterBreak: state == "gap" || state == "gap-overview")),
+                                     .append(id, HistoryReading(at: now.addingTimeInterval(-24_000), powerCenti: 500, gapLimit: 10_000, afterBreak: state == "gap" || state == "gap-overview" || state == "split")),
                                      .append(id, HistoryReading(at: now.addingTimeInterval(-16_000), powerCenti: 300, gapLimit: 10_000, afterBreak: false)),
                                      .append(id, HistoryReading(at: now.addingTimeInterval(-8_000), powerCenti: 200, gapLimit: 10_000, afterBreak: false)),
                                      .append(id, HistoryReading(at: now, powerCenti: 100, gapLimit: 10_000, afterBreak: false))])
+                    if state == "split" {
+                        try store.apply([.identify(id, DeviceKey(vendorID: 0xFFFF, productID: 0xFFFF)), .interrupt(id), .close(id, .unplugged)])
+                    }
                     let device = try store.createAndAssign(name: "Synthetic Device", session: id, at: now)
                     if state == "month" {
                         let extra = UUID()
@@ -149,6 +152,20 @@ import PrimeMonitorCore
                     try await Task.sleep(for: .milliseconds(1))
                 }
                 guard model.stats != nil, model.preview != nil || model.capture?.curveRetained == false else { fatalError("History capture did not finish") }
+                if state == "split", let expected = model.capture {
+                    let authority = HistoryView.SessionAuthority(session: id, charger: "synthetic-charger", context: model.contextRevision, dataset: history.datasetGeneration)
+                    model.beginSplit(expected, authority: authority, monitor: fixture.monitor)
+                    guard let editor = model.splitEditor else { fatalError("Missing split editor") }
+                    await history.idle()
+                    for _ in 0..<1000 where editor.page == nil { await Task.yield() }
+                    editor.choose(now.addingTimeInterval(-24_000))
+                    editor.placement = .earlier
+                    guard editor.canSubmit else { fatalError("Missing split selection") }
+                    let hosting = NSHostingController(rootView: HistorySplitSheet(model: model, editor: editor))
+                    try capture(hosting.view, size: hosting.view.fittingSize, dark: dark, to: home.appending(path: "history-split-\(palette).png"))
+                    await history.finish()
+                    continue
+                }
                 if state == "gap-overview" { model.clearSelection() }
                 if state == "month" { await model.changeFilters(mode: .devices, range: .month(HistoryMonth(containing: now.addingTimeInterval(-40 * 86_400), calendar: .current)), now: now) }
                 let hosting = NSHostingController(rootView: HistoryView(monitor: fixture.monitor, recorder: history, model: model))
