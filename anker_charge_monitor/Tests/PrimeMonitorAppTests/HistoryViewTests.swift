@@ -711,3 +711,83 @@ extension HistoryViewTests {
         await recorder.finish()
     }
 }
+
+@MainActor func beginSyntheticSplit(_ model: HistoryBrowserModel, _ rig: ControllerRig,
+                                    _ recorder: ChargeHistoryRecorder) throws -> HistorySplitEditor {
+    let capture = try #require(model.capture)
+    let authority = HistoryView.SessionAuthority(session: capture.id, charger: "synthetic-charger",
+        context: model.contextRevision, dataset: recorder.datasetGeneration)
+    model.beginSplit(capture, authority: authority, monitor: rig.controller)
+    return try #require(model.splitEditor)
+}
+
+@MainActor func waitForSplit(_ editor: HistorySplitEditor) async throws {
+    for _ in 0..<1000 where editor.request != nil { try await Task.sleep(for: .milliseconds(1)) }
+    try #require(editor.request == nil)
+}
+
+extension HistoryViewTests {
+    @Test(arguments: [1, HistoryPolicy.curveReadBatchLimit])
+    func splitKeyboardSeamsCancellationAndSingleConfirmation(_ oldest: Int) async throws {
+        let rig = try ControllerRig(); await rig.start()
+        let now = Date(timeIntervalSinceReferenceDate: 900_000.125)
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { now }) })
+        recorder.start(recording: true); await recorder.idle()
+        let session = try await recorder.mutate {
+            try syntheticSplitSession($0, end: now, count: HistoryPolicy.curveReadBatchLimit + oldest + 1,
+                                      key: DeviceKey(vendorID: 0xFFFF, productID: 0xFFFF), interruption: oldest + 1)
+        }
+        let model = HistoryBrowserModel(recorder: recorder)
+        await model.open(nil, charger: "synthetic-charger", now: now)
+        await model.changeFilters(mode: .devices, device: .unassigned, now: now)
+        await model.select(session.id)
+        let canceled = try beginSyntheticSplit(model, rig, recorder)
+        model.dismissSplit(canceled)
+        let editor = try beginSyntheticSplit(model, rig, recorder)
+        try await waitForSplit(editor)
+        #expect(!canceled.valid && canceled.page == nil)
+        #expect(!editor.canSubmit && editor.pair == nil)
+        let sheet = HistorySplitSheet(model: model, editor: editor)
+        editor.step(true)
+        let first = try #require(editor.pair)
+        #expect(first.later.afterBreak && !editor.canSubmit)
+        #expect(sheet.selectionText.contains(".125") && sheet.selectionText.contains("Later starts") && sheet.selectionText.contains("W"))
+        editor.step(false); try await waitForSplit(editor)
+        #expect(editor.pair?.later == first.earlier && editor.index == oldest)
+        if oldest == 1 { #expect(!editor.canStep(false) && sheet.limits.contains("First possible cut")) }
+        editor.step(true); try await waitForSplit(editor)
+        #expect(editor.pair?.later == first.later)
+        editor.load(try #require(editor.page?.older)); try await waitForSplit(editor)
+        #expect(editor.index == nil)
+        editor.load(try #require(editor.page?.newer)); try await waitForSplit(editor)
+        editor.step(false)
+        #expect(editor.pair?.later.at == now && !editor.canStep(true))
+        #expect(sheet.limits.contains("Last possible cut"))
+        editor.placement = .later
+        #expect(editor.canSubmit)
+        #expect(model.confirmSplit(editor, boundary: first.later.at, placement: .later) == nil)
+        #expect(model.confirmSplit(editor, boundary: now, placement: .earlier) == nil)
+        let task = try #require(model.confirmSplit(editor, boundary: now, placement: .later))
+        #expect(model.mutationPending && !editor.canSubmit)
+        #expect(model.confirmSplit(editor, boundary: now, placement: .later) == nil)
+        await task.value
+        #expect(model.splitEditor == nil && !model.mutationPending)
+        #expect(model.selectedSession == session.id && model.capture?.reason == .manualSplit)
+        #expect(model.capture?.lastSample == now.addingTimeInterval(-10))
+        for _ in 0..<1000 where model.preview == nil { try await Task.sleep(for: .milliseconds(1)) }
+        let preview = try #require(model.preview)
+        #expect(preview.segments.last?.last?.at == now.addingTimeInterval(-10))
+        let spans = model.sessions.compactMap {
+            HistoryTimeline.clip(start: $0.started, end: $0.lastSample, to: model.window.span)
+        }
+        #expect(spans == [DateInterval(start: now, end: now),
+                          DateInterval(start: session.started, end: now.addingTimeInterval(-10))])
+        #expect(model.mode == .devices && model.deviceFilter == .unassigned)
+        #expect(model.sessions.count == 2 && model.digest.first?.aggregate.sessionCount == 2)
+        let panel = PortHistoryModel(recorder: recorder)
+        await panel.refresh(charger: "synthetic-charger", port: .c1)
+        #expect(panel.earlier.map(\.id) == model.sessions.map(\.id))
+        #expect(panel.earlier.first?.key == session.key && panel.earlier.last?.key == nil)
+        panel.close(); model.close(); await recorder.finish(); await rig.finish()
+    }
+}

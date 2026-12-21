@@ -8,10 +8,21 @@ struct HistoryCurveView: View {
     let capture: HistoryCapture
     var height: CGFloat = 120
     var showPreviewLabel = true
+    var cut: Date?
+    var choose: ((Date) -> Void)?
+    var visibleEdges: [Date] {
+        var dates: [Date] = []
+        if capture.leadingBreak && (choose == nil || preview.segments.first?.first?.at == capture.started) { dates.append(capture.started) }
+        if capture.trailingBreak && (choose == nil || preview.segments.last?.last?.at == capture.lastSample) { dates.append(capture.lastSample) }
+        return dates
+    }
     var body: some View {
         VStack(alignment: .leading) {
             if preview.omittedPrefix && showPreviewLabel { Text("Recent curve preview").font(.caption).foregroundStyle(.secondary) }
             Chart {
+                if let cut {
+                    RuleMark(x: .value("Later session starts", cut)).foregroundStyle(Color.primary).lineStyle(StrokeStyle(lineWidth: 2))
+                }
                 ForEach(Array(preview.segments.enumerated()), id: \.offset) { index, segment in
                     ForEach(segment, id: \.at) { point in
                         if segment.count == 1 { PointMark(x: .value("Time", point.at), y: .value("Power", Double(point.powerCenti) / 100)) }
@@ -39,17 +50,24 @@ struct HistoryCurveView: View {
                                     }
                                     gapContext.stroke(hatch, with: .color(.secondary.opacity(0.45)), lineWidth: 0.7)
                                 }
-                                for (enabled, date) in [(capture.leadingBreak, capture.started), (capture.trailingBreak, capture.lastSample)] where enabled {
+                                for date in visibleEdges {
                                     guard let x = proxy.position(forX: date) else { continue }
                                     let point = CGPoint(x: frame.minX + x, y: frame.minY + frame.height / 2)
                                     context.fill(Path(ellipseIn: CGRect(x: point.x - 3, y: point.y - 3, width: 6, height: 6)), with: .color(.primary))
                                 }
                             }.allowsHitTesting(false)
+                            if let choose {
+                                Color.clear.contentShape(Rectangle()).onTapGesture { location in
+                                    guard frame.contains(location),
+                                          let date: Date = proxy.value(atX: location.x - frame.minX) else { return }
+                                    choose(date)
+                                }
+                            }
                         }
                     }
                 }
             if preview.segments.count > 1 { Text("Hatching: readings interrupted").font(.caption).foregroundStyle(.secondary) }
-            if capture.leadingBreak || capture.trailingBreak { Text("Dot: uncovered edge").font(.caption).foregroundStyle(.secondary) }
+            if !visibleEdges.isEmpty { Text("Dot: uncovered edge").font(.caption).foregroundStyle(.secondary) }
         }
     }
 }

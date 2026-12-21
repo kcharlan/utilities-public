@@ -1,6 +1,9 @@
 import Foundation
 
 public enum HistoryPolicy {
+    public static let swapLowCeilingCentiwatts = 50
+    public static let swapMinimumLowSeconds: TimeInterval = 300
+    public static let swapHighFloorCentiwatts = 1_000
     public static let splitGapFloor: TimeInterval = 600
     public static let readingRetention: TimeInterval = 30 * 86_400
     public static let sessionRetention: TimeInterval = 400 * 86_400
@@ -95,7 +98,7 @@ public struct HistoryPortInput: Equatable, Sendable {
         self.switchedOn = switchedOn; self.powerCenti = powerCenti; self.threshold = threshold
     }
 }
-public enum HistoryCloseReason: String, Equatable, Sendable { case unplugged, gap, readingLimit, monitoringReset, recordingOff }
+public enum HistoryCloseReason: String, Equatable, Sendable { case unplugged, gap, readingLimit, monitoringReset, recordingOff, manualSplit, suspectedSwap }
 public enum HistoryAction: Equatable, Sendable {
     case open(UUID, String, PortID, UUID, DeviceKey?, Int, HistoryReading, UUID?, HistoryReading?, Bool)
     case append(UUID, HistoryReading)
@@ -107,6 +110,12 @@ public struct HistorySegmenter: Sendable {
     private struct Open: Sendable {
         var id: UUID; var connection: UUID; var device: DeviceKey?
         var last: HistoryReading; var count: Int; var interrupted: Bool
+        var lowSince: Date?
+
+        mutating func interrupt() {
+            interrupted = true
+            lowSince = nil
+        }
     }
     private var open: [PortID: Open] = [:]
     private let limit: Int
@@ -123,11 +132,28 @@ public struct HistorySegmenter: Sendable {
             }
             guard let connection = input.connectionID else { continue }
             if !input.switchedOn {
-                if var old = prior, !old.interrupted { old.interrupted = true; open[input.port] = old; actions.append(.interrupt(old.id)) }
+                if var old = prior, !old.interrupted { old.interrupt(); open[input.port] = old; actions.append(.interrupt(old.id)) }
                 continue
             }
-            if var old = prior, old.device == nil, let device = input.device {
-                old.device = device; open[input.port] = old; prior = old; actions.append(.identify(old.id, device))
+            let candidate = HistoryReading(at: at, powerCenti: input.powerCenti, gapLimit: gapLimit, afterBreak: prior?.interrupted ?? false)
+            let continuous = prior.map { HistoryStats.interval($0.last, candidate) != nil } ?? false
+            let low = input.port.isUSBC && input.device == nil && (0...HistoryPolicy.swapLowCeilingCentiwatts).contains(input.powerCenti)
+            if var old = prior {
+                // Even a discarded duplicate invalidates evidence before late identification.
+                if !continuous { old.lowSince = nil }
+                if let start = old.lowSince, old.device == nil, input.device != nil,
+                   old.last.at.timeIntervalSince(start) >= HistoryPolicy.swapMinimumLowSeconds,
+                   input.powerCenti >= HistoryPolicy.swapHighFloorCentiwatts {
+                    actions.append(.close(old.id, .suspectedSwap))
+                    prior = nil
+                } else {
+                    if old.device == nil, let device = input.device {
+                        old.device = device
+                        actions.append(.identify(old.id, device))
+                    }
+                    open[input.port] = old
+                    prior = old
+                }
             }
             var predecessor: UUID?
             var predecessorPoint: HistoryReading?
@@ -139,8 +165,7 @@ public struct HistorySegmenter: Sendable {
                     actions.append(.close(old.id, .gap)); leadingBreak = true; open[input.port] = nil; prior = nil
                 } else if elapsed == 0 { continue }
                 else if old.count >= limit {
-                    let candidate = HistoryReading(at: at, powerCenti: input.powerCenti, gapLimit: gapLimit, afterBreak: old.interrupted)
-                    if HistoryStats.interval(old.last, candidate) != nil { predecessorPoint = old.last }
+                    if continuous { predecessorPoint = old.last }
                     else {
                         leadingBreak = true
                         if !old.interrupted { actions.append(.interrupt(old.id)) }
@@ -150,11 +175,12 @@ public struct HistorySegmenter: Sendable {
             }
             let reading = HistoryReading(at: at, powerCenti: input.powerCenti, gapLimit: gapLimit, afterBreak: prior?.interrupted ?? false)
             if var old = prior {
+                old.lowSince = low && old.device == nil ? old.lowSince ?? at : nil
                 actions.append(.append(old.id, reading)); old.last = reading; old.count += 1; old.interrupted = false; open[input.port] = old
             } else {
                 let id = UUID()
                 actions.append(.open(id, charger, input.port, connection, input.device, input.threshold, reading, predecessor, predecessorPoint, leadingBreak))
-                open[input.port] = Open(id: id, connection: connection, device: input.device, last: reading, count: 1, interrupted: false)
+                open[input.port] = Open(id: id, connection: connection, device: input.device, last: reading, count: 1, interrupted: false, lowSince: low ? at : nil)
             }
         }
         return actions
@@ -163,7 +189,7 @@ public struct HistorySegmenter: Sendable {
         var actions: [HistoryAction] = []
         for port in PortID.allCases {
             guard var item = open[port], !item.interrupted else { continue }
-            item.interrupted = true; open[port] = item; actions.append(.interrupt(item.id))
+            item.interrupt(); open[port] = item; actions.append(.interrupt(item.id))
         }
         return actions
     }

@@ -104,6 +104,51 @@ identity and link interruptions independently of alert notifications. Shutdown
 drains the recorder and closes its database before releasing the lease. The
 live-check path does not construct the recorder or open a history database.
 
+### Possible device changes in history
+
+Each open, unidentified USB-C session tracks the first stored reading in its
+current run of 0–50 centiwatts. Each new interval must pass HistoryStats.interval
+using the incoming cadence. A switch-off, interruption, rejected interval or
+duplicate timestamp clears that evidence. A stored low reading can seed a new
+run immediately after a gap. A discarded duplicate can still identify the
+session but cannot seed a run. A rollover starts from its own stored sample.
+
+After connection and switch checks, HistorySegmenter tests the next sample
+before in-place identification or reading-limit rollover. If the low readings
+span at least 300 seconds and the next reading reaches 1,000 centiwatts with
+the first tracker key, it closes the old session with suspectedSwap and opens
+a new one with that key, the incoming threshold and the same tracker connection.
+There is no predecessor, break marker or energy across the cut. Any other
+power above the ceiling or below zero ends the run. Alert state is unchanged.
+
+HistoryStore applies both actions together, including ordinary label learning
+on open. A failed write discards the candidate segmenter and interrupts the
+committed one. No evidence survives a reset or restart.
+
+### Manual history splits
+
+HistoryBrowserModel owns one editor for the rendered session, charger, dataset
+and browser context. Each indexed page covers up to 1,024 selectable readings
+counted back from the newest end. The preceding point supplies context for the
+first cut. Editor and request identities fence delayed reads. Confirmation
+consumes the displayed cut and USB choice before queuing a recorder mutation.
+
+Inside BEGIN IMMEDIATE, HistoryStore checks the raw USB key, rollover links,
+retained rows and endpoints against a fresh charger-scoped capture. One clock
+sample governs both retention cutoffs even between pruning passes. The later
+part gets a new connection and session ID and the original close reason. The
+earlier part keeps its IDs and ends with manualSplit. The suffix moves by exact
+reference-date timestamp. A rejected crossing interval becomes two uncovered
+edges and the new first sample loses its after-break flag. Both summaries are
+recomputed from their own rows, excluding the crossing interval. Any failed
+row-count check or write rolls back the whole edit.
+
+An explicit assignment stays with the earlier session, including its original
+manual timestamp. An inferred assignment follows the selected USB placement.
+The other part starts untouched. Neither half runs assignment learning during
+the edit. A successful mutation advances the normal recorder revision so the
+panel and browser can discard stale summaries and curves.
+
 ### Charging alerts
 
 `MonitorController` owns the in-memory `ChargeAlertTracker` and feeds each

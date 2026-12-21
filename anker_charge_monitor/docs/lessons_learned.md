@@ -784,3 +784,24 @@ uncovered edges from interrupted intervals, including minimum-gated statistics.
 A failed range preference write must leave the chosen in-memory range and the
 connection status intact, so session recovery stays available. Show the failure
 in History, and clear that warning when any full state save succeeds.
+
+### Keep split navigation limits independent of a pending save
+
+Disabled reading buttons during a write do not mean the selected cut reached
+either endpoint. Derive limits from the page and selected index, and suppress
+announcements during submission. A hosted test sends arrow key equivalents
+and holds the save inside the transaction to check the delivered text.
+
+A split keeps the original UUID for the earlier session. Clear a previous
+split error when opening a fresh editor and wait for an actual refreshed
+curve before checking its last point. A missing preview proves nothing
+about the new endpoint.
+
+### Discarded samples can still invalidate a possible device change
+
+An equal-time reading cannot extend a curve, but it can contradict a low-power
+run. Clear the run before handling a first identity, even if no database action
+results. A synthetic trace duplicates the last low timestamp at both low and
+high power, with and without a key. It then waits another five minutes before
+the next low sample so a discarded reading that accidentally seeded a fresh
+run would cause a false split.

@@ -138,3 +138,90 @@ extension ChargeHistoryTests {
         #expect(predecessor == nil && leadingBreak)
     }
 }
+
+private struct SwapTrace {
+    let base = Date(timeIntervalSinceReferenceDate: 1000)
+    let key = DeviceKey(vendorID: 0xFFFF, productID: 0xFFFF)
+    var connection = UUID()
+    var engine = HistorySegmenter()
+
+    @discardableResult
+    mutating func point(_ second: Double, _ power: Int, known: Bool = false, gap: Double = 300,
+                        port: PortID = .c1, on: Bool = true) -> [HistoryAction] {
+        let input = HistoryPortInput(port: port, connectionID: connection, device: known ? key : nil,
+                                     switchedOn: on, powerCenti: power, threshold: known ? 90 : 20)
+        return engine.receive(charger: "synthetic-charger", at: base.addingTimeInterval(second), gapLimit: gap, ports: [input])
+    }
+}
+
+extension ChargeHistoryTests {
+    @Test func firstIdentityAtPowerStepBeatsRolloverAndKeepsTrackerConnection() {
+        var trace = SwapTrace(engine: HistorySegmenter(readingCap: PortID.allCases.count * 3))
+        guard case let .open(id, _, _, _, _, _, _, _, _, _) = trace.point(0, 0).first else { Issue.record(); return }
+        trace.point(5, 50, gap: 5)
+        trace.point(300, 50, gap: 295)
+        let actions = trace.point(305, 1000, known: true, gap: 5)
+        guard case let .open(next, _, _, _, _, _, _, _, _, _) = actions.last else { Issue.record(); return }
+        let high = HistoryReading(at: trace.base.addingTimeInterval(305), powerCenti: 1000, gapLimit: 5, afterBreak: false)
+        #expect(next != id)
+        #expect(actions == [.close(id, .suspectedSwap),
+                            .open(next, "synthetic-charger", .c1, trace.connection, trace.key, 90, high, nil, nil, false)])
+        let appended = trace.point(310, 1200, known: true)
+        #expect(appended == [.append(next, HistoryReading(at: trace.base.addingTimeInterval(310), powerCenti: 1200, gapLimit: 300, afterBreak: false))])
+    }
+
+    @Test(arguments: [0, 1000], [true, false])
+    func duplicateBreaksEvidenceEvenWhenItIdentifies(_ power: Int, _ known: Bool) {
+        var trace = SwapTrace()
+        guard case let .open(id, _, _, _, _, _, _, _, _, _) = trace.point(0, 10).first else { Issue.record(); return }
+        trace.point(300, 10)
+        let duplicate = trace.point(300, power, known: known)
+        #expect(duplicate == (known ? [.identify(id, trace.key)] : []))
+        trace.point(600, 10, known: known) // The discarded point cannot start a new run.
+        let high = trace.point(601, 1000, known: true)
+        let reading = HistoryReading(at: trace.base.addingTimeInterval(601), powerCenti: 1000, gapLimit: 300, afterBreak: false)
+        #expect(high == (known ? [] : [HistoryAction.identify(id, trace.key)]) + [.append(id, reading)])
+    }
+
+    @Test(arguments: ["short", "negative", "above", "below", "ramp", "early", "known", "late",
+                      "sparse", "highGap", "switch", "interruption", "reset", "clock", "connection", "usbA"])
+    func ambiguousStepDoesNotSplit(_ scenario: String) {
+        var trace = SwapTrace()
+        let port: PortID = scenario == "usbA" ? .a1 : .c1
+        trace.point(0, 50, known: scenario == "known", port: port)
+        trace.point(150, scenario == "negative" ? -1 : scenario == "above" ? 51 : 10,
+                    known: scenario == "early", gap: scenario == "sparse" ? 149 : 150, port: port)
+        trace.point(scenario == "short" ? 299 : 300, 50, port: port)
+        switch scenario {
+        case "ramp": trace.point(301, 500)
+        case "late":
+            let missing = trace.point(301, 1000)
+            guard case .append = missing.first else { Issue.record(); return }
+        case "switch": trace.point(301, 0, on: false)
+        case "interruption": _ = trace.engine.interrupt()
+        case "reset": _ = trace.engine.reset()
+        case "clock": trace.point(299, 10)
+        case "connection": trace.connection = UUID()
+        default: break
+        }
+        let actions = trace.point(305, scenario == "below" ? 999 : 1000, known: true,
+                                  gap: scenario == "highGap" ? 4 : 300, port: port)
+        #expect(!actions.contains { if case .close(_, .suspectedSwap) = $0 { true } else { false } })
+        if !["reset", "connection", "early", "known"].contains(scenario) {
+            guard case .identify = actions.first, case .append = actions.last else { Issue.record(); return }
+        }
+    }
+
+    @Test func freshLowAfterGapSeedsOnlyItsOwnPort() {
+        var trace = SwapTrace()
+        trace.point(0, 50)
+        trace.point(200, 0, gap: 100)
+        trace.point(200, 0, port: .c2)
+        trace.point(500, 50)
+        trace.point(500, 51, port: .c2)
+        let other = trace.point(501, 1100, known: true, port: .c2)
+        guard case .identify = other.first else { Issue.record(); return }
+        let split = trace.point(501, 1100, known: true)
+        guard case .close(_, .suspectedSwap) = split.first else { Issue.record(); return }
+    }
+}
