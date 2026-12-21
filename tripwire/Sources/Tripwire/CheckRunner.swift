@@ -71,6 +71,8 @@ import TripwireCore
       activity?.checkStage(.loading, page: page)
       let (first, second) = await loadTwice(page.url, policy: CapturePolicy(snapshot))
       guard !Task.isCancelled else { return true }
+      // Leave the page due for the scheduler's backoff, including any pending evidence.
+      guard first != .obscured, second != .obscured else { return false }
       activity?.checkStage(.comparing, page: page)
       let threshold = try store.value(.failuresBeforeAlert)
       let decision = CheckEvaluator.evaluate(

@@ -17,17 +17,18 @@ struct LoaderTiming: Sendable {
   private let dataStore: WKWebsiteDataStore
   private let timing: LoaderTiming
   private let evaluate: Evaluate
-  init(
-    dataStore: WKWebsiteDataStore, timing: LoaderTiming = LoaderTiming(),
-    evaluate: @escaping Evaluate = { view, script, callback in
-      // Keep per-navigation WeakMaps and the bridge byte check independent of page scripts.
-      view.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
-        switch result {
-        case .success(let value): callback(value, nil)
-        case .failure(let error): callback(nil, error)
-        }
+  static let evaluateScript: Evaluate = { view, script, callback in
+    // Keep visibility history, per-navigation WeakMaps and byte checks isolated from page scripts.
+    view.evaluateJavaScript(script, in: nil, in: .defaultClient) { result in
+      switch result {
+      case .success(let value): callback(value, nil)
+      case .failure(let error): callback(nil, error)
       }
     }
+  }
+  init(
+    dataStore: WKWebsiteDataStore, timing: LoaderTiming = LoaderTiming(),
+    evaluate: @escaping Evaluate = PageLoader.evaluateScript
   ) {
     self.dataStore = dataStore
     self.timing = timing
@@ -36,6 +37,14 @@ struct LoaderTiming: Sendable {
   func makeConfiguration() -> WKWebViewConfiguration {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = dataStore
+    // Even a brief hidden interval can prevent a lazy image or fade-in from starting.
+    // Remember it from document creation, including gaps between samples.
+    configuration.userContentController.addUserScript(WKUserScript(source: """
+      window.__tripwireWasHidden = document.visibilityState !== 'visible';
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState !== 'visible') window.__tripwireWasHidden = true;
+      }, true);
+      """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     return configuration
   }
   /// Each call is its own load with its own window, so calls may overlap.
@@ -93,7 +102,8 @@ struct LoaderTiming: Sendable {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.isExcludedFromWindowsMenu = true
-        window.collectionBehavior = [.transient, .ignoresCycle, .stationary]
+        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications,
+                                     .ignoresCycle, .stationary]
         let view = WKWebView(
           frame: NSRect(x: 0, y: 0, width: 1280, height: 1600), configuration: configuration)
         view.navigationDelegate = self
@@ -110,11 +120,23 @@ struct LoaderTiming: Sendable {
           self?.finishAtDeadline(id)
         }
         navigationDeadline = Task { [weak self, timing] in
-          try? await Task.sleep(for: timing.navigationTimeout)
+          // A cached document can start before AppKit has put this window on screen.
+          // Wait within the existing deadline so even its first frame can render.
+          let limit = ContinuousClock.now + timing.navigationTimeout
+          while !window.occlusionState.contains(.visible) {
+            guard !Task.isCancelled else { return }
+            guard ContinuousClock.now < limit else {
+              self?.finish(.obscured, loadID: id)
+              return
+            }
+            try? await Task.sleep(for: .milliseconds(20))
+          }
+          guard !Task.isCancelled else { return }
+          view.load(URLRequest(url: url))
+          try? await Task.sleep(until: limit, clock: .continuous)
           guard !Task.isCancelled else { return }
           self?.finish(.failed(.timeout), loadID: id)
         }
-        view.load(URLRequest(url: url))
       }
     } onCancel: {
       Task { @MainActor [weak self] in self?.finish(.failed(.timeout), loadID: id) }
@@ -122,6 +144,7 @@ struct LoaderTiming: Sendable {
   }
   private func finish(_ result: LoadResult, loadID expectedID: UUID? = nil) {
     guard let completion, expectedID == nil || expectedID == loadID else { return }
+    let visible = window?.occlusionState.contains(.visible) == true
     self.completion = nil
     loadID = nil
     generation += 1
@@ -139,7 +162,8 @@ struct LoaderTiming: Sendable {
     view = nil
     window?.close()
     window = nil
-    completion.resume(returning: result)
+    if case .loaded = result, !visible { completion.resume(returning: .obscured) }
+    else { completion.resume(returning: result) }
   }
   private func finishAtDeadline(_ id: UUID) {
     guard id == loadID else { return }
@@ -224,6 +248,8 @@ struct LoaderTiming: Sendable {
   // cannot establish readiness for a document that may since have changed.
   private var sample: String {
     """
+      if (window.__tripwireWasHidden !== false || document.visibilityState !== 'visible')
+        return {obscured:true};
       const step = \(step), grace = \(timing.stableTicks);
       const state = window.__tripwireSample ??= { frames: new WeakMap(), next: 0, hidden: new WeakMap() };
       let hash = 2166136261, pending = false;
@@ -272,6 +298,7 @@ struct LoaderTiming: Sendable {
       """
     ) { [weak self] value, error in
       guard let self, token == self.generation, !self.capturing else { return }
+      if (value as? [String: Bool])?["obscured"] == true { self.finish(.obscured); return }
       // Scroll through the page even when a required target is lazy-loaded.
       let swept = self.step > 2
       self.step += 1
@@ -307,6 +334,7 @@ struct LoaderTiming: Sendable {
         """, search: policy.needsSearch)
     ) { [weak self] value, error in
       guard let self, token == self.generation else { return }
+      if (value as? [String: Bool])?["obscured"] == true { self.finish(.obscured); return }
       if let retry = value as? [String: Bool], retry["retry"] == true {
         self.waitingOnImage = retry["pending"] == true
         self.capturing = false

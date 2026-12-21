@@ -216,6 +216,8 @@ public enum LoadFailure: Equatable, Sendable {
   case timeout
 }
 public enum LoadResult: Equatable, Sendable {
+  /// WebKit lost visibility. Discard the pair without recording a site failure.
+  case obscured
   case loaded(Capture)
   case failed(LoadFailure)
 }

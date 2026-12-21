@@ -380,6 +380,48 @@ import TripwireTestSupport
   #expect(effects.decisions.isEmpty)
 }
 
+@MainActor @Test func obscuredLoadDefersPairAndPreservesRealImageChanges() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid/"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .any,
+    phrase: nil, intervalSeconds: nil, at: now)
+  let image = url.appending(path: "synthetic.svg").absoluteString
+  let full = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString,
+    rawText: "Fixture", rawImages: [image]))
+  let empty = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString,
+    rawText: "Fixture", rawImages: []))
+  let effects = Effects()
+  func visit(_ first: LoadResult, _ second: LoadResult) async throws -> PageRecord {
+    let before = try #require(try store.page(page.id))
+    let runner = CheckRunner(store: store, loader: ScriptedLoader([first, second]), effects: effects,
+      now: { now }, reportFailure: { Issue.record("\($0)") })
+    let deferred = first == .obscured || second == .obscured
+    let completed = await runner.check(before)
+    #expect(completed == !deferred)
+    let after = try #require(try store.page(page.id))
+    if deferred { #expect(after == before) }
+    now.addTimeInterval(300)
+    return after
+  }
+  _ = try await visit(.obscured, empty)
+  #expect(effects.decisions.isEmpty)
+  _ = try await visit(full, full)
+  _ = try await visit(empty, .obscured)
+  _ = try await visit(.obscured, .obscured)
+  let pending = try await visit(empty, empty)
+  #expect(pending.pendingSince != nil && pending.openChange == nil)
+  _ = try await visit(.obscured, full)
+  let confirmed = try await visit(empty, empty)
+  #expect(confirmed.openChange?.difference.removedImages == [image])
+  _ = try await visit(full, .obscured)
+  #expect(effects.decisions.count == 3)
+  #expect(try store.noise(pageID: page.id).isEmpty)
+}
+
 @MainActor @Test func phraseRetrySurvivesRestartAndProtectsCard() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

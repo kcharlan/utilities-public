@@ -1,5 +1,15 @@
 # Lessons learned
 
+## 2026-12-20: Check Tripwire's capture window as well as the display
+
+WebKit can treat a transparent window as hidden while the display is awake.
+Repeated loads can then agree on missing images. Wait for the window to become
+visible before navigating, since a cached response can arrive before the first
+window visibility notification. Track visibility from document
+start in the same isolated world as extraction, since a window can become
+visible again between samples. Exercise that transition with a real WebKit
+window and verify that a later visible pair still detects genuine removals.
+
 ## 2026-12-19: Check both sides of a shortened Tripwire delivery label
 
 A site can include a literal ellipsis in a complete delivery line. Rejecting

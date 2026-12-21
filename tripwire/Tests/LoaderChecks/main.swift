@@ -518,12 +518,7 @@ final class FixtureServer: @unchecked Sendable {
           if (!slot) main.insertAdjacentHTML('beforeend', '<div class="slot">Sponsored</div>');
         })();
         """
-      view.evaluateJavaScript(mutation + script, in: nil, in: .defaultClient) { result in
-        switch result {
-        case .success(let value): callback(value, nil)
-        case .failure(let error): callback(nil, error)
-        }
-      }
+      PageLoader.evaluateScript(view, mutation + script, callback)
     })
   let trailing = await rotating.load(url("/trailing"),
     policy: .init(options: options(trailingRules), phrase: "Available"))
@@ -611,6 +606,38 @@ final class FixtureServer: @unchecked Sendable {
   }
 }
 
+@MainActor func checkVisibility(_ url: URL, _ dataStore: WKWebsiteDataStore, _ timing: LoaderTiming) async throws {
+  // Hide a real capture window between samples, or just as extraction starts.
+  for duringSweep in [true, false] {
+    var interrupted = false
+    var sawHidden = false
+    let loader = PageLoader(dataStore: dataStore, timing: timing, evaluate: { view, script, callback in
+      guard !interrupted, script.hasPrefix("window.scrollTo") == duringSweep,
+        let window = view.window else { PageLoader.evaluateScript(view, script, callback); return }
+      interrupted = true
+      window.orderOut(nil)
+      Task { @MainActor in
+        @MainActor func waitFor(_ state: String) async -> Bool {
+          for _ in 0..<40 {
+            if (try? await view.evaluateJavaScript("document.visibilityState")) as? String == state { return true }
+            try? await Task.sleep(for: .milliseconds(20))
+          }
+          return false
+        }
+        sawHidden = await waitFor("hidden")
+        if duringSweep {
+          window.orderFrontRegardless()
+          guard await waitFor("visible") else { sawHidden = false; callback(nil, nil); return }
+        }
+        PageLoader.evaluateScript(view, script, callback)
+      }
+    })
+    let result = await loader.load(url)
+    guard interrupted, sawHidden else { throw NSError(domain: "fixture did not hide", code: 1) }
+    guard result == .obscured else { throw NSError(domain: "expected obscured, got \(result)", code: 1) }
+  }
+}
+
 @MainActor func run() async throws {
   umask(0o077)
   let server = try FixtureServer()
@@ -640,6 +667,7 @@ final class FixtureServer: @unchecked Sendable {
     settleLimit: .seconds(3))
   let dataStore = WKWebsiteDataStore.nonPersistent()
   let loader = PageLoader(dataStore: dataStore, timing: timing)
+  try await checkVisibility(url("/framed"), dataStore, timing)
   try await slotAndAvailability(url, dataStore)
   let config = loader.makeConfiguration()
   guard config.websiteDataStore === dataStore, !config.websiteDataStore.isPersistent else {
@@ -733,7 +761,7 @@ final class FixtureServer: @unchecked Sendable {
               : "document.querySelector('p').textContent='synthetic framed edit';"
           }
         }
-        view.evaluateJavaScript(mutation + script, completionHandler: callback)
+        PageLoader.evaluateScript(view, mutation + script, callback)
       })
     guard case .loaded(let result) = await guarded.load(url("/framed")),
       pollsAfterMutation >= 2, extractions == 2,
@@ -785,12 +813,7 @@ final class FixtureServer: @unchecked Sendable {
   pollCallback(nil, NSError(domain: "synthetic late poll", code: 1))
   try await Task.sleep(for: .milliseconds(200))
   guard finalCalls == 1 else { throw NSError(domain: "late poll", code: 1) }
-  do {
-    let result = try await finalView.evaluateJavaScript(finalScript)
-    finalCallback(result, nil)
-  } catch {
-    finalCallback(nil, error)
-  }
+  PageLoader.evaluateScript(finalView, finalScript, finalCallback)
   guard case .loaded(let settled) = await settling.value,
     settled.quality == .incomplete, settled.incompleteReason == "page did not settle",
     settled.textLines.contains("synthetic final"), clock.now - settleStart < .seconds(4)
@@ -833,7 +856,7 @@ final class FixtureServer: @unchecked Sendable {
     let cancellable = PageLoader(dataStore: dataStore, timing: timing,
       evaluate: { view, script, callback in
         if duringPoll == script.hasPrefix("window.scrollTo") { held = callback }
-        else { view.evaluateJavaScript(script, completionHandler: callback) }
+        else { PageLoader.evaluateScript(view, script, callback) }
       })
     let task = Task { await cancellable.load(url("/final")) }
     let start = clock.now
@@ -862,8 +885,9 @@ final class FixtureServer: @unchecked Sendable {
   let pair = (0..<2).map { _ in Task { await concurrentLoader.load(url("/token")) } }
   var tokens: Set<String> = []
   for task in pair {
-    guard case .loaded(let capture) = await task.value, let token = capture.textLines.first
-    else { throw NSError(domain: "paired load", code: 1) }
+    let result = await task.value
+    guard case .loaded(let capture) = result, let token = capture.textLines.first
+    else { throw NSError(domain: "paired load: \(result)", code: 1) }
     tokens.insert(token)
   }
   guard tokens.count == 2 else { throw NSError(domain: "paired loads shared a response", code: 1) }
