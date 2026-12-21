@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.10.0 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.10.1 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -351,7 +351,9 @@ intervals are excluded and shown as gaps rather than inferred charging. A retain
 curve may display only a bounded recent preview. When a curve expires or is evicted,
 the stored session summary remains until its own retention limit. Peak, weighted
 percentiles and charging bands appear once the session has enough readings and
-observed time; the bands describe observed intervals, not missing time.
+observed time. The bar and labels show total observed time in each phase in
+the usual charging order — **Full speed**, **Tapering**, then **Holding full**.
+Gaps are excluded.
 
 ## Signing and installation
 

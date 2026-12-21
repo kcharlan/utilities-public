@@ -75,18 +75,30 @@ struct HistoryCurveView: View {
 /// Counted-time band geometry and labels shared by both history surfaces.
 struct HistoryBandsView: View {
     let stats: HistoryStats
+    var bands: [(label: String, seconds: TimeInterval, color: Color)] {
+        [("Full speed", stats.fullSpeedSeconds, .accentColor),
+         ("Tapering", stats.taperingSeconds, .accentColor.opacity(0.4)),
+         ("Holding full", stats.holdingSeconds, .green)]
+    }
+    var legend: String {
+        bands.map { "\($0.label): \(DisplayFormatter.shortDuration(seconds: $0.seconds))" }.joined(separator: " · ")
+    }
+    var spokenSummary: String {
+        bands.map { "\($0.label) \(DisplayFormatter.shortDuration(seconds: $0.seconds))" }.joined(separator: ", ")
+    }
+
     var body: some View {
         if stats.meetsMinimums {
             if stats.observedSeconds > 0 {
                 GeometryReader { geometry in
                     HStack(spacing: 0) {
-                        Color.green.frame(width: geometry.size.width * stats.holdingSeconds / stats.observedSeconds)
-                        Color.accentColor.frame(width: geometry.size.width * stats.fullSpeedSeconds / stats.observedSeconds)
-                        Color.accentColor.opacity(0.4).frame(width: geometry.size.width * stats.taperingSeconds / stats.observedSeconds)
+                        ForEach(bands, id: \.label) { band in
+                            band.color.frame(width: geometry.size.width * band.seconds / stats.observedSeconds)
+                        }
                     }
                 }.frame(height: 7).accessibilityHidden(true)
             }
-            Text("Holding full: \(DisplayFormatter.shortDuration(seconds: stats.holdingSeconds)) · Full speed: \(DisplayFormatter.shortDuration(seconds: stats.fullSpeedSeconds)) · Tapering: \(DisplayFormatter.shortDuration(seconds: stats.taperingSeconds))")
+            Text(legend)
         }
     }
 }

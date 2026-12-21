@@ -80,7 +80,7 @@ struct PortHistoryView: View {
             if stats.meetsMinimums {
                 if let peak = stats.peakCentiwatts { parts.append("Highest reading \(DisplayFormatter.watts(centi: peak))") }
                 if let median = stats.p50 { parts.append("Median \(DisplayFormatter.watts(centi: median))") }
-                parts.append("Holding full \(DisplayFormatter.shortDuration(seconds: stats.holdingSeconds)), Full speed \(DisplayFormatter.shortDuration(seconds: stats.fullSpeedSeconds)), Tapering \(DisplayFormatter.shortDuration(seconds: stats.taperingSeconds))")
+                parts.append(HistoryBandsView(stats: stats).spokenSummary)
             }
         }
         return parts.joined(separator: ". ")
