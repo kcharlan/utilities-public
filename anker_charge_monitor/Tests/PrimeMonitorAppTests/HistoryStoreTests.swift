@@ -1144,3 +1144,57 @@ extension HistoryStoreTests {
         #expect(try store.capture(session: source.id, charger: splitCharger) == nil)
     }
 }
+
+extension HistoryStoreTests {
+    @Test(arguments: [true, false])
+    func swapTransactionRecoveryAndManualCorrection(_ fail: Bool) throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "prime-synthetic-" + UUID().uuidString, directoryHint: .isDirectory)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appending(path: "history.sqlite")
+        let base = Date(timeIntervalSinceReferenceDate: 900_000), connection = UUID()
+        do {
+            let store = try HistoryStore.open(at: url, clock: { base })
+            var engine = HistorySegmenter()
+            func apply(_ second: Double, identified: Bool = false, injectFailure: Bool = false) throws {
+                let input = HistoryPortInput(port: .c1, connectionID: connection, device: identified ? splitKey : nil,
+                                             switchedOn: true, powerCenti: identified ? 1000 : 50, threshold: 20)
+                try store.apply(segmenter: &engine) { candidate in
+                    let actions = candidate.receive(charger: splitCharger, at: base.addingTimeInterval(second), gapLimit: 300, ports: [input])
+                    if injectFailure {
+                        guard case .close(_, .suspectedSwap) = actions.first else { Issue.record(); return actions }
+                        return actions + actions
+                    }
+                    return actions
+                }
+            }
+            try apply(0)
+            try apply(300)
+            if fail {
+                #expect(throws: HistoryStoreError.self) { try apply(305, identified: true, injectFailure: true) }
+                let rows = try store.sessions(charger: splitCharger, before: nil)
+                try #require(rows.count == 1)
+                let original = try #require(try store.capture(session: rows[0].id, charger: splitCharger))
+                #expect(original.reason == nil && original.key == nil && original.readingCount == 2)
+            }
+            try apply(310, identified: true)
+            try apply(315, identified: true)
+        }
+        let store = try HistoryStore.open(at: url, clock: { base })
+        let rows = try store.sessions(charger: splitCharger, before: nil)
+        try #require(rows.count == (fail ? 1 : 2))
+        let recovered = try #require(try store.capture(session: rows[0].id, charger: splitCharger))
+        #expect(recovered.reason == .monitoringReset && recovered.key == splitKey)
+        let readings = try store.readings(session: recovered.id)
+        #expect(readings.map { $0.at.timeIntervalSince(base) } == (fail ? [0, 300, 310, 315] : [310, 315]))
+        if fail {
+            #expect(readings[2].afterBreak && recovered.energyCentiwattSeconds == 20000)
+        } else {
+            let earlier = try #require(try store.capture(session: rows[1].id, charger: splitCharger))
+            #expect(earlier.reason == .suspectedSwap && earlier.key == nil)
+            let later = try store.split(charger: splitCharger, expected: earlier, boundary: earlier.lastSample, placement: nil)
+            #expect(try store.capture(session: later, charger: splitCharger)?.reason == .suspectedSwap)
+            #expect(try store.capture(session: earlier.id, charger: splitCharger)?.reason == .manualSplit)
+            #expect(try store.capture(session: recovered.id, charger: splitCharger) == recovered)
+        }
+    }
+}

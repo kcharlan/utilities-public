@@ -156,8 +156,13 @@ import PrimeMonitorCore
                     let authority = HistoryView.SessionAuthority(session: id, charger: "synthetic-charger", context: model.contextRevision, dataset: history.datasetGeneration)
                     model.beginSplit(expected, authority: authority, monitor: fixture.monitor)
                     guard let editor = model.splitEditor else { fatalError("Missing split editor") }
-                    await history.idle()
-                    for _ in 0..<1000 where editor.page == nil { await Task.yield() }
+                    let deadline = ContinuousClock.now + .seconds(2)
+                    while editor.page == nil, editor.error == nil, model.splitEditor === editor, ContinuousClock.now < deadline {
+                        try await Task.sleep(for: .milliseconds(1))
+                    }
+                    guard editor.page != nil else {
+                        fatalError(editor.error ?? model.mutationError ?? "Split page did not load")
+                    }
                     editor.choose(now.addingTimeInterval(-24_000))
                     editor.placement = .earlier
                     guard editor.canSubmit else { fatalError("Missing split selection") }

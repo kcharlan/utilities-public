@@ -104,6 +104,27 @@ identity and link interruptions independently of alert notifications. Shutdown
 drains the recorder and closes its database before releasing the lease. The
 live-check path does not construct the recorder or open a history database.
 
+### Possible device changes in history
+
+Each open, unidentified USB-C session tracks the first stored reading in its
+current run of 0–50 centiwatts. Each new interval must pass HistoryStats.interval
+using the incoming cadence. A switch-off, interruption, rejected interval or
+duplicate timestamp clears that evidence. A stored low reading can seed a new
+run immediately after a gap. A discarded duplicate can still identify the
+session but cannot seed a run. A rollover starts from its own stored sample.
+
+After connection and switch checks, HistorySegmenter tests the next sample
+before in-place identification or reading-limit rollover. If the low readings
+span at least 300 seconds and the next reading reaches 1,000 centiwatts with
+the first tracker key, it closes the old session with suspectedSwap and opens
+a new one with that key, the incoming threshold and the same tracker connection.
+There is no predecessor, break marker or energy across the cut. Any other
+power above the ceiling or below zero ends the run. Alert state is unchanged.
+
+HistoryStore applies both actions together, including ordinary label learning
+on open. A failed write discards the candidate segmenter and interrupts the
+committed one. No evidence survives a reset or restart.
+
 ### Manual history splits
 
 HistoryBrowserModel owns one editor for the rendered session, charger, dataset

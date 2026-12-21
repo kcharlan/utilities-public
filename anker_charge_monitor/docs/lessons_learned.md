@@ -796,3 +796,12 @@ A split keeps the original UUID for the earlier session. Clear a previous
 split error when opening a fresh editor and wait for an actual refreshed
 curve before checking its last point. A missing preview proves nothing
 about the new endpoint.
+
+### Discarded samples can still invalidate a possible device change
+
+An equal-time reading cannot extend a curve, but it can contradict a low-power
+run. Clear the run before handling a first identity, even if no database action
+results. A synthetic trace duplicates the last low timestamp at both low and
+high power, with and without a key. It then waits another five minutes before
+the next low sample so a discarded reading that accidentally seeded a fresh
+run would cause a false split.

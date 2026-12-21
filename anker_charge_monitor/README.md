@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.9.0 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.10.0 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -167,8 +167,9 @@ A port counts as connected when it reports an identity, active reading or
 positive power, unless its switch is reported off. A switched-off port retains
 its remembered device and rule, but clears its alert. Unplugging during
 switch-off is recognized only after a later empty report. A fully charged USB-A
-or unreported USB-C device can look empty. A swap cannot be detected without an
-observed disconnect or a changed device key. If an unidentified device is
+or unreported USB-C device can look empty. Alert tracking recognizes a swap only
+after an observed disconnect or a changed device key. The [history rule](#charging-history)
+doesn't reset alerts or plug-in rules. If an unidentified device is
 replaced between readings, an identified replacement with no saved profile can
 inherit the prior device's plug-in rule.
 
@@ -288,10 +289,18 @@ connections and missed writes interrupt the curve; an observed unplug, long gap,
 monitoring reset or recording toggle can end a session. Polling cadence follows
 the open-panel and closed-panel intervals described above, using
 [`PollPolicy.interval(panelOpen:closed:asleep:)`](Sources/PrimeMonitorCore/PollPolicy.swift).
-Identity and observed
-disconnect limits described in [architecture](docs/architecture.md#identity-and-persistence)
-also apply to history. The app cannot identify an unreported replacement or infer
-charging during gaps. It keeps whole closed curves for up to 30 days, subject to
+History cannot infer charging during gaps or identify an unreported replacement.
+Unlike [charging alerts](#charging-alerts), History can mark a **Possible device change**
+on a USB-C port. On an unidentified connection, consecutive readings from 0 to
+0.50 W must span at least five minutes. If the very next reading reaches 10 W
+and reports the first device identity, that reading starts a new session.
+Every interval must have uninterrupted coverage. No saved name or profile is
+needed. A device that identifies late as it resumes charging can produce a
+false split. A rise in power alone leaves the session intact. This rule applies
+only to new observations. See [architecture](docs/architecture.md#identity-and-persistence)
+for how History handles interruptions.
+
+History keeps whole closed curves for up to 30 days, subject to
 a two-million-reading cap, and closed summaries for 400 days. Long open sessions
 are split to bound their stored readings. Device labels are local and shared across
 chargers; a matching identified device may reuse a previous manual assignment.

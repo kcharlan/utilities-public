@@ -399,3 +399,85 @@ extension ChargeHistoryRecorderTests {
         model.close(); await recorder.finish(); await rig.finish()
     }
 }
+
+extension ChargeHistoryRecorderTests {
+    @Test(arguments: [true, false], [true, false])
+    func trackerStepSplitsHistoryWithoutChangingAlertConnection(_ profile: Bool, _ learned: Bool) async throws {
+        let rig = try ControllerRig()
+        let base = rig.clock.date, charger = appCharger.serial
+        let recorder = ChargeHistoryRecorder(makeStore: { try HistoryStore.memory(clock: { base }) })
+        recorder.start(recording: true)
+        await recorder.idle()
+        let key = DeviceKey(vendorID: 0xFFFF, productID: 0xFFFF)
+        let label = try await recorder.mutate { store -> UUID? in
+            guard learned else { return nil }
+            let seed = try syntheticSplitSession(store, end: base.addingTimeInterval(-100), key: key)
+            let device = try store.createDevice(name: "Synthetic Device")
+            try store.assign(session: seed.id, device: device.id, at: seed.lastSample)
+            return device.id
+        }
+        rig.controller.chargeHistoryChanged = { recorder.receive($0) }
+        await rig.start()
+        var settings = rig.controller.chargeAlertSettings
+        if profile { settings.devices[key] = .custom(90) }
+        #expect(rig.controller.setChargeAlertSettings(settings) == .saved)
+        func send(_ second: Double, identified: Bool) async {
+            let readings = PortID.allCases.map { port in
+                PortReading(port: port, active: port == .c1, voltageMilli: 0, currentMilli: 0,
+                            powerCenti: port == .c1 ? (identified ? 1000 : 50) : 0)
+            }
+            let identity = PortIdentity.identified(vendorID: 0xFFFF, productID: 0xFFFF, brandClass: nil, modelCode: nil)
+            let details = ChargerDetails(faultBits: nil, identitySupport: nil, identities: identified ? [.c1: identity] : [:], rawFields: [:])
+            rig.backend.output.snapshot(.init(receivedAt: base.addingTimeInterval(second), readings: readings, details: details))
+            await settle()
+        }
+        await send(0, identified: false)
+        let connection = try #require(rig.controller.chargeAlertConnectionID(for: .c1))
+        #expect(rig.controller.setChargeAlertRule(.custom(40), for: .c1) == .saved)
+        for second in [100.0, 200, 300] { await send(second, identified: false) }
+        await send(305, identified: true)
+        await send(310, identified: true)
+        #expect(rig.controller.chargeAlertConnectionID(for: .c1) == connection)
+        #expect(rig.controller.chargeAlertResolution(for: .c1).source == (profile ? .device : .plugIn))
+        #expect(rig.controller.chargeAlertResolution(for: .c1).thresholdCentiwatts == (profile ? 90 : 40))
+        await recorder.idle()
+        let captures = try await recorder.read { store in
+            try store.sessions(charger: charger, before: nil).compactMap { try store.capture(session: $0.id, charger: charger) }
+        }
+        try #require(captures.count == (learned ? 3 : 2))
+        let old = captures[1], new = captures[0]
+        #expect(old.key == nil && old.assignment == .untouched && old.reason == .suspectedSwap)
+        #expect(old.threshold == settings.thresholdCentiwatts && old.readingCount == 4)
+        #expect(old.closedStats?.energyCentiwattSeconds == 15000 && !old.trailingBreak)
+        #expect(new.key == key && new.assignment == (label.map(HistoryAssignment.automatic) ?? .untouched))
+        #expect(new.threshold == (profile ? 90 : 40) && new.readingCount == 2)
+        #expect(new.energyCentiwattSeconds == 5000 && !new.leadingBreak && new.predecessor == nil)
+        await rig.finish()
+        await recorder.finish()
+    }
+
+    @Test func overflowBreaksLowRunBeforeFirstIdentity() async throws {
+        let gate = DispatchSemaphore(value: 0)
+        let recorder = ChargeHistoryRecorder(makeStore: { gate.wait(); return try HistoryStore.memory() })
+        recorder.start(recording: true)
+        let base = Date(), connection = UUID(), charger = "synthetic-charger"
+        let limit = HistoryPolicy.pendingSnapshotLimit
+        for index in 0...limit {
+            let port = HistoryPortInput(port: .c1, connectionID: connection, device: nil, switchedOn: true, powerCenti: 50, threshold: 20)
+            recorder.receive(.snapshot(charger: charger, at: base.addingTimeInterval(Double(index * 5)), gapLimit: 60, ports: [port]))
+        }
+        gate.signal()
+        await recorder.idle()
+        let key = DeviceKey(vendorID: 0xFFFF, productID: 0xFFFF)
+        let high = HistoryPortInput(port: .c1, connectionID: connection, device: key, switchedOn: true, powerCenti: 1000, threshold: 20)
+        recorder.receive(.snapshot(charger: charger, at: base.addingTimeInterval(Double(limit * 5 + 5)), gapLimit: 60, ports: [high]))
+        await recorder.idle()
+        let readings = try await recorder.read { store in
+            let sessions = try store.sessions(charger: charger, before: nil)
+            try #require(sessions.count == 1)
+            return try store.readings(session: sessions[0].id)
+        }
+        #expect(readings.count == limit + 1 && readings.last?.afterBreak == true)
+        await recorder.finish()
+    }
+}
