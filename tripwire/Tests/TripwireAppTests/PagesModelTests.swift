@@ -22,7 +22,8 @@ import TripwireCore
   #expect(kicks == 1)
 }
 
-@MainActor @Test func overviewRetainsIndependentFailureForChangeAndPausedRows() throws {
+@MainActor @Test(arguments: [true, false])
+func overviewRetainsIndependentFailureForChangeAndPausedRows(dismiss: Bool) throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-overview-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
@@ -46,7 +47,10 @@ import TripwireCore
   #expect(presentation.hasSecondaryFailure)
   #expect(presentation.accessibilityLabel.contains("timed out"))
   #expect(presentation.overviewKind == .change)
-  let model = try PagesModel(store: store, kick: {}, openURL: { _ in })
+  var badge: String?
+  var kicks = 0
+  let model = try PagesModel(store: store, kick: { kicks += 1 }, openURL: { _ in }, setBadge: { badge = $0 })
+  #expect(badge == "1")
   #expect(OverviewView(model: model, now: Date()).changePages.map(\.id) == [page.id])
   #expect(OverviewView(model: model, now: Date()).warningPages.isEmpty)
   var refused = page; refused.id = 2; refused.openChange = nil; refused.consecutiveFailures = 0
@@ -62,7 +66,18 @@ import TripwireCore
   try store.setPaused(true, pageID: page.id, at: Date())
   page = try #require(try store.page(page.id))
   #expect(PagePresentation(page).overviewKind == .change)
-  PageDetailView(model: model, page: page, now: Date()).seen()
+  if dismiss {
+    let previous = kicks
+    model.dismissFalseAlert(page)
+    #expect(model.error == nil && kicks == previous + 1)
+    #expect(model.pages.first?.baseline == page.baseline)
+    model.dismissFalseAlert(page)
+    #expect(model.error != nil && model.selection == page.id && kicks == previous + 1)
+  } else {
+    PageDetailView(model: model, page: page, now: Date()).seen()
+  }
+  #expect(model.openChangeCount == 0 && badge == nil)
+  #expect(model.pages.first?.openChange == nil)
   page = try #require(try store.page(page.id))
   #expect(page.openChange == nil)
   try model.reload()

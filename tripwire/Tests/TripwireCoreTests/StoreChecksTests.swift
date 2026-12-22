@@ -5,6 +5,83 @@ import TripwireTestSupport
 @testable import TripwireCore
 
 @Test(arguments: [true, false])
+func dismissalIsAtomicAndKeepsAcceptedContent(paused: Bool) throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    var store = try Store.open(db, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let id = page.id
+    func visit(_ text: String) throws {
+      now.addTimeInterval(61)
+      let load = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString, rawText: text, rawImages: []))
+      let check = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+      page = try #require(try store.apply(check, to: id, expectedRevision: page.revision, at: now))
+    }
+    try visit("Accepted")
+    let line = "Synthetic Heading Alpha"
+    try visit(line + "\nChanged")
+    try visit(line + "\nChanged")
+    let old = try #require(page.openChange)
+    let source = LineRuleSource.card(key: line, id: old.id, revision: old.revision)
+    let template = try #require(LineTemplate.words(line, range: 2...2))
+    let preview = try LineRulePreview(page: page, noise: [], source: source, template: template)
+    try store.ignoreSimilar(pageID: id, expectedRevision: page.revision, source: source,
+      template: template, preview: preview, at: now)
+    page = try #require(try store.page(id))
+    try visit("Changed\nPending")
+    #expect(page.pendingSince != nil)
+    if paused { try store.setPaused(true, pageID: id, at: now) }
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','Ignored','user',?)",
+      [.int(id), .date(now)])
+    let before = try #require(try store.page(id))
+    let card = try #require(before.openChange)
+    let heads = try store.noticeHeads()
+    let events = try store.events(pageID: id)
+    let ignores = try store.noise(pageID: id)
+    func baselineBytes() throws -> [String] {
+      try store.query("SELECT hex(capture) FROM baselines WHERE page_id=?", [.int(id)]) { $0.text(0) }
+    }
+    let bytes = try baselineBytes()
+    func dismiss(_ revision: Int) throws {
+      try store.dismissFalseAlert(pageID: id, changeID: card.id, revision: revision, at: now)
+    }
+    #expect(old.id == card.id && old.revision != card.revision)
+    #expect(throws: StoreError.self) { try dismiss(old.revision) }
+    try store.exec("""
+      CREATE TRIGGER reject_event BEFORE INSERT ON events
+      BEGIN SELECT RAISE(ABORT, 'synthetic event failure'); END
+      """)
+    #expect(throws: StoreError.self) { try dismiss(card.revision) }
+    #expect(try store.page(id) == before)
+    #expect(try store.noticeHeads() == heads)
+    #expect(try store.events(pageID: id) == events)
+    try store.exec("DROP TRIGGER reject_event")
+    try dismiss(card.revision)
+    #expect(throws: StoreError.self) { try dismiss(card.revision) }
+    store = try Store.open(db, mode: .readWriteExisting)
+    let after = try #require(try store.page(id))
+    #expect(after.openChange == nil && after.revision == before.revision + 1)
+    #expect(after.pendingSince == nil && after.confirmation == ConfirmationState())
+    #expect(try baselineBytes() == bytes)
+    #expect(after.baselineAt == before.baselineAt)
+    #expect(after.lineRules.manual.count == 1 && after.lineRules.manual == before.lineRules.manual)
+    #expect(try store.noise(pageID: id) == ignores)
+    #expect(try store.noticeHeads().isEmpty)
+    #expect(try store.events(pageID: id).filter { $0.text == "False alert dismissed" }.count == 1)
+    #expect(try store.query("SELECT resolution FROM changes WHERE id=?", [.int(card.id)]) { $0.text(0) } == ["dismissed"])
+    #expect(after.nextCheckAt == (paused ? nil : now))
+    if paused {
+      now.addTimeInterval(10)
+      try store.setPaused(false, pageID: id, at: now)
+      #expect(try store.page(id)?.nextCheckAt == now)
+    }
+  }
+}
+
+@Test(arguments: [true, false])
 func similarLinesRestoreAcceptedCopiesAndRequireNewProof(seen: Bool) throws {
   try withScratchDirectory { home in
     let path = TripwirePaths(home: home).database

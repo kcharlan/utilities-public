@@ -163,6 +163,48 @@ private enum EffectsError: Error { case failed }
   #expect(shown == 2)
 }
 
+@MainActor @Test(arguments: [true, false])
+func dismissalWithdrawsOnlyChangeNotices(scheduled: Bool) async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-dismiss-effects-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let service = EffectsNotificationService()
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  let model = try PagesModel(store: store, kick: {}, now: { now })
+  effects.model = model
+  model.recordChanged = { effects.changed(before: $0, after: $1) }
+  for text in ["Old", "New", "New", nil] {
+    now.addTimeInterval(61)
+    let load = text.map { LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString,
+      rawText: $0, rawImages: [])) }
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+      first: load ?? .failed(.timeout), second: load, beganAt: now, failuresBeforeAlert: 1)
+    let after = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+    effects.checkFinished(before: page, after: after, decision: decision)
+    page = after
+    await notifier.drain()
+  }
+  let change = try #require(try store.noticeHead(page.id, channel: "change"))
+  let failure = try #require(try store.noticeHead(page.id, channel: "failure"))
+  #expect(service.delivered[change.id] != nil)
+  if scheduled {
+    service.delivered[change.id] = nil
+    service.scheduled.insert(change.id)
+  }
+  model.dismissFalseAlert(page)
+  await notifier.drain()
+  #expect(await service.requestIDs() == [failure.id])
+  #expect(try store.noticeHeads() == [failure])
+  #expect(model.pages.first?.failureKind == .timeout && model.pages.first?.failureAcknowledged == false)
+  #expect(model.pages.first?.consecutiveFailures == page.consecutiveFailures)
+  #expect(model.pages.first?.nextCheckAt == now)
+}
+
 @MainActor @Test func committedChangeIsPostedOnceAndSeenRemovesIt() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-change-effects-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

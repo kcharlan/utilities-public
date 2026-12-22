@@ -422,6 +422,53 @@ import TripwireTestSupport
   #expect(try store.noise(pageID: page.id).isEmpty)
 }
 
+@MainActor @Test(arguments: [WatchMode.any, .textAppears, .textDisappears])
+func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-dismiss-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid/"))
+  let id = try store.addPage(name: "Synthetic", url: url, mode: mode,
+    phrase: mode == .any ? nil : "Target", intervalSeconds: nil, at: now).id
+  let effects = Effects()
+  func visit(_ text: String, dismissDuringLoad: Bool = false) async throws -> PageRecord {
+    let page = try #require(try store.page(id))
+    now = try #require(page.nextCheckAt)
+    let load = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString, rawText: text, rawImages: []))
+    let loader = ScriptedLoader([load, load])
+    if dismissDuringLoad {
+      let card = try #require(page.openChange)
+      loader.onLoad = { [weak loader] in
+        loader?.onLoad = nil
+        do { try store.dismissFalseAlert(pageID: id, changeID: card.id, revision: card.revision, at: now) }
+        catch { Issue.record("\(error)") }
+      }
+    }
+    let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { now },
+      reportFailure: { Issue.record("\($0)") })
+    #expect(await runner.check(page))
+    return try #require(try store.page(id))
+  }
+  let accepted = mode == .textDisappears ? "Target" : "Home"
+  let changed = mode == .textDisappears ? "Home" : "Target"
+  let original = try await visit(accepted)
+  _ = try await visit(changed)
+  let confirmed = try await visit(changed)
+  #expect(confirmed.openChange != nil && confirmed.pendingSince == nil)
+  let count = effects.decisions.count
+  let dismissed = try await visit(changed, dismissDuringLoad: true)
+  #expect(dismissed.nextCheckAt == now && dismissed.openChange == nil)
+  #expect(dismissed.revision == confirmed.revision + 1 && effects.decisions.count == count)
+  let quiet = try await visit(accepted)
+  #expect(quiet.openChange == nil && quiet.pendingSince == nil && quiet.baseline == original.baseline)
+  let waiting = try await visit(changed)
+  #expect(waiting.openChange == nil && waiting.pendingSince == now)
+  let reopened = try await visit(changed)
+  #expect(reopened.openChange != nil && reopened.openChange?.id != confirmed.openChange?.id)
+}
+
 @MainActor @Test func phraseRetrySurvivesRestartAndProtectsCard() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

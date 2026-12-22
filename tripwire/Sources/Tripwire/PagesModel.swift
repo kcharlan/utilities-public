@@ -93,9 +93,15 @@ import TripwireCore
   func check(_ id: Int64) { perform { try store.requestCheck(pageID: id, at: now()) } }
   func checkAll() { perform { try store.requestCheckAll(at: now()) } }
   func seen(_ page: PageRecord) {
+    resolve(page, using: store.markSeen)
+  }
+  func dismissFalseAlert(_ page: PageRecord) {
+    resolve(page, using: store.dismissFalseAlert)
+  }
+  private func resolve(_ page: PageRecord, using action: (Int64, Int64, Int, Date) throws -> Void) {
     guard let card = page.openChange else { return }
     if !perform(pageIDs: [page.id], {
-      try store.markSeen(pageID: page.id, changeID: card.id, revision: card.revision, at: now())
+      try action(page.id, card.id, card.revision, now())
     }) { selection = page.id; try? reload() }
   }
   func ignore(_ row: DifferenceRow, on page: PageRecord) {

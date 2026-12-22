@@ -55,9 +55,7 @@ struct PageDetailView: View {
       HStack { Text(page.name).font(.title2.weight(.semibold)); StatusMark(page: page) }
       PageStatusText(model: model, page: page, relativeTime: (page.openChange?.detectedAt ?? page.lastCheckAt)?.formatted(.relative(presentation: .named)) ?? "never", now: now).foregroundStyle(Theme.dim)
       if PagePresentation(page).hasSecondaryFailure, let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
-      HStack {
-        Button("Open page") { model.open(page) }
-        if page.openChange != nil { Button("Mark as seen") { seen() } }
+      PageReviewActions(model: model, page: page, seen: seen) {
         if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { acknowledge() } }
         if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }
         Button(page.paused ? "Resume" : "Pause") { model.pause(page) }

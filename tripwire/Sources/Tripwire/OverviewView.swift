@@ -54,6 +54,32 @@ struct DifferenceList: View {
     }
   }
 }
+struct PageReviewActions<Controls: View>: View {
+  let model: PagesModel
+  let page: PageRecord
+  let seen: () -> Void
+  @ViewBuilder var controls: Controls
+
+  var body: some View {
+    ViewThatFits(in: .horizontal) {
+      HStack { review; controls }
+      VStack(alignment: .leading) {
+        HStack { review }
+        HStack { controls }
+      }
+    }
+  }
+
+  @ViewBuilder private var review: some View {
+    Button("Open page") { model.open(page) }
+    if page.openChange != nil {
+      Button("Mark as seen", action: seen)
+      let hint = "Keep the existing baseline. The alert may return if the change persists."
+      Button("Dismiss false alert") { model.dismissFalseAlert(page) }
+        .help(hint).accessibilityHint(Text(hint))
+    }
+  }
+}
 struct OverviewView: View {
   let model: PagesModel
   let now: Date
@@ -77,7 +103,11 @@ struct OverviewView: View {
           if model.activity.isChecking(page.id) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
           if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
           if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
-          HStack { Button("Open page") { model.open(page) }; Button("Mark as seen") { model.seen(page) }; if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }; if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }; Button("Details") { model.selection = page.id } }
+          PageReviewActions(model: model, page: page, seen: { model.seen(page) }) {
+            if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }
+            if !page.paused { Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)) }
+            Button("Details") { model.selection = page.id }
+          }
         }.cardStyle(rail: Theme.flag)
       }
       ForEach(warnings) { page in

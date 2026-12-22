@@ -321,6 +321,15 @@ extension Store {
       try event(pageID, at: now, text: "Marked as seen")
     }
   }
+  public func dismissFalseAlert(pageID: Int64, changeID: Int64, revision: Int, at now: Date) throws {
+    try transaction {
+      let page = try currentCard(pageID, changeID, revision)
+      try invalidateCardEvidence(pageID, at: now)
+      _ = try closeChange(pageID, at: now, resolution: "dismissed")
+      try event(pageID, at: now, text: "False alert dismissed")
+      if !page.paused { try requestCheck(pageID: pageID, at: now) }
+    }
+  }
   public func markAllSeen(at now: Date) throws {
     try transaction {
       for p in try pages() {
