@@ -8,11 +8,12 @@ struct PagePresentation {
   var hasSecondaryFailure: Bool { (page.status == .changed || page.status == .paused) && page.consecutiveFailures > 0 }
   var overviewKind: OverviewKind {
     if page.openChange != nil { return .change }
+    if !page.paused && page.auth.episode != nil { return .warning }
     if !page.paused && page.consecutiveFailures > 0 && !page.failureAcknowledged { return .warning }
     return .quiet
   }
   var accessibilityLabel: String {
     let primary = Copy.statusSentence(for: page, relativeTime: "recently")
-    return [page.name, primary, hasSecondaryFailure ? Copy.failureDetail(for: page) : nil].compactMap { $0 }.joined(separator: ", ")
+    return [page.name, primary, Copy.authWarning(page), hasSecondaryFailure ? Copy.failureDetail(for: page) : nil].compactMap { $0 }.joined(separator: ", ")
   }
 }

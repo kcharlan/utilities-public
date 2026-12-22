@@ -22,7 +22,7 @@ import UserNotifications
   // Both legacy and versioned request IDs begin with the page channel and number.
   private static func channel(_ id: String) -> (name: String, page: Int64)? {
     let fields = id.split(separator: "-", maxSplits: 2)
-    guard fields.count >= 2, fields[0] == "failure" || fields[0] == "change",
+    guard fields.count >= 2, fields[0] == "failure" || fields[0] == "change" || fields[0] == "auth",
       let page = Int64(fields[1]) else { return nil }
     return (String(fields[0]), page)
   }
@@ -36,7 +36,7 @@ import UserNotifications
     do {
       let heads: [NoticeHead]
       if let page {
-        heads = try ["change", "failure"].compactMap { try store.noticeHead(page, channel: $0) }
+        heads = try ["change", "failure", "auth"].compactMap { try store.noticeHead(page, channel: $0) }
       } else { heads = try store.noticeHeads() }
       let current = Set(heads.map(\.id))
       var obsolete: Set<String> = requests ?? []
@@ -69,10 +69,14 @@ import UserNotifications
     guard let page = try store.page(head.pageID) else { throw StoreError.invalidData("Missing notification page") }
     let title: String, body: String, category: String
     switch head.kind {
+    case .auth:
+      title = "Sign-in required"
+      body = page.name
+      category = "tripwire.auth"
     case .change:
       guard let card = page.openChange else { throw StoreError.invalidData("Missing change") }
       title = "\(page.name) changed"
-      body = "\(card.difference.summary). Click to open the page."
+      body = "\(card.difference.summary). Click to open the page." + (page.auth.possible ? " Possible sign-in required." : "")
       category = "tripwire.change"
     case .failure:
       guard let kind = page.failureKind else { throw StoreError.invalidData("Missing failure") }
@@ -88,8 +92,20 @@ import UserNotifications
     return Notice(id: head.id, pageID: head.pageID, episode: head.episode, title: title, body: body, category: category)
   }
   func route(page id: Int64, episode: String, id request: String, action: String) {
-    guard let page = try? store.page(id), let model else { return }
-    if request.hasPrefix("change-") {
+    guard let model else { return }
+    let page: PageRecord
+    do {
+      guard let current = try store.page(id) else { return }
+      page = current
+    } catch {
+      model.error = error.localizedDescription
+      return
+    }
+    if request.hasPrefix("auth-") {
+      if action == "browser" || action == UNNotificationDefaultActionIdentifier {
+        model.dispatchAuth(page, request: request, episode: episode, show: showConsole)
+      }
+    } else if request.hasPrefix("change-") {
       guard (try? store.noticeHead(id, channel: "change"))?.id == request, page.openChange?.episode == episode else {
         try? model.reload()
         model.selection = id

@@ -47,6 +47,7 @@ extension Store {
           difference: difference)
       }.first
       return PageRecord(
+        auth: observation.auth ?? .init(),
         id: Int64(r.int(0)), name: r.text(1), url: url, mode: mode, phrase: r.optionalText(4),
         intervalSeconds: r.optionalInt(5), paused: r.bool(6), revision: r.int(7),
         createdAt: r.date(8), lastCheckAt: r.optionalDate(9), nextCheckAt: r.optionalDate(10),
@@ -114,7 +115,10 @@ extension Store {
     }
   }
   public func deletePage(pageID: Int64) throws {
-    try run("DELETE FROM pages WHERE id=?", [.int(pageID)])
+    try transaction {
+      try run("DELETE FROM pages WHERE id=?", [.int(pageID)])
+      pendingCookies[pageID] = []
+    }
   }
   public func setPaused(_ paused: Bool, pageID: Int64, at now: Date) throws {
     try transaction {
@@ -181,6 +185,7 @@ extension Store {
           .integer(intervalSeconds), .int(pageID),
         ])
       if reset {
+        pendingCookies[pageID] = []
         try saveOptions(policy, pageID: pageID)
         try run("DELETE FROM observations WHERE page_id=?", [.int(pageID)])
         try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
@@ -311,6 +316,11 @@ extension Store {
         throw StoreError.invalidData("Invalid open change")
       }
       try saveBaseline(pageID, capture: capture, at: card.capturedAt ?? card.updatedAt)
+      if p.baseline?.locationKey(options: p.options) != capture.locationKey(options: p.options) {
+        var state = try observation(pageID)
+        resetHistory(&state, pageID: pageID, moved: true)
+        try saveObservation(pageID, state)
+      }
       if let slot = p.lineRules.delivery, !slot.matches(capture, options: p.options) {
         var state = try observation(pageID)
         state.lineRules?.delivery = nil
@@ -502,6 +512,8 @@ extension Store {
       try invalidateNoise(pageID, at: now)
       var state = try observation(pageID)
       state.learning = nil
+      state.auth = nil
+      pendingCookies[pageID] = []
       state.lineRules?.delivery = nil
       try saveObservation(pageID, state)
       try run("DELETE FROM baselines WHERE page_id=?", [.int(pageID)])

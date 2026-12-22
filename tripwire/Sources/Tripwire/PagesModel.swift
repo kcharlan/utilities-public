@@ -34,6 +34,35 @@ import TripwireCore
   var clearing = false
   var appearanceChanged: ((Appearance) -> Void)?
   var openBrowser: ((PageRecord) async -> Void)?
+  var openAuthBrowser: (@MainActor (Int64, String, String) async throws -> AuthOpenResult)?
+
+  func canOpenAuth(_ page: PageRecord) -> Bool {
+    !page.paused && !sessionBusy && !clearing && openAuthBrowser != nil && page.auth.episode != nil
+  }
+
+  func dispatchAuth(_ page: PageRecord, request: String, episode: String, show: (() -> Void)? = nil) {
+    func fallback() {
+      do {
+        try reload()
+        guard pages.contains(where: { $0.id == page.id }) else { return }
+        selection = page.id
+        show?()
+      } catch { self.error = error.localizedDescription }
+    }
+    guard canOpenAuth(page) else { fallback(); return }
+    Task {
+      guard !Task.isCancelled else { return }
+      guard canOpenAuth(page), let openAuthBrowser else { fallback(); return }
+      do {
+        if try await openAuthBrowser(page.id, request, episode) == .rejected { fallback() }
+      } catch is CancellationError {
+        return
+      } catch {
+        self.error = error.localizedDescription
+        fallback()
+      }
+    }
+  }
   var clearSignIn: (() async throws -> Void)?
   init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) throws {
     self.store = store; self.kick = kick; self.openURL = openURL; self.now = now; self.login = login; self.setBadge = setBadge

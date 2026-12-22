@@ -244,3 +244,27 @@ private enum SyntheticError: Error { case failed }
   #expect(service.requests.map(\.identifier) == [head.id])
   #expect(service.removed.isEmpty)
 }
+
+@MainActor @Test func authQueueReconcilesAcceptedAndObsoleteIDs() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-auth-notice-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(timeIntervalSince1970: 1000)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let denied = LoadResult.loaded(.make(status: 401, finalURL: page.url.absoluteString, rawText: "", rawImages: []))
+  let decision = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+    first: denied, second: denied, beganAt: now, failuresBeforeAlert: 1)
+  _ = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now)
+  let head = try #require(try store.noticeHead(page.id, channel: "auth"))
+  let service = EffectsNotificationService()
+  let obsolete = "auth-\(page.id)-auth-synthetic-0"
+  service.scheduled = [head.id, obsolete]
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  defer { withExtendedLifetime(effects) {} }
+  await notifier.retry()
+  #expect(try store.noticeHead(page.id, channel: "auth")?.accepted == true)
+  #expect(service.removed == [obsolete] && service.requests.isEmpty)
+}

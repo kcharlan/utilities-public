@@ -80,9 +80,36 @@ struct PageReviewActions<Controls: View>: View {
     }
   }
 }
+struct AuthWarning: View {
+  let model: PagesModel
+  let page: PageRecord
+  var body: some View {
+    if let warning = Copy.authWarning(page) {
+      ViewThatFits(in: .horizontal) {
+        HStack { label(warning); action }
+        VStack(alignment: .leading) { label(warning); action }
+      }
+    }
+  }
+  private func label(_ warning: String) -> some View {
+    Label(warning, systemImage: "lock.fill").foregroundStyle(Theme.warning)
+  }
+  private var action: some View {
+    Button("Open Tripwire Browser") {
+      if let head = page.auth.episode?.head(for: page.id) {
+        model.dispatchAuth(page, request: head.id, episode: head.episode)
+      } else { Task { await model.openBrowser?(page) } }
+    }.disabled(page.auth.episode == nil
+      ? model.openBrowser == nil || model.clearing || model.sessionBusy : !model.canOpenAuth(page))
+  }
+}
+
 struct OverviewView: View {
   let model: PagesModel
   let now: Date
+  var noChangeHeadline: String {
+    model.pages.contains(where: { Copy.authWarning($0) != nil }) ? "No confirmed changes" : "Nothing has changed"
+  }
   var changePages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .change } }
   var warningPages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .warning } }
   var quietPages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .quiet } }
@@ -92,7 +119,7 @@ struct OverviewView: View {
     let quiet = quietPages
     VStack(alignment: .leading, spacing: 16) {
       WireStripView(model: model)
-      Text(model.pages.isEmpty ? "Add a page to start watching" : changed.isEmpty ? "Nothing has changed" : "\(changed.count) \(changed.count == 1 ? "page has" : "pages have") changed since you last looked").font(.title2.weight(.semibold))
+      Text(model.pages.isEmpty ? "Add a page to start watching" : changed.isEmpty ? noChangeHeadline : "\(changed.count) \(changed.count == 1 ? "page has" : "pages have") changed since you last looked").font(.title2.weight(.semibold))
       if model.pages.isEmpty { Text("Paste the address of a page to start watching.").foregroundStyle(Theme.dim) }
       if model.pages.isEmpty { Button("Add page") { model.adding = true } }
       if changed.count > 1 { Button("Mark all as seen") { model.seenAll() } }
@@ -101,6 +128,7 @@ struct OverviewView: View {
           HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
           Text(page.url.host() ?? "").foregroundStyle(Theme.dim)
           if model.activity.isChecking(page.id) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
+          AuthWarning(model: model, page: page)
           if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
           if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
           PageReviewActions(model: model, page: page, seen: { model.seen(page) }) {
@@ -113,13 +141,24 @@ struct OverviewView: View {
       ForEach(warnings) { page in
         VStack(alignment: .leading, spacing: 10) {
           HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
-          PageStatusText(model: model, page: page, relativeTime: relative(page.lastCheckAt), now: now, idleText: Copy.failureDetail(for: page) ?? "Couldn't check").foregroundStyle(Theme.warning)
-          HStack { Button("Acknowledge") { model.acknowledge(page.id) }; Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id)); Button("Open page") { model.open(page) } }
+          AuthWarning(model: model, page: page)
+          if page.consecutiveFailures > 0 || model.activity.isChecking(page.id) {
+            PageStatusText(model: model, page: page, relativeTime: relative(page.lastCheckAt), now: now,
+                           idleText: Copy.failureDetail(for: page)).foregroundStyle(Theme.warning)
+          }
+          HStack {
+            if page.consecutiveFailures > 0 && !page.failureAcknowledged {
+              Button("Acknowledge") { model.acknowledge(page.id) }
+            }
+            Button("Check now") { model.check(page.id) }.disabled(model.activity.isChecking(page.id))
+            Button("Open page") { model.open(page) }
+          }
         }.cardStyle(rail: Theme.warning)
       }
       if !quiet.isEmpty {
         Text("Everything else").font(.headline)
         ForEach(quiet) { page in
+          AuthWarning(model: model, page: page)
           QuietPageRow(model: model, page: page, relativeTime: relative(page.lastCheckAt), now: now)
           Divider()
         }

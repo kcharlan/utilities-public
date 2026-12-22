@@ -408,3 +408,132 @@ func acceptedBeforeCrash(_ accepted: Bool) async throws {
   await notifier.retry()
   #expect(service.requests.count == (accepted ? 0 : 1))
 }
+
+@MainActor @Test func authNoticesRetryReconcileAndRouteIndependently() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-auth-effects-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+                               mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  let service = EffectsNotificationService()
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  let model = try PagesModel(store: store, kick: {})
+  effects.model = model
+  var shown = 0
+  effects.showConsole = { shown += 1 }
+  func apply(_ status: Int) throws {
+    let before = page
+    var capture = Capture.make(status: status, finalURL: page.url.absoluteString, rawText: "Synthetic", rawImages: [])
+    capture.auth = AuthEvidence(form: false, control: .member)
+    let check = CheckEvaluator.evaluate(page.snapshot(noise: Noise(), userNoise: Noise()),
+      first: .loaded(capture), second: .loaded(capture), beganAt: Date(), failuresBeforeAlert: 1)
+    page = try #require(try store.apply(check, to: page.id, expectedRevision: page.revision, at: Date()))
+    effects.checkFinished(before: before, after: page, decision: check)
+  }
+  service.fail = true
+  try apply(401)
+  await notifier.drain()
+  let head = try #require(try store.noticeHead(page.id, channel: "auth"))
+  #expect(!head.accepted && service.requests.isEmpty)
+  service.fail = false
+  await notifier.retry()
+  let request = try #require(service.requests.first)
+  #expect(request.content.title == "Sign-in required" && request.content.body == page.name)
+  #expect(request.content.categoryIdentifier == "tripwire.auth")
+  #expect(try store.noticeHead(page.id, channel: "auth")?.accepted == true)
+  await notifier.retry()
+  #expect(service.requests.count == 1)
+  try model.reload()
+  #expect(OverviewView(model: model, now: Date()).noChangeHeadline == "No confirmed changes")
+  #expect(PagePresentation(page).overviewKind == .warning)
+  #expect(!PagePresentation(page).accessibilityLabel.contains("First check pending"))
+  func route(_ action: String = "browser") {
+    effects.route(page: page.id, episode: head.episode, id: head.id, action: action)
+  }
+  #expect(!model.canOpenAuth(page))
+  route()
+  #expect(shown == 1 && model.selection == page.id)
+  var calls = 0
+  model.openAuthBrowser = { id, request, episode in
+    calls += 1
+    #expect(id == head.pageID && request == head.id && episode == head.episode)
+    return .opened
+  }
+  var paused = page
+  paused.paused = true
+  #expect(model.canOpenAuth(page) && !model.canOpenAuth(paused))
+  route()
+  model.sessionBusy = true
+  #expect(!model.canOpenAuth(page))
+  for _ in 0..<100 where shown < 2 { await Task.yield() }
+  #expect(calls == 0 && shown == 2)
+  model.sessionBusy = false
+  route(UNNotificationDefaultActionIdentifier)
+  for _ in 0..<100 where calls == 0 { await Task.yield() }
+  #expect(calls == 1 && shown == 2)
+  model.openAuthBrowser = { _, _, _ in .rejected }
+  route()
+  for _ in 0..<100 where shown < 3 { await Task.yield() }
+  #expect(shown == 3)
+  model.openAuthBrowser = { _, _, _ in throw EffectsError.failed }
+  route()
+  for _ in 0..<100 where shown < 4 { await Task.yield() }
+  #expect(model.error != nil && shown == 4)
+  try apply(200)
+  await notifier.drain()
+  #expect(service.removed.contains(head.id))
+  service.hold = true
+  try apply(401)
+  for _ in 0..<500 where service.pending == nil { await Task.yield() }
+  let pending = try #require(service.pending)
+  try apply(200)
+  pending.resume()
+  await notifier.drain()
+  #expect(service.delivered.isEmpty)
+}
+
+@MainActor @Test func authRecoveryLeavesIndependentChangeNoticeAndAnnotatesSuspicion() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-auth-channel-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 1000)
+  var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let service = EffectsNotificationService()
+  let notifier = UserNotifier(service: service)
+  let effects = NotificationEffects(store: store, notifier: notifier)
+  func visit(_ text: String?, control: AccountControl) async throws {
+    now.addTimeInterval(65)
+    let before = page
+    var snapshot = page.snapshot(noise: .init(), userNoise: .init())
+    snapshot.cookieLoss = control == .absent
+    var result = LoadResult.failed(.timeout)
+    if let text {
+      var capture = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: text, rawImages: [])
+      capture.auth = AuthEvidence(form: false, control: control)
+      result = .loaded(capture)
+    }
+    let decision = CheckEvaluator.evaluate(snapshot, first: result, second: result, beganAt: now, failuresBeforeAlert: 1)
+    page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+    effects.checkFinished(before: before, after: page, decision: decision)
+    await notifier.drain()
+  }
+  try await visit("Initial", control: .member)
+  try await visit("Changed", control: .absent)
+  try await visit("Changed", control: .absent)
+  let change = try #require(service.requests.first)
+  #expect(change.content.body.contains("Possible sign-in required"))
+  try await visit(nil, control: .member)
+  let failure = try #require(try store.noticeHead(page.id, channel: "failure"))
+  try await visit("Challenge", control: .guest)
+  let auth = try #require(try store.noticeHead(page.id, channel: "auth"))
+  #expect(service.delivered.count == 3 && service.removed.isEmpty)
+  #expect(PagePresentation(page).overviewKind == .change)
+  try await visit("Changed", control: .member)
+  #expect(service.removed.contains(auth.id) && service.removed.contains(failure.id))
+  #expect(service.delivered[change.identifier] != nil)
+  #expect(try store.noticeHead(page.id, channel: "failure")?.kind == .recovery)
+}

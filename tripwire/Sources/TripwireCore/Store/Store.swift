@@ -35,6 +35,11 @@ public final class Store {
     public enum Mode: Sendable { case readOnly, readWrite, readWriteExisting }
     var writes: Bool { mode != .readOnly }
 
+    // Stage cache replacements alongside nested writes. Only the outer COMMIT publishes them.
+    public private(set) var cookieCandidates: [Int64: Set<CookieIdentity>] = [:]
+    var pendingCookies: [Int64: Set<CookieIdentity>] = [:]
+    public func forgetCookies() { cookieCandidates.removeAll() }
+
     public let mode: Mode
     public var schemaVersion: Int { (try? userVersion()) ?? 0 }
     let db: OpaquePointer
@@ -137,10 +142,13 @@ public final class Store {
         if inTransaction { return try body() }
         try exec(writes ? "BEGIN IMMEDIATE" : "BEGIN")
         inTransaction = true
-        defer { inTransaction = false }
+        defer { inTransaction = false; pendingCookies.removeAll() }
         do {
             let result = try body()
             try exec("COMMIT")
+            for (id, identities) in pendingCookies {
+                cookieCandidates[id] = identities.isEmpty ? nil : identities
+            }
             return result
         } catch {
             _ = try? exec("ROLLBACK")

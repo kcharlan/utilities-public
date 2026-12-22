@@ -53,6 +53,7 @@ struct PageDetailView: View {
     let preview: (LineRuleSource) -> Void = { draft = SimilarLinesDraft(page: page, noise: noise, source: $0) }
     VStack(alignment: .leading, spacing: 15) {
       HStack { Text(page.name).font(.title2.weight(.semibold)); StatusMark(page: page) }
+      AuthWarning(model: model, page: page)
       PageStatusText(model: model, page: page, relativeTime: (page.openChange?.detectedAt ?? page.lastCheckAt)?.formatted(.relative(presentation: .named)) ?? "never", now: now).foregroundStyle(Theme.dim)
       if PagePresentation(page).hasSecondaryFailure, let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
       PageReviewActions(model: model, page: page, seen: seen) {

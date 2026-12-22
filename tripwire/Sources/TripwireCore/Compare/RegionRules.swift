@@ -34,7 +34,7 @@ public struct RegionRules: Codable, Equatable, Sendable {
 
   /// Resolve all selectors against the original tree. The caller samples layout,
   /// text and images synchronously while the excluded subtrees are hidden.
-  public func script(_ action: String, preview: Bool = false, search: Bool = false) -> String {
+  public func script(_ action: String, preview: Bool = false, search: Bool = false, checking: Bool = false) -> String {
     """
     (rules => {
       const shown = (e, minimum) => {
@@ -46,8 +46,37 @@ public struct RegionRules: Codable, Equatable, Sendable {
         }
         return true;
       };
-      const unique = (d, selector, kind) => {
+      const checking = \(checking && !preview);
+      if (checking && (window.__tripwireWasHidden !== false || document.visibilityState !== 'visible'))
+        return {obscured:true};
+      const auth = {};
+      if (checking) {
+        try {
+          const enabled = e => !e.matches(':disabled') && shown(e, 0);
+          const token = (e, name) => e.getAttribute('autocomplete')?.toLowerCase().split(/\\s+/).includes(name);
+          auth.form = [...document.forms].some(form => {
+            const fields = [...form.elements];
+            const passwords = fields.filter(e => e.matches('input[type=password i]'));
+            return passwords.length === 1 && enabled(passwords[0]) && token(passwords[0], 'current-password') &&
+              !fields.some(e => token(e, 'new-password')) &&
+              fields.some(e => e.matches('button[type=submit i],input[type=submit i]') && enabled(e));
+          });
+          let member = false, guest = false;
+          const collapse = s => (s ?? '').trim().replace(/\\s+/g, ' ').toLowerCase();
+          for (const e of document.querySelectorAll('header :is(a[href],button),nav :is(a[href],button),[role=banner i] :is(a[href],button)')) {
+            if (!shown(e, 0)) continue;
+            const name = collapse(e.getAttribute('aria-label')) || collapse(e.innerText);
+            member ||= name === 'sign out' || name === 'log out';
+            guest ||= name === 'sign in' || name === 'log in';
+          }
+          auth.member = member;
+          auth.guest = guest;
+        } catch { /* Missing flags remain unknown. */ }
+      }
+      let missingTarget = false;
+      const unique = (d, selector, kind, final = false) => {
         const matches = d.querySelectorAll(selector);
+        missingTarget = final && matches.length === 0;
         if (matches.length !== 1) throw Error(kind + ' matched ' + matches.length + ' elements. Expected one.');
         if (!shown(matches[0], 0)) throw Error(kind + ' is hidden.');
         return matches[0];
@@ -87,7 +116,7 @@ public struct RegionRules: Codable, Equatable, Sendable {
           d = frame.contentDocument;
         }
         exclusions(d);
-        visit(rules.watch == null ? d.body : unique(d, rules.watch, 'Watch selector'), true);
+        visit(rules.watch == null ? d.body : unique(d, rules.watch, 'Watch selector', true), true);
         const gaps = [...excluded].filter(e => !blocked(e.parentElement) && roots.some(r => r.contains(e)));
         for (const e of gaps) {
           styles.push([e, e.getAttribute('style')]);
@@ -186,7 +215,7 @@ public struct RegionRules: Codable, Equatable, Sendable {
               offset + line.trimEnd().length <= last - start.length) return {line, index, path};
         };
         const capture = () => {
-          const value = {documents:documents.map(x => x.text), url:location.href,
+          const value = {...auth, documents:documents.map(x => x.text), url:location.href,
             images:documents.flatMap(x => x.images).filter(e => e.complete && e.naturalWidth && shown(e, 40))
               .map(e => e.currentSrc || e.src)};
           if (segments) value.segments = segments;
@@ -200,7 +229,7 @@ public struct RegionRules: Codable, Equatable, Sendable {
         };
         result = (() => { \(action) })();
       } catch (error) {
-        return {regionError:error.message};
+        return checking ? {regionError:error.message, missingTarget, ...auth} : {regionError:error.message};
       } finally {
         for (const marker of markers) marker.remove();
         for (const [e, style] of styles) {

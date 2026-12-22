@@ -13,6 +13,9 @@ struct StatusMark: View {
       case .watching:
         Image(systemName: page.mode == .any ? "circle.fill" : "circle").foregroundStyle(Theme.wire)
       }
+      if Copy.authWarning(page) != nil {
+        Image(systemName: "lock.fill").foregroundStyle(Theme.warning)
+      }
       if PagePresentation(page).hasSecondaryFailure {
         Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
       }

@@ -73,6 +73,7 @@ struct LoaderTiming: Sendable {
   private var step = 0
   private var waitingOnImage = false
   private var settleExpired = false
+  private var missingFormTicks = 0
   private var stable = 0
   private var capturing = false
   private var finishedNavigation = false
@@ -213,6 +214,7 @@ struct LoaderTiming: Sendable {
     settleExpired = false
     previous = nil
     stable = 0
+    missingFormTicks = 0
     let token = generation
     settleTask = Task { [weak self, timing] in
       try? await Task.sleep(for: timing.settleLimit)
@@ -290,19 +292,28 @@ struct LoaderTiming: Sendable {
   }
   private func tick(_ token: Int) {
     guard token == generation, !capturing, let view else { return }
+    // The settle deadline can start extraction while this sample is in flight.
+    // Until it returns, continuity through this tick is unproven.
+    let priorMissingTicks = missingFormTicks
+    missingFormTicks = 0
     evaluate(
       view,
       """
       window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * \(min(step, 2)) / 2);
-      \(policy.options.regions.script(sample + "return [hash, Number(pending)];", search: policy.needsSearch))
+      \(policy.options.regions.script(sample + "return [hash, Number(pending)];", search: policy.needsSearch, checking: true))
       """
     ) { [weak self] value, error in
-      guard let self, token == self.generation, !self.capturing else { return }
-      if (value as? [String: Bool])?["obscured"] == true { self.finish(.obscured); return }
-      // Scroll through the page even when a required target is lazy-loaded.
+      guard let self, token == self.generation else { return }
+      let flags = value as? [String: Any] ?? [:]
+      if flags["obscured"] as? Bool == true { self.finish(.obscured); return }
       let swept = self.step > 2
+      if swept, error == nil, flags["regionError"] is String, Self.missingForm(flags) {
+        self.missingFormTicks = priorMissingTicks + 1
+      }
+      guard !self.capturing else { return }
+      // Scroll through the page even when a required target is lazy-loaded.
       self.step += 1
-      if (value as? [String: String])?["regionError"] != nil {
+      if flags["regionError"] is String {
         self.previous = nil
         self.stable = 0
         self.scheduleTick(token)
@@ -331,12 +342,13 @@ struct LoaderTiming: Sendable {
       policy.options.regions.script(sample + """
         if (!\(timedOut) && (pending || hash !== \(previous ?? 0))) return {retry:true, pending};
         return capture();
-        """, search: policy.needsSearch)
+        """, search: policy.needsSearch, checking: true)
     ) { [weak self] value, error in
       guard let self, token == self.generation else { return }
-      if (value as? [String: Bool])?["obscured"] == true { self.finish(.obscured); return }
-      if let retry = value as? [String: Bool], retry["retry"] == true {
-        self.waitingOnImage = retry["pending"] == true
+      let flags = value as? [String: Any] ?? [:]
+      if flags["obscured"] as? Bool == true { self.finish(.obscured); return }
+      if flags["retry"] as? Bool == true {
+        self.waitingOnImage = flags["pending"] as? Bool == true
         self.capturing = false
         self.stable = 0
         self.previous = nil
@@ -344,11 +356,16 @@ struct LoaderTiming: Sendable {
         else { self.scheduleTick(token) }
         return
       }
-      if let reason = (value as? [String: String])?["regionError"] ??
-        ((value as? [String: Bool])?["overflow"] == true ? "capture exceeds 16 MiB" : nil) {
-        self.finish(.loaded(Capture.make(status: self.status ?? 0,
+      if let reason = flags["regionError"] as? String ??
+        (flags["overflow"] as? Bool == true ? "capture exceeds 16 MiB" : nil) {
+        var capture = Capture.make(status: self.status ?? 0,
           finalURL: self.view?.url?.absoluteString ?? "", documents: [], rawImages: [],
-          policy: self.policy, reason: reason)))
+          policy: self.policy, reason: reason)
+        if timedOut, flags["regionError"] is String, Self.missingForm(flags),
+           self.missingFormTicks >= self.timing.stableTicks {
+          capture.auth = AuthEvidence(form: true, missingTarget: true)
+        }
+        self.finish(.loaded(capture))
         return
       }
       guard error == nil, let object = value as? [String: Any],
@@ -358,12 +375,24 @@ struct LoaderTiming: Sendable {
         self.captureFailure(error)
         return
       }
-      self.finish(
-        .loaded(
-          Capture.make(status: self.status ?? 0, finalURL: url, documents: documents,
+      var capture = Capture.make(status: self.status ?? 0, finalURL: url, documents: documents,
             rawImages: images, policy: self.policy, searchSegments: object["segments"] as? [String],
-            deliveryHint: DeliveryHint(object["delivery"]), reason: self.settleExpired ? self.settleReason : nil)))
+            deliveryHint: DeliveryHint(object["delivery"]), reason: self.settleExpired ? self.settleReason : nil)
+      if capture.quality == .complete {
+        capture.auth.form = Self.flag(flags["form"])
+        if let member = Self.flag(flags["member"]), let guest = Self.flag(flags["guest"]), !(member && guest) {
+          capture.auth.control = member ? .member : guest ? .guest : .absent
+        }
+      }
+      self.finish(.loaded(capture))
     }
+  }
+  private static func flag(_ field: Any?) -> Bool? {
+    guard let value = field as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
+    return value.boolValue
+  }
+  private static func missingForm(_ flags: [String: Any]) -> Bool {
+    flag(flags["missingTarget"]) == true && flag(flags["form"]) == true
   }
   private var settleReason: String { waitingOnImage ? "image did not load" : "page did not settle" }
   private func incompleteCapture() -> Capture? {

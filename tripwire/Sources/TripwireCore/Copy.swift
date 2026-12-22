@@ -11,6 +11,7 @@ public enum Copy {
   /// The result of a committed check, as the main window's footer names it.
   public static func checkResult(_ outcome: CheckOutcome) -> String {
     switch outcome {
+    case .signInRequired: "sign-in required"
     case .unchanged, .refusalContinues: "no change"
     case .changed, .changeUpdated, .stillChanged: "changed"
     case .pending, .awaitingConfirmation: "looks different, confirming"
@@ -30,7 +31,14 @@ extension Copy {
     return "Couldn't check \(count) (\(sentence))."
       + (page.failureAcknowledged ? " Acknowledged." : "")
   }
+  public static func authWarning(_ page: PageRecord) -> String? {
+    if page.auth.episode != nil { return "Sign-in required" }
+    return page.auth.possible ? "Possible sign-in required" : nil
+  }
   public static func statusSentence(for page: PageRecord, relativeTime: String) -> String {
+    if page.auth.episode != nil && !page.paused && page.openChange == nil && page.consecutiveFailures == 0 {
+      return "Waiting for access before comparing changes."
+    }
     switch page.status {
     case .paused: return "Paused"
     case .changed: return "Changed \(relativeTime)"

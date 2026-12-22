@@ -5,7 +5,7 @@ import TripwireCore
 
 @main struct Snapshots {
   static let deliveryScenes = ["preview", "learned", "suspended", "stopped"]
-  static let narrowScenes = ["overview-narrow", "changed-narrow"]
+  static let narrowScenes = ["overview-narrow", "changed-narrow", "auth-narrow", "auth-warning"]
   static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
   @MainActor static func main() throws {
     umask(0o077)
@@ -25,6 +25,17 @@ import TripwireCore
           model.pages.contains(where: { $0.name == "Failing" && $0.status == .couldntCheck && $0.failureDetail == "incomplete page, image did not load" }),
           model.pages.contains(where: { $0.name == "Refused" && $0.status == .refused }),
           model.pages.contains(where: { $0.name == "Text" && $0.mode == .textAppears }) else { fatalError("Synthetic scene fixtures are incomplete") }
+        if scene.hasPrefix("auth-") {
+          model.openAuthBrowser = { _, _, _ in .opened }
+          model.openBrowser = { _ in }
+          if scene == "auth-warning" {
+            model.pages = model.pages.filter { ["Refused", "Text", "Synthetic pause"].contains($0.name) }
+          }
+          for index in model.pages.indices {
+            if model.pages[index].name == "Text" { model.pages[index].auth.possible = true }
+            else { model.pages[index].auth.episode = AuthEpisode(.unauthorized) }
+          }
+        }
         if scene.hasPrefix("memory-") {
           try SyntheticPages.startCheck(on: [], stage: .loading, in: model)
           guard let fixture = model.pages.first(where: { $0.name == "Confirming" }) else { fatalError("Missing finished fixture") }
@@ -83,7 +94,10 @@ import TripwireCore
         else if narrowScenes.contains(scene) {
           root = AnyView(ScrollView {
             VStack(alignment: .leading) {
-              if scene == "changed-narrow" { PageDetailView(model: model, page: changedPage, now: Date()) }
+              if scene == "auth-narrow", let page = model.pages.first(where: { $0.id == changedPage.id }) {
+                PageDetailView(model: model, page: page, now: Date())
+              }
+              else if scene == "changed-narrow" { PageDetailView(model: model, page: changedPage, now: Date()) }
               else { OverviewView(model: model, now: Date()) }
             }.padding(24).frame(maxWidth: .infinity, alignment: .leading)
           }.background(Theme.card).foregroundStyle(Theme.ink))

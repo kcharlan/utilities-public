@@ -618,3 +618,98 @@ func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
   let confirmed = try await visit(clipped)
   #expect(confirmed.openChange?.difference.phrase == .appeared)
 }
+
+@MainActor @Test func cookieEvidenceIsScopedBoundedAndCommittedWithItsWatch() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-cookies-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(timeIntervalSince1970: 1000)
+  let url = try #require(URL(string: "https://example.invalid/a/b"))
+  func cookie(_ name: String = "Synthetic", domain: String = ".EXAMPLE.INVALID", path: String = "/a",
+              expires: Date? = nil, secure: Bool = true, httpOnly: Bool = true) -> CookieIdentity? {
+    CookieIdentity(name: name, domain: domain, path: path, secure: secure, httpOnly: httpOnly,
+                   expires: expires, at: now, url: url)
+  }
+  let original = try #require(cookie())
+  let other = try #require(cookie("Other"))
+  #expect(cookie(domain: "example.invalid", expires: now.addingTimeInterval(60)) == original)
+  #expect(cookie(domain: "invalid") == nil && cookie(domain: "sub.example.invalid") == nil)
+  #expect(cookie(path: "/a/bc") == nil && cookie(path: "/a/") != nil && cookie(path: "/a/b") != nil)
+  #expect(cookie(expires: now) == nil && cookie(secure: false) == nil && cookie(httpOnly: false) == nil)
+  let watch = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let second = try store.addPage(name: "Second", url: #require(URL(string: "https://example.invalid/a/c")),
+                                 mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  func load(_ url: URL, _ control: AccountControl?) -> LoadResult {
+    var c = Capture.make(status: 200, finalURL: url.absoluteString, rawText: "Synthetic", rawImages: [])
+    c.auth = AuthEvidence(form: false, control: control)
+    return .loaded(c)
+  }
+  let loader = ScriptedLoader([])
+  let effects = Effects()
+  let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { now },
+                           reportFailure: { Issue.record(Comment(rawValue: $0)) })
+  func check(_ control: AccountControl?, before: Set<CookieIdentity>?, after: Set<CookieIdentity>?) async throws -> PageRecord {
+    var samples = [before, after]
+    runner.readCookies = { _, send in send(samples.removeFirst()) }
+    let pair = load(url, control)
+    loader.results = [pair, pair]
+    let page = try #require(try store.page(watch.id))
+    let completed = await runner.check(page)
+    #expect(completed && samples.isEmpty)
+    return try #require(try store.page(watch.id))
+  }
+  _ = try await check(.member, before: [other], after: [original])
+  #expect(store.cookieCandidates[watch.id] == [original])
+  _ = try await check(.member, before: nil, after: [other])
+  #expect(store.cookieCandidates[watch.id] == [original])
+  for samples: (Set<CookieIdentity>?, Set<CookieIdentity>?) in [([original], []), ([], [original]), ([], nil), (nil, [])] {
+    let page = try await check(.absent, before: samples.0, after: samples.1)
+    #expect(!page.auth.possible && page.auth.learned == .member)
+  }
+  let unknown = try await check(nil, before: [], after: [])
+  #expect(!unknown.auth.possible)
+  let lost = try await check(.absent, before: [], after: [])
+  #expect(lost.auth.possible && lost.auth.learned == .member)
+  var late: (@MainActor (Set<CookieIdentity>?) -> Void)?
+  var count = 0
+  runner.readCookies = { _, send in
+    count += 1
+    if count == 1 { late = send } else { send([other]) }
+  }
+  let member = load(url, .member)
+  loader.results = [member, member]
+  _ = await runner.check(lost)
+  late?([])
+  #expect(count == 2 && store.cookieCandidates[watch.id] == [original])
+  late = nil
+  runner.readCookies = { _, send in late = send }
+  let calls = loader.calls
+  let cancelled = Task { await runner.check(second) }
+  for _ in 0..<1000 where late == nil { await Task.yield() }
+  #expect(late != nil)
+  cancelled.cancel()
+  _ = await cancelled.value
+  late?([other])
+  #expect(loader.calls == calls && store.cookieCandidates[second.id] == nil)
+  var callbacks: [URL: @MainActor (Set<CookieIdentity>?) -> Void] = [:]
+  runner.readCookies = { request, send in callbacks[request] = send }
+  let sibling = load(second.url, .member)
+  loader.results = [sibling, sibling, member, member]
+  let siblingTask = Task { await runner.check(second) }
+  let watchTask = Task { await runner.check(lost) }
+  for _ in 0..<1000 where callbacks.count != 2 { await Task.yield() }
+  try #require(callbacks.count == 2)
+  callbacks.removeValue(forKey: second.url)?([original])
+  for _ in 0..<1000 where callbacks[second.url] == nil { await Task.yield() }
+  callbacks.removeValue(forKey: url)?([other])
+  for _ in 0..<1000 where callbacks[url] == nil { await Task.yield() }
+  callbacks[url]?([original])
+  callbacks[second.url]?([other])
+  _ = await (siblingTask.value, watchTask.value)
+  #expect(store.cookieCandidates[second.id] == [other] && store.cookieCandidates[watch.id] == [original])
+  try store.deletePage(pageID: second.id)
+  #expect(store.cookieCandidates[second.id] == nil)
+  store.forgetCookies()
+  #expect(store.cookieCandidates.isEmpty)
+}
