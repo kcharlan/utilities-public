@@ -5,6 +5,7 @@ public enum AccountControl: String, Codable, Sendable { case member, guest, abse
 public struct AuthEvidence: Sendable {
   public var form: Bool?
   public var control: AccountControl?
+  public var readable = false
   public var missingTarget: Bool
 
   public init(form: Bool? = nil, control: AccountControl? = nil, missingTarget: Bool = false) {
@@ -87,14 +88,18 @@ struct AuthAssessment: Equatable, Sendable {
       return capture.quality == .incomplete && capture.auth.missingTarget
     }
     let forms = qualifies(a) && qualifies(b)
-    let moved = landing != (page.baseline?.locationKey(options: page.options) ?? page.addressKey)
+    let moved = landing != (page.referenceLocation ?? page.addressKey)
     let lostMember = learned == .member && (control == .absent || control == .guest)
     if forms && (moved || (learned != nil && (page.cookieLoss || lostMember))) {
       return Self(blocked: .form)
     }
     if learned == .member && control == .guest { return Self(blocked: .guest) }
+    func readable(_ sample: Capture) -> Bool {
+      !sample.textLines.isEmpty || (page.options.effectiveRegions.scope == .selectedRegions &&
+        page.mode == .any && sample.auth.readable && !sample.imageURLs.isEmpty)
+    }
     guard let control, let form = a.auth.form, form == b.auth.form,
-          page.allows(landing), !a.textLines.isEmpty, !b.textLines.isEmpty,
+          page.allows(landing), readable(a), readable(b),
           page.options.requiredText.map({ Comparison.contains(a, phrase: $0) && Comparison.contains(b, phrase: $0) }) ?? true
     else { return fallback }
     if page.auth.episode != nil && (form || control == .guest || (learned == .member && control != .member)) {
@@ -106,7 +111,8 @@ struct AuthAssessment: Equatable, Sendable {
 }
 
 extension PageSnapshot {
+  var referenceLocation: String? { baseline?.locationKey(options: options) ?? retainedLocation }
   func allows(_ landing: String) -> Bool {
-    baseline == nil || baseline?.locationKey(options: options) == landing || landing == addressKey
+    referenceLocation == nil || referenceLocation == landing || landing == addressKey
   }
 }

@@ -278,7 +278,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 }
 
 @Test func versionTextReadsTripwiresBundleAndFallsBackToTheRelease() throws {
-  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.11 (12)")
+  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.12 (13)")
   #expect(AppVersion.text(bundle: .main) == "Tripwire \(TripwireRelease.version) (\(TripwireRelease.build))")
   try withScratchDirectory { directory in
     func bundle(_ name: String, identifier: String) throws -> Bundle {
@@ -295,7 +295,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let tripwire = try bundle("Synthetic", identifier: TripwireRelease.bundleIdentifier)
     let other = try bundle("Other", identifier: "com.example.other")
     #expect(AppVersion.text(bundle: tripwire) == "Tripwire 9.8.7 (65)")
-    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.11 (12)")
+    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.12 (13)")
   }
 }
 

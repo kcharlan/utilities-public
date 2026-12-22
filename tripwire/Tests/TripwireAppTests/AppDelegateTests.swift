@@ -465,3 +465,54 @@ func authActionsValidateAfterDrain(_ mutation: String) async throws {
   }
   #expect(!model.sessionBusy)
 }
+
+@MainActor @Test func editorLifecycleAndSessionGeneration() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-region-session-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  var windows = [BrowserWindowController]()
+  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { NoLoad() }, dataStore: .nonPersistent(),
+    makeBrowser: { page, data, appearance, closed in
+      BrowserWindowController(page: page, dataStore: data, appearance: appearance, load: { _, _ in }, closed: closed)
+    }, presentBrowser: { controller, _ in windows.append(controller) }, eventSources: [],
+    beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Launch failed") })
+  let event = Notification(name: .init("test"))
+  delegate.applicationDidFinishLaunching(event)
+  let model = try #require(delegate.model)
+  let draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid", mode: .any, phrase: "",
+    interval: nil, regions: .init(scope: .selectedRegions))
+  let owner = UUID()
+  var completions = 0
+  func request() -> RegionRequest {
+    RegionRequest(draft: draft, owner: owner, original: nil) { edit, _ in
+      #expect(edit == nil)
+      completions += 1
+    }
+  }
+  for exit in 0..<6 {
+    let pending = request()
+    let old = model.idleGeneration()
+    await model.editRegions?(pending)
+    let window = try #require(windows.last)
+    let editor = try #require(window.editor)
+    let generation = try #require(model.idleGeneration())
+    #expect(generation != old && editor.exclusiveGeneration() == generation)
+    #expect(window.page.options.regions == RegionRules() && window.webView.url == nil)
+    switch exit {
+    case 0: editor.cancel()
+    case 1: window.window.close()
+    case 2: pending.cancel()
+    case 3:
+      await model.openBrowser?(window.page)
+      #expect(model.idleGeneration() != generation && editor.exclusiveGeneration() == nil)
+      model.closeBrowsers?()
+    case 4:
+      await model.clearSignInData()
+      #expect(model.idleGeneration() != generation)
+    default: delegate.applicationWillTerminate(event)
+    }
+    if exit < 3 { #expect(model.idleGeneration() == generation) }
+    pending.cancel()
+    #expect(completions == exit + 1)
+  }
+}

@@ -713,3 +713,78 @@ func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
   store.forgetCookies()
   #expect(store.cookieCandidates.isEmpty)
 }
+
+@MainActor @Test func repeatedScopeResetRetainsRedirectAndRecoversImageOnlyEpisode() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-access-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  var store = try Store.open(db, mode: .readWrite)
+  let now = Date()
+  let url = try #require(URL(string: "https://fixture.invalid/"))
+  let landing = "https://fixture.invalid/landing"
+  let key = try #require(CookieIdentity(name: "synthetic", domain: "fixture.invalid", path: "/",
+    secure: true, httpOnly: true, expires: nil, at: now, url: url))
+  var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let id = page.id
+  func commit(_ sample: Capture) throws -> PageRecord {
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+      first: .loaded(sample), second: .loaded(sample), beganAt: now, failuresBeforeAlert: 3)
+    return try #require(try store.apply(decision, to: id, expectedRevision: page.revision, at: now, memberCookies: [key]))
+  }
+  var sample = Capture.make(status: 200, finalURL: landing, rawText: "Synthetic", rawImages: [])
+  sample.auth = AuthEvidence(form: false, control: .member)
+  page = try commit(sample)
+  page = try commit(.make(status: 401, finalURL: landing, rawText: "", rawImages: []))
+  let episode = try #require(page.auth.episode)
+  for css in ["#one", "#two"] {
+    let policy = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+      requiredText: nil, regions: .init(watch: css)))
+    try store.updatePage(pageID: id, name: "Synthetic", url: url, mode: .any, phrase: nil,
+      intervalSeconds: 120, options: policy, at: now)
+    try store.sessionBoundary(at: now)
+    page = try #require(try store.page(id))
+    #expect(page.auth.episode == episode && page.auth.learned == .member)
+    #expect(page.baseline == nil && page.retainedLocation == sample.locationKey)
+    #expect(try store.noticeHead(id, channel: "auth") == episode.head(for: id))
+    #expect(store.cookieCandidates[id] == [key])
+  }
+  store = try Store.open(db, mode: .readWriteExisting)
+  page = try #require(try store.page(id))
+  #expect(page.retainedLocation == sample.locationKey && page.auth.episode == episode)
+  var image = Capture.make(status: 200, finalURL: landing, rawText: "", rawImages: ["https://fixture.invalid/image"])
+  image.auth = sample.auth
+  image.auth.readable = true
+  let preview = PageRecord.preview(name: page.name, url: url, mode: .any, phrase: nil, interval: nil, options: page.options, at: now)
+  #expect(try !preview.validateRegions(image, image, saved: page, cookieLoss: false))
+  page = try commit(image)
+  #expect(page.auth.episode == nil && page.retainedLocation == nil && page.baseline?.imageURLs == image.imageURLs)
+}
+
+@Test func livePairUsesBothLandingPoliciesAndRequiresReadablePhraseAgreement() throws {
+  let url = try #require(URL(string: "https://fixture.invalid/"))
+  func record(_ ignored: [String]) throws -> PageRecord {
+    let options = try #require(WatchOptions(ignoredPageQueryNames: ignored, retainedImageQueryNames: [],
+      requiredText: "Synthetic", regions: .init(watch: "#row")))
+    return .preview(name: "Synthetic", url: url, mode: .textAppears, phrase: "needle", interval: nil, options: options, at: Date())
+  }
+  func sample(_ suffix: String, _ text: String = "Synthetic") -> Capture {
+    var c = Capture.make(status: 200, finalURL: url.absoluteString + suffix, rawText: text, rawImages: [])
+    c.auth = AuthEvidence(form: false, control: .absent)
+    return c
+  }
+  let a = sample("?v=1"), b = sample("?v=2")
+  for ignored in [true,false] {
+    var saved = try record(ignored ? ["v"] : [])
+    saved.baseline = a
+    let draft = try record(ignored ? [] : ["v"])
+    #expect(try !draft.validateRegions(a, a, saved: saved, cookieLoss: false))
+    #expect(throws: RegionValidationError.self) { try draft.validateRegions(a, b, saved: saved, cookieLoss: false) }
+    for bad in [sample("?v=1",""), sample("?v=1","Synthetic needle"), sample("unexpected"), sample("?v=1","other")] {
+      #expect(throws: RegionValidationError.self) { try draft.validateRegions(a, bad, saved: saved, cookieLoss: false) }
+    }
+    var form = a
+    form.auth.form = true
+    #expect(throws: RegionValidationError.self) { try draft.validateRegions(a, form, saved: saved, cookieLoss: false) }
+  }
+}

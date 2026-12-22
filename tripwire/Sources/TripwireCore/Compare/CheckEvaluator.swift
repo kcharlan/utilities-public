@@ -1,6 +1,7 @@
 import Foundation
 
 public struct PageSnapshot: Sendable {
+  public var retainedLocation: String?
   public var auth = AuthState()
   public var cookieLoss = false
   public var options = WatchOptions()
@@ -128,6 +129,10 @@ public enum CheckEvaluator {
     if let partial = [a, rawSecond].first(where: { $0.quality == .incomplete }) {
       return fail(.unstable, partial.incompleteReason.map { "incomplete page, " + $0 } ?? "incomplete page")
     }
+    let count = page.options.effectiveRegions.regionCount
+    guard [a, rawSecond, page.baseline, page.openCapture].compactMap({ $0 }).allSatisfy({
+      $0.quality == .statusOnly || $0.validRegions(count)
+    }), page.confirmation.validRegions(count) else { return fail(.unstable, "invalid region indices") }
     let landing = rawSecond.locationKey(options: page.options)
     let baselineKey = page.baseline?.locationKey(options: page.options)
     var disputed: Noise?
@@ -151,7 +156,9 @@ public enum CheckEvaluator {
     guard a.locationKey(options: page.options) == landing, a.status > 0, a.status == rawSecond.status else {
       return fail(.unstable)
     }
-    let b = Comparison.restoringOmittedImages(from: a, into: rawSecond)
+    let b = a.quality == .complete && rawSecond.quality == .complete
+      ? Comparison.restoringOmittedImages(from: a, into: rawSecond) : rawSecond
+    guard b.imageURLs.count <= Capture.maxLines else { return fail(.unstable, "more than 20,000 images") }
     let baseline = page.baseline
     var pair = DeliveryLearning.verifiedPair(a, b, options: page.options)
     // Proven moves take precedence over failure and cannot seed another slot on this check.
@@ -169,7 +176,7 @@ public enum CheckEvaluator {
     }
     let protectedCard = "the destination or response changed. Choose “Dismiss false alert” to keep the baseline. You can also mark the change as seen or start fresh"
     func statusOnly() -> CheckDecision {
-      guard page.options.regions.watch == nil, page.options.regions.frames.isEmpty else {
+      guard !page.options.effectiveRegions.hasExplicitRoots else {
         return fail(.unstable, "watched region unavailable")
       }
       guard page.options.requiredText == nil else { return fail(.unstable, "required text unavailable") }
@@ -216,22 +223,20 @@ public enum CheckEvaluator {
       } ?? false
     var selected = page.userNoise
     selected.text = Comparison.expanding(selected.text, in: [a, b, baseline, page.openCapture].compactMap { $0 })
-    var firstLines = a.comparisonLines(excluding: selected.text)
-    var secondLines = b.comparisonLines(excluding: selected.text)
-    var (extra, missing) = Comparison.differences(firstLines, secondLines, excluding: [])
-    let split = Set(extra + missing)
-    let reference: Set<String>
-    if let baseline, comparable {
-      reference = Set(baseline.comparisonLines(excluding: selected.text))
-    } else {
-      reference = Set(firstLines).union(secondLines)
-    }
-    let variation = Comparison.noise(between: a, and: rawSecond)
-    if reference.count >= noiseGuardMinimumLines
-      && reference.intersection(split).count * 2 > reference.count
-    {
-      if b.isRefusal { return statusOnly() }
-      if page.mode == .any { return fail(.unstable) }
+    let left = a.slices, right = b.slices
+    let references = comparable ? baseline?.slices : nil
+    let variations = zip(left, rawSecond.slices).map { Comparison.noise(between: $0, and: $1) }
+    for i in left.indices {
+      let first = left[i].comparisonLines(excluding: selected.text)
+      let second = right[i].comparisonLines(excluding: selected.text)
+      let (extra, missing) = Comparison.differences(first, second, excluding: [])
+      let reference = references.map { Set($0[i].comparisonLines(excluding: selected.text)) }
+        ?? Set(first).union(second)
+      if reference.count >= noiseGuardMinimumLines &&
+          reference.intersection(extra + missing).count * 2 > reference.count {
+        if b.isRefusal { return statusOnly() }
+        if page.mode == .any { return fail(.unstable, count > 1 ? "region \(i + 1) did not settle" : "") }
+      }
     }
     let phrase = (page.phrase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     if page.mode != .any {
@@ -258,21 +263,24 @@ public enum CheckEvaluator {
     let automatic = rules.resolveDelivery(page, pair, b, landing: landing, manual: resolved,
                                           previous: &previous, at: beganAt)
     resolved.formUnion(automatic)
-    if !resolved.isEmpty {
-      selected.text.formUnion(resolved)
-      firstLines = a.comparisonLines(excluding: selected.text)
-      secondLines = b.comparisonLines(excluding: selected.text)
-      (extra, missing) = Comparison.differences(firstLines, secondLines, excluding: [])
-    }
-    let learned = page.mode == .any ? variation : Noise()
-    let mixed = !variation.images.isEmpty
+    selected.text.formUnion(resolved)
+    let learned = page.mode == .any ? variations.reduce(Noise()) { $0.union($1) } : Noise()
+    let firstLines = left.map { $0.comparisonLines(excluding: selected.text) }
+    let secondLines = right.map { $0.comparisonLines(excluding: selected.text) }
     if page.mode == .any {
-      let additions = Comparison.originals(extra, from: b, against: a, taking: .difference, excluding: selected.text)
-      let removals = Comparison.originals(missing, from: a, against: b, taking: .difference, excluding: selected.text)
-      disputed = Noise(text: Set(additions + removals), images: variation.images.subtracting(selected.images))
+      var text = Set<String>()
+      for i in left.indices {
+        let (extra, missing) = Comparison.differences(firstLines[i], secondLines[i], excluding: [])
+        text.formUnion(Comparison.originals(extra, from: right[i], against: left[i], taking: .difference, excluding: selected.text))
+        text.formUnion(Comparison.originals(missing, from: left[i], against: right[i], taking: .difference, excluding: selected.text))
+      }
+      disputed = Noise(text: text, images: learned.images.subtracting(selected.images))
     }
     func initial() -> Capture {
-      page.mode == .any ? Comparison.initial(a, b, mixed: mixed, ignoring: selected.text) : b
+      guard page.mode == .any else { return b }
+      return .joining(left.indices.map { i in
+        Comparison.initial(left[i], right[i], mixed: !variations[i].images.isEmpty, ignoring: selected.text)
+      })
     }
     guard let baseline else { return success(.baselineCaptured(initial()), learned) }
     if b.isRefusal {
@@ -320,17 +328,22 @@ public enum CheckEvaluator {
     let projection: Capture
     var d = Difference()
     if page.mode == .any {
-      let prior = base.comparisonLines(excluding: selected.text)
-      let current = Comparison.agreed(firstLines, secondLines, prior: prior)
-      let inventory = mixed ? Comparison.agreed(a.imageURLs, b.imageURLs, prior: base.imageURLs) : b.imageURLs
       let status = base.status != b.status && proof.accept(.status(base.status, b.status))
         ? b.status : base.status
-      let lines = proof.project(prior, current, excluding: [], images: false)
-      let images = proof.project(base.imageURLs, inventory, excluding: selected.images, images: true)
-      let visible = Comparison.originals(lines, from: base, against: b, taking: .projection, excluding: selected.text)
-      let hidden = selected.text.isEmpty ? [] : accepted.identities.filter(selected.text.contains)
-      projection = Capture.projected(status: status, finalURL: b.finalURL,
-        identities: visible + hidden, images: images, sources: [base, b, accepted])
+      let bases = base.slices, acceptedParts = accepted.slices
+      projection = .joining(left.indices.map { i in
+        let prior = bases[i].comparisonLines(excluding: selected.text)
+        let current = Comparison.agreed(firstLines[i], secondLines[i], prior: prior)
+        let inventory = variations[i].images.isEmpty ? right[i].imageURLs :
+          Comparison.agreed(left[i].imageURLs, right[i].imageURLs, prior: bases[i].imageURLs)
+        let region = count > 1 ? i : nil
+        let lines = proof.project(prior, current, excluding: [], images: false, region: region)
+        let images = proof.project(bases[i].imageURLs, inventory, excluding: selected.images, images: true, region: region)
+        let visible = Comparison.originals(lines, from: bases[i], against: right[i], taking: .projection, excluding: selected.text)
+        let hidden = selected.text.isEmpty ? [] : acceptedParts[i].identities.filter(selected.text.contains)
+        return Capture.projected(status: status, finalURL: b.finalURL,
+          identities: visible + hidden, images: images, sources: [bases[i], right[i], acceptedParts[i]])
+      })
       d = Comparison.difference(from: accepted, to: projection, noise: selected)
     } else {
       let was = page.openChange?.phrase.map { $0 == .appeared } ?? Comparison.contains(base, phrase: phrase)

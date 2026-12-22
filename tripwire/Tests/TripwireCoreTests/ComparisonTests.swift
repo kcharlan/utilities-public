@@ -262,3 +262,23 @@ private func imageURL(_ name: String) -> String { "https://example.invalid/\(nam
     }
   }
 }
+
+@Test func duplicateMovesAndOmissionsAreRegional() {
+  let url = "https://example.invalid/a", other = "https://example.invalid/b"
+  let long = String(repeating: "X", count: 501)
+  let base = regions("A\nA\nEnds in 01:23\n" + long, "A", images: [[url, url], [url]])
+  let moved = regions("A\nEnds in 01:22", "A\nA\n" + long, images: [[url], [url, url]])
+  let d = Comparison.difference(from: base, to: moved, noise: .init())
+  #expect(d.rowRegions == [1, 1, 0, 0, 1, 0])
+  #expect(d.keys(.text) == [base.identities[0], base.identities[3], base.identities[0], base.identities[3]])
+  #expect(d.keys(.image) == [url, url])
+  let ignored = Noise(text: ["A", base.identities[3]], images: [url])
+  #expect(Comparison.difference(from: base, to: moved, noise: ignored).isEmpty)
+  // Exact ignores apply before countdown grouping. Ignoring the old reading exposes the new one.
+  let exact = Comparison.difference(from: base, to: moved, noise: .init(text: Set(base.identities), images: [url]))
+  #expect(exact.addedLines == ["Ends in 01:22"] && exact.rowRegions == [0])
+  let mixed = regions("", "", images: [[url], [other]])
+  let repaired = Comparison.restoringOmittedImages(from: base, into: mixed)
+  #expect(repaired.imageURLs == [url, url, other] && repaired.imageRegions == [0, 0, 1])
+  #expect(Comparison.noise(between: base, and: mixed).images == [url, other])
+}

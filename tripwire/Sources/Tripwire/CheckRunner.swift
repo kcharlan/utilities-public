@@ -63,7 +63,7 @@ import TripwireCore
       second.cancel()
     }
   }
-  private func sample(_ url: URL) async -> Set<CookieIdentity>? {
+  func sample(_ url: URL) async -> Set<CookieIdentity>? {
     guard url.scheme?.lowercased() == "https", let readCookies, !Task.isCancelled else { return nil }
     let (stream, sink) = AsyncStream<Set<CookieIdentity>>.makeStream()
     let deadline = ContinuousClock.now + .seconds(1)

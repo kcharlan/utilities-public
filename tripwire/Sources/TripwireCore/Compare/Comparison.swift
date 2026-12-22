@@ -20,6 +20,13 @@ public struct Difference: Codable, Equatable, Sendable {
   public var removedLines: [String] = []
   public var addedImages: [String] = []
   public var removedImages: [String] = []
+  /// Parallel to added then removed lines, followed by added then removed images.
+  public var rowRegions: [Int]?
+  func validRegions(_ count: Int) -> Bool {
+    let length = addedLines.count + removedLines.count + addedImages.count + removedImages.count
+    guard let rowRegions else { return count == 1 || length == 0 }
+    return count > 1 && rowRegions.count == length && rowRegions.allSatisfy { (0..<count).contains($0) }
+  }
   /// Missing keys on legacy cards are safe only for untruncated values.
   public var lineKeys: [String]?
   public var imageKeys: [String]?
@@ -75,6 +82,11 @@ public struct Difference: Codable, Equatable, Sendable {
 public enum Comparison {
   static func restoring(_ keys: Set<String>, kind: NoiseKind, in capture: Capture,
                          from reference: Capture) -> Capture {
+    if capture.regionCount != nil {
+      return .joining(zip(capture.slices, reference.slices).map {
+        restoring(keys, kind: kind, in: $0, from: $1)
+      })
+    }
     func restored(_ values: [String], _ accepted: [String]) -> [String] {
       let prior = Comparison.counts(accepted), current = Comparison.counts(values)
       let changed = keys.filter { prior[$0] != current[$0] }
@@ -124,6 +136,9 @@ public enum Comparison {
     return (extras(b, bc, ac), extras(a, ac, bc))
   }
   public static func noise(between a: Capture, and b: Capture) -> Noise {
+    if a.regionCount != nil {
+      return zip(a.slices, b.slices).reduce(Noise()) { $0.union(noise(between: $1.0, and: $1.1)) }
+    }
     let (la, lr) = differences(a.identities, b.identities, excluding: [])
     let (ia, ir) = differences(a.imageURLs, b.imageURLs, excluding: [])
     // An image only one load has is an omission, not variation; only a swap is noise.
@@ -132,6 +147,13 @@ public enum Comparison {
   }
   /// Adds the images only the first load had when the second load merely omitted them.
   public static func restoringOmittedImages(from a: Capture, into b: Capture) -> Capture {
+    if b.regionCount != nil {
+      var result = b
+      let repaired = Capture.joining(zip(a.slices, b.slices).map { restoringOmittedImages(from: $0, into: $1) })
+      result.imageURLs = repaired.imageURLs
+      result.imageRegions = repaired.imageRegions
+      return result
+    }
     let (extraInB, extraInA) = differences(a.imageURLs, b.imageURLs, excluding: [])
     guard extraInB.isEmpty, !extraInA.isEmpty else { return b }
     var restored = b
@@ -142,6 +164,24 @@ public enum Comparison {
     -> Difference
   {
     var d = Difference()
+    if current.regionCount != nil {
+      let parts = zip(baseline.slices, current.slices).map { difference(from: $0, to: $1, noise: noise) }
+      d.statusBefore = parts.first?.statusBefore
+      d.statusAfter = parts.first?.statusAfter
+      d.addedLines = parts.flatMap(\.addedLines)
+      d.removedLines = parts.flatMap(\.removedLines)
+      d.addedImages = parts.flatMap(\.addedImages)
+      d.removedImages = parts.flatMap(\.removedImages)
+      let added = parts.flatMap { $0.keys(.text).prefix($0.addedLines.count) }
+      let removed = parts.flatMap { $0.keys(.text).suffix($0.removedLines.count) }
+      if !added.isEmpty || !removed.isEmpty { d.lineKeys = added + removed }
+      if !d.addedImages.isEmpty || !d.removedImages.isEmpty { d.imageKeys = d.addedImages + d.removedImages }
+      let rows: [KeyPath<Difference, [String]>] = [\.addedLines, \.removedLines, \.addedImages, \.removedImages]
+      d.rowRegions = rows.flatMap { row in
+        parts.enumerated().flatMap { repeatElement($0, count: $1[keyPath: row].count) }
+      }
+      return d
+    }
     let ignored = expanding(noise.text, in: [baseline, current])
     let before = baseline.comparisonLines(excluding: ignored)
     let after = current.comparisonLines(excluding: ignored)

@@ -602,3 +602,33 @@ func recoveryIntentSurvivesAcknowledgement(notified: Bool) {
   #expect(CheckEvaluator.evaluate(page, first: .loaded(c), second: .loaded(c),
     beganAt: now, failuresBeforeAlert: 1).postRecoveryNotice)
 }
+
+@Test func regionalConfirmationKeepsIndependentRemovalCompanionsAndGuards() throws {
+  let start = Date(timeIntervalSince1970: 2000)
+  let baseline = regions("Old", "")
+  var page = PageSnapshot(addressKey: baseline.locationKey, mode: .any, baseline: baseline)
+  page.options = regionOptions()
+  func check(_ a: Capture, _ b: Capture? = nil) -> CheckDecision {
+    CheckEvaluator.evaluate(page, first: .loaded(a), second: .loaded(b ?? a), beganAt: start, failuresBeforeAlert: 3)
+  }
+  let first = check(regions("Rotating", "Stable"))
+  page.confirmation = first.confirmation.stamped(at: start.addingTimeInterval(-61))
+  let next = check(regions("Replacement", "Stable"))
+  guard case .changed(let projection, let diff) = next.outcome else { Issue.record("Expected independent addition"); return }
+  #expect(diff.addedLines == ["Stable"] && diff.removedLines.isEmpty && diff.rowRegions == [1])
+  #expect(projection.textLines == ["Old", "Stable"] && projection.lineRegions == [0, 1])
+  #expect(next.confirmation.candidates.count == 2)
+  page.baseline = nil
+  let stable = String(repeating: "Stable\n", count: 12)
+  #expect(check(regions("A\nB\nC\nD", stable), regions("X\nY\nZ\nW", stable)).outcome ==
+    .failed(kind: .unstable, detail: "region 1 did not settle"))
+  let a = "https://example.invalid/a", b = "https://example.invalid/b"
+  guard case .baselineCaptured(let initial) = check(regions("Common", "", images: [[a, a], [a]]),
+    regions("Common", "", images: [[a], [b]])).outcome else { Issue.record("Expected baseline"); return }
+  #expect(initial.imageURLs == [a, a] && initial.imageRegions == [0, 0])
+  page.mode = .textAppears
+  page.phrase = "Needle"
+  page.baseline = regions("Needle", "Second")
+  page.confirmation = .init()
+  #expect(check(regions("First", "Needle")).outcome == .unchanged(rebaseline: nil))
+}

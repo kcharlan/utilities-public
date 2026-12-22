@@ -2,6 +2,14 @@ import AppKit
 import WebKit
 import TripwireCore
 
+private final class PickingWebView: WKWebView {
+  weak var editor: RegionEditor?
+  override var acceptsFirstResponder: Bool {
+    if let editor, editor.mode != .navigate || editor.locked { return false }
+    return super.acceptsFirstResponder
+  }
+}
+
 private final class BrowserLabel: NSTextField {
   override var intrinsicContentSize: NSSize {
     NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
@@ -9,6 +17,7 @@ private final class BrowserLabel: NSTextField {
 }
 
 @MainActor final class BrowserWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
+  let editor: RegionEditor?
   let page: PageRecord
   let webView: WKWebView
   let window: NSWindow
@@ -18,11 +27,17 @@ private final class BrowserLabel: NSTextField {
   private let previewStatus = BrowserLabel(wrappingLabelWithString: "")
   private var adjustingFrame = false
   private var transitioning = false
+  private var currentNavigation: WKNavigation?
   private var observing = false
-  init(page: PageRecord, dataStore: WKWebsiteDataStore, appearance: Appearance, load: (WKWebView, URLRequest) -> Void = { $0.load($1) }, closed: @escaping (BrowserWindowController) -> Void) {
+  init(page: PageRecord, dataStore: WKWebsiteDataStore, appearance: Appearance, editor: RegionEditor? = nil, load: (WKWebView, URLRequest) -> Void = { $0.load($1) }, closed: @escaping (BrowserWindowController) -> Void) {
     self.page = page; self.closed = closed
-    let config = WKWebViewConfiguration(); config.websiteDataStore = dataStore
-    webView = WKWebView(frame: .zero, configuration: config)
+    self.editor = editor
+    let config = editor?.loader.makeConfiguration() ?? WKWebViewConfiguration(); config.websiteDataStore = dataStore
+    if let editor {
+      let picker = PickingWebView(frame: .zero, configuration: config)
+      picker.editor = editor
+      webView = picker
+    } else { webView = WKWebView(frame: .zero, configuration: config) }
     window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 650), styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
     super.init()
     window.title = "Tripwire Browser"; window.isReleasedWhenClosed = false; window.delegate = self; window.appearance = Theme.appearance(appearance)
@@ -42,7 +57,11 @@ private final class BrowserLabel: NSTextField {
     window.contentView = stack; bar.translatesAutoresizingMaskIntoConstraints = false; webView.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20), webView.widthAnchor.constraint(equalTo: bar.widthAnchor)])
     setAddress(page.url)
-    load(webView, URLRequest(url: page.url))
+    if let editor {
+      window.title = "Edit regions"
+      window.contentMinSize = NSSize(width: 665, height: 390)
+      editor.install(self, stack: stack)
+    } else { load(webView, URLRequest(url: page.url)) }
   }
   func setAddress(_ url: URL?) { address.stringValue = url?.absoluteString ?? "" }
   func enablePreview() {
@@ -57,7 +76,7 @@ private final class BrowserLabel: NSTextField {
 
   @objc private func preview() {
     let policy = CapturePolicy(options: page.options, phrase: page.phrase)
-    let script = policy.options.regions.script("return capture();", preview: true, search: policy.needsSearch)
+    let script = policy.options.effectiveRegions.script(Self.previewAction, preview: true, search: policy.needsSearch, beforeFiltering: Self.previewGeometry)
     webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
       guard let self else { return }
       do {
@@ -71,7 +90,8 @@ private final class BrowserLabel: NSTextField {
           return
         }
         let capture = Capture.make(status: 200, finalURL: url, documents: lines, rawImages: images,
-          policy: policy, searchSegments: value?["segments"] as? [String])
+          policy: policy, documentRegions: value?["documentRegions"] as? [Int],
+          imageRegions: value?["imageRegions"] as? [Int], searchSegments: value?["segments"] as? [String])
         var summary = "\(included) included (green), \(excluded) excluded (magenta). \(capture.textLines.count) lines, \(capture.imageURLs.count) images."
         if let required = page.options.requiredText, !Comparison.contains(capture, phrase: required) {
           summary += " Required text missing."
@@ -80,6 +100,7 @@ private final class BrowserLabel: NSTextField {
           summary += Comparison.contains(capture, phrase: phrase) ? " Phrase found." : " Phrase missing."
         }
         previewStatus.stringValue = capture.incompleteReason ?? summary
+        if let value { Task { await self.showPreview(capture, policy, value) } }
       } catch { previewStatus.stringValue = error.localizedDescription }
     }
   }
@@ -99,6 +120,7 @@ private final class BrowserLabel: NSTextField {
     window.contentView?.layoutSubtreeIfNeeded()
     fit(on: screen, center: true)
     window.makeKeyAndOrderFront(nil)
+    editor?.retry()
     observing = true
     NotificationCenter.default.addObserver(self, selector: #selector(windowDidChangeScreen(_:)),
       name: NSApplication.didChangeScreenParametersNotification, object: nil)
@@ -129,15 +151,49 @@ private final class BrowserLabel: NSTextField {
   func windowDidFailToExitFullScreen(_ window: NSWindow) { transitioning = false }
   func closeWithoutCheck() { suppressClose = true; window.close() }
   func windowWillClose(_ notification: Notification) {
+    if let sheet = window.attachedSheet { window.endSheet(sheet) }
+    editor?.stop()
+    if editor != nil { webView.navigationDelegate = nil; webView.uiDelegate = nil }
     observing = false
     NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
     if !suppressClose { closed(self) }
   }
-  @objc private func goBack() { webView.goBack() }
-  @objc private func goForward() { webView.goForward() }
-  @objc private func reloadPage() { webView.reload() }
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { setAddress(webView.url) }
+  @objc private func goBack() { guard editor?.locked != true else { return }; webView.goBack() }
+  @objc private func goForward() { guard editor?.locked != true else { return }; webView.goForward() }
+  @objc private func reloadPage() { guard editor?.locked != true else { return }; webView.reload() }
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    currentNavigation = navigation
+    editor?.navigated()
+  }
+  func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+               decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+    if response.isForMainFrame { editor?.status = (response.response as? HTTPURLResponse)?.statusCode ?? 0 }
+    decisionHandler(.allow)
+  }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    guard navigation === currentNavigation else { return }
+    editor?.interrupt("Navigation failed. Choose Retry.")
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    guard navigation === currentNavigation else { return }
+    editor?.interrupt("Loading failed. Choose Retry.")
+  }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    guard editor == nil || navigation === currentNavigation else { return }
+    setAddress(webView.url)
+    editor?.loaded()
+  }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    editor?.navigated()
+    editor?.message = "Page unavailable. Choose Retry."
+  }
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+    // A nil target opens a new window, which this browser normally routes into its main frame.
+    if editor?.locked == true, navigationAction.targetFrame?.isMainFrame != false {
+      editor?.interrupt("Navigation interrupted verification. Retry.")
+      decisionHandler(.cancel)
+      return
+    }
     guard let url = navigationAction.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { decisionHandler(.cancel); return }
     if navigationAction.targetFrame == nil { webView.load(navigationAction.request); decisionHandler(.cancel) } else { decisionHandler(.allow) }
   }

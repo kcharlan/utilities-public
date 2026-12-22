@@ -11,17 +11,40 @@ struct DifferenceRow: Identifiable {
 extension Difference {
   var rows: [DifferenceRow] {
     var values: [(String, String, NoiseKind?)] = []
-    let suffixEdits = Set(addedLines).intersection(removedLines).filter { $0.count == Capture.maxLineLength }
-    values += addedLines.map { (suffixEdits.contains($0) ? "Changed beyond preview" : "Added", $0, .text) }
+    struct Preview: Hashable {
+      let region: Int
+      let text: String
+    }
+    let textKeys = keys(.text)
+    func preview(_ line: String, at index: Int) -> Preview? {
+      guard line.count == Capture.maxLineLength, textKeys[index].count > Capture.maxLineLength else { return nil }
+      return Preview(region: rowRegions?[index] ?? 0, text: line)
+    }
+    // Each removal can explain at most one addition in its own region.
+    var removed: [Preview: [String]] = [:]
+    for (offset, line) in removedLines.enumerated() {
+      let index = addedLines.count + offset
+      if let key = preview(line, at: index) { removed[key, default: []].append(textKeys[index]) }
+    }
+    for (index, line) in addedLines.enumerated() {
+      var label = "Added"
+      if let key = preview(line, at: index), let old = removed[key]?.last, old != textKeys[index] {
+        removed[key]?.removeLast()
+        label = "Changed beyond preview"
+      }
+      values.append((label, line, .text))
+    }
     values += removedLines.map { ("Removed", $0, .text) }
     values += addedImages.map { ("Image added", $0, .image) }
     values += removedImages.map { ("Image removed", $0, .image) }
     if let before = statusBefore, let after = statusAfter { values.append(("Status", "\(before) → \(after)", nil)) }
     if let phrase, let watchedText { values.append(("Text", "“\(watchedText)” \(phrase == .appeared ? "appeared" : "disappeared")", nil)) }
-    let identities = keys(.text) + keys(.image)
+    let identities = textKeys + keys(.image)
     return values.enumerated().map { index, row in
       let key = identities.indices.contains(index) ? identities[index] : nil
-      return DifferenceRow(id: index, label: row.0, value: row.1, kind: row.2, key: key)
+      var label = row.0
+      if let rowRegions, rowRegions.indices.contains(index) { label = "Region \(rowRegions[index] + 1) · " + label }
+      return DifferenceRow(id: index, label: label, value: row.1, kind: row.2, key: key)
     }
   }
 }
@@ -38,7 +61,7 @@ struct DifferenceList: View {
         HStack(alignment: .top) {
           let removed = row.label.localizedCaseInsensitiveContains("removed")
           let added = row.label.localizedCaseInsensitiveContains("added")
-          Text(row.label).font(.caption.weight(.semibold)).foregroundStyle(removed ? Theme.dim : added ? Theme.wire : Theme.flag).padding(.horizontal, 7).padding(.vertical, 2).background(removed ? Theme.side : added ? Theme.addedBackground : Theme.modifiedBackground, in: RoundedRectangle(cornerRadius: 4)).frame(width: 90, alignment: .leading)
+          Text(row.label).accessibilityLabel(row.label).font(.caption.weight(.semibold)).foregroundStyle(removed ? Theme.dim : added ? Theme.wire : Theme.flag).padding(.horizontal, 7).padding(.vertical, 2).background(removed ? Theme.side : added ? Theme.addedBackground : Theme.modifiedBackground, in: RoundedRectangle(cornerRadius: 4)).frame(width: 90, alignment: .leading)
           Text(row.value).strikethrough(removed).foregroundStyle(removed ? Theme.dim : Theme.ink).textSelection(.enabled)
           Spacer()
           VStack(alignment: .trailing) {

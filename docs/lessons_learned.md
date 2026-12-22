@@ -1,5 +1,67 @@
 # Lessons learned
 
+## Clip Tripwire’s document scroller only at the viewport
+
+In standards mode the root scrolling element can report a viewport-sized
+client area while its bounding box moves up with the page. Clipping to that
+box a second time discards visible targets after a long scroll. Skip the
+document scroller when clipping ancestors and keep the viewport check in
+each frame. Test both auto and scroll overflow past a full viewport.
+
+For visibility regressions, record the interruption, the hidden observation
+and the visible restoration independently. Reusing a single flag for both
+transitions loses the evidence needed to identify a failed stage.
+
+## Keep Tripwire frame activity separate from page navigation
+
+During selection verification, cancel main-frame navigations and new windows
+that would replace the editor document. Let embedded frames reload so a
+rotating promotion outside the watch cannot prevent verification. For the
+picker overlay, intersect each rectangle with the scrollable ancestors’
+client areas in that document before crossing the iframe border. Test a
+partially clipped row and one hidden entirely, both inside and outside the
+frame.
+
+## Keep Tripwire preview rows and pending selections distinct
+
+A text line and image at the same numeric index need distinct SwiftUI
+identities. Render both in the same fixture and inspect the address as
+well as the count. Block Done while WebKit resolves a selection so a
+replacement click cannot commit a previous Clear all. Use the same
+innermost frame for Option-hover and Option-click, recalculating when
+the modifier changes even if the pointer stays still.
+
+## Keep Tripwire selection verification separate from saving
+
+Check the proposed scope against both the saved and draft destination policies.
+A filtered key cannot reconstruct discarded query values. Keep the accepted
+key through repeated scope-only resets until a real baseline replaces it.
+Compare editor fields before proof inside the transaction so a stale sheet
+cannot overwrite another edit. Browser openings also change access evidence
+when another window already owns the scheduler pause.
+
+Use native event interception for picking. A click handler in the page can
+run after the site has already activated a control. Keep handles in the
+isolated document and repeat resolution before accepting a replacement.
+
+## Keep Tripwire region identity through confirmation and card actions
+
+A page-wide count can hide a line moving between watched sections. Keep
+the source region on each retained occurrence after dropping blank lines
+and invalid image addresses. Compare and repair omissions within that
+region, then combine the results. Test a restart while evidence is pending
+and again before Ignore and Mark as seen. Restoring only a watch-wide
+count can silently accept the move.
+
+The same preview can also move between regions. Pair each clipped addition
+with at most one removal in its own region and check distinct full keys
+before labeling a change beyond the preview.
+
+For a missing selection, a persistent form is evidence only when the same
+final rows are absent from the first qualifying tick through extraction.
+Never use a repaired image inventory to establish access on a load that
+had no selected image of its own.
+
 ## 2026-12-21: Protect Tripwire comparisons from sign-in challenges
 
 A sign-in page can return success and look like a wholesale edit. Check the

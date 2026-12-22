@@ -33,6 +33,8 @@ import TripwireCore
   var closeBrowsers: (() -> Void)?
   var clearing = false
   var appearanceChanged: ((Appearance) -> Void)?
+  var editRegions: ((RegionRequest) async -> Void)?
+  var idleGeneration: () -> Int? = { nil }
   var openBrowser: ((PageRecord) async -> Void)?
   var openAuthBrowser: (@MainActor (Int64, String, String) async throws -> AuthOpenResult)?
 

@@ -14,6 +14,7 @@ public enum PageStatus: Equatable, Sendable {
   case paused, changed, couldntCheck, refused, starting, watching
 }
 public struct PageRecord: Equatable, Sendable, Identifiable {
+  public var retainedLocation: String?
   public var auth = AuthState()
   public var id: Int64
   public var name: String
@@ -64,6 +65,7 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
       openChange: openChange?.difference, pendingSince: pendingSince,
       pendingLocationKey: pendingLocationKey, consecutiveFailures: consecutiveFailures,
       failureAcknowledged: failureAcknowledged, failureNotified: failureNotified)
+    snapshot.retainedLocation = retainedLocation
     snapshot.auth = auth
     snapshot.options = options
     snapshot.lineRules = lineRules

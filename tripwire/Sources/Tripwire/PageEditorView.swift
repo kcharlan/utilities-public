@@ -1,6 +1,15 @@
 import SwiftUI
 import TripwireCore
 
+struct RegionDrafts {
+  private var saved: [URL: RegionRules]
+  init(_ page: PageRecord?) { saved = page.map { [$0.url: $0.options.regions] } ?? [:] }
+  subscript(address: String) -> RegionRules {
+    get { PageAddress.validate(address).flatMap { saved[$0] } ?? .init() }
+    set { if let url = PageAddress.validate(address) { saved[url] = newValue } }
+  }
+}
+
 struct PageEditorView: View {
   let model: PagesModel
   let page: PageRecord?
@@ -12,9 +21,12 @@ struct PageEditorView: View {
   @State private var ignoredNames: String
   @State private var retainedNames: String
   @State private var requiredText: String
-  @State private var watch: String
-  @State private var frames: String
-  @State private var exclusions: String
+  @State private var drafts: RegionDrafts
+  @State private var owner = UUID()
+  @State private var request: RegionRequest?
+  @State private var proof: RegionProof?
+  @State private var repair = false
+  @State private var active = true
   @State private var validating = false
   @State private var custom: Bool
   @State private var count: String
@@ -28,13 +40,18 @@ struct PageEditorView: View {
     _ignoredNames = State(initialValue: page?.options.ignoredPageQueryNames.sorted().joined(separator: ", ") ?? "")
     _retainedNames = State(initialValue: page?.options.retainedImageQueryNames.sorted().joined(separator: ", ") ?? "")
     _requiredText = State(initialValue: page?.options.requiredText ?? "")
-    _watch = State(initialValue: page?.options.regions.watch ?? "")
-    _frames = State(initialValue: page?.options.regions.frames.joined(separator: "\n") ?? "")
-    _exclusions = State(initialValue: page?.options.regions.exclude.joined(separator: "\n") ?? "")
+    _drafts = State(initialValue: RegionDrafts(page))
     _custom = State(initialValue: page?.intervalSeconds != nil)
     let parts = Interval(seconds: page?.intervalSeconds ?? model.defaultInterval)?.parts
     _count = State(initialValue: parts.map { String($0.count) } ?? "1"); _unit = State(initialValue: parts?.unit ?? .hours)
     _error = State(initialValue: initialError)
+  }
+  private var rules: RegionRules {
+    get { drafts[address] }
+    nonmutating set {
+      drafts[address] = newValue
+      repair = false
+    }
   }
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
@@ -42,15 +59,28 @@ struct PageEditorView: View {
       Form {
         TextField("Name", text: $name).onChange(of: name) { clear(.name) }
         TextField("Page address", text: $address).onChange(of: address) { clear(.address) }
+        Picker("Monitor", selection: Binding(get: { rules.scope }, set: { rules.scope = $0 })) {
+          Text("Entire page").tag(RegionRules.Scope.entirePage)
+          Text("Selected regions").tag(RegionRules.Scope.selectedRegions)
+        }.disabled(PageAddress.validate(address) == nil)
+        if rules.scope == .selectedRegions {
+          HStack {
+            Button("Edit regions…") { submit(edit: true) }
+            Text(rules.summary)
+          }
+        } else if repair {
+          Button("Repair saved selectors…") { rules.scope = .selectedRegions }
+        }
         Picker("Alert me when", selection: $mode) { Text("Anything changes").tag(WatchMode.any); Text("Text appears").tag(WatchMode.textAppears); Text("Text disappears").tag(WatchMode.textDisappears) }.onChange(of: mode) { clearIrrelevantError() }
         if mode != .any { TextField("Text to look for", text: $phrase).onChange(of: phrase) { clear(.phrase) } }
         Picker("Check", selection: $custom) { Text("Default (\(Interval(seconds: model.defaultInterval)?.phrase ?? ""))").tag(false); Text("Custom").tag(true) }.onChange(of: custom) { clearIrrelevantError() }
         if custom { IntervalFields(count: $count, unit: $unit).onChange(of: count) { clear(.interval) }.onChange(of: unit) { clear(.interval) } }
         DisclosureGroup("Advanced") {
-          TextField("Watch CSS selector", text: $watch)
-          LabeledContent("Iframe path") { TextEditor(text: $frames).frame(height: 46) }
-          LabeledContent("Exclude") { TextEditor(text: $exclusions).frame(height: 56) }
-          Text("Enter one CSS selector per line for frames (outermost first) and exclusions. Preview pauses all checks and clears pending evidence and automatic ignores.")
+          if rules.scope == .selectedRegions {
+            AdvancedRegions(rules: Binding(get: { rules }, set: { rules = $0 })) {
+              error = RegionRules.deletion
+            }
+          }
           TextField("Required text", text: $requiredText)
           TextField("Ignore page query names", text: $ignoredNames).onChange(of: ignoredNames) { clear(.queryNames) }
           TextField("Keep image query names", text: $retainedNames).onChange(of: retainedNames) { clear(.queryNames) }
@@ -58,8 +88,9 @@ struct PageEditorView: View {
           if let destination = page?.observedURL { Text("Last destination: \(destination)") }
         }
       }.formStyle(.grouped)
+      Text("Preview and Edit regions pause all checks. Opening the first browser clears pending evidence and automatic ignores for every page, even if you cancel.").font(.callout)
       if page != nil {
-        Text("Changing the address, watch or advanced options resets the baseline, closes any open change, removes similar-line rules and restarts automatic learning.").font(.callout)
+        Text("Changing the active scope, address, alert or other watch options restarts the baseline and automatic learning, closes open changes and clears pending evidence, similar-line rules, stop-ignoring protections and the delivery-learning opt-out.").font(.callout)
       }
       if let error { Text(error).foregroundStyle(Theme.warning) }
       HStack {
@@ -68,31 +99,54 @@ struct PageEditorView: View {
         Button("Cancel") { dismiss() }
         Button(page == nil ? "Add page" : "Save changes") { submit(preview: false) }.keyboardShortcut(.defaultAction)
       }
-    }.disabled(validating).padding(20).frame(width: 520, height: 510).background(Theme.card).foregroundStyle(Theme.ink)
+    }.disabled(validating || request != nil).padding(20).frame(width: 520, height: 510)
+      .onDisappear { active = false; request?.cancel() }
+      .onChange(of: address) { repair = false; error = nil }.background(Theme.card).foregroundStyle(Theme.ink)
   }
   func clear(_ field: PageDraftError) { if errorField == field { error = nil; errorField = nil } }
   func clearIrrelevantError() { if let field = errorField, !field.isRelevant(mode: mode, custom: custom) { clear(field) } }
-  func submit(preview: Bool) {
+  func submit(preview: Bool = false, edit: Bool = false) {
     let draft = PageDraft(name: name, address: address, mode: mode, phrase: phrase, interval: custom ? (parseInterval(count, unit) ?? -1) : nil,
       ignoredNames: ignoredNames, retainedNames: retainedNames, requiredText: requiredText,
-      watch: watch, frames: frames, exclusions: exclusions)
-    do { _ = try draft.validate() }
-    catch let issue as PageDraftError { error = issue.message; errorField = issue; return }
+      regions: rules)
+    do { _ = try edit ? draft.transport(at: Date()) : draft.preview(at: Date()) }
+    catch let issue as PageDraftError { repair = issue == .regions && rules.scope == .entirePage; error = issue.message; errorField = issue; return }
     catch { self.error = error.localizedDescription; return }
     validating = true
     Task {
       defer { validating = false }
       do {
-        if let message = try await draft.selectorError() { error = message; return }
+        if let message = try await draft.selectorError() { repair = rules.scope == .entirePage; error = message; return }
         error = nil
-        if preview { await model.openBrowser?(try draft.preview(at: Date())) }
+        guard active else { return }
+        if edit { await open(draft) }
+        else if preview { await model.openBrowser?(try draft.preview(at: Date())) }
         else if commit(draft) { dismiss() }
+        else {
+          error = model.error
+          if error == RegionValidationError.stale.localizedDescription { await open(draft) }
+        }
       } catch { self.error = error.localizedDescription }
     }
   }
+  private func open(_ draft: PageDraft) async {
+    guard request == nil, let edit = model.editRegions, !model.clearing, !model.sessionBusy else {
+      error = "Browser unavailable. Wait for the current operation to finish and retry."
+      return
+    }
+    let pending = RegionRequest(draft: draft, owner: owner, original: page) { result, message in
+      request = nil
+      guard active else { return }
+      if let result { rules = result.rules; proof = result.proof }
+      error = message ?? result?.message
+    }
+    request = pending
+    await edit(pending)
+  }
   func commit(_ draft: PageDraft) -> Bool {
     model.perform(pageIDs: page.map { [$0.id] } ?? []) {
-      let id = try draft.save(store: model.store, pageID: page?.id, at: Date())
+      let id = try draft.save(store: model.store, pageID: page?.id, original: page, owner: owner,
+        generation: model.idleGeneration(), proof: proof, at: Date())
       if page == nil { model.selection = id }
     }
   }
