@@ -2,13 +2,23 @@ import AppKit
 import WebKit
 import TripwireCore
 
+private final class BrowserLabel: NSTextField {
+  override var intrinsicContentSize: NSSize {
+    NSSize(width: NSView.noIntrinsicMetric, height: super.intrinsicContentSize.height)
+  }
+}
+
 @MainActor final class BrowserWindowController: NSObject, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate {
   let page: PageRecord
   let webView: WKWebView
   let window: NSWindow
   private let closed: (BrowserWindowController) -> Void
   private var suppressClose = false
-  private let address = NSTextField(labelWithString: "")
+  private let address = BrowserLabel(labelWithString: "")
+  private let previewStatus = BrowserLabel(wrappingLabelWithString: "")
+  private var adjustingFrame = false
+  private var transitioning = false
+  private var observing = false
   init(page: PageRecord, dataStore: WKWebsiteDataStore, appearance: Appearance, load: (WKWebView, URLRequest) -> Void = { $0.load($1) }, closed: @escaping (BrowserWindowController) -> Void) {
     self.page = page; self.closed = closed
     let config = WKWebViewConfiguration(); config.websiteDataStore = dataStore
@@ -17,6 +27,13 @@ import TripwireCore
     super.init()
     window.title = "Tripwire Browser"; window.isReleasedWhenClosed = false; window.delegate = self; window.appearance = Theme.appearance(appearance)
     webView.navigationDelegate = self; webView.uiDelegate = self
+    address.usesSingleLineMode = true
+    address.lineBreakMode = .byTruncatingMiddle
+    previewStatus.maximumNumberOfLines = 4
+    for label in [address, previewStatus] {
+      label.setContentHuggingPriority(.defaultLow, for: .horizontal)
+      label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
     let back = NSButton(title: "Back", target: self, action: #selector(goBack))
     let forward = NSButton(title: "Forward", target: self, action: #selector(goForward))
     let reload = NSButton(title: "Reload", target: self, action: #selector(reloadPage))
@@ -24,10 +41,10 @@ import TripwireCore
     let stack = NSStackView(views: [bar, webView]); stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 8; stack.edgeInsets = NSEdgeInsets(top: 10, left: 10, bottom: 10, right: 10)
     window.contentView = stack; bar.translatesAutoresizingMaskIntoConstraints = false; webView.translatesAutoresizingMaskIntoConstraints = false
     NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20), webView.widthAnchor.constraint(equalTo: bar.widthAnchor)])
-    address.stringValue = page.url.absoluteString
+    setAddress(page.url)
     load(webView, URLRequest(url: page.url))
   }
-  private let previewStatus = NSTextField(wrappingLabelWithString: "")
+  func setAddress(_ url: URL?) { address.stringValue = url?.absoluteString ?? "" }
   func enablePreview() {
     guard let stack = window.contentView as? NSStackView else { return }
     window.title = "Tripwire Preview"
@@ -66,13 +83,60 @@ import TripwireCore
       } catch { previewStatus.stringValue = error.localizedDescription }
     }
   }
-  func show() { window.center(); window.makeKeyAndOrderFront(nil) }
+  static func fitted(_ frame: NSRect, to visible: NSRect?, center: Bool) -> NSRect {
+    guard let visible else { return frame }
+    var result = frame
+    result.size.width = min(frame.width, visible.width)
+    result.size.height = min(frame.height, visible.height)
+    result.origin.x = center ? visible.midX - result.width / 2
+      : min(max(frame.minX, visible.minX), visible.maxX - result.width)
+    result.origin.y = center ? visible.midY - result.height / 2
+      : min(max(frame.minY, visible.minY), visible.maxY - result.height)
+    return result
+  }
+
+  func show(on screen: NSScreen? = nil) {
+    window.contentView?.layoutSubtreeIfNeeded()
+    fit(on: screen, center: true)
+    window.makeKeyAndOrderFront(nil)
+    observing = true
+    NotificationCenter.default.addObserver(self, selector: #selector(windowDidChangeScreen(_:)),
+      name: NSApplication.didChangeScreenParametersNotification, object: nil)
+  }
+
+  private func fit(on screen: NSScreen?, center: Bool) {
+    guard !adjustingFrame, !transitioning, !window.styleMask.contains(.fullScreen),
+      !window.inLiveResize else { return }
+    let screens = NSScreen.screens
+    let target = screen.flatMap { screens.contains($0) ? $0 : nil } ?? NSScreen.main ?? screens.first
+    let frame = Self.fitted(window.frame, to: target?.visibleFrame, center: center)
+    guard frame != window.frame else { return }
+    adjustingFrame = true
+    defer { adjustingFrame = false }
+    window.setFrame(frame, display: true)
+  }
+
+  private func refit() {
+    if observing { fit(on: window.screen, center: false) }
+  }
+  func windowDidChangeScreen(_ notification: Notification) { refit() }
+  func windowDidEndLiveResize(_ notification: Notification) { refit() }
+  func windowWillEnterFullScreen(_ notification: Notification) { transitioning = true }
+  func windowWillExitFullScreen(_ notification: Notification) { transitioning = true }
+  func windowDidEnterFullScreen(_ notification: Notification) { transitioning = false }
+  func windowDidExitFullScreen(_ notification: Notification) { transitioning = false; refit() }
+  func windowDidFailToEnterFullScreen(_ window: NSWindow) { transitioning = false; refit() }
+  func windowDidFailToExitFullScreen(_ window: NSWindow) { transitioning = false }
   func closeWithoutCheck() { suppressClose = true; window.close() }
-  func windowWillClose(_ notification: Notification) { if !suppressClose { closed(self) } }
+  func windowWillClose(_ notification: Notification) {
+    observing = false
+    NotificationCenter.default.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+    if !suppressClose { closed(self) }
+  }
   @objc private func goBack() { webView.goBack() }
   @objc private func goForward() { webView.goForward() }
   @objc private func reloadPage() { webView.reload() }
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { address.stringValue = webView.url?.absoluteString ?? "" }
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { setAddress(webView.url) }
   func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
     guard let url = navigationAction.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { decisionHandler(.cancel); return }
     if navigationAction.targetFrame == nil { webView.load(navigationAction.request); decisionHandler(.cancel) } else { decisionHandler(.allow) }

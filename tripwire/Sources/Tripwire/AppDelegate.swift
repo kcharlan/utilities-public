@@ -16,7 +16,7 @@ import WebKit
   private let reportFailure: (String) -> Void
   private let dataStore: WKWebsiteDataStore?
   private let makeBrowser: (PageRecord, WKWebsiteDataStore, Appearance, @escaping (BrowserWindowController) -> Void) -> BrowserWindowController
-  private let presentBrowser: (BrowserWindowController) -> Void
+  private let presentBrowser: (BrowserWindowController, NSScreen?) -> Void
   private let presentConsoleWindow: (NSWindow) -> Void
   private let presentConsole: Bool
   private let login: LoginItem?
@@ -39,7 +39,7 @@ import WebKit
     paths: TripwirePaths, makeLoader: @escaping () -> any PageLoading,
     dataStore: WKWebsiteDataStore? = nil, presentConsole: Bool = false, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, notificationService: (any NotificationService)? = nil,
     makeBrowser: @escaping (PageRecord, WKWebsiteDataStore, Appearance, @escaping (BrowserWindowController) -> Void) -> BrowserWindowController = { BrowserWindowController(page: $0, dataStore: $1, appearance: $2, closed: $3) },
-    presentBrowser: @escaping (BrowserWindowController) -> Void = { $0.show() },
+    presentBrowser: @escaping (BrowserWindowController, NSScreen?) -> Void = { $0.show(on: $1) },
     presentConsoleWindow: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil); NSApp.activate() },
     eventSources: [any SystemEventSource]? = nil,
     checkResumeDelay: Duration = CheckScheduler.defaultResumeDelay,
@@ -144,7 +144,7 @@ import WebKit
               }
               if page.id == PageRecord.previewID { browser.enablePreview() }
               self.browsers.append(browser)
-              self.presentBrowser(browser)
+              self.presentBrowser(browser, self.console?.window?.screen)
             }
           } catch { model.error = error.localizedDescription }
         }

@@ -1,5 +1,13 @@
 # Lessons learned
 
+## 2026-12-21: Keep Tripwire browser text independent of window width
+
+Long redirects can push an AppKit stack beyond the display. Remove the
+address and Preview labels’ intrinsic widths while preserving their heights.
+Fit the outer window, including its title bar, to the display’s visible frame.
+Exercise real layout after redirects and manual resizing, and test display
+removal with synthetic frames whose origins differ from the main display.
+
 ## 2026-12-20: Check Tripwire's capture window as well as the display
 
 WebKit can treat a transparent window as hidden while the display is awake.

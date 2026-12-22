@@ -61,7 +61,7 @@ import WebKit
   let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { NoLoad() }, dataStore: dataStore,
     makeBrowser: { page, data, appearance, closed in
       BrowserWindowController(page: page, dataStore: data, appearance: appearance, load: { _, _ in }, closed: closed)
-    }, presentBrowser: { browser = $0 }, presentConsoleWindow: { _ in consolePresentations += 1 }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+    }, presentBrowser: { controller, _ in browser = controller }, presentConsoleWindow: { _ in consolePresentations += 1 }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
   delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
   defer { delegate.applicationWillTerminate(Notification(name: .init("test"))) }
   let store = try #require(delegate.store)
