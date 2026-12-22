@@ -16,7 +16,7 @@ import WebKit
   private let reportFailure: (String) -> Void
   private let dataStore: WKWebsiteDataStore?
   private let makeBrowser: (PageRecord, WKWebsiteDataStore, Appearance, @escaping (BrowserWindowController) -> Void) -> BrowserWindowController
-  private let presentBrowser: (BrowserWindowController) -> Void
+  private let presentBrowser: (BrowserWindowController, NSScreen?) -> Void
   private let presentConsoleWindow: (NSWindow) -> Void
   private let presentConsole: Bool
   private let login: LoginItem?
@@ -39,7 +39,7 @@ import WebKit
     paths: TripwirePaths, makeLoader: @escaping () -> any PageLoading,
     dataStore: WKWebsiteDataStore? = nil, presentConsole: Bool = false, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, notificationService: (any NotificationService)? = nil,
     makeBrowser: @escaping (PageRecord, WKWebsiteDataStore, Appearance, @escaping (BrowserWindowController) -> Void) -> BrowserWindowController = { BrowserWindowController(page: $0, dataStore: $1, appearance: $2, closed: $3) },
-    presentBrowser: @escaping (BrowserWindowController) -> Void = { $0.show() },
+    presentBrowser: @escaping (BrowserWindowController, NSScreen?) -> Void = { $0.show(on: $1) },
     presentConsoleWindow: @escaping (NSWindow) -> Void = { $0.makeKeyAndOrderFront(nil); NSApp.activate() },
     eventSources: [any SystemEventSource]? = nil,
     checkResumeDelay: Duration = CheckScheduler.defaultResumeDelay,
@@ -76,6 +76,16 @@ import WebKit
     self.quit = quit
     self.reportFailure = reportFailure
   }
+  private func showBrowser(_ page: PageRecord, _ dataStore: WKWebsiteDataStore, _ appearance: Appearance) {
+    let browser = makeBrowser(page, dataStore, appearance) { [weak self] browser in
+      self?.browsers.removeAll { $0 === browser }
+      self?.session?.windowsChanged()
+    }
+    if page.id == PageRecord.previewID { browser.enablePreview() }
+    browsers.append(browser)
+    presentBrowser(browser, console?.window?.screen)
+  }
+
   func applicationDidFinishLaunching(_ notification: Notification) {
     do {
       lease = try AppInstanceGate.acquire(at: paths.appLock)
@@ -120,10 +130,20 @@ import WebKit
         self?.browsers.forEach { $0.window.appearance = Theme.appearance(value) }
       }
       if let dataStore {
+        runner.readCookies = { url, finish in
+          dataStore.httpCookieStore.getAllCookies { cookies in
+            let now = Date()
+            finish(Set(cookies.compactMap {
+              CookieIdentity(name: $0.name, domain: $0.domain, path: $0.path,
+                secure: $0.isSecure, httpOnly: $0.isHTTPOnly, expires: $0.expiresDate, at: now, url: url)
+            }))
+          }
+        }
         let session = SignInCleaner(scheduler: scheduler, closeWindows: { [weak self] in
           self?.browsers.forEach { $0.closeWithoutCheck() }
           self?.browsers.removeAll()
         }, clearData: {
+          store.forgetCookies()
           await dataStore.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         }, preflight: { [weak model] in
           try store.sessionBoundary(at: Date())
@@ -136,17 +156,18 @@ import WebKit
         self.session = session
         model.openBrowser = { [weak self, weak model] page in
           guard let self, let model else { return }
-          do {
-            try await session.open {
-              let browser = self.makeBrowser(page, dataStore, model.appearance) { [weak self] browser in
-                self?.browsers.removeAll { $0 === browser }
-                self?.session?.windowsChanged()
-              }
-              if page.id == PageRecord.previewID { browser.enablePreview() }
-              self.browsers.append(browser)
-              self.presentBrowser(browser)
-            }
-          } catch { model.error = error.localizedDescription }
+          do { try await session.open { self.showBrowser(page, dataStore, model.appearance) } }
+          catch { model.error = error.localizedDescription }
+        }
+        model.openAuthBrowser = { [weak self, weak model] id, request, episode in
+          guard let self, let model else { return .cancelled }
+          guard !model.clearing, !model.sessionBusy else { return .rejected }
+          return try await session.open(validate: {
+            guard let page = try store.page(id), !page.paused,
+                  let head = try store.noticeHead(id, channel: "auth"),
+                  head.id == request, head.episode == episode else { return nil }
+            return page
+          }, present: { self.showBrowser($0, dataStore, model.appearance) })
         }
         model.closeBrowsers = { session.closeAll() }
         model.clearSignIn = { try await session.clear() }

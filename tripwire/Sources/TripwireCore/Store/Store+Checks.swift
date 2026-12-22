@@ -2,6 +2,7 @@ import Foundation
 
 extension Store {
   struct Observation: Codable {
+    var auth: AuthState?
     var learning: NoiseLearning?
     var lineRules: LineRuleState?
     var observedURL: String?
@@ -40,14 +41,49 @@ extension Store {
     state.confirmation = ConfirmationState()
     try saveObservation(id, state)
   }
+  func resetHistory(_ state: inout Observation, pageID: Int64, moved: Bool) {
+    state.auth?.learned = nil
+    state.auth?.possible = false
+    if moved { pendingCookies[pageID] = [] }
+  }
+
+  private func block(_ pageID: Int64, reason: AuthReason, now: Date, next: Date) throws -> PageRecord? {
+    try discardEvidence(pageID, reason: "Sign-in required.")
+    var state = try observation(pageID)
+    var auth = state.auth ?? AuthState()
+    if auth.episode == nil {
+      auth.episode = AuthEpisode(reason)
+      try event(pageID, at: now, text: "Sign-in required")
+    }
+    auth.possible = false
+    auth.episode?.latest = reason
+    state.auth = auth
+    state.remaining = 2
+    state.boundary = next
+    try saveObservation(pageID, state)
+    try run("""
+      UPDATE pages SET last_check_at=?,next_check_at=?,explicit_request=0,
+        pending_since=NULL,pending_location_key=NULL WHERE id=?
+      """, [.date(now), .date(next), .int(pageID)])
+    return try page(pageID)
+  }
+
   public func apply(
-    _ decision: CheckDecision, to pageID: Int64, expectedRevision: Int, at now: Date
+    _ decision: CheckDecision, to pageID: Int64, expectedRevision: Int, at now: Date,
+    memberCookies: Set<CookieIdentity>? = nil
   ) throws -> PageRecord? {
     try transaction {
       guard let p = try page(pageID), !p.paused, p.revision == expectedRevision else { return nil }
       let interval = try p.intervalSeconds ?? value(.defaultIntervalSeconds)
       var next = try nextBoundary(intervalSeconds: interval, after: now)
+      if case .signInRequired(let reason) = decision.outcome {
+        return try block(pageID, reason: reason, now: now, next: next)
+      }
       var state = try observation(pageID)
+      if state.auth?.episode != nil {
+        state.auth?.episode = nil
+        try event(pageID, at: now, text: "Sign-in restored")
+      }
       state.lineRules = decision.lineRules
       var learning = state.learning ?? NoiseLearning()
       if let landing = decision.observedLandingKey {
@@ -77,6 +113,7 @@ extension Store {
       } else { learning.interrupt() }
       state.learning = learning
       switch decision.outcome {
+      case .signInRequired: preconditionFailure("Handled before comparison")
       case .baselineCaptured(let c):
         try saveBaseline(pageID, capture: c, at: now)
         try event(pageID, at: now, text: "Started watching")
@@ -148,10 +185,25 @@ extension Store {
       }
       switch decision.outcome {
       case .baselineCaptured(let saved), .rebased(let saved, _), .refusalContinues(let saved), .unchanged(.some(let saved)):
+        let moved = p.baseline?.locationKey(options: p.options) != saved.locationKey(options: p.options)
+        if moved { resetHistory(&state, pageID: pageID, moved: true) }
+        else if case .rebased = decision.outcome { resetHistory(&state, pageID: pageID, moved: false) }
         if state.lineRules?.delivery?.matches(saved, options: p.options) == false {
           state.lineRules?.delivery = nil
         }
       default: break
+      }
+      // Suspicion uses the old landing. Learn against the accepted one only after any reset.
+      if decision.auth.eligible {
+        var auth = state.auth ?? AuthState()
+        auth.possible = decision.auth.possible
+        if case .failed = decision.outcome {
+          // A readable return can end an episode even when comparison fails.
+        } else if !auth.possible, decision.confirmation.phraseRetry != true, let control = decision.auth.learn {
+          if control != .absent || auth.learned == nil { auth.learned = control }
+          if control == .member, let memberCookies { pendingCookies[pageID] = memberCookies }
+        }
+        state.auth = auth
       }
       if let url = decision.observedURL { state.observedURL = url }
       if let boundary = state.boundary, now < boundary {

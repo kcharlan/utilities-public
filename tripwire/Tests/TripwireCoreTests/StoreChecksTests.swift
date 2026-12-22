@@ -5,6 +5,83 @@ import TripwireTestSupport
 @testable import TripwireCore
 
 @Test(arguments: [true, false])
+func dismissalIsAtomicAndKeepsAcceptedContent(paused: Bool) throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    var store = try Store.open(db, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")),
+      mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let id = page.id
+    func visit(_ text: String) throws {
+      now.addTimeInterval(61)
+      let load = LoadResult.loaded(.make(status: 200, finalURL: page.url.absoluteString, rawText: text, rawImages: []))
+      let check = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+      page = try #require(try store.apply(check, to: id, expectedRevision: page.revision, at: now))
+    }
+    try visit("Accepted")
+    let line = "Synthetic Heading Alpha"
+    try visit(line + "\nChanged")
+    try visit(line + "\nChanged")
+    let old = try #require(page.openChange)
+    let source = LineRuleSource.card(key: line, id: old.id, revision: old.revision)
+    let template = try #require(LineTemplate.words(line, range: 2...2))
+    let preview = try LineRulePreview(page: page, noise: [], source: source, template: template)
+    try store.ignoreSimilar(pageID: id, expectedRevision: page.revision, source: source,
+      template: template, preview: preview, at: now)
+    page = try #require(try store.page(id))
+    try visit("Changed\nPending")
+    #expect(page.pendingSince != nil)
+    if paused { try store.setPaused(true, pageID: id, at: now) }
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','Ignored','user',?)",
+      [.int(id), .date(now)])
+    let before = try #require(try store.page(id))
+    let card = try #require(before.openChange)
+    let heads = try store.noticeHeads()
+    let events = try store.events(pageID: id)
+    let ignores = try store.noise(pageID: id)
+    func baselineBytes() throws -> [String] {
+      try store.query("SELECT hex(capture) FROM baselines WHERE page_id=?", [.int(id)]) { $0.text(0) }
+    }
+    let bytes = try baselineBytes()
+    func dismiss(_ revision: Int) throws {
+      try store.dismissFalseAlert(pageID: id, changeID: card.id, revision: revision, at: now)
+    }
+    #expect(old.id == card.id && old.revision != card.revision)
+    #expect(throws: StoreError.self) { try dismiss(old.revision) }
+    try store.exec("""
+      CREATE TRIGGER reject_event BEFORE INSERT ON events
+      BEGIN SELECT RAISE(ABORT, 'synthetic event failure'); END
+      """)
+    #expect(throws: StoreError.self) { try dismiss(card.revision) }
+    #expect(try store.page(id) == before)
+    #expect(try store.noticeHeads() == heads)
+    #expect(try store.events(pageID: id) == events)
+    try store.exec("DROP TRIGGER reject_event")
+    try dismiss(card.revision)
+    #expect(throws: StoreError.self) { try dismiss(card.revision) }
+    store = try Store.open(db, mode: .readWriteExisting)
+    let after = try #require(try store.page(id))
+    #expect(after.openChange == nil && after.revision == before.revision + 1)
+    #expect(after.pendingSince == nil && after.confirmation == ConfirmationState())
+    #expect(try baselineBytes() == bytes)
+    #expect(after.baselineAt == before.baselineAt)
+    #expect(after.lineRules.manual.count == 1 && after.lineRules.manual == before.lineRules.manual)
+    #expect(try store.noise(pageID: id) == ignores)
+    #expect(try store.noticeHeads().isEmpty)
+    #expect(try store.events(pageID: id).filter { $0.text == "False alert dismissed" }.count == 1)
+    #expect(try store.query("SELECT resolution FROM changes WHERE id=?", [.int(card.id)]) { $0.text(0) } == ["dismissed"])
+    #expect(after.nextCheckAt == (paused ? nil : now))
+    if paused {
+      now.addTimeInterval(10)
+      try store.setPaused(false, pageID: id, at: now)
+      #expect(try store.page(id)?.nextCheckAt == now)
+    }
+  }
+}
+
+@Test(arguments: [true, false])
 func similarLinesRestoreAcceptedCopiesAndRequireNewProof(seen: Bool) throws {
   try withScratchDirectory { home in
     let path = TripwirePaths(home: home).database
@@ -1310,5 +1387,190 @@ func ignoringOneCountdownRemovalKeepsTheOtherOnTheCard(action: String) throws {
     #expect(try store.noticeHeads().first?.episode != old.episode)
     try store.deletePage(pageID: page.id)
     #expect(try reopened.noticeHeads().isEmpty)
+  }
+}
+
+// The observation fields encoded by 281e6e30.
+private struct LegacyAuthObservation: Codable {
+  var learning: NoiseLearning?
+  var lineRules: LineRuleState?
+  var observedURL: String?
+  var version = 1
+  var confirmation = ConfirmationState()
+  var boundary: Date?
+  var remaining = 2
+}
+
+@Test(arguments: [true, false])
+func blockedChecksKeepCardsAndFreezeFailures(bulk: Bool) throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    var store = try Store.open(db, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let url = try #require(URL(string: "https://example.invalid"))
+    var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let id = page.id
+    let identity = try #require(CookieIdentity(name: "SyntheticPrivate", domain: "example.invalid", path: "/",
+      secure: true, httpOnly: true, expires: nil, at: now, url: url))
+    func visit(_ text: String?, blocked: Bool = false) throws {
+      now.addTimeInterval(65)
+      var load = LoadResult.failed(.timeout)
+      if let text {
+        var c = Capture.make(status: 200, finalURL: url.absoluteString + (blocked ? "/SyntheticChallenge" : ""),
+          rawText: text, rawImages: [])
+        c.auth = AuthEvidence(form: blocked, control: blocked ? .guest : .member)
+        load = .loaded(c)
+      }
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: load, second: load, beganAt: now, failuresBeforeAlert: 1)
+      if blocked {
+        #expect(decision.diagnosticSample == nil && decision.observedURL == nil && decision.disputed == nil)
+      }
+      page = try #require(try store.apply(decision, to: id, expectedRevision: page.revision,
+                                     at: now, memberCookies: [identity]))
+    }
+    try visit("Baseline")
+    try visit("Changed")
+    try visit("Changed")
+    try visit(nil)
+    try visit("SyntheticPrivate", blocked: true)
+    let card = try #require(page.openChange)
+    let head = try #require(try store.noticeHead(id, channel: "auth"))
+    #expect(try store.noticeHeads().count == 3)
+    try store.acceptNotice(head)
+    try visit(nil)
+    #expect(page.auth.episode?.latest == .unverified && page.auth.episode?.accepted == true)
+    #expect(page.consecutiveFailures == 1 && page.openChange == card)
+    #expect(page.baseline?.textLines == ["Baseline"] && page.pendingSince == nil)
+    #expect(page.observedURL == url.absoluteString)
+    #expect(try store.noise(pageID: id).isEmpty)
+    let json = try StoreJSON.encode(store.observation(id))
+    #expect(!json.contains("SyntheticPrivate") && !json.contains("SyntheticChallenge"))
+    #expect(try store.events(pageID: id).filter { $0.text == "Sign-in required" }.count == 1)
+    let old = try StoreJSON.decode(LegacyAuthObservation.self, from: json)
+    let rewritten = try StoreJSON.decode(Store.Observation.self, from: StoreJSON.encode(old))
+    #expect(rewritten.auth == nil && rewritten.observedURL == page.observedURL)
+    try store.setPaused(true, pageID: id, at: now)
+    try store.sessionBoundary(at: now)
+    try store.setPaused(false, pageID: id, at: now)
+    #expect(try store.page(id)?.auth == page.auth)
+    #expect(store.cookieCandidates[id] == [identity])
+    let moved = Capture.make(status: 200, finalURL: "https://example.invalid/new", rawText: "Changed", rawImages: [])
+    func accept() throws {
+      if bulk { try store.markAllSeen(at: now) }
+      else { try store.markSeen(pageID: id, changeID: card.id, revision: card.revision, at: now) }
+    }
+    enum Rollback: Error { case test }
+    for changed in [false, true] {
+      if changed {
+        try store.run("UPDATE changes SET capture=? WHERE id=?", [.text(try StoreJSON.encode(moved)), .int(card.id)])
+      }
+      do {
+        try store.transaction {
+          try accept()
+          let accepted = try #require(try store.page(id))
+          #expect(accepted.auth.learned == (changed ? nil : .member))
+          #expect(accepted.auth.episode == page.auth.episode && store.cookieCandidates[id] == [identity])
+          throw Rollback.test
+        }
+      } catch Rollback.test {}
+      #expect(try store.page(id)?.auth == page.auth)
+      #expect(store.cookieCandidates[id] == [identity])
+    }
+    try accept()
+    #expect(store.cookieCandidates[id] == nil)
+    store = try Store.open(db, mode: .readWrite)
+    page = try #require(try store.page(id))
+    #expect(page.auth.episode?.accepted == true && page.auth.learned == nil)
+    try visit("New edit")
+    #expect(page.auth.episode == nil && page.consecutiveFailures == 0)
+    #expect(try store.noticeHead(id, channel: "auth") == nil)
+    try visit("SyntheticPrivate", blocked: true)
+    #expect(page.auth.episode?.id.uuidString != head.episode)
+    try store.resetBaseline(pageID: id, at: now)
+    #expect(try store.page(id)?.auth == AuthState())
+    #expect(store.cookieCandidates[id] == nil)
+  }
+}
+
+@Test(arguments: [RebaseReason.returnedToAddress, .phraseUpgrade, .previewUpgrade])
+func possibleSignInSurvivesRebase(reason: RebaseReason) throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    let store = try Store.open(db, mode: .readWrite)
+    let now = Date(timeIntervalSince1970: 1000)
+    let url = try #require(URL(string: "https://example.invalid"))
+    let phrase = reason == .phraseUpgrade
+    let p = try store.addPage(name: "Synthetic", url: url, mode: phrase ? .textAppears : .any,
+      phrase: phrase ? "Synthetic" : nil, intervalSeconds: nil, at: now)
+    let text = reason == .previewUpgrade ? String(repeating: "Z", count: 550) : "Synthetic"
+    var old = Capture.make(status: 200, finalURL: url.absoluteString + (reason == .returnedToAddress ? "/old" : ""),
+                           rawText: text, rawImages: [])
+    old.singleDocument = nil
+    old.digests = nil
+    try store.saveBaseline(p.id, capture: old, at: now)
+    var history = AuthState()
+    history.learned = .member
+    try store.saveObservation(p.id, .init(auth: history))
+    var snapshot = try #require(try store.page(p.id)).snapshot(noise: .init(), userNoise: .init())
+    snapshot.cookieLoss = true
+    var current = Capture.make(status: 200, finalURL: url.absoluteString, rawText: text, rawImages: [])
+    current.auth = AuthEvidence(form: false, control: .absent)
+    let decision = CheckEvaluator.evaluate(snapshot, first: .loaded(current), second: .loaded(current),
+                                            beganAt: now, failuresBeforeAlert: 3)
+    guard case .rebased(_, let actual) = decision.outcome else { Issue.record("Expected rebase"); return }
+    #expect(actual == reason)
+    let cookie = try #require(CookieIdentity(name: "Synthetic", domain: "example.invalid", path: "/",
+      secure: true, httpOnly: true, expires: nil, at: now, url: url))
+    _ = try store.apply(decision, to: p.id, expectedRevision: p.revision, at: now, memberCookies: [cookie])
+    #expect(store.cookieCandidates[p.id] == nil)
+    let reopened = try Store.open(db, mode: .readWrite)
+    let after = try #require(try reopened.page(p.id))
+    #expect(after.auth.possible && after.auth.learned == nil)
+  }
+}
+
+@Test(arguments: [WatchMode.any, .textAppears, .textDisappears])
+func recoveryRestartsConfirmationAndRespectsIgnores(_ mode: WatchMode) throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let url = try #require(URL(string: "https://example.invalid"))
+    var now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: url, mode: mode,
+                                 phrase: mode == .any ? nil : "Present", intervalSeconds: nil, at: now)
+    let id = page.id
+    let baseline = mode == .textDisappears ? "Present" : "Initial"
+    let edit = mode == .textDisappears ? "Initial" : "Present\nIgnored"
+    func visit(_ text: String, challenge: Bool = false) throws {
+      now.addTimeInterval(65)
+      var capture = Capture.make(status: 200, finalURL: url.absoluteString, rawText: text, rawImages: [])
+      capture.auth = AuthEvidence(form: challenge, control: challenge ? .guest : .member)
+      let rows = try store.noise(pageID: id)
+      let result = CheckEvaluator.evaluate(page.snapshot(noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true)),
+        first: .loaded(capture), second: .loaded(capture), beganAt: now, failuresBeforeAlert: 1)
+      page = try #require(try store.apply(result, to: id, expectedRevision: page.revision, at: now))
+    }
+    try visit(baseline)
+    try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text','Ignored','user',?)",
+                  [.int(id), .date(now)])
+    try visit(edit)
+    #expect(page.pendingSince != nil)
+    try visit("Synthetic challenge", challenge: true)
+    #expect(page.auth.episode != nil && page.pendingSince == nil)
+    try visit(edit)
+    #expect(page.auth.episode == nil && page.openChange == nil && page.pendingSince != nil)
+    try visit(edit)
+    let card = try #require(page.openChange)
+    #expect(try !StoreJSON.encode(card.difference).contains("Ignored"))
+    try visit("Synthetic challenge", challenge: true)
+    let episode = page.auth.episode
+    try store.dismissFalseAlert(pageID: id, changeID: card.id, revision: card.revision, at: now)
+    #expect(try store.page(id)?.auth.episode == episode)
+    try store.updatePage(pageID: id, name: "New name", url: url, mode: mode, phrase: page.phrase,
+                         intervalSeconds: 7200, at: now)
+    #expect(try store.page(id)?.auth.episode == episode)
+    try store.updatePage(pageID: id, name: "New name", url: url.appending(path: "new"), mode: mode,
+                         phrase: page.phrase, intervalSeconds: nil, at: now)
+    #expect(try store.page(id)?.auth == AuthState())
   }
 }

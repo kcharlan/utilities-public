@@ -1,5 +1,38 @@
 # Lessons learned
 
+## 2026-12-21: Protect Tripwire comparisons from sign-in challenges
+
+A sign-in page can return success and look like a wholesale edit. Check the
+pair before comparing content. Keep cookie identities in memory per watch
+and publish changes only after the outer transaction commits. A missing
+selector can support a persistent form signal, but cannot establish a
+control transition or supply comparison text. Revalidate the notification
+after draining checks so stale actions cannot clear unrelated evidence.
+
+While a WebKit sample is outstanding, its result can break the form streak.
+Suspend the streak before evaluation and restore it only on a matching
+callback for the same navigation. Test a delayed nonmatch that arrives
+after extraction starts at the settle deadline.
+
+## 2026-12-21: Keep the Tripwire baseline when dismissing a false alert
+
+Mark as seen accepts the confirmed capture. Using it to clear a false alert
+could make a return to the original page look like a new change. Close the
+exact card revision, clear pending proof and invalidate running checks in
+one transaction. Test both a quiet return and a persistent change that
+requires fresh confirmation, including when a failure notice is also open.
+When an open card blocks an automatic reset, name “Dismiss false alert” in
+the message so users know they can keep the baseline. Check that wording
+when a page returns to its original address with a card still open.
+
+## 2026-12-21: Keep Tripwire browser text independent of window width
+
+Long redirects can push an AppKit stack beyond the display. Remove the
+address and Preview labels’ intrinsic widths while preserving their heights.
+Fit the outer window, including its title bar, to the display’s visible frame.
+Exercise real layout after redirects and manual resizing, and test display
+removal with synthetic frames whose origins differ from the main display.
+
 ## 2026-12-20: Check Tripwire's capture window as well as the display
 
 WebKit can treat a transparent window as hidden while the display is awake.

@@ -307,3 +307,64 @@ func verifiedEmptyRefusalSupportsBothPhraseDirections(mode: WatchMode) throws {
     #expect(try visit(initial).openChange == nil)
   }
 }
+
+@Test func pairedSignInEvidencePrecedesRefusalAndComparison() throws {
+  let url = "https://example.invalid"
+  var page = PageSnapshot(addressKey: "web://example.invalid", mode: .any)
+  func capture(_ control: AccountControl?, form: Bool? = false, path: String = "", status: Int = 200,
+               quality: Capture.Quality = .complete, text: String = "Synthetic") -> Capture {
+    var c = Capture.make(status: status, finalURL: url + path, rawText: text, rawImages: [], quality: quality)
+    c.auth = AuthEvidence(form: form, control: control)
+    return c
+  }
+  func evaluate(_ a: Capture, _ b: Capture? = nil) -> CheckDecision {
+    CheckEvaluator.evaluate(page, first: .loaded(a), second: .loaded(b ?? a), beganAt: Date(), failuresBeforeAlert: 1)
+  }
+  let denied = capture(nil, form: nil, status: 401, quality: .statusOnly)
+  #expect(evaluate(denied).outcome == .signInRequired(.unauthorized))
+  let guest = capture(.guest)
+  let member = capture(.member)
+  let absent = capture(.absent)
+  let login = capture(.absent, form: true)
+  let challenge = capture(nil, form: true, path: "/synthetic")
+  #expect(evaluate(challenge).outcome == .signInRequired(.form))
+  #expect(evaluate(login).outcome == .baselineCaptured(login))
+  #expect(evaluate(guest).outcome == .baselineCaptured(guest))
+  #expect(evaluate(login, challenge).outcome == .failed(kind: .unstable, detail: ""))
+  #expect(evaluate(denied, member).outcome == .failed(kind: .unstable, detail: ""))
+  #expect(evaluate(capture(nil, form: true, path: "/test", status: 0)).outcome == .failed(kind: .unstable, detail: ""))
+  #expect(member == guest)
+  #expect(try StoreJSON.decode(Capture.self, from: StoreJSON.encode(member)).auth.control == nil)
+  page.baseline = member
+  page.auth.learned = .member
+  #expect(evaluate(guest).outcome == .signInRequired(.guest))
+  #expect(evaluate(login).outcome == .signInRequired(.form))
+  #expect(evaluate(guest, member).outcome == .unchanged(rebaseline: nil))
+  #expect(evaluate(capture(.member, form: true)).outcome == .unchanged(rebaseline: nil))
+  page.cookieLoss = true
+  #expect(evaluate(absent).auth.possible)
+  #expect(!evaluate(capture(nil)).auth.possible)
+  #expect(!evaluate(capture(.absent, form: nil)).auth.possible)
+  #expect(!evaluate(capture(.absent, text: "")).auth.possible)
+  #expect(!evaluate(capture(.absent, path: "/other")).auth.possible)
+  #expect(evaluate(capture(.member, form: true)).outcome == .signInRequired(.form))
+  var missing = capture(nil, form: true, quality: .incomplete)
+  #expect(evaluate(missing).outcome == .failed(kind: .unstable, detail: "incomplete page"))
+  missing.auth.missingTarget = true
+  #expect(evaluate(missing, login).outcome == .signInRequired(.form))
+  page.auth.episode = .init(.form)
+  page.cookieLoss = false
+  for c in [absent, capture(nil), capture(.member, text: ""), capture(.member, path: "/third"), missing,
+            capture(.member, status: 403), capture(.member, form: nil)] {
+    #expect(evaluate(c).outcome == .signInRequired(.unverified))
+  }
+  #expect(evaluate(member, denied).outcome == .signInRequired(.unverified))
+  #expect(evaluate(member).outcome == .unchanged(rebaseline: nil))
+  page.baseline = capture(.member, path: "/old")
+  #expect(evaluate(member).outcome == .rebased(member, .returnedToAddress))
+  page.openChange = Difference()
+  guard case .failed(.unstable, let detail) = evaluate(member).outcome else { Issue.record("Open card must survive"); return }
+  #expect(detail == "the destination or response changed. Choose “Dismiss false alert” to keep the baseline. You can also mark the change as seen or start fresh")
+  page.options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: "Required"))
+  #expect(evaluate(capture(.member, text: "Required"), member).outcome == .signInRequired(.unverified))
+}

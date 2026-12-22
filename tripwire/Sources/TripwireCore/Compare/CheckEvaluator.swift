@@ -1,6 +1,8 @@
 import Foundation
 
 public struct PageSnapshot: Sendable {
+  public var auth = AuthState()
+  public var cookieLoss = false
   public var options = WatchOptions()
   public var lineRules = LineRuleState()
   public var addressKey: String
@@ -45,6 +47,7 @@ public struct PageSnapshot: Sendable {
 public enum FailureKind: String, Sendable { case network, timeout, unstable, redirected, http }
 public enum RebaseReason: Equatable, Sendable { case returnedToAddress, firstReadableText, refusalText, phraseUpgrade, previewUpgrade }
 public enum CheckOutcome: Equatable, Sendable {
+  case signInRequired(AuthReason)
   case baselineCaptured(Capture)
   case rebased(Capture, RebaseReason)
   case refusalContinues(Capture)
@@ -60,6 +63,7 @@ public struct CheckDecision: Equatable, Sendable {
   public var lineRules = LineRuleState()
   public var confirmation = ConfirmationState()
   public var diagnosticSample: Capture?
+  var auth = AuthAssessment()
   var disputed: Noise?
   var retrySplit = false
   public var observedURL: String?
@@ -75,6 +79,27 @@ public enum CheckEvaluator {
   public static let noiseGuardMinimumLines = 4
   public static let automaticNoiseLimit = 5_000
   public static func evaluate(
+    _ page: PageSnapshot, first: LoadResult, second: LoadResult?, beganAt: Date,
+    failuresBeforeAlert: Int
+  ) -> CheckDecision {
+    var page = page
+    let assessment = AuthAssessment.assess(page, first, second)
+    if let reason = assessment.blocked {
+      return CheckDecision(outcome: .signInRequired(reason), newNoise: Noise(),
+        postFailureAlert: false, postRecoveryNotice: false)
+    }
+    if page.auth.episode != nil {
+      page.confirmation = ConfirmationState()
+      page.pendingSince = nil
+      page.pendingLocationKey = nil
+    }
+    var result = ordinary(page, first: first, second: second, beganAt: beganAt,
+                          failuresBeforeAlert: failuresBeforeAlert)
+    result.auth = assessment
+    return result
+  }
+
+  private static func ordinary(
     _ page: PageSnapshot, first: LoadResult, second: LoadResult?, beganAt: Date,
     failuresBeforeAlert: Int
   ) -> CheckDecision {
@@ -135,14 +160,14 @@ public enum CheckEvaluator {
       rules.delivery = nil
       pair = nil
     }
-    if let baselineKey, landing != baselineKey && landing != page.addressKey {
+    if !page.allows(landing) {
       return fail(.redirected, b.finalURL)
     }
     if (b.isRefusal && baseline?.isRefusal == false)
       || (page.mode != .any && b.status >= 400 && !b.isRefusal) {
       return fail(.http, String(b.status))
     }
-    let protectedCard = "the destination or response changed. Mark the change as seen or start fresh"
+    let protectedCard = "the destination or response changed. Choose “Dismiss false alert” to keep the baseline. You can also mark the change as seen or start fresh"
     func statusOnly() -> CheckDecision {
       guard page.options.regions.watch == nil, page.options.regions.frames.isEmpty else {
         return fail(.unstable, "watched region unavailable")

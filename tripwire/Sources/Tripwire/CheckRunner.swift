@@ -12,6 +12,8 @@ import TripwireCore
   }
 }
 @MainActor final class CheckRunner {
+  typealias CookieReader = @MainActor (URL, @escaping @MainActor (Set<CookieIdentity>?) -> Void) -> Void
+  var readCookies: CookieReader?
   private let store: Store
   private let loader: any PageLoading
   private let effects: any CheckEffects
@@ -61,24 +63,49 @@ import TripwireCore
       second.cancel()
     }
   }
+  private func sample(_ url: URL) async -> Set<CookieIdentity>? {
+    guard url.scheme?.lowercased() == "https", let readCookies, !Task.isCancelled else { return nil }
+    let (stream, sink) = AsyncStream<Set<CookieIdentity>>.makeStream()
+    let deadline = ContinuousClock.now + .seconds(1)
+    let timeout = Task {
+      try? await Task.sleep(until: deadline, clock: .continuous)
+      sink.finish()
+    }
+    defer { timeout.cancel(); sink.finish() }
+    readCookies(url) { identities in
+      if ContinuousClock.now < deadline, let identities { sink.yield(identities) }
+      sink.finish()
+    }
+    var iterator = stream.makeAsyncIterator()
+    return await iterator.next()
+  }
+
   func check(_ page: PageRecord) async -> Bool {
     defer { activity?.checkEnded(page: page) }
     do {
       let rows = try store.noise(pageID: page.id)
-      let snapshot = page.snapshot(
+      var snapshot = page.snapshot(
         noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true))
       let beganAt = now()
       activity?.checkStage(.loading, page: page)
+      let before = await sample(page.url)
+      guard !Task.isCancelled else { return true }
       let (first, second) = await loadTwice(page.url, policy: CapturePolicy(snapshot))
       guard !Task.isCancelled else { return true }
       // Leave the page due for the scheduler's backoff, including any pending evidence.
       guard first != .obscured, second != .obscured else { return false }
+      let post = await sample(page.url)
+      guard !Task.isCancelled else { return true }
+      if let before, let post, let prior = store.cookieCandidates[page.id] {
+        snapshot.cookieLoss = !prior.isSubset(of: before.union(post))
+      }
       activity?.checkStage(.comparing, page: page)
       let threshold = try store.value(.failuresBeforeAlert)
       let decision = CheckEvaluator.evaluate(
         snapshot, first: first, second: second, beganAt: beganAt, failuresBeforeAlert: threshold)
+      guard !Task.isCancelled else { return true }
       if let after = try store.apply(
-        decision, to: page.id, expectedRevision: page.revision, at: now())
+        decision, to: page.id, expectedRevision: page.revision, at: now(), memberCookies: before == nil ? nil : post)
       {
         effects.checkFinished(before: page, after: after, decision: decision)
       }

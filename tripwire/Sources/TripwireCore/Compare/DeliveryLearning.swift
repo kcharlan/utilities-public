@@ -42,6 +42,7 @@ struct DeliveryProof: Sendable {
 
 // Live provenance is neither part of a stored capture nor its content identity.
 struct TransientDelivery: Equatable, Sendable {
+  var auth = AuthEvidence()
   var proof: DeliveryProof?
   static func == (_: Self, _: Self) -> Bool { true }
 }

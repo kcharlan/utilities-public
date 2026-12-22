@@ -82,6 +82,33 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case "/auth-one", "/auth-two":
+        status = "302 Found"
+        type = "text/html"
+        extra = "Location: /auth?mode=\(path.dropFirst())\r\n"
+        body = ""
+      case let route where route.hasPrefix("/auth"):
+        status = route == "/auth-denied" ? "401 Unauthorized" : "200 OK"
+        type = "text/html"
+        let password = "<input type=password autocomplete='section-synthetic current-password'>"
+        let submit = "<input form=login type=submit>"
+        let variants = [
+          "/auth-multiple": password + "<input hidden type=password>",
+          "/auth-register": password + "<input autocomplete=new-password>",
+          "/auth-disabled": "<fieldset disabled>" + password + "</fieldset>",
+          "/auth-hidden": "<div hidden>" + password + "</div>",
+          "/auth-bare": "<input type=password>",
+          "/auth-username": "<input autocomplete=username>"
+        ]
+        let action = route == "/auth-implicit" ? "<button form=login>Go</button>" : submit
+        let guest = route == "/auth-conflict" ? "<nav><button>Log in</button></nav>" : ""
+        let member = route == "/auth-framed" ? "" : "<header><a href='#' aria-label=' Log  OUT '>Go</a></header>"
+        body = """
+          <!doctype html><body>\(member)\(guest)<nav hidden><button>Log in</button></nav>
+          <iframe srcdoc='<header><button>Sign in</button></header>'></iframe>
+          <form id=login>\(variants[route] ?? password)</form>\(action)
+          <main>Available</main><aside hidden>Unavailable</aside><button>Sign in</button>
+          """
       case "/delivery", "/delivery-frame":
         status = "200 OK"
         type = "text/html"
@@ -375,6 +402,94 @@ final class FixtureServer: @unchecked Sendable {
     }
     return capture
   }
+  let limited = RegionRules(watch: "main", exclude: ["header", "form"])
+  let one = try await read("/auth-one", limited)
+  let two = try await read("/auth-two", limited)
+  guard one.auth.form == true, one.auth.control == .member, one.textLines == ["Available"],
+        two.auth.form == true, one.finalURL != two.finalURL else { throw NSError(domain: "auth flags", code: 1) }
+  var snapshot = PageSnapshot(addressKey: PageAddress.locationKey(url("/auth-one")), mode: .any)
+  func decision(_ first: Capture, _ second: Capture) -> CheckOutcome {
+    CheckEvaluator.evaluate(snapshot, first: .loaded(first), second: .loaded(second),
+      beganAt: Date(), failuresBeforeAlert: 1).outcome
+  }
+  guard case .failed = decision(one, two) else { throw NSError(domain: "different destinations", code: 1) }
+  snapshot.options = options(limited)
+  guard decision(one, two) == .signInRequired(.form) else { throw NSError(domain: "ignored queries", code: 1) }
+  for variant in ["multiple", "register", "disabled", "hidden", "bare", "username", "implicit"] {
+    let capture = try await read("/auth-" + variant, limited)
+    guard capture.auth.form == false else { throw NSError(domain: variant, code: 1) }
+  }
+  let framed = try await read("/auth-framed", limited)
+  let accountConflict = try await read("/auth-conflict", limited)
+  guard framed.auth.control == .absent, accountConflict.auth.control == nil else { throw NSError(domain: "account", code: 1) }
+  for route in ["/auth", "/auth-conflict"] {
+    let rules = RegionRules(watch: "#missing")
+    let policy = CapturePolicy(options: options(rules))
+    guard case .loaded(let missing) = await loader.load(url(route), policy: policy),
+          missing.quality == .incomplete, missing.auth.missingTarget, missing.auth.form == true,
+          missing.auth.control == nil else { throw NSError(domain: "stable missing target " + route, code: 1) }
+    snapshot.addressKey = PageAddress.locationKey(url(route))
+    snapshot.options = options(rules)
+    snapshot.auth.learned = .member
+    snapshot.cookieLoss = false
+    guard case .failed = decision(missing, missing) else { throw NSError(domain: "missing evidence", code: 1) }
+    snapshot.cookieLoss = true
+    guard decision(missing, missing) == .signInRequired(.form) else { throw NSError(domain: "cookie loss", code: 1) }
+  }
+  for rules in [RegionRules(watch: "aside"), .init(watch: "button"), .init(watch: "main", exclude: ["main"]),
+                .init(watch: "#missing", frames: ["#absent"])] {
+    guard case .loaded(let failed) = await loader.load(url("/auth"), policy: .init(options: options(rules))),
+          failed.quality == .incomplete, failed.auth.form == nil else { throw NSError(domain: "invalid auth region", code: 1) }
+  }
+  // Five ticks establish two post-sweep matches. Hold the sixth until
+  // extraction starts, or until after extraction when no sample is available.
+  for delayedForm: Bool? in [false, true, nil] {
+    var streakTicks = 0
+    var delayedSample: (@MainActor () -> Void)?
+    let gapLoader = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
+      tick: .milliseconds(50), stableTicks: 2, settleLimit: .seconds(2)),
+      evaluate: { _, script, callback in
+        if script.hasPrefix("window.scrollTo") {
+          streakTicks += 1
+          if streakTicks == 6 {
+            delayedSample = {
+              callback(["regionError": "Synthetic", "missingTarget": true, "form": delayedForm ?? false], nil)
+            }
+            return
+          }
+        } else if delayedForm != nil {
+          delayedSample?()
+        }
+        callback(["regionError": "Synthetic", "missingTarget": true, "form": true], nil)
+      })
+    let result = await gapLoader.load(url("/auth"), policy: .init(options: options(.init(watch: "#missing"))))
+    if delayedForm == nil { delayedSample?() }
+    let qualifies = delayedForm == true
+    guard case .loaded(let page) = result, page.quality == .incomplete, streakTicks == 6,
+          page.auth.form == (qualifies ? true : nil), page.auth.missingTarget == qualifies else {
+      throw NSError(domain: "late form sample, expected evidence: \(qualifies), ticks: \(streakTicks)", code: 1)
+    }
+  }
+  for interrupted in [false, true] {
+    var ticks = 0
+    let short = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
+      tick: .milliseconds(50), stableTicks: interrupted ? 2 : 100, settleLimit: .seconds(2)),
+      evaluate: { view, script, callback in
+        if script.hasPrefix("window.scrollTo") {
+          ticks += 1
+          if interrupted && ticks.isMultiple(of: 2) {
+            callback(["regionError": "Synthetic", "missingTarget": true, "form": false], nil)
+            return
+          }
+        }
+        PageLoader.evaluateScript(view, script, callback)
+      })
+    let result = await short.load(url("/auth"), policy: .init(options: options(.init(watch: "#missing"))))
+    guard case .loaded(let partial) = result,
+          ticks >= 5, partial.auth.form == nil, partial.quality == .incomplete else {
+      throw NSError(domain: "interrupted form streak \(interrupted), ticks \(ticks), \(result)", code: 1)
+    }
+  }
   let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-slots-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
@@ -608,7 +723,7 @@ final class FixtureServer: @unchecked Sendable {
 
 @MainActor func checkVisibility(_ url: URL, _ dataStore: WKWebsiteDataStore, _ timing: LoaderTiming) async throws {
   // Hide a real capture window between samples, or just as extraction starts.
-  for duringSweep in [true, false] {
+  for (duringSweep, missing) in [(true, false), (false, false), (true, true)] {
     var interrupted = false
     var sawHidden = false
     let loader = PageLoader(dataStore: dataStore, timing: timing, evaluate: { view, script, callback in
@@ -632,7 +747,9 @@ final class FixtureServer: @unchecked Sendable {
         PageLoader.evaluateScript(view, script, callback)
       }
     })
-    let result = await loader.load(url)
+    let rules = missing ? RegionRules(watch: "#missing") : RegionRules()
+    let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil, regions: rules)!
+    let result = await loader.load(url, policy: .init(options: options))
     guard interrupted, sawHidden else { throw NSError(domain: "fixture did not hide", code: 1) }
     guard result == .obscured else { throw NSError(domain: "expected obscured, got \(result)", code: 1) }
   }
@@ -715,6 +832,9 @@ final class FixtureServer: @unchecked Sendable {
   else { throw NSError(domain: "refusal", code: 1) }
   let failedExtraction = PageLoader(dataStore: dataStore, timing: timing,
     evaluate: { _, _, callback in callback(nil, NSError(domain: "synthetic extraction", code: 1)) })
+  guard case .loaded(let denied) = await failedExtraction.load(url("/auth-denied")),
+        denied.status == 401, denied.quality == .statusOnly, denied.auth.form == nil
+  else { throw NSError(domain: "unauthorized extraction", code: 1) }
   guard case .loaded(let fallback) = await failedExtraction.load(url("/refusal-body")),
     fallback.status == 403, fallback.quality == .statusOnly, fallback.textLines.isEmpty
   else { throw NSError(domain: "refusal extraction quality", code: 1) }
@@ -824,6 +944,9 @@ final class FixtureServer: @unchecked Sendable {
         callback(nil, NSError(domain: "failed after settle deadline", code: 1))
       }
     })
+  guard case .loaded(let deniedPartial) = await refusedDeadline.load(url("/auth-denied")),
+        deniedPartial.quality == .incomplete, deniedPartial.auth.form == nil
+  else { throw NSError(domain: "unsettled unauthorized", code: 1) }
   guard case .loaded(let partial) = await refusedDeadline.load(url("/refusal-body")),
     partial.quality == .incomplete else { throw NSError(domain: "unsettled refusal", code: 1) }
   guard case .failed(.timeout) = await loader.load(url("/hang")) else {

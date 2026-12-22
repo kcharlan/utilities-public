@@ -61,12 +61,19 @@ import WebKit
   let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { NoLoad() }, dataStore: dataStore,
     makeBrowser: { page, data, appearance, closed in
       BrowserWindowController(page: page, dataStore: data, appearance: appearance, load: { _, _ in }, closed: closed)
-    }, presentBrowser: { browser = $0 }, presentConsoleWindow: { _ in consolePresentations += 1 }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+    }, presentBrowser: { controller, _ in browser = controller }, presentConsoleWindow: { _ in consolePresentations += 1 }, eventSources: [], beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
   delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
   defer { delegate.applicationWillTerminate(Notification(name: .init("test"))) }
   let store = try #require(delegate.store)
   let model = try #require(delegate.model)
   let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid")), mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  var capture = Capture.make(status: 200, finalURL: page.url.absoluteString, rawText: "Synthetic", rawImages: [])
+  capture.auth = AuthEvidence(form: false, control: .member)
+  let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+    first: .loaded(capture), second: .loaded(capture), beganAt: Date(), failuresBeforeAlert: 1)
+  let key = try #require(CookieIdentity(name: "Synthetic", domain: "example.invalid", path: "/",
+    secure: true, httpOnly: true, expires: nil, at: Date(), url: page.url))
+  _ = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: Date(), memberCookies: [key])
   try model.reload()
   await model.openBrowser?(page)
   #expect(model.sessionPaused && !model.sessionBusy)
@@ -91,6 +98,9 @@ import WebKit
   #expect(try store.page(page.id)?.revision == page.revision + 1)
   model.closeBrowsers?()
   #expect(!model.sessionPaused)
+  #expect(store.cookieCandidates[page.id] == [key])
+  await model.clearSignInData()
+  #expect(store.cookieCandidates.isEmpty)
 }
 
 @MainActor @Test func malformedFuturePageDoesNotPreventHealthyDueCheck() async throws {
@@ -390,4 +400,68 @@ import WebKit
   #expect(service.scheduled == ["test"])
   #expect(service.requests.map(\.content.title) == ["Couldn't check Synthetic"])
   #expect(try store.noticeHeads().first?.accepted == true)
+}
+
+@MainActor @Test(arguments: ["reset", "delete", "pause", "recover", "open"])
+func authActionsValidateAfterDrain(_ mutation: String) async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-auth-session-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let paths = TripwirePaths(home: home)
+  let store = try Store.open(paths.database, mode: .readWrite)
+  let now = Date().addingTimeInterval(-60)
+  let watch = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://example.invalid/watched")),
+                                mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let other = try store.addPage(name: "Other", url: #require(URL(string: "http://example.invalid/other")),
+                                mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  func check(_ status: Int) throws {
+    let page = try #require(try store.page(watch.id))
+    var capture = Capture.make(status: status, finalURL: page.url.absoluteString, rawText: "Synthetic", rawImages: [])
+    capture.auth = AuthEvidence(form: false, control: .member)
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+      first: .loaded(capture), second: .loaded(capture), beganAt: now, failuresBeforeAlert: 1)
+    _ = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now)
+  }
+  try check(401)
+  let head = try #require(try store.noticeHead(watch.id, channel: "auth"))
+  let loader = TwoPageGate()
+  var shown = 0
+  let delegate = AppDelegate(paths: paths, makeLoader: { loader }, dataStore: .nonPersistent(),
+    makeBrowser: { page, data, appearance, closed in
+      BrowserWindowController(page: page, dataStore: data, appearance: appearance, load: { _, _ in }, closed: closed)
+    }, presentBrowser: { _, _ in shown += 1 }, eventSources: [], secondLoadDelay: .zero,
+    beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Unexpected failure") })
+  delegate.applicationDidFinishLaunching(Notification(name: .init("test")))
+  defer { loader.releaseAll(); delegate.applicationWillTerminate(Notification(name: .init("test"))) }
+  let model = try #require(delegate.model)
+  let open = try #require(model.openAuthBrowser)
+  for _ in 0..<3000 where loader.gates["other"]?.count != 2 { await Task.yield() }
+  try #require(loader.gates["other"]?.count == 2)
+  let opening = Task { try await open(watch.id, head.id, head.episode) }
+  for _ in 0..<3000 where !model.sessionBusy { await Task.yield() }
+  try #require(model.sessionBusy)
+  let busy = try await open(watch.id, head.id, head.episode)
+  #expect(busy == .rejected)
+  switch mutation {
+  case "reset": try store.resetBaseline(pageID: watch.id, at: now)
+  case "delete": try store.deletePage(pageID: watch.id)
+  case "pause": try store.setPaused(true, pageID: watch.id, at: now)
+  case "recover": try check(200)
+  default: break
+  }
+  loader.releaseAll()
+  let result = try await opening.value
+  if mutation == "open" {
+    #expect(result == .opened && shown == 1)
+    let stale = try await open(watch.id, head.id, "obsolete")
+    #expect(stale == .rejected && shown == 1)
+    let second = try await open(watch.id, head.id, head.episode)
+    #expect(second == .opened && shown == 2)
+    #expect(try store.page(other.id)?.revision == other.revision + 1)
+  } else {
+    #expect(result == .rejected && shown == 0)
+    #expect(try store.page(other.id)?.revision == other.revision)
+  }
+  #expect(!model.sessionBusy)
 }
