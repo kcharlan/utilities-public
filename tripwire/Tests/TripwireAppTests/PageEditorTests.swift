@@ -1,5 +1,6 @@
 import Foundation
 import SQLite3
+import SwiftUI
 import Testing
 import TripwireCore
 @testable import Tripwire
@@ -104,14 +105,164 @@ import TripwireCore
 
 @MainActor @Test func previewValidatesCSSWithoutSavingDraft() async throws {
   var draft = PageDraft(name: "Synthetic", address: "https://example.invalid", mode: .any, phrase: "",
-    interval: nil, watch: #"[data-label="quoted ' row"]"#, frames: "iframe\n #inner ", exclusions: ".slot\n.slot p")
+    interval: nil, regions: .init(watch: #"[data-label="quoted ' row"]"#, frames: ["iframe", "#inner"], exclude: [".slot", ".slot p"]))
   #expect(try await draft.selectorError() == nil)
   let record = try draft.preview(at: Date(timeIntervalSince1970: 10))
   #expect(record.id == -1 && record.options.regions.frames == ["iframe", "#inner"])
   #expect(record.options.regions.exclude == [".slot", ".slot p"])
-  draft.exclusions = "body"
+  draft.regions.exclusions[0].selector = "body"
   #expect(try await draft.selectorError() != nil)
-  draft.exclusions = ".slot"
-  draft.watch = "]; throw new Error('invalid')"
+  draft.regions.exclusions[0].selector = ".slot"
+  draft.regions.watches[0].selector = "]; throw new Error('invalid')"
   #expect(try await draft.selectorError() != nil)
+}
+
+@MainActor @Test func scopeProofChecksStoredAccessAfterConflictAndBeforeWrites() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-proof-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  let now = Date()
+  let owner = UUID()
+  var draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid", mode: .any,
+    phrase: "", interval: nil, regions: .init(scope: .selectedRegions))
+  #expect(throws: PageDraftError.regions) { try draft.validate() }
+  #expect(try draft.transport(at: now).options.regions == RegionRules())
+  draft.regions.exclusions = [.init(selector: ".promo,.slot")]
+  #expect(throws: RegionValidationError.stale) { try draft.save(store: store, pageID: nil, at: now) }
+  let proof = RegionProof(owner: owner, generation: 7, draft: try draft.preview(at: now), saved: nil, store: store)
+  func save(_ original: PageRecord?, _ proof: RegionProof?, _ generation: Int = 7) throws -> Int64 {
+    try draft.save(store: store, pageID: original?.id, original: original, owner: owner,
+      generation: generation, proof: proof, at: now)
+  }
+  #expect(throws: RegionValidationError.stale) { try save(nil, proof, 8) }
+  draft.address += "/other"
+  #expect(throws: RegionValidationError.stale) { try save(nil, proof) }
+  draft.address = "https://fixture.invalid"
+  let id = try save(nil, proof)
+  let original = try #require(try store.page(id))
+  draft.regions.scope = .entirePage
+  _ = try save(original, nil)
+  var dormant = try #require(try Store.open(db, mode: .readWriteExisting).page(id))
+  #expect(dormant.options.regions == draft.regions)
+  draft.regions.scope = .selectedRegions
+  #expect(throws: RegionValidationError.stale) { try save(dormant, nil) }
+  let second = RegionProof(owner: owner, generation: 7, draft: try draft.preview(at: now), saved: dormant, store: store)
+  try store.requestCheck(pageID: id, at: now.addingTimeInterval(100))
+  var handle: OpaquePointer?
+  try #require(sqlite3_open(db.path, &handle) == SQLITE_OK)
+  defer { sqlite3_close(handle) }
+  let abort = "CREATE TRIGGER reject_scope BEFORE UPDATE OF revision ON pages BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END"
+  try #require(sqlite3_exec(handle, abort, nil, nil, nil) == SQLITE_OK)
+  #expect(throws: StoreError.self) { try save(dormant, second) }
+  #expect(try store.page(id)?.options == dormant.options)
+  try #require(sqlite3_exec(handle, "DROP TRIGGER reject_scope", nil, nil, nil) == SQLITE_OK)
+  _ = try save(dormant, second)
+  #expect(throws: RegionValidationError.conflict) { try save(dormant, nil, 10) }
+  let selected = try #require(try store.page(id))
+  draft.regions = .init()
+  _ = try save(selected, nil)
+  dormant = try #require(try Store.open(db, mode: .readWriteExisting).page(id))
+  #expect(dormant.options.regions.empty)
+  draft.regions = .init(watch: "main")
+  let third = RegionProof(owner: owner, generation: 7, draft: try draft.preview(at: now), saved: dormant, store: store)
+  let sample = Capture.make(status: 200, finalURL: draft.address + "/redirect", rawText: "Synthetic", rawImages: [])
+  let decision = CheckEvaluator.evaluate(dormant.snapshot(noise: .init(), userNoise: .init()),
+    first: .loaded(sample), second: .loaded(sample), beganAt: now, failuresBeforeAlert: 3)
+  _ = try store.apply(decision, to: id, expectedRevision: dormant.revision, at: now)
+  #expect(throws: RegionValidationError.stale) { try save(dormant, third) }
+  #expect(try store.page(id)?.baseline != nil)
+  try store.deletePage(pageID: id)
+  #expect(throws: RegionValidationError.conflict) { try save(dormant, third) }
+}
+
+@Test func selectionModesAndInactiveExclusionMultiplicity() throws {
+  for mode in [WatchMode.any, .textAppears, .textDisappears] {
+    var draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid", mode: mode,
+      phrase: "needle", interval: nil)
+    for global in [true, false] {
+      let row = RegionRules.Entry(selector: ".one, .two", global: global)
+      draft.regions = .init(scope: .selectedRegions, exclusions: [row])
+      let rules = try draft.validate().3.effectiveRegions
+      #expect(rules == draft.regions)
+      let map = RegionEvidence(watches: ["body"], exclusions: ["empty"], active: [false])
+      #expect(try map.compare(map, rules: rules, saved: rules) == [1])
+      #expect(throws: RegionValidationError.self) { try map.compare(map, rules: rules, saved: nil) }
+      let two = RegionEvidence(watches: ["body"], exclusions: ["empty","empty"], active: [false,false])
+      draft.regions.exclusions.append(row)
+      #expect(throws: RegionValidationError.self) { try two.compare(two, rules: draft.regions, saved: rules) }
+      draft.regions.scope = .entirePage
+      #expect(try draft.validate().3.effectiveRegions == RegionRules())
+      #expect(try draft.validate().3.regions.exclusions == [row,row])
+    }
+  }
+}
+
+@MainActor @Test func sheetRestoresRulesByURLAndAdvancedEditsOnlyOneGeneratedRow() throws {
+  let first = "https://fixture.invalid/first"
+  let second = "https://fixture.invalid/second"
+  let row = RegionRules.Entry(selector: "#list", frames: ["iframe"],
+    signatures: [.init(localName: "iframe", role: "absent"), .init(localName: "main", role: "main")])
+  let original = RegionRules(scope: .selectedRegions, watches: [row], exclusions: [row])
+  var drafts = RegionDrafts(nil)
+  drafts[first] = original
+  drafts["https://"] = original
+  #expect(drafts["https://"].empty && drafts[second].scope == .entirePage)
+  drafts[second] = .init(exclude: [".banner"])
+  #expect(drafts[" \(first) "] == original)
+  let watched = Binding(get: { drafts[first].watches }, set: { drafts[first].watches = $0 })
+  let excluded = Binding(get: { drafts[first].exclusions }, set: { drafts[first].exclusions = $0 })
+  AdvancedRegions.editing(watched, at: 0).wrappedValue.selector = ".first, .second"
+  #expect(drafts[first].watches.first == .init(selector: ".first, .second", frames: ["iframe"]))
+  #expect(drafts[first].exclusions == [row])
+  AdvancedRegions.editing(excluded, at: 0).wrappedValue.frames = ["#new"]
+  #expect(drafts[first].exclusions.first == .init(selector: "#list", frames: ["#new"]))
+  #expect(drafts[second] == .init(exclude: [".banner"]))
+}
+
+@MainActor @Test func previewDistinguishesTextAndImageAtSameIndex() {
+  let capture = Capture.make(status: 200, finalURL: "https://fixture.invalid",
+    rawText: "Synthetic", rawImages: ["https://fixture.invalid/placeholder"])
+  let preview = RegionPreview(capture: capture, policy: .init(), close: {})
+  let rows = preview.rows(in: 0)
+  #expect(rows == [.line(0), .image(0)] && Set(rows).count == 2)
+  #expect(RegionPreview.counts(rows) == "1 line · 1 image")
+  #expect(RegionPreview.counts([]) == "0 lines · 0 images")
+}
+
+@MainActor @Test func liveProofExpiresIndependentlyForCookieLossAndNewEpisode() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-proof-access-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(), owner = UUID()
+  let url = try #require(URL(string: "https://fixture.invalid/"))
+  var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+  let draft = PageDraft(name: page.name, address: url.absoluteString, mode: .any,
+    phrase: "", interval: nil, regions: .init(watch: "#list"))
+  let key = try #require(CookieIdentity(name: "synthetic", domain: "fixture.invalid", path: "/",
+    secure: true, httpOnly: true, expires: nil, at: now, url: url))
+  func observe(_ status: Int) throws -> PageRecord {
+    var sample = Capture.make(status: status, finalURL: url.absoluteString, rawText: "Synthetic", rawImages: [])
+    sample.auth = AuthEvidence(form: false, control: .member)
+    let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+      first: .loaded(sample), second: .loaded(sample), beganAt: now, failuresBeforeAlert: 3)
+    return try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now, memberCookies: [key]))
+  }
+  page = try observe(200)
+  let record = try draft.preview(at: now)
+  let before = RegionProof(owner: owner, generation: 1, draft: record, saved: page, store: store)
+  #expect(before.access?.cookies == [key])
+  store.forgetCookies()
+  #expect(throws: RegionValidationError.stale) {
+    try draft.save(store: store, pageID: page.id, original: page, owner: owner, generation: 1, proof: before, at: now)
+  }
+  let after = RegionProof(owner: owner, generation: 1, draft: record, saved: page, store: store)
+  let blocked = try observe(401)
+  #expect(blocked.auth.episode != nil && blocked.auth.learned == page.auth.learned && blocked.baseline == page.baseline)
+  #expect(store.cookieCandidates[page.id] == nil)
+  #expect(throws: RegionValidationError.stale) {
+    try draft.save(store: store, pageID: page.id, original: page, owner: owner, generation: 1, proof: after, at: now)
+  }
 }

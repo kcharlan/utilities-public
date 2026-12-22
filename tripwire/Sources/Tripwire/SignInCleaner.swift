@@ -11,6 +11,8 @@ enum AuthOpenResult { case opened, rejected, cancelled }
   private let preflight: () throws -> Void
   private let hasWindows: () -> Bool
   private let stateChanged: (Bool, Bool) -> Void
+  private(set) var generation = 0
+  var idle: Bool { !busy && !terminated }
   private var busy = false
   private var terminated = false
 
@@ -28,8 +30,8 @@ enum AuthOpenResult { case opened, rejected, cancelled }
 
   func open(_ makeBrowser: () -> Void) async throws {
     guard !busy, !terminated else { return }
-    if hasWindows() { makeBrowser(); return }
-    try await access { try preflight(); makeBrowser() }
+    if hasWindows() { generation += 1; makeBrowser(); return }
+    try await access { generation += 1; try preflight(); makeBrowser() }
   }
 
   func open(validate: () throws -> PageRecord?, present: (PageRecord) -> Void) async throws -> AuthOpenResult {
@@ -37,6 +39,7 @@ enum AuthOpenResult { case opened, rejected, cancelled }
     guard !busy else { return .rejected }
     if hasWindows() {
       guard let page = try validate() else { return .rejected }
+      generation += 1
       present(page)
       return .opened
     }
@@ -44,6 +47,7 @@ enum AuthOpenResult { case opened, rejected, cancelled }
     try await access {
       guard !Task.isCancelled else { return }
       guard let page = try validate() else { result = .rejected; return }
+      generation += 1
       try preflight()
       present(page)
       result = .opened
@@ -53,6 +57,7 @@ enum AuthOpenResult { case opened, rejected, cancelled }
 
   func clear() async throws {
     try await access {
+      generation += 1
       try preflight()
       closeWindows()
       try await clearData()

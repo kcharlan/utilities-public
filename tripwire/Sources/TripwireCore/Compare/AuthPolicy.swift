@@ -88,7 +88,7 @@ struct AuthAssessment: Equatable, Sendable {
       return capture.quality == .incomplete && capture.auth.missingTarget
     }
     let forms = qualifies(a) && qualifies(b)
-    let moved = landing != (page.baseline?.locationKey(options: page.options) ?? page.addressKey)
+    let moved = landing != (page.referenceLocation ?? page.addressKey)
     let lostMember = learned == .member && (control == .absent || control == .guest)
     if forms && (moved || (learned != nil && (page.cookieLoss || lostMember))) {
       return Self(blocked: .form)
@@ -111,7 +111,8 @@ struct AuthAssessment: Equatable, Sendable {
 }
 
 extension PageSnapshot {
+  var referenceLocation: String? { baseline?.locationKey(options: options) ?? retainedLocation }
   func allows(_ landing: String) -> Bool {
-    baseline == nil || baseline?.locationKey(options: options) == landing || landing == addressKey
+    referenceLocation == nil || referenceLocation == landing || landing == addressKey
   }
 }

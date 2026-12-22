@@ -2,6 +2,7 @@ import Foundation
 
 extension Store {
   struct Observation: Codable {
+    var retainedLocation: String?
     var auth: AuthState?
     var learning: NoiseLearning?
     var lineRules: LineRuleState?
@@ -185,7 +186,8 @@ extension Store {
       }
       switch decision.outcome {
       case .baselineCaptured(let saved), .rebased(let saved, _), .refusalContinues(let saved), .unchanged(.some(let saved)):
-        let moved = p.baseline?.locationKey(options: p.options) != saved.locationKey(options: p.options)
+        let moved = p.accessLocation != saved.locationKey(options: p.options)
+        state.retainedLocation = nil
         if moved { resetHistory(&state, pageID: pageID, moved: true) }
         else if case .rebased = decision.outcome { resetHistory(&state, pageID: pageID, moved: false) }
         if state.lineRules?.delivery?.matches(saved, options: p.options) == false {

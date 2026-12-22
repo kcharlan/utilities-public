@@ -52,7 +52,7 @@ extension Store {
             change?.difference.validRegions(count) != false, observation.confirmation.validRegions(count)
       else { throw StoreError.invalidData("Invalid region indices") }
       return PageRecord(
-        auth: observation.auth ?? .init(),
+        retainedLocation: observation.retainedLocation, auth: observation.auth ?? .init(),
         id: Int64(r.int(0)), name: r.text(1), url: url, mode: mode, phrase: r.optionalText(4),
         intervalSeconds: r.optionalInt(5), paused: r.bool(6), revision: r.int(7),
         createdAt: r.date(8), lastCheckAt: r.optionalDate(9), nextCheckAt: r.optionalDate(10),
@@ -176,10 +176,14 @@ extension Store {
 extension Store {
   public func updatePage(
     pageID: Int64, name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?,
-    options: WatchOptions? = nil, at now: Date
+    options: WatchOptions? = nil, original: PageRecord? = nil,
+    validate: (PageRecord) throws -> Void = { _ in }, at now: Date
   ) throws {
     try transaction {
-      guard let p = try page(pageID) else { return }
+      let current = try page(pageID)
+      if let original, current?.sameEditorFields(original) != true { throw RegionValidationError.conflict }
+      guard let p = current else { return }
+      try validate(p)
       let addressChanged = p.url != url
       let policy = options ?? p.options
       let reset = addressChanged || p.mode != mode || p.phrase != phrase || !p.options.sameEffectiveDefinition(as: policy)
@@ -191,8 +195,12 @@ extension Store {
           .integer(intervalSeconds), .int(pageID),
         ])
       if reset {
-        pendingCookies[pageID] = []
-        try run("DELETE FROM observations WHERE page_id=?", [.int(pageID)])
+        if p.keepsAccess(url: url, mode: mode, phrase: phrase, options: policy) {
+          try saveObservation(pageID, Observation(retainedLocation: p.accessLocation, auth: p.auth))
+        } else {
+          pendingCookies[pageID] = []
+          try run("DELETE FROM observations WHERE page_id=?", [.int(pageID)])
+        }
         try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
         try run(
           "UPDATE pages SET revision=revision+1,automatic_noise_location_key=NULL,explicit_request=0,pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=1 THEN NULL ELSE ? END WHERE id=?",
@@ -517,6 +525,7 @@ extension Store {
       try invalidateNoise(pageID, at: now)
       var state = try observation(pageID)
       state.learning = nil
+      state.retainedLocation = nil
       state.auth = nil
       pendingCookies[pageID] = []
       state.lineRules?.delivery = nil

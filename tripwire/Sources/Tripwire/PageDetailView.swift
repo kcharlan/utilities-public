@@ -148,7 +148,7 @@ struct PageDetailView: View {
   func acknowledge() { model.acknowledge(page.id) }
   var regionDescription: String? {
     let rules = page.options.effectiveRegions
-    guard rules != RegionRules() else { return nil }
+    guard rules.scope == .selectedRegions else { return "Entire page" }
     func path(_ entry: RegionRules.Entry) -> String {
       (entry.frames + [entry.selector ?? "Whole document"]).joined(separator: " → ")
     }
@@ -156,7 +156,7 @@ struct PageDetailView: View {
       (rules.watches.count > 1 ? "Region \(i + 1) · " : "") + path(row)
     }
     if rows.isEmpty { rows.append("Whole document") }
-    return (rows + rules.exclusions.map { "Exclude " + path($0) }).joined(separator: "\n")
+    return ([rules.summary] + rows + rules.exclusions.map { ($0.global ? "Exclude everywhere " : "Exclude ") + path($0) }).joined(separator: "\n")
   }
   var modeDescription: String {
     switch page.mode {

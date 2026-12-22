@@ -76,12 +76,23 @@ import WebKit
     self.quit = quit
     self.reportFailure = reportFailure
   }
-  private func showBrowser(_ page: PageRecord, _ dataStore: WKWebsiteDataStore, _ appearance: Appearance) {
-    let browser = makeBrowser(page, dataStore, appearance) { [weak self] browser in
+  private func showBrowser(_ page: PageRecord, _ dataStore: WKWebsiteDataStore, _ appearance: Appearance,
+                           editor: RegionEditor? = nil) {
+    let closed: (BrowserWindowController) -> Void = { [weak self] browser in
       self?.browsers.removeAll { $0 === browser }
       self?.session?.windowsChanged()
     }
-    if page.id == PageRecord.previewID { browser.enablePreview() }
+    let browser: BrowserWindowController
+    if let editor {
+      browser = BrowserWindowController(page: page, dataStore: dataStore, appearance: appearance, editor: editor, closed: closed)
+      editor.runner = runner
+      editor.store = store
+      editor.exclusiveGeneration = { [weak self, weak browser] in
+        guard let self, browsers.count == 1, browsers.first === browser, session?.idle == true else { return nil }
+        return session?.generation
+      }
+    } else { browser = makeBrowser(page, dataStore, appearance, closed) }
+    if editor == nil && page.id == PageRecord.previewID { browser.enablePreview() }
     browsers.append(browser)
     presentBrowser(browser, console?.window?.screen)
   }
@@ -154,6 +165,25 @@ import WebKit
           model?.sessionPaused = paused
         })
         self.session = session
+        model.idleGeneration = { session.idle ? session.generation : nil }
+        model.editRegions = { [weak self, weak model] request in
+          guard let self, let model, !model.clearing, !model.sessionBusy, request.active else {
+            request.finish(error: "Browser busy. Try again.")
+            return
+          }
+          do {
+            let result = try await session.open(validate: {
+              guard request.active, !model.clearing,
+                !self.browsers.contains(where: { $0.editor?.request.owner == request.owner }) else { return nil }
+              return try request.draft.transport(at: Date())
+            }, present: { page in
+              self.showBrowser(page, dataStore, model.appearance,
+                editor: RegionEditor(request: request, loader: PageLoader(dataStore: dataStore)))
+            })
+            if case .opened = result { return }
+            request.finish(error: "Browser unavailable. Wait and try again.")
+          } catch { request.finish(error: error.localizedDescription) }
+        }
         model.openBrowser = { [weak self, weak model] page in
           guard let self, let model else { return }
           do { try await session.open { self.showBrowser(page, dataStore, model.appearance) } }

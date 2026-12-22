@@ -1,6 +1,7 @@
 import Foundation
 
 public struct PageSnapshot: Sendable {
+  public var retainedLocation: String?
   public var auth = AuthState()
   public var cookieLoss = false
   public var options = WatchOptions()

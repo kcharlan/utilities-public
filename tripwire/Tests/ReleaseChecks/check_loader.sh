@@ -8,7 +8,11 @@ scratch=$(cd "$scratch" && pwd -P)
 trap 'status=$?; rm -r -- "$scratch" || status=1; exit "$status"' EXIT
 mkdir -p "$scratch/package/Sources/TripwireCore" "$scratch/package/Sources/Loader" "$scratch/home" "$scratch/tmp" "$scratch/protected" "$scratch/Loader.app/Contents/MacOS"
 cp -R "$project_dir/Sources/TripwireCore/." "$scratch/package/Sources/TripwireCore/"
-cp "$project_dir/Sources/Tripwire/PageLoader.swift" "$project_dir/Tests/LoaderChecks/main.swift" "$scratch/package/Sources/Loader/"
+for source in "$project_dir"/Sources/Tripwire/*.swift; do
+  case "${source##*/}" in TripwireMain.swift|AppDelegate.swift|ApplicationMenu.swift) continue ;; esac
+  cp "$source" "$scratch/package/Sources/Loader/"
+done
+cp "$project_dir/Tests/LoaderChecks/main.swift" "$scratch/package/Sources/Loader/"
 cat > "$scratch/package/Package.swift" <<'SWIFT'
 // swift-tools-version: 6.0
 import PackageDescription

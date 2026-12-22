@@ -109,6 +109,10 @@ final class FixtureServer: @unchecked Sendable {
           <form id=login>\(variants[route] ?? password)</form>\(action)
           <main>Available</main><aside hidden>Unavailable</aside><button>Sign in</button>
           """
+      case let route where route.hasPrefix("/rotating-promo?"):
+        status = "200 OK"
+        type = "text/html"
+        body = "<!doctype html><body>Promotion</body>"
       case "/delivery", "/delivery-frame":
         status = "200 OK"
         type = "text/html"
@@ -361,6 +365,84 @@ final class FixtureServer: @unchecked Sendable {
     return unexpected
   }
 }
+
+@MainActor func regionDone(_ server: FixtureServer, port: UInt16) async throws {
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-editor-done-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let previousRequests = server.servedPaths().count
+  let draft = PageDraft(name: "Synthetic", address: "http://127.0.0.1:\(port)/delivery", mode: .textAppears,
+    phrase: "Absent", interval: nil, regions: .init(watch: "main"))
+  let owner = UUID()
+  var returned: RegionRequest.Edit?
+  var completions = 0
+  let request = RegionRequest(draft: draft, owner: owner, original: nil) { edit, _ in
+    returned = edit
+    completions += 1
+  }
+  let data = WKWebsiteDataStore.nonPersistent()
+  let loader = PageLoader(dataStore: data, timing: .init(navigationTimeout: .seconds(4), tick: .milliseconds(70),
+    stableTicks: 2, settleLimit: .seconds(3)))
+  let editor = RegionEditor(request: request, loader: loader)
+  editor.runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
+    reportFailure: { _ in preconditionFailure("Unexpected check failure") })
+  editor.store = store
+  editor.exclusiveGeneration = { 9 }
+  let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
+    appearance: .system, editor: editor, closed: { _ in })
+  defer { browser.window.close() }
+  func loaded() async throws {
+    for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
+    guard editor.ready, editor.status == 200 else { throw NSError(domain: "Editor not ready: \(editor.message)", code: 1) }
+  }
+  browser.show()
+  browser.window.orderFrontRegardless()
+  try await loaded()
+  _ = try await editor.evaluate("window.__tripwireWasHidden=true;({})")
+  editor.done()
+  await editor.operation?.value
+  guard editor.message.contains("Retry") && returned == nil else { throw NSError(domain: "Hidden editor yielded proof or omitted Retry", code: 1) }
+  editor.retry()
+  try await loaded()
+  editor.done()
+  let cancelled = editor.operation
+  guard editor.locked && !browser.webView.acceptsFirstResponder else { throw NSError(domain: "Verification failed to lock picking", code: 1) }
+  let originalURL = browser.webView.url
+  browser.webView.load(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/final")!))
+  await cancelled?.value
+  guard browser.webView.url == originalURL, editor.message.contains("Navigation interrupted") else {
+    throw NSError(domain: "Main frame navigation escaped verification lock: \(editor.message)", code: 1)
+  }
+  guard !editor.locked && completions == 0 else { throw NSError(domain: "Navigation did not cancel verification", code: 1) }
+  editor.retry()
+  try await loaded()
+  let beforeRotation = server.servedPaths().count
+  editor.done()
+  let validating = editor.operation
+  _ = try await editor.evaluate("""
+    (() => {
+      const frame=document.createElement('iframe');
+      let serial=0;
+      const rotate=()=>{frame.src='/rotating-promo?turn='+serial++;};
+      rotate();
+      document.body.appendChild(frame);
+      window.setInterval(rotate,60);
+      return {};
+    })()
+    """)
+  await validating?.value
+  guard server.servedPaths().dropFirst(beforeRotation).filter({ $0.hasPrefix("/rotating-promo?") }).count >= 2 else {
+    throw NSError(domain: "Expected rotating frame loads during validation: \(editor.message)", code: 1)
+  }
+  guard let proof = returned?.proof else { throw NSError(domain: "Editor proof missing: \(editor.message)", code: 1) }
+  guard completions == 1 && proof.generation == 9 && proof.owner == owner else { throw NSError(domain: "Wrong owner or duplicate completion", code: 1) }
+  guard try store.pages().isEmpty else { throw NSError(domain: "Editor wrote before Save", code: 1) }
+  guard server.servedPaths().dropFirst(previousRequests).filter({ $0 == "/delivery" }).count >= 4 else { throw NSError(domain: "Expected a separate verification load", code: 1) }
+  _ = try draft.save(store: store, pageID: nil, owner: owner, generation: 9, proof: proof, at: Date())
+  guard try store.pages().count == 1 else { throw NSError(domain: "Verified Save failed", code: 1) }
+}
+
 @MainActor func mainCPU() throws -> Int64 {
   var info = thread_basic_info()
   var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.stride)
@@ -483,7 +565,8 @@ final class FixtureServer: @unchecked Sendable {
     let qualifies = delayedForm == true
     guard case .loaded(let page) = result, page.quality == .incomplete, streakTicks == 6,
           page.auth.form == (qualifies ? true : nil), page.auth.missingTarget == qualifies else {
-      throw NSError(domain: "late form sample, expected evidence: \(qualifies), ticks: \(streakTicks)", code: 1)
+      let sample = delayedForm.map { String($0) } ?? "unavailable"
+      throw NSError(domain: "late form sample \(sample), expected evidence: \(qualifies), ticks: \(streakTicks), result: \(result)", code: 1)
     }
   }
   var changingTicks = 0
@@ -576,6 +659,50 @@ final class FixtureServer: @unchecked Sendable {
   guard conflict.textLines == [destination, "Intro", "Deliver to: Synthetic"], !conflict.hasDeliveryProof else {
     throw NSError(domain: "malformed delivery label in frame", code: 1)
   }
+  let pickerTest = RegionRules.picker + RegionRules.generator + """
+    const target = document.querySelector('iframe').contentDocument.querySelector('a');
+    const r = rectangle(target);
+    if (!r.length || hit(r[0]+r[2]/2,r[1]+r[3]/2,false)!==target) throw Error('Scaled hit missed.');
+    const row=generate(target);
+    if (row.entry.selector!=='a.good' || row.entry.frames[0]!=='#outer') throw Error('Unsafe selector.');
+    target.className='hidden unstable123';
+    target.setAttribute('role','invalid');
+    if (generate(target).entry) throw Error('Unsupported endpoint.');
+    target.remove();
+    try { node(row.id); } catch { return true; }
+    return false;
+    """
+  preview.pageZoom = 1.25
+  let picked = try await preview.evaluateJavaScript("""
+    (() => {
+      document.body.innerHTML='<div style="height:140px"></div><iframe id="outer" style="width:250px;height:120px;border:6px solid;transform:scale(.8)"></iframe><div style="height:900px"></div>';
+      const child=document.querySelector('iframe').contentDocument;
+      child.body.innerHTML='<div style="height:80px"></div><a class="active good bad123">Row</a><div style="height:900px"></div>';
+      window.scrollTo(0,100);
+      child.defaultView.scrollTo(0,60);
+      return \(RegionRules().script("", beforeFiltering: pickerTest));
+    })()
+    """)
+  guard picked as? Bool == true else { throw NSError(domain: "Picker geometry: \(picked ?? "missing")", code: 1) }
+  preview.pageZoom = 1
+  let mixed = RegionRules(scope: .selectedRegions, watches: [.init(selector: "main"), .init(selector: "aside")],
+    exclusions: [.init(selector: ".promo", global: true)])
+  let sampleScript = mixed.script("return {...capture(),evidence};", live: true,
+    beforeFiltering: RegionRules.picker + RegionRules.evidence)
+  let evidenceCheck = try await preview.evaluateJavaScript("""
+    (() => {
+      document.body.innerHTML='<main>List<div class="promo">Offer</div></main><aside>Other</aside>';
+      const read=()=>\(sampleScript);
+      const first=read();
+      document.querySelector('aside').append(document.querySelector('.promo'));
+      document.querySelector('main').append(" edit");
+      const second=read();
+      return first.documents[0]==='List' && second.documents[0]==='List edit' &&
+        first.evidence.exclusions[0]!==second.evidence.exclusions[0] &&
+        !second.documents.join('').includes('Offer') && !document.body.querySelector('[style]');
+    })()
+    """)
+  guard evidenceCheck as? Bool == true else { throw NSError(domain: "Shifted exclusion evidence", code: 1) }
   let checked = try await preview.evaluateJavaScript("""
     (() => {
       const label = '\(destination)';
@@ -779,6 +906,8 @@ final class FixtureServer: @unchecked Sendable {
   for (duringSweep, missing) in [(true, false), (false, false), (true, true)] {
     var interrupted = false
     var sawHidden = false
+    var restoredVisible = false
+    var lastVisibility = "not sampled"
     let loader = PageLoader(dataStore: dataStore, timing: timing, evaluate: { view, script, callback in
       guard !interrupted, script.hasPrefix("window.scrollTo") == duringSweep,
         let window = view.window else { PageLoader.evaluateScript(view, script, callback); return }
@@ -787,7 +916,8 @@ final class FixtureServer: @unchecked Sendable {
       Task { @MainActor in
         @MainActor func waitFor(_ state: String) async -> Bool {
           for _ in 0..<40 {
-            if (try? await view.evaluateJavaScript("document.visibilityState")) as? String == state { return true }
+            lastVisibility = (try? await view.evaluateJavaScript("document.visibilityState")) as? String ?? "unavailable"
+            if lastVisibility == state { return true }
             try? await Task.sleep(for: .milliseconds(20))
           }
           return false
@@ -795,7 +925,8 @@ final class FixtureServer: @unchecked Sendable {
         sawHidden = await waitFor("hidden")
         if duringSweep {
           window.orderFrontRegardless()
-          guard await waitFor("visible") else { sawHidden = false; callback(nil, nil); return }
+          restoredVisible = await waitFor("visible")
+          guard restoredVisible else { callback(nil, nil); return }
         }
         PageLoader.evaluateScript(view, script, callback)
       }
@@ -803,8 +934,13 @@ final class FixtureServer: @unchecked Sendable {
     let rules = missing ? RegionRules(watch: "#missing") : RegionRules()
     let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil, regions: rules)!
     let result = await loader.load(url, policy: .init(options: options))
-    guard interrupted, sawHidden else { throw NSError(domain: "fixture did not hide", code: 1) }
-    guard result == .obscured else { throw NSError(domain: "expected obscured, got \(result)", code: 1) }
+    let stage = duringSweep ? "sweep" : "extraction"
+    let details = "\(stage), missing=\(missing), interrupted=\(interrupted), hidden=\(sawHidden), restored=\(duringSweep ? String(restoredVisible) : "not requested"), last=\(lastVisibility)"
+    guard interrupted, sawHidden, !duringSweep || restoredVisible else {
+      throw NSError(domain: "Visibility fixture failed: \(details), result=\(result)", code: 1)
+    }
+    guard result == .obscured else { throw NSError(domain: "Expected obscured: \(details), got \(result)", code: 1) }
+    print("Visibility fixture passed: \(details)")
   }
 }
 
@@ -906,9 +1042,16 @@ final class FixtureServer: @unchecked Sendable {
   else { throw NSError(domain: "middle lazy, equal-length swap and fade", code: 1) }
   for (route, reason) in [("/ticker", "page did not settle"), ("/broken", "image did not load"),
                           ("/pending", "image did not load"), ("/huge", "capture exceeds 16 MiB")] {
-    guard case .loaded(let result) = await readiness.load(url(route)),
+    let outcome = await readiness.load(url(route))
+    guard case .loaded(let result) = outcome,
       result.quality == .incomplete, result.incompleteReason == reason
-    else { throw NSError(domain: "incomplete capture \(route)", code: 1) }
+    else {
+      let detail: String
+      if case .loaded(let capture) = outcome {
+        detail = "\(capture.quality) · \(capture.incompleteReason ?? "no reason") · \(capture.textLines.first?.prefix(40) ?? "")"
+      } else { detail = "\(outcome)" }
+      throw NSError(domain: "incomplete capture \(route), expected \(reason), got \(detail)", code: 1)
+    }
   }
   guard case .loaded(let hidden) = await readiness.load(url("/hidden")), hidden.quality == .complete,
     hidden.imageURLs.isEmpty else { throw NSError(domain: "transparent pending image", code: 1) }
@@ -1067,6 +1210,9 @@ final class FixtureServer: @unchecked Sendable {
     tokens.insert(token)
   }
   guard tokens.count == 2 else { throw NSError(domain: "paired loads shared a response", code: 1) }
+  // Opening and closing a key window affects AppKit activation and WebKit timer throttling.
+  // Exercise it after the capture-window-only timing cases.
+  try await regionDone(server, port: port)
   print("Synthetic loader checks passed")
 }
 let app = NSApplication.shared

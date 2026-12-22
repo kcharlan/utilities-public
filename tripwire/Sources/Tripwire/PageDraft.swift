@@ -3,9 +3,10 @@ import WebKit
 import TripwireCore
 
 enum PageDraftError: Error, Equatable {
-  case name, address, phrase, interval, queryNames
+  case regions, name, address, phrase, interval, queryNames
   var message: String {
     switch self {
+    case .regions: "Select a region or exclusion and complete every CSS or frame field."
     case .queryNames: "Separate query names with commas. No name can be empty."
     case .name: "Enter a name."
     case .address: "Enter a full HTTP or HTTPS address without a username or password."
@@ -17,7 +18,7 @@ enum PageDraftError: Error, Equatable {
     switch self {
     case .phrase: mode != .any
     case .interval: custom
-    case .name, .address, .queryNames: true
+    case .regions, .name, .address, .queryNames: true
     }
   }
 }
@@ -30,16 +31,13 @@ struct PageDraft {
   var ignoredNames = ""
   var retainedNames = ""
   var requiredText = ""
-  var watch = ""
-  var frames = ""
-  var exclusions = ""
+  var regions = RegionRules()
 
-  var regions: RegionRules {
-    func selectors(_ raw: String) -> [String] {
-      raw.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-    }
-    let root = watch.trimmingCharacters(in: .whitespacesAndNewlines)
-    return RegionRules(watch: root.isEmpty ? nil : root, frames: selectors(frames), exclude: selectors(exclusions))
+  func transport(at now: Date) throws -> PageRecord {
+    guard regions.isValid || (regions.watches.isEmpty && regions.exclusions.isEmpty) else { throw PageDraftError.regions }
+    var copy = self
+    copy.regions = .init()
+    return try copy.preview(at: now)
   }
 
   @MainActor func selectorError() async throws -> String? {
@@ -73,17 +71,26 @@ struct PageDraft {
     func names(_ text: String) -> [String] {
       text.isEmpty ? [] : text.components(separatedBy: ",")
     }
+    guard regions.isValid else { throw PageDraftError.regions }
     guard let options = WatchOptions(ignoredPageQueryNames: names(ignoredNames),
       retainedImageQueryNames: names(retainedNames), requiredText: requiredText, regions: regions)
     else { throw PageDraftError.queryNames }
     return (name, url, mode == .any ? nil : phrase, options)
   }
-  func save(store: Store, pageID: Int64?, at now: Date) throws -> Int64 {
+  func save(store: Store, pageID: Int64?, original: PageRecord? = nil,
+            owner: UUID? = nil, generation: Int? = nil, proof: RegionProof? = nil, at now: Date) throws -> Int64 {
     let (name, url, phrase, options) = try validate()
+    func verify(_ current: PageRecord?) throws {
+      guard regions.scope == .selectedRegions,
+        current?.url != url || current?.options.effectiveRegions != regions else { return }
+      guard let owner, let generation, proof == RegionProof(owner: owner, generation: generation,
+        draft: try preview(at: now), saved: current, store: store) else { throw RegionValidationError.stale }
+    }
     if let pageID {
-      try store.updatePage(pageID: pageID, name: name, url: url, mode: mode, phrase: phrase, intervalSeconds: interval, options: options, at: now)
+      try store.updatePage(pageID: pageID, name: name, url: url, mode: mode, phrase: phrase, intervalSeconds: interval, options: options, original: original, validate: verify, at: now)
       return pageID
     }
+    try verify(nil)
     return try store.addPage(name: name, url: url, mode: mode, phrase: phrase, intervalSeconds: interval, options: options, at: now).id
   }
 }

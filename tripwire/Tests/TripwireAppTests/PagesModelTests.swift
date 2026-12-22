@@ -183,3 +183,18 @@ func overviewRetainsIndependentFailureForChangeAndPausedRows(dismiss: Bool) thro
   #expect(wireWithFailure != wireWithoutFailure)
   #expect(overviewWithFailure != overviewWithoutFailure)
 }
+
+@MainActor @Test func regionRequestResolvesOnceEvenWithLateCompletion() {
+  let draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid", mode: .any, phrase: "", interval: nil)
+  var returned = 0
+  var closed = 0
+  let pending = RegionRequest(draft: draft, owner: UUID(), original: nil) { edit, _ in
+    #expect(edit == nil)
+    returned += 1
+  }
+  pending.close = { closed += 1 }
+  pending.cancel()
+  pending.finish(.init(rules: .init(watch: "main"), proof: nil))
+  pending.cancel()
+  #expect(returned == 1 && closed == 1 && !pending.active)
+}

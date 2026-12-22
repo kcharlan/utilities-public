@@ -47,12 +47,57 @@ struct LoaderTiming: Sendable {
       """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     return configuration
   }
+  static func waitForVisibility(_ window: NSWindow, until limit: ContinuousClock.Instant) async -> Bool {
+    while !window.occlusionState.contains(.visible) {
+      guard !Task.isCancelled, ContinuousClock.now < limit else { return false }
+      try? await Task.sleep(for: .milliseconds(20))
+    }
+    return !Task.isCancelled
+  }
+
+  func verify(_ url: URL, policy: CapturePolicy) async -> (LoadResult, RegionEvidence?) {
+    let load = PageLoad(policy: policy, configuration: makeConfiguration(), timing: timing, evaluate: evaluate)
+    load.live = true
+    let result = await load.load(url)
+    return (result, load.evidence)
+  }
+
   /// Each call is its own load with its own window, so calls may overlap.
   func load(_ url: URL, policy: CapturePolicy = .init()) async -> LoadResult {
     await PageLoad(policy: policy, configuration: makeConfiguration(), timing: timing, evaluate: evaluate).load(url)
   }
 }
-@MainActor private final class PageLoad: NSObject, WKNavigationDelegate {
+struct RegionEvidence: Decodable, Equatable {
+  let watches, exclusions: [String]
+  let active: [Bool]
+
+  func compare(_ other: Self, rules: RegionRules, saved: RegionRules?) throws -> [Int] {
+    guard self == other, exclusions.count == rules.exclusions.count, active.count == exclusions.count,
+      watches.count == rules.regionCount else {
+      throw RegionValidationError.invalid("Regions or exclusions changed between loads. Review the selection.")
+    }
+    var available = saved?.exclusions ?? []
+    var inactive = [Int]()
+    for (i, row) in rules.exclusions.enumerated() {
+      if let index = available.firstIndex(of: row) {
+        available.remove(at: index)
+        if !active[i] { inactive.append(i + 1) }
+      } else if !active[i] {
+        throw RegionValidationError.invalid("Exclusion \(i + 1) needs a visible match inside the selection.")
+      }
+    }
+    return inactive
+  }
+
+  static func read(_ object: [String: Any]) -> Self? {
+    guard let value = object["evidence"], let data = try? JSONSerialization.data(withJSONObject: value) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: data)
+  }
+}
+
+@MainActor final class PageLoad: NSObject, WKNavigationDelegate {
+  var live = false
+  var evidence: RegionEvidence?
   private let policy: CapturePolicy
   private let configuration: WKWebViewConfiguration
   private let timing: LoaderTiming
@@ -125,15 +170,10 @@ struct LoaderTiming: Sendable {
           // A cached document can start before AppKit has put this window on screen.
           // Wait within the existing deadline so even its first frame can render.
           let limit = ContinuousClock.now + timing.navigationTimeout
-          while !window.occlusionState.contains(.visible) {
-            guard !Task.isCancelled else { return }
-            guard ContinuousClock.now < limit else {
-              self?.finish(.obscured, loadID: id)
-              return
-            }
-            try? await Task.sleep(for: .milliseconds(20))
+          guard await PageLoader.waitForVisibility(window, until: limit) else {
+            if !Task.isCancelled { self?.finish(.obscured, loadID: id) }
+            return
           }
-          guard !Task.isCancelled else { return }
           view.load(URLRequest(url: url))
           try? await Task.sleep(until: limit, clock: .continuous)
           guard !Task.isCancelled else { return }
@@ -343,8 +383,9 @@ struct LoaderTiming: Sendable {
       view,
       policy.options.effectiveRegions.script(sample + """
         if (!\(timedOut) && (pending || hash !== \(previous ?? 0))) return {retry:true, pending};
-        return capture();
-        """, search: policy.needsSearch, checking: true)
+        \(live ? "return {...capture(),evidence};" : "return capture();")
+        """, search: policy.needsSearch, checking: true, live: live,
+          beforeFiltering: live ? RegionRules.picker + RegionRules.evidence : "")
     ) { [weak self] value, error in
       guard let self, token == self.generation else { return }
       let flags = value as? [String: Any] ?? [:]
@@ -370,26 +411,30 @@ struct LoaderTiming: Sendable {
         self.finish(.loaded(capture))
         return
       }
-      guard error == nil, let object = value as? [String: Any],
-        let documents = object["documents"] as? [String],
-        let url = object["url"] as? String, let images = object["images"] as? [String]
-      else {
+      guard error == nil, let capture = Self.decode(flags, status: self.status ?? 0,
+        policy: self.policy, reason: self.settleExpired ? self.settleReason : nil) else {
         self.captureFailure(error)
         return
       }
-      var capture = Capture.make(status: self.status ?? 0, finalURL: url, documents: documents,
-            rawImages: images, policy: self.policy, documentRegions: object["documentRegions"] as? [Int],
-            imageRegions: object["imageRegions"] as? [Int], searchSegments: object["segments"] as? [String],
-            deliveryHint: DeliveryHint(object["delivery"]), reason: self.settleExpired ? self.settleReason : nil)
-      if capture.quality == .complete {
-        capture.auth.readable = Self.flag(flags["readable"]) == true
-        capture.auth.form = Self.flag(flags["form"])
-        if let member = Self.flag(flags["member"]), let guest = Self.flag(flags["guest"]), !(member && guest) {
-          capture.auth.control = member ? .member : guest ? .guest : .absent
-        }
-      }
+      if self.live { self.evidence = RegionEvidence.read(flags) }
       self.finish(.loaded(capture))
     }
+  }
+  static func decode(_ object: [String: Any], status: Int, policy: CapturePolicy, reason: String? = nil) -> Capture? {
+    guard let documents = object["documents"] as? [String], let url = object["url"] as? String,
+      let images = object["images"] as? [String] else { return nil }
+    var capture = Capture.make(status: status, finalURL: url, documents: documents,
+      rawImages: images, policy: policy, documentRegions: object["documentRegions"] as? [Int],
+      imageRegions: object["imageRegions"] as? [Int], searchSegments: object["segments"] as? [String],
+      deliveryHint: DeliveryHint(object["delivery"]), reason: reason)
+    if capture.quality == .complete {
+      capture.auth.readable = flag(object["readable"]) == true
+      capture.auth.form = flag(object["form"])
+      if let member = flag(object["member"]), let guest = flag(object["guest"]), !(member && guest) {
+        capture.auth.control = member ? .member : guest ? .guest : .absent
+      }
+    }
+    return capture
   }
   private static func flag(_ field: Any?) -> Bool? {
     guard let value = field as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }

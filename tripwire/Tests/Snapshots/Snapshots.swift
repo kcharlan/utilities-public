@@ -6,7 +6,7 @@ import TripwireCore
 @main struct Snapshots {
   static let deliveryScenes = ["preview", "learned", "suspended", "stopped"]
   static let narrowScenes = ["overview-narrow", "changed-narrow", "auth-narrow", "auth-warning"]
-  static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
+  static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "region-editor", "region-preview", "region-toolbar", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
   @MainActor static func main() throws {
     umask(0o077)
     _ = NSApplication.shared
@@ -77,6 +77,28 @@ import TripwireCore
         }
         let root: AnyView
         if scene == "editor" { root = AnyView(PageEditorView(model: model, page: nil, initialError: "Enter a full HTTP or HTTPS address without a username or password.")) }
+        else if scene.hasPrefix("region-") {
+          let rules = RegionRules(scope: .selectedRegions, watches: [.init(selector: "#catalog"), .init(selector: "#updates")],
+            exclusions: [.init(selector: ".promotion")])
+          let draft = PageDraft(name: "Synthetic list", address: "https://fixture.invalid", mode: .textAppears,
+            phrase: "Added", interval: nil, regions: rules)
+          let page = try draft.preview(at: Date())
+          let policy = CapturePolicy(options: page.options, phrase: page.phrase)
+          if scene == "region-editor" {
+            root = AnyView(PageEditorView(model: model, page: page))
+          } else if scene == "region-toolbar" {
+            let request = RegionRequest(draft: draft, owner: UUID(), original: page) { _,_ in }
+            let editor = RegionEditor(request: request, loader: PageLoader(dataStore: .nonPersistent()))
+            editor.state.focus = 0
+            editor.mode = .watch
+            editor.ready = true
+            root = AnyView(RegionToolbar(editor: editor).padding(10).frame(maxWidth: .infinity, maxHeight: .infinity).background(Theme.card).foregroundStyle(Theme.ink))
+          } else {
+            let capture = Capture.make(status: 200, finalURL: draft.address, documents: ["Added synthetic entry", ""],
+              rawImages: ["https://fixture.invalid/placeholder"], policy: policy, documentRegions: [0, 1], imageRegions: [0])
+            root = AnyView(RegionPreview(capture: capture, policy: policy, close: {}).background(Theme.card).foregroundStyle(Theme.ink))
+          }
+        }
         else if scene == "settings" { root = AnyView(SettingsView(model: model)) }
         else if deliveryScenes.contains(scene) {
           let page = try SyntheticPages.delivery(scene, model: model)
@@ -104,7 +126,8 @@ import TripwireCore
         }
         else { root = AnyView(MainView(model: model)) }
         let size = narrowScenes.contains(scene) ? NSSize(width: 480, height: 700) :
-          scene == "preview" ? NSSize(width: 540, height: 520) : scene == "editor" ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 540) : NSSize(width: 1060, height: 700)
+          scene == "region-toolbar" ? NSSize(width: 665, height: 110) : scene == "region-preview" ? NSSize(width: 510, height: 450) :
+          scene == "preview" ? NSSize(width: 540, height: 520) : scene.hasSuffix("editor") ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 540) : NSSize(width: 1060, height: 700)
         let path = home.appendingPathComponent("\(scene)-\(dark ? "dark" : "light").png")
         backgrounds.append(try render(root, size: size, dark: dark, path: path))
       }
