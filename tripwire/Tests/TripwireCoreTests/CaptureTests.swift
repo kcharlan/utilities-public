@@ -130,3 +130,60 @@ import Testing
   #expect(capture("", ["https://example.invalid/" + String(repeating: "x", count: Capture.maxImageURLBytes)]).quality == .incomplete)
   #expect(capture("", Array(repeating: "https://example.invalid/i", count: Capture.maxLines + 1)).quality == .incomplete)
 }
+
+func regionOptions(_ rules: RegionRules = .init(scope: .selectedRegions,
+    watches: [.init(selector: "#one"), .init(selector: "#two")]), required: String? = nil) -> WatchOptions {
+  WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: required, regions: rules)!
+}
+
+func regions(_ one: String, _ two: String, images: [[String]] = [[], []], status: Int = 200) -> Capture {
+  Capture.make(status: status, finalURL: "https://example.invalid", documents: [one, two],
+    rawImages: images.flatMap { $0 }, policy: .init(options: regionOptions(), phrase: "Needle"),
+    documentRegions: [0, 1], imageRegions: images.enumerated().flatMap { repeatElement($0, count: $1.count) })
+}
+
+@Test func legacyAndExtendedRegionDefinitions() throws {
+  struct Old: Codable, Equatable {
+    var watch: String?
+    var frames, exclude: [String]
+  }
+  for old in [Old(frames: [], exclude: []), Old(frames: ["iframe"], exclude: []),
+              Old(frames: [], exclude: [".ad"]), Old(watch: "main", frames: [], exclude: [".ad"])] {
+    let rules = try StoreJSON.decode(RegionRules.self, from: StoreJSON.encode(old))
+    #expect(rules.scope == (old == Old(frames: [], exclude: []) ? .entirePage : .selectedRegions))
+    #expect(rules.exclusions.allSatisfy { $0.global })
+    #expect(try StoreJSON.decode(Old.self, from: StoreJSON.encode(rules)) == old)
+  }
+  var rules = regionOptions().regions
+  rules.exclusions = [.init(selector: ".ad", frames: ["iframe"], signatures: [
+    .init(localName: "iframe", role: "absent"), .init(localName: "div", role: "group")])]
+  for scope in [RegionRules.Scope.entirePage, .selectedRegions] {
+    rules.scope = scope
+    let json = try StoreJSON.encode(rules)
+    #expect(try StoreJSON.decode(RegionRules.self, from: json) == rules)
+    #expect(throws: (any Error).self) { try StoreJSON.decode(Old.self, from: json) }
+    let options = regionOptions(rules)
+    #expect(options != WatchOptions())
+    #expect(options.sameEffectiveDefinition(as: WatchOptions()) == (scope == .entirePage))
+    #expect(options.effectiveRegions.hasExplicitRoots == (scope == .selectedRegions))
+  }
+  for json in [#"{"version":2,"scope":"entirePage","watch":[],"exclude":[]}"#,
+               #"{"version":1,"scope":"selectedRegions","watch":[],"exclude":[]}"#,
+               #"{"frames":[" "],"exclude":[]}"#] {
+    #expect(throws: (any Error).self) { try StoreJSON.decode(RegionRules.self, from: json) }
+  }
+}
+
+@Test func aggregateFilteringAndSearchBoundaries() throws {
+  let long = String(repeating: "X", count: 501)
+  let sample = regions(" \nA\n\nB", long + " Needle", images: [["data:x"], ["https://example.invalid/a?q"]])
+  #expect(sample.lineRegions == [0, 0, 1] && sample.imageRegions == [1])
+  #expect(sample.match("Needle") == true)
+  #expect(try StoreJSON.decode(Capture.self, from: StoreJSON.encode(sample)) == sample)
+  #expect(regions(String(repeating: "a\n", count: Capture.maxLines), "b").quality == .incomplete)
+  for indices: [Int]? in [nil, [0], [0, 2], [-1, 1], [1, 0], [0, 0]] {
+    let invalid = Capture.make(status: 200, finalURL: sample.finalURL, documents: ["a", "b"], rawImages: [],
+      policy: .init(options: regionOptions()), documentRegions: indices, imageRegions: [])
+    #expect(invalid.quality == .incomplete)
+  }
+}

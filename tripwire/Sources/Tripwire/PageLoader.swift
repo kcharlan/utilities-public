@@ -73,6 +73,7 @@ struct LoaderTiming: Sendable {
   private var step = 0
   private var waitingOnImage = false
   private var settleExpired = false
+  private var missingIndices: [Int] = []
   private var missingFormTicks = 0
   private var stable = 0
   private var capturing = false
@@ -261,12 +262,12 @@ struct LoaderTiming: Sendable {
       }
       \(Countdown.settlingScript)
       if (segments) add(segments.map(settledText));
-      for (const {d, root, text, images} of documents) {
+      for (const {d, root, text, images, index} of documents) {
         const view = d.defaultView, box = root.getBoundingClientRect();
         if (!state.frames.has(d)) state.frames.set(d, ++state.next);
         const layout = root === d.body ? d.documentElement : root;
-        add([state.frames.get(d), d.URL, layout.scrollHeight, layout.scrollWidth,
-             view.frameElement?.getBoundingClientRect(), box.width, box.height, settledText(text)]);
+        add([index, state.frames.get(d), d.URL, layout.scrollHeight, layout.scrollWidth,
+             view.frameElement?.clientWidth, view.frameElement?.clientHeight, box.width, box.height, settledText(text)]);
         images: for (const e of images) {
           const source = e.currentSrc || e.getAttribute('src') || e.getAttribute('srcset');
           if (!source || view.getComputedStyle(e).visibility !== 'visible') continue;
@@ -300,15 +301,16 @@ struct LoaderTiming: Sendable {
       view,
       """
       window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * \(min(step, 2)) / 2);
-      \(policy.options.regions.script(sample + "return [hash, Number(pending)];", search: policy.needsSearch, checking: true))
+      \(policy.options.effectiveRegions.script(sample + "return [hash, Number(pending)];", search: policy.needsSearch, checking: true))
       """
     ) { [weak self] value, error in
       guard let self, token == self.generation else { return }
       let flags = value as? [String: Any] ?? [:]
       if flags["obscured"] as? Bool == true { self.finish(.obscured); return }
       let swept = self.step > 2
-      if swept, error == nil, flags["regionError"] is String, Self.missingForm(flags) {
-        self.missingFormTicks = priorMissingTicks + 1
+      if swept, error == nil, flags["regionError"] is String, let indices = self.missingForm(flags) {
+        self.missingFormTicks = indices == self.missingIndices ? priorMissingTicks + 1 : 1
+        self.missingIndices = indices
       }
       guard !self.capturing else { return }
       // Scroll through the page even when a required target is lazy-loaded.
@@ -339,7 +341,7 @@ struct LoaderTiming: Sendable {
     tickTask?.cancel()
     evaluate(
       view,
-      policy.options.regions.script(sample + """
+      policy.options.effectiveRegions.script(sample + """
         if (!\(timedOut) && (pending || hash !== \(previous ?? 0))) return {retry:true, pending};
         return capture();
         """, search: policy.needsSearch, checking: true)
@@ -361,7 +363,7 @@ struct LoaderTiming: Sendable {
         var capture = Capture.make(status: self.status ?? 0,
           finalURL: self.view?.url?.absoluteString ?? "", documents: [], rawImages: [],
           policy: self.policy, reason: reason)
-        if timedOut, flags["regionError"] is String, Self.missingForm(flags),
+        if timedOut, flags["regionError"] is String, self.missingForm(flags) == self.missingIndices,
            self.missingFormTicks >= self.timing.stableTicks {
           capture.auth = AuthEvidence(form: true, missingTarget: true)
         }
@@ -376,9 +378,11 @@ struct LoaderTiming: Sendable {
         return
       }
       var capture = Capture.make(status: self.status ?? 0, finalURL: url, documents: documents,
-            rawImages: images, policy: self.policy, searchSegments: object["segments"] as? [String],
+            rawImages: images, policy: self.policy, documentRegions: object["documentRegions"] as? [Int],
+            imageRegions: object["imageRegions"] as? [Int], searchSegments: object["segments"] as? [String],
             deliveryHint: DeliveryHint(object["delivery"]), reason: self.settleExpired ? self.settleReason : nil)
       if capture.quality == .complete {
+        capture.auth.readable = Self.flag(flags["readable"]) == true
         capture.auth.form = Self.flag(flags["form"])
         if let member = Self.flag(flags["member"]), let guest = Self.flag(flags["guest"]), !(member && guest) {
           capture.auth.control = member ? .member : guest ? .guest : .absent
@@ -391,8 +395,12 @@ struct LoaderTiming: Sendable {
     guard let value = field as? NSNumber, CFGetTypeID(value) == CFBooleanGetTypeID() else { return nil }
     return value.boolValue
   }
-  private static func missingForm(_ flags: [String: Any]) -> Bool {
-    flag(flags["missingTarget"]) == true && flag(flags["form"]) == true
+  private func missingForm(_ flags: [String: Any]) -> [Int]? {
+    guard Self.flag(flags["missingTarget"]) == true, Self.flag(flags["form"]) == true,
+          let indices = flags["missingIndices"] as? [Int], !indices.isEmpty,
+          indices.allSatisfy(policy.options.effectiveRegions.watches.indices.contains)
+    else { return nil }
+    return indices
   }
   private var settleReason: String { waitingOnImage ? "image did not load" : "page did not settle" }
   private func incompleteCapture() -> Capture? {

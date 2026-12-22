@@ -1,5 +1,23 @@
 # Lessons learned
 
+## Keep Tripwire region identity through confirmation and card actions
+
+A page-wide count can hide a line moving between watched sections. Keep
+the source region on each retained occurrence after dropping blank lines
+and invalid image addresses. Compare and repair omissions within that
+region, then combine the results. Test a restart while evidence is pending
+and again before Ignore and Mark as seen. Restoring only a watch-wide
+count can silently accept the move.
+
+The same preview can also move between regions. Pair each clipped addition
+with at most one removal in its own region and check distinct full keys
+before labeling a change beyond the preview.
+
+For a missing selection, a persistent form is evidence only when the same
+final rows are absent from the first qualifying tick through extraction.
+Never use a repaired image inventory to establish access on a load that
+had no selected image of its own.
+
 ## 2026-12-21: Protect Tripwire comparisons from sign-in challenges
 
 A sign-in page can return success and look like a wholesale edit. Check the

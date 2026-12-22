@@ -7,6 +7,14 @@ public struct WatchOptions: Codable, Equatable, Sendable {
 
   public let regions: RegionRules
 
+  public var effectiveRegions: RegionRules { regions.scope == .entirePage ? .init() : regions }
+
+  public func sameEffectiveDefinition(as other: WatchOptions) -> Bool {
+    ignoredPageQueryNames == other.ignoredPageQueryNames &&
+      retainedImageQueryNames == other.retainedImageQueryNames && requiredText == other.requiredText &&
+      effectiveRegions == other.effectiveRegions
+  }
+
   public init() {
     ignoredPageQueryNames = []
     retainedImageQueryNames = []
@@ -29,6 +37,7 @@ public struct WatchOptions: Codable, Equatable, Sendable {
 
   public init?(ignoredPageQueryNames: [String], retainedImageQueryNames: [String], requiredText: String?,
                regions: RegionRules = .init()) {
+    guard regions.isValid else { return nil }
     self.regions = regions
     func names(_ raw: [String]) -> Set<String> {
       Set(raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })

@@ -368,3 +368,52 @@ func verifiedEmptyRefusalSupportsBothPhraseDirections(mode: WatchMode) throws {
   page.options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: "Required"))
   #expect(evaluate(capture(.member, text: "Required"), member).outcome == .signInRequired(.unverified))
 }
+
+@Test func imageOnlyRecoveryRequiresEvidenceBeforeOmissionRepair() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let url = try #require(URL(string: "https://example.invalid"))
+    var now = Date(timeIntervalSince1970: 2000)
+    for rules in [RegionRules(watch: "img"), RegionRules(exclude: ["header"]), RegionRules(frames: ["iframe"])] {
+      var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil,
+        options: regionOptions(rules), at: now)
+      let denied = refusal("", status: 401, path: "")
+      func snapshot() -> PageSnapshot { page.snapshot(noise: .init(), userNoise: .init()) }
+      func apply(_ sample: Capture) throws {
+        now.addTimeInterval(61)
+        let check = evaluate(snapshot(), sample, sample, at: now)
+        page = try #require(try store.apply(check, to: page.id, expectedRevision: page.revision, at: now))
+      }
+      try apply(denied)
+      #expect(page.auth.episode?.latest == .unauthorized)
+      var good = Capture.make(status: 200, finalURL: url.absoluteString, rawText: "",
+        rawImages: ["https://example.invalid/asset"])
+      good.auth = .init(form: false, control: .absent)
+      good.auth.readable = true
+      for variant in 0...3 {
+        var bad = good
+        switch variant {
+        case 0: bad.auth.readable = false
+        case 1: bad.imageURLs = []
+        case 2: bad.auth.form = true
+        default: bad.auth.control = .guest
+        }
+        #expect(evaluate(snapshot(), bad, good).outcome == .signInRequired(.unverified))
+        #expect(evaluate(snapshot(), good, bad).outcome == .signInRequired(.unverified))
+        try apply(bad)
+        #expect(page.auth.episode != nil && page.baseline == nil)
+      }
+      var control = snapshot()
+      control.mode = .textAppears
+      #expect(evaluate(control, good, good).outcome == .signInRequired(.unverified))
+      control = snapshot()
+      control.options = .init()
+      #expect(evaluate(control, good, good).outcome == .signInRequired(.unverified))
+      control.options = regionOptions(rules, required: "Missing")
+      #expect(evaluate(control, good, good).outcome == .signInRequired(.unverified))
+      try apply(good)
+      #expect(page.auth.episode == nil && page.baseline == good)
+      #expect(page.baseline?.auth.readable == false)
+    }
+  }
+}

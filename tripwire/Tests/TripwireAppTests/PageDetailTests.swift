@@ -136,6 +136,25 @@ import Testing
   #expect(try store.noise(pageID: page.id).map(\.value) == ["A"])
 }
 
+@Test func regionalSuffixLabelsRequireDistinctIdentitiesInOneRegion() {
+  let prefix = String(repeating: "X", count: Capture.maxLineLength)
+  func capture(_ first: String, _ second: String) -> Capture {
+    .joining([first, second].map {
+      .make(status: 200, finalURL: "https://example.invalid", rawText: $0, rawImages: [])
+    })
+  }
+  let base = capture(prefix + "A", "")
+  for suffix in ["A", "B"] {
+    let move = Comparison.difference(from: base, to: capture("", prefix + suffix), noise: .init())
+    #expect(move.rows.map(\.label) == ["Region 2 · Added", "Region 1 · Removed"])
+  }
+  let edit = Comparison.difference(from: base, to: capture(prefix + "B\n" + prefix + "B", ""), noise: .init())
+  #expect(edit.rows.map(\.label) == ["Region 1 · Changed beyond preview", "Region 1 · Added", "Region 1 · Removed"])
+  var legacy = edit
+  legacy.lineKeys = nil
+  #expect(legacy.rows.first?.label == "Region 1 · Added")
+}
+
 @MainActor @Test func suffixOnlyCardsUseDistinctIgnoreKeys() throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-suffix-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

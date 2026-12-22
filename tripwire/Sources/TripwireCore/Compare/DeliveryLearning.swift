@@ -23,7 +23,7 @@ public struct DeliveryHint: Sendable {
   }
 
   func verify(_ documents: [String], regions: RegionRules) -> DeliveryProof? {
-    guard regions.watch == nil, regions.frames.isEmpty, let body = documents.first,
+    guard !regions.hasExplicitRoots, let body = documents.first,
           (1...32).contains(path.count),
           path.allSatisfy({ $0.wholeMatch(of: /[a-z][a-z0-9-]*:[1-9][0-9]*:(header|nav|banner|navigation)?/) != nil }),
           path.contains(where: { !$0.hasSuffix(":") }) else { return nil }
@@ -80,7 +80,7 @@ public struct DeliveryLearning: Codable, Equatable, Sendable {
   // The caller already checked that both effective landings agree.
   static func verifiedPair(_ a: Capture, _ b: Capture, options: WatchOptions) -> (DeliveryProof, DeliveryProof)? {
     guard a.status == 200, b.status == 200, a.quality == .complete, b.quality == .complete,
-          options.regions.watch == nil, options.regions.frames.isEmpty,
+          !options.effectiveRegions.hasExplicitRoots,
           PageAddress.validate(a.finalURL) != nil, PageAddress.validate(b.finalURL) != nil,
           let left = a.transient.proof, let right = b.transient.proof,
           left.path == right.path, left.label == right.label else { return nil }

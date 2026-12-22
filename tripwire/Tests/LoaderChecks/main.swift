@@ -114,6 +114,22 @@ final class FixtureServer: @unchecked Sendable {
         type = "text/html"
         let frame = path == "/delivery-frame" ? "<iframe srcdoc='Deliver to: Synthetic'></iframe>" : ""
         body = "<!doctype html><nav><button>Deliver to Synthetic " + String(repeating: "0", count: 5) + "</button></nav><main>Intro</main>" + frame
+      case "/picture", "/picture-frame":
+        status = "200 OK"
+        type = "text/html"
+        body = path == "/picture" ? "<!doctype html><img width=80 height=80 src='/lazy.svg'>" :
+          "<!doctype html><iframe src='/picture'></iframe>"
+      case let route where route.hasPrefix("/growth?"):
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><header class=promo>Above</header><main>Start <span class=promo>Middle</span> End
+          \(route.hasSuffix("edit") ? "<div>Added</div>" : "")</main>
+          <footer class=promo>Below</footer><section>Other</section>
+          <script>let n=0;setInterval(()=>document.querySelectorAll('.promo').forEach(e=>{
+            e.textContent=String(++n); e.style.height=n+'px'
+          }),30)</script>
+          """
       case "/lazy-row":
         status = "200 OK"
         type = "text/html"
@@ -453,14 +469,14 @@ final class FixtureServer: @unchecked Sendable {
           streakTicks += 1
           if streakTicks == 6 {
             delayedSample = {
-              callback(["regionError": "Synthetic", "missingTarget": true, "form": delayedForm ?? false], nil)
+              callback(["regionError": "Synthetic", "missingTarget": true, "missingIndices": [0], "form": delayedForm ?? false], nil)
             }
             return
           }
         } else if delayedForm != nil {
           delayedSample?()
         }
-        callback(["regionError": "Synthetic", "missingTarget": true, "form": true], nil)
+        callback(["regionError": "Synthetic", "missingTarget": true, "missingIndices": [0], "form": true], nil)
       })
     let result = await gapLoader.load(url("/auth"), policy: .init(options: options(.init(watch: "#missing"))))
     if delayedForm == nil { delayedSample?() }
@@ -470,6 +486,17 @@ final class FixtureServer: @unchecked Sendable {
       throw NSError(domain: "late form sample, expected evidence: \(qualifies), ticks: \(streakTicks)", code: 1)
     }
   }
+  var changingTicks = 0
+  let changing = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
+    tick: .milliseconds(50), stableTicks: 2, settleLimit: .milliseconds(950)),
+    evaluate: { _, _, callback in
+      changingTicks += 1
+      callback(["regionError": "Synthetic", "missingTarget": true, "missingIndices": [changingTicks % 2], "form": true], nil)
+    })
+  let absent = RegionRules(scope: .selectedRegions, watches: [.init(selector: "#a"), .init(selector: "#b")])
+  guard case .loaded(let interrupted) = await changing.load(url("/auth"), policy: .init(options: options(absent))),
+        interrupted.quality == .incomplete, changingTicks > 5, !interrupted.auth.missingTarget
+  else { throw NSError(domain: "changing set of missing targets", code: 1) }
   for interrupted in [false, true] {
     var ticks = 0
     let short = PageLoader(dataStore: dataStore, timing: .init(navigationTimeout: .seconds(4),
@@ -478,7 +505,7 @@ final class FixtureServer: @unchecked Sendable {
         if script.hasPrefix("window.scrollTo") {
           ticks += 1
           if interrupted && ticks.isMultiple(of: 2) {
-            callback(["regionError": "Synthetic", "missingTarget": true, "form": false], nil)
+            callback(["regionError": "Synthetic", "missingTarget": true, "missingIndices": [0], "form": false], nil)
             return
           }
         }
@@ -710,9 +737,35 @@ final class FixtureServer: @unchecked Sendable {
   guard duplicate.textLines == ["A", "Open"], moved.textLines == ["A", "Closed"] else {
     throw NSError(domain: "duplicate labels", code: 1)
   }
+  let growing = RegionRules(scope: .selectedRegions, watches: [.init(selector: "section"), .init(selector: "main")],
+    exclusions: [.init(selector: ".promo"), .init(selector: ".promo")])
+  let original = try await read("/growth?mode=base", growing, phrase: "Start End")
+  let growth = try await read("/growth?mode=edit", growing, phrase: "Other Start")
+  let change = try sequence(original, [(growth, growth), (growth, growth)], growing)
+  guard original.textLines == ["Other", "Start End"], original.lineRegions == [0, 1],
+    !Comparison.contains(original, phrase: "Start End"), !Comparison.contains(growth, phrase: "Other Start"),
+    change.openChange?.difference.addedLines == ["Added"], change.openChange?.difference.rowRegions == [1]
+  else { throw NSError(domain: "regional growth and search gaps", code: 1) }
+  let nestedRules = RegionRules(scope: .selectedRegions, watches: [
+    .init(selector: "p", frames: ["iframe", "iframe"]), .init(selector: "p:first-of-type")],
+    exclusions: [.init(selector: "p:last-of-type"), .init(selector: ".optional", frames: ["#missing"])])
+  let nested = try await read("/nested", nestedRules)
+  guard nested.lineRegions == [0, 1], nested.textLines == ["synthetic inner", "synthetic outer start"]
+  else { throw NSError(domain: "scoped exclusions", code: 1) }
+  for (route, rules) in [("/picture", RegionRules(watch: "img")), ("/picture", .init(exclude: [".missing"])),
+                         ("/picture-frame", .init(frames: ["iframe"]))] {
+    let picture = try await read(route, rules)
+    guard picture.auth.readable, picture.textLines.isEmpty, picture.imageURLs.count == 1
+    else { throw NSError(domain: "image-only probe", code: 1) }
+  }
   let inner = try await read("/nested", .init(watch: "p", frames: ["iframe", "iframe"]))
   guard inner.textLines == ["synthetic inner"] else { throw NSError(domain: "frame path", code: 1) }
-  for (route, rules) in [("/nested", RegionRules(watch: "p")), ("/nested", .init(frames: ["iframe"], exclude: ["body"])),
+  for (route, rules) in [
+    ("/nested", RegionRules(scope: .selectedRegions, watches: [.init(selector: "body"), .init(selector: "p", frames: ["iframe"])])),
+    ("/nested", .init(scope: .selectedRegions, watches: [.init(selector: "iframe"), .init(selector: "iframe")])),
+    ("/nested", .init(scope: .selectedRegions, watches: [.init(selector: "iframe", signatures: [.init(localName: "iframe", role: "group")])])),
+    ("/nested", .init(scope: .selectedRegions, exclusions: [.init(selector: "p", signatures: [.init(localName: "p", role: "absent")])])),
+    ("/nested", RegionRules(watch: "p")), ("/nested", .init(frames: ["iframe"], exclude: ["body"])),
     ("/cross", .init(frames: ["iframe"])), ("/slot?mode=filled", .init(watch: "#hidden")),
     ("/nested", .init(watch: "#missing")), ("/nested", .init(exclude: ["body"])), ("/nested", .init(watch: "["))] {
     guard case .loaded(let invalid) = await loader.load(url(route), policy: .init(options: options(rules))),

@@ -46,6 +46,11 @@ extension Store {
           id: Int64($0.int(0)), revision: $0.int(5), capture: capture, capturedAt: $0.optionalDate(6), detectedAt: $0.date(1), updatedAt: $0.date(2),
           difference: difference)
       }.first
+      let options = modern ? try watchOptions(id) : WatchOptions()
+      let count = options.effectiveRegions.regionCount
+      guard baseline?.0.validRegions(count) != false, change?.capture?.validRegions(count) != false,
+            change?.difference.validRegions(count) != false, observation.confirmation.validRegions(count)
+      else { throw StoreError.invalidData("Invalid region indices") }
       return PageRecord(
         auth: observation.auth ?? .init(),
         id: Int64(r.int(0)), name: r.text(1), url: url, mode: mode, phrase: r.optionalText(4),
@@ -57,7 +62,7 @@ extension Store {
         failureDetail: r.optionalText(16),
         failureEpisodeID: r.optionalText(17).flatMap(UUID.init(uuidString:)),
         failureAcknowledged: r.bool(18), failureNotified: r.bool(19), baseline: baseline?.0,
-        baselineAt: baseline?.1, openChange: change, options: modern ? try watchOptions(id) : .init(),
+        baselineAt: baseline?.1, openChange: change, options: options,
         observedURL: observation.observedURL ?? baseline?.0.finalURL, confirmation: observation.confirmation,
         lineRules: observation.lineRules ?? .init())
     }.first
@@ -177,7 +182,8 @@ extension Store {
       guard let p = try page(pageID) else { return }
       let addressChanged = p.url != url
       let policy = options ?? p.options
-      let reset = addressChanged || p.mode != mode || p.phrase != phrase || p.options != policy
+      let reset = addressChanged || p.mode != mode || p.phrase != phrase || !p.options.sameEffectiveDefinition(as: policy)
+      if p.options != policy { try saveOptions(policy, pageID: pageID) }
       try run(
         "UPDATE pages SET name=?,url=?,mode=?,phrase=?,interval_seconds=? WHERE id=?",
         [
@@ -186,7 +192,6 @@ extension Store {
         ])
       if reset {
         pendingCookies[pageID] = []
-        try saveOptions(policy, pageID: pageID)
         try run("DELETE FROM observations WHERE page_id=?", [.int(pageID)])
         try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
         try run(

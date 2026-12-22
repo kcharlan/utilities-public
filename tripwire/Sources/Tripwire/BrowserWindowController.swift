@@ -57,7 +57,7 @@ private final class BrowserLabel: NSTextField {
 
   @objc private func preview() {
     let policy = CapturePolicy(options: page.options, phrase: page.phrase)
-    let script = policy.options.regions.script("return capture();", preview: true, search: policy.needsSearch)
+    let script = policy.options.effectiveRegions.script("return capture();", preview: true, search: policy.needsSearch)
     webView.evaluateJavaScript(script, in: nil, in: .defaultClient) { [weak self] result in
       guard let self else { return }
       do {
@@ -71,7 +71,8 @@ private final class BrowserLabel: NSTextField {
           return
         }
         let capture = Capture.make(status: 200, finalURL: url, documents: lines, rawImages: images,
-          policy: policy, searchSegments: value?["segments"] as? [String])
+          policy: policy, documentRegions: value?["documentRegions"] as? [Int],
+          imageRegions: value?["imageRegions"] as? [Int], searchSegments: value?["segments"] as? [String])
         var summary = "\(included) included (green), \(excluded) excluded (magenta). \(capture.textLines.count) lines, \(capture.imageURLs.count) images."
         if let required = page.options.requiredText, !Comparison.contains(capture, phrase: required) {
           summary += " Required text missing."

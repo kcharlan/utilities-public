@@ -5,6 +5,7 @@ public enum AccountControl: String, Codable, Sendable { case member, guest, abse
 public struct AuthEvidence: Sendable {
   public var form: Bool?
   public var control: AccountControl?
+  public var readable = false
   public var missingTarget: Bool
 
   public init(form: Bool? = nil, control: AccountControl? = nil, missingTarget: Bool = false) {
@@ -93,8 +94,12 @@ struct AuthAssessment: Equatable, Sendable {
       return Self(blocked: .form)
     }
     if learned == .member && control == .guest { return Self(blocked: .guest) }
+    func readable(_ sample: Capture) -> Bool {
+      !sample.textLines.isEmpty || (page.options.effectiveRegions.scope == .selectedRegions &&
+        page.mode == .any && sample.auth.readable && !sample.imageURLs.isEmpty)
+    }
     guard let control, let form = a.auth.form, form == b.auth.form,
-          page.allows(landing), !a.textLines.isEmpty, !b.textLines.isEmpty,
+          page.allows(landing), readable(a), readable(b),
           page.options.requiredText.map({ Comparison.contains(a, phrase: $0) && Comparison.contains(b, phrase: $0) }) ?? true
     else { return fallback }
     if page.auth.episode != nil && (form || control == .guest || (learned == .member && control != .member)) {

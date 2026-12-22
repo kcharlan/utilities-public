@@ -1574,3 +1574,87 @@ func recoveryRestartsConfirmationAndRespectsIgnores(_ mode: WatchMode) throws {
     #expect(try store.page(id)?.auth == AuthState())
   }
 }
+
+@Test func regionalCardsAndEvidenceSurviveReopen() throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    var store = try Store.open(db, mode: .readWrite)
+    let url = try #require(URL(string: "https://example.invalid"))
+    var now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil,
+      options: regionOptions(), at: now)
+    let id = page.id
+    let other = try store.addPage(name: "Other", url: url, mode: .any, phrase: nil, intervalSeconds: nil,
+      options: regionOptions(), at: now)
+    func refresh() throws { page = try #require(try store.page(id)) }
+    func visit(_ sample: Capture) throws {
+      now.addTimeInterval(61)
+      let noise = try store.noise(pageID: id)
+      let check = CheckEvaluator.evaluate(page.snapshot(noise: Noise(rows: noise), userNoise: Noise(rows: noise, userOnly: true)),
+        first: .loaded(sample), second: .loaded(sample), beganAt: now, failuresBeforeAlert: 3)
+      page = try #require(try store.apply(check, to: id, expectedRevision: page.revision, at: now))
+    }
+    let image = "https://example.invalid/asset"
+    let baseline = regions("A\nA", "A", images: [[image], []])
+    let edited = regions("A", "A\nA\nNew", images: [[], [image]])
+    try visit(baseline)
+    try visit(edited)
+    #expect(page.pendingSince == now)
+    store = try Store.open(db, mode: .readWriteExisting)
+    try refresh()
+    #expect(page.confirmation.oldest == now)
+    try visit(edited)
+    let card = try #require(page.openChange)
+    #expect(card.difference.rowRegions == [1, 1, 0, 1, 0])
+    store = try Store.open(db, mode: .readWriteExisting)
+    try refresh()
+    #expect(page.openChange == card)
+    try visit(regions("Pending", "A\nA\nNew", images: [[], [image]]))
+    #expect(page.pendingSince != nil)
+    try store.ignore(value: "A", kind: .text, pageID: id, changeID: card.id, revision: card.revision, at: now)
+    try refresh()
+    #expect(page.pendingSince == nil && page.confirmation == .init())
+    let revised = try #require(page.openChange)
+    #expect(revised.capture?.slices.map(\.textLines) == [["A", "A"], ["New", "A"]])
+    #expect(revised.difference.rowRegions == [1, 1, 0])
+    try store.markSeen(pageID: id, changeID: revised.id, revision: revised.revision, at: now)
+    try refresh()
+    #expect(page.baseline == revised.capture && page.openChange == nil)
+    try visit(edited)
+    #expect(page.pendingSince == nil)
+    try store.stopIgnoring(value: "A", kind: .text, pageID: id, at: now)
+    try refresh()
+    #expect(page.confirmation == .init())
+    try visit(edited)
+    try visit(edited)
+    let final = try #require(page.openChange)
+    #expect(final.difference.rowRegions == [1, 0])
+    try store.dismissFalseAlert(pageID: id, changeID: final.id, revision: final.revision, at: now)
+    try refresh()
+    #expect(page.baseline == revised.capture && page.openChange == nil && page.confirmation == .init())
+    #expect(try store.page(other.id) == other)
+  }
+}
+
+@Test func editingDormantRulesPreservesPendingEvidence() throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    let store = try Store.open(db, mode: .readWrite)
+    let url = try #require(URL(string: "https://example.invalid"))
+    let now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    for text in ["First", "Next"] {
+      let load = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString, rawText: text, rawImages: []))
+      let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()), first: load,
+        second: load, beganAt: now, failuresBeforeAlert: 1)
+      page = try #require(try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now))
+    }
+    var dormant = regionOptions().regions
+    dormant.scope = .entirePage
+    try store.updatePage(pageID: page.id, name: page.name, url: url, mode: .any, phrase: nil,
+      intervalSeconds: nil, options: regionOptions(dormant), at: now)
+    let saved = try #require(try Store.open(db, mode: .readWriteExisting).page(page.id))
+    #expect(saved.options.regions == dormant && saved.options.effectiveRegions == .init())
+    #expect(saved.baseline == page.baseline && saved.pendingSince == now && saved.confirmation == page.confirmation)
+  }
+}
