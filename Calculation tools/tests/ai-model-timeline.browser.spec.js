@@ -40,6 +40,7 @@ const december09 = require('../docs/ai_model_timeline_update_sources_2026_12_09.
 const december11 = require('../docs/ai_model_timeline_update_sources_2026_12_11.json');
 const december16 = require('../docs/ai_model_timeline_update_sources_2026_12_16.json');
 const december19 = require('../docs/ai_model_timeline_update_sources_2026_12_19.json');
+const december23 = require('../docs/ai_model_timeline_update_sources_2026_12_23.json');
 
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
@@ -97,7 +98,7 @@ for (const width of [1440, 375]) {
       await page.getByRole('button', {name:'Everything', exact:true}).click();
       await expect(page.locator('#period-label')).toHaveText('November 2026');
       await page.getByRole('button', { name: 'Report', exact: true }).click();
-      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02, december06, december09, december11, december16]
+      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02, december06, december09, december11, december16, december23]
         .flatMap(update => update.additions).filter(row => row.date.startsWith('2026-11'));
       await expect(page.locator('#report tr.release')).toHaveCount(raw.filter(row => row.date.startsWith('2026-11')).length);
       for (const row of novemberRows) {
@@ -109,7 +110,7 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Next period' }).click();
       await expect(page.locator('#period-label')).toHaveText('December 2026');
-      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions, ...december11.additions, ...december16.additions, ...december19.additions]
+      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions, ...december11.additions, ...december16.additions, ...december19.additions, ...december23.additions]
         .map(row => december04.corrections.find(({before}) =>
           before.model === row.model && before.lab === row.lab && before.date === row.date)?.after ?? row)
         .filter(row => row.date.startsWith('2026-12'));
@@ -122,6 +123,9 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Previous period' }).click();
       await page.getByRole('button', { name: 'Previous period' }).click();
+      for (const row of december23.additions.filter(row => row.date.startsWith('2026-10'))) {
+        await expect(releaseRow(page,row).locator('td.source a')).toHaveAttribute('href', row.source);
+      }
       await page.getByRole('button', { name: 'Timeline', exact: true }).click();
       await page.getByLabel('Filter labs or models').fill('argon');
       await expect(page.locator('#chartwrap circle.dot:visible')).toHaveCount(octoberMatches(['argon']).length);
@@ -305,27 +309,27 @@ test('tooltip says who the lab is and why the release is listed', async ({page})
   expect(title).toBe(`${lab}: ${levels.labs[lab].about}`);
 });
 
-test('metadata in tooltip is displayed as text', async ({page}) => {
-  const {html, levels, rawRows} = require('./helpers/timeline-page');
-  const {embedLevels} = require('../scripts/timeline-levels.cjs');
-  const doc = structuredClone(levels);
-  const row = rawRows()[0];
-  const entry = doc.entries.find(e => e.model === row.model && e.lab === row.lab && e.date === row.date);
-  entry.reason = '<img src=x onerror=alert(1)> literal';
-  entry.evidence = '<img src=e> evidence literal';
-  doc.labs = {...doc.labs, [row.lab]:{about:'<img src=a> about literal.', source:'https://example.com/'}};
-  await page.route('**/ai-model-timeline.html', route => route.fulfill({contentType:'text/html',body:embedLevels(html,doc)}));
-  await page.goto('/ai-model-timeline.html');
-  await page.getByRole('button',{name:'Everything',exact:true}).click();
-  await page.getByLabel('Filter labs or models').fill(row.model);
-  const dot = page.locator('#chartwrap circle.dot').filter({visible:true}).filter({hasNot:page.locator('nothing')});
-  const target = dot.filter({}).first();
-  await target.click();
-  await expect(page.locator('#tooltip')).toContainText('<img src=x onerror=alert(1)> literal');
-  await expect(page.locator('#tooltip')).toContainText('<img src=e> evidence literal');
-  await expect(page.locator('#tooltip')).toContainText('<img src=a> about literal.');
-  await expect(page.locator('#tooltip img')).toHaveCount(0);
-});
+for (const field of ['reason', 'label']) {
+  test(`metadata in tooltip is displayed as text (${field})`, async ({page}) => {
+    const {html, levels} = require('./helpers/timeline-page');
+    const {embedLevels} = require('../scripts/timeline-levels.cjs');
+    const doc = structuredClone(levels);
+    // Main entries display their reason, while folded stages display their label.
+    const row = doc.entries.find(e => field === 'label' ? e.kind === 'stage' : !e.of);
+    row[field] = '<img src=x onerror=alert(1)> literal';
+    row.evidence = '<img src=e> evidence literal';
+    doc.labs = {...doc.labs, [row.lab]:{about:'<img src=a> about literal.', source:'https://example.com/'}};
+    await page.route('**/ai-model-timeline.html', route => route.fulfill({contentType:'text/html',body:embedLevels(html,doc)}));
+    await page.goto('/ai-model-timeline.html');
+    await page.getByRole('button',{name:'Everything',exact:true}).click();
+    await page.getByLabel('Filter labs or models').fill(row.model);
+    await (await dotFor(page,row)).click();
+    await expect(page.locator('#tooltip')).toContainText('<img src=x onerror=alert(1)> literal');
+    await expect(page.locator('#tooltip')).toContainText('<img src=e> evidence literal');
+    await expect(page.locator('#tooltip')).toContainText('<img src=a> about literal.');
+    await expect(page.locator('#tooltip img')).toHaveCount(0);
+  });
+}
 
 test('panels reposition, switch focus and dismiss without stealing focus', async ({page}) => {
   await page.setViewportSize({width:375,height:650});
