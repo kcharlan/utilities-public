@@ -8,6 +8,7 @@ const html = fs.readFileSync(path.join(__dirname, '..', 'ai-model-timeline.html'
 
 test('supplied levels validate and embedding is safe and idempotent', () => {
   const doc = levels.readLevelsFile();
+  assert.equal(new Set(doc.headlinePolicy.originalRoster).size, 21);
   assert.deepEqual(levels.validateLevels(readData(html), doc), []);
   assert.deepEqual(levels.readEmbeddedLevels(html), doc);
   const embedded = levels.embedLevels(html, doc);
@@ -20,6 +21,30 @@ test('supplied levels validate and embedding is safe and idempotent', () => {
   assert.match(extractInlineScript(levels.embedLevels(html, dangerous)), /(?:^|\n)const DATA = \[/);
   const tight = embedded.replace('</script>\n<script id="timeline-core">', '</script><script id="timeline-core">');
   assert.deepEqual(levels.readEmbeddedLevels(levels.embedLevels(tight,dangerous)), dangerous);
+});
+
+test('automatic Headline needs qualifying observations 30 days apart, with an immediate top-five exception', () => {
+  const row = {lab:'Lab', model:'Example', date:'2026-01-01'};
+  const first = {date:row.date, model:row.model, measure:'intelligenceRank', value:25, source:'https://example.org/rank'};
+  const second = {date:'2026-01-30', measure:'textRequestPercent', value:1, source:'https://example.org/usage'};
+  const entry = {...row, level:1, field:'general', reason:'Roster lab, top general model'};
+  const doc = {checked:'2026-02-01', fields:['general'], fieldLabels:{general:'General'}, roster:['Lab'],
+    headlinePolicy:{originalRoster:[], checks:{Lab:[first, second]}}, entries:[entry]};
+  const errors = () => levels.validateLevels([row], doc);
+  assert.match(errors().join(' '), /established lab/);
+  entry.reason = 'Ranked in the top five on the intelligence index';
+  assert.match(errors().join(' '), /missing top-five evidence/);
+  entry.evidence = 'Fifth on January 12.';
+  assert.deepEqual(errors(), []);
+  delete entry.evidence;
+  entry.reason = 'Roster lab, top general model';
+  second.date = '2026-01-31';
+  assert.deepEqual(errors(), []);
+  second.value = 0.99;
+  assert.match(errors().join(' '), /invalid qualifying check.*established lab/);
+  second.value = 1;
+  first.value = 26;
+  assert.match(errors().join(' '), /invalid qualifying check.*established lab/);
 });
 
 test('validator rejects malformed fields, dates, entries, and fold relationships', () => {

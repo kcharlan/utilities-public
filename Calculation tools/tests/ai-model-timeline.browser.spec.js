@@ -42,6 +42,22 @@ const december16 = require('../docs/ai_model_timeline_update_sources_2026_12_16.
 const december19 = require('../docs/ai_model_timeline_update_sources_2026_12_19.json');
 const december23 = require('../docs/ai_model_timeline_update_sources_2026_12_23.json');
 
+test('SubQ access milestones follow the line while numbered snapshots require Everything', async ({page}) => {
+  await page.goto('/ai-model-timeline.html');
+  await page.getByRole('button',{name:'Report',exact:true}).click();
+  await page.getByLabel('Filter labs or models').fill('Subquadratic');
+  const releases = raw.filter(row => row.lab === 'Subquadratic' && row.date <= '2026-12-23');
+  expect(releases).toHaveLength(9);
+  for (const label of ['Everything','Notable','Headline']) {
+    await page.getByRole('button',{name:label,exact:true}).click();
+    for (const row of releases) {
+      const snapshot = /^SubQ (Snap|Savant) 1\.\d+$/.test(row.model);
+      const visible = label === 'Everything' || (label === 'Notable' && !snapshot);
+      await expect(releaseRow(page,row)).toHaveCount(visible ? 1 : 0);
+    }
+  }
+});
+
 for (const width of [1440, 375]) {
   for (const target of ['http', 'file']) {
     test(`wheel scrolls the lab gutter and zooms the plot via ${target} at ${width}px`, async ({ page }) => {

@@ -155,6 +155,22 @@
       "tier": "specialty",
       "note": "First SubQ Decisions API model. Returns probabilities for yes/no, multiple-choice and scoring questions.",
       "source": "https://docs.subq.ai/using-the-api/release-notes/"
+    },
+    {
+      "model": "SubQ Savant (early access)",
+      "lab": "Subquadratic",
+      "date": "2026-10-12",
+      "tier": "flagship",
+      "note": "Subquadratic confirmed that selected design partners already had access to its long-context language model.",
+      "source": "https://subq.ai/introducing-subq-snap"
+    },
+    {
+      "model": "SubQ 1M-Preview",
+      "lab": "Subquadratic",
+      "date": "2026-05-05",
+      "tier": "flagship",
+      "note": "Subquadratic introduced its first language model in private beta with a one-million-token context window.",
+      "source": "https://subq.ai/introducing-subq"
     }
   ],
   "corrections": [],
@@ -174,6 +190,494 @@
       "from": 3,
       "to": 2,
       "evidence": "OpenAI made its new Cyber model available to select Daybreak Red customers on December 21."
+    },
+    {
+      "model": "SubQ Savant 1.5",
+      "lab": "Subquadratic",
+      "date": "2026-12-21",
+      "from": 1,
+      "to": 3,
+      "evidence": "Snapshot: version 1.5 of SubQ Savant (early access)."
+    },
+    {
+      "model": "SubQ Savant 1.4",
+      "lab": "Subquadratic",
+      "date": "2026-11-11",
+      "from": 1,
+      "to": 3,
+      "evidence": "Snapshot: version 1.4 of SubQ Savant (early access)."
+    },
+    {
+      "model": "SenseNova 6.9 Flash",
+      "lab": "SenseNova",
+      "date": "2026-12-14",
+      "from": 3,
+      "to": 2,
+      "evidence": "Pandaily and IT Home independently covered this release."
+    },
+    {
+      "model": "Seed3D 3.0",
+      "lab": "ByteDance",
+      "date": "2026-12-14",
+      "from": 3,
+      "to": 2,
+      "evidence": "The Next Web and The Decoder independently covered this release."
+    },
+    {
+      "model": "ZAYA1.5-8B-Diffusion",
+      "lab": "Zyphra",
+      "date": "2026-12-10",
+      "from": 3,
+      "to": 2,
+      "evidence": "GIGAZINE and MarkTechPost independently covered this release."
+    },
+    {
+      "model": "SubQ Snap 1.3",
+      "lab": "Subquadratic",
+      "date": "2026-12-07",
+      "from": 2,
+      "to": 3,
+      "evidence": "Snapshot: version 1.3 of SubQ Snap Preview."
+    },
+    {
+      "model": "MiniCPM5-15B-A2.5B",
+      "lab": "OpenBMB",
+      "date": "2026-12-03",
+      "from": 3,
+      "to": 2,
+      "evidence": "Hugging Face on December 23: 133,101 monthly downloads and 1,413 likes for openbmb/MiniCPM5-15B-A2.5B."
+    },
+    {
+      "model": "Vega (early access)",
+      "lab": "Niantic Spatial",
+      "date": "2026-12-08",
+      "from": 3,
+      "to": 2,
+      "evidence": "MIT Technology Review and GIGAZINE independently covered this release."
+    },
+    {
+      "model": "Vidu S3 family (research announcement)",
+      "lab": "ShengShu Technology",
+      "date": "2026-12-03",
+      "from": 3,
+      "to": 2,
+      "evidence": "2,553 GitHub stars for shengshu-ai/Vidu-S3 on December 23."
+    },
+    {
+      "model": "Sico-GUI family",
+      "lab": "Microsoft",
+      "date": "2026-12-04",
+      "from": 3,
+      "to": 2,
+      "evidence": "Neowin and GIGAZINE independently covered this release."
+    },
+    {
+      "model": "FLUNG 8B",
+      "lab": "Black Forest Labs",
+      "date": "2026-12-04",
+      "from": 3,
+      "to": 2,
+      "evidence": "The Decoder and Dataconomy independently covered this release."
+    },
+    {
+      "model": "Molmo 3 family",
+      "lab": "Ai2",
+      "date": "2026-12-03",
+      "from": 3,
+      "to": 2,
+      "evidence": "Unite.AI and The Decoder independently covered this release."
+    },
+    {
+      "model": "MedGemma 2 family",
+      "lab": "Google",
+      "date": "2026-12-03",
+      "from": 3,
+      "to": 2,
+      "evidence": "SiliconANGLE and The Decoder independently covered this release."
+    },
+    {
+      "model": "SOV-Omni-1-Mini",
+      "lab": "Salesforce",
+      "date": "2026-12-03",
+      "from": 3,
+      "to": 2,
+      "evidence": "The Next Web and SiliconANGLE independently covered this release."
+    },
+    {
+      "model": "CellGemma",
+      "lab": "Google",
+      "date": "2026-12-01",
+      "from": 3,
+      "to": 2,
+      "evidence": "The Decoder and SiliconANGLE independently covered this release."
+    },
+    {
+      "model": "Step 5",
+      "lab": "StepFun",
+      "date": "2026-11-30",
+      "from": 1,
+      "to": 2,
+      "evidence": "The lab has no two qualifying checks at least 30 days apart."
+    },
+    {
+      "model": "d1.3-ultra",
+      "lab": "Liquid AI",
+      "date": "2026-11-27",
+      "from": 2,
+      "to": 3,
+      "evidence": "Snapshot: v1.3 Ultra of d1 (text-and-vision release)."
+    },
+    {
+      "model": "Aure v2",
+      "lab": "DeepL",
+      "date": "2026-11-26",
+      "from": 3,
+      "to": 2,
+      "evidence": "Unite.AI and Business Insider Japan independently covered this release."
+    },
+    {
+      "model": "Aure",
+      "lab": "DeepL",
+      "date": "2026-11-11",
+      "from": 3,
+      "to": 2,
+      "evidence": "IT Home and The Decoder independently covered this release."
+    },
+    {
+      "model": "MAGI-2 Preview",
+      "lab": "Sand.ai",
+      "date": "2026-08-05",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,011 GitHub stars for SandAI-org/MAGI-2-preview on December 23."
+    },
+    {
+      "model": "Hy-MT3 family",
+      "lab": "Tencent",
+      "date": "2026-11-24",
+      "from": 3,
+      "to": 2,
+      "evidence": "IT Home and GIGAZINE independently covered this release."
+    },
+    {
+      "model": "WePocketModel 1.0 family",
+      "lab": "Tencent",
+      "date": "2026-11-23",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,331 GitHub stars for Tencent/WePocketModel on December 23."
+    },
+    {
+      "model": "LingSante-3.1-flash",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-11-22",
+      "from": 3,
+      "to": 2,
+      "evidence": "Unite.AI and MarkTechPost independently covered this release."
+    },
+    {
+      "model": "LingSante-3.1-air-VL",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-11-22",
+      "from": 3,
+      "to": 2,
+      "evidence": "Unite.AI and MarkTechPost independently covered this release."
+    },
+    {
+      "model": "Olala mini 7A1B",
+      "lab": "OVHcloud",
+      "date": "2026-11-19",
+      "from": 3,
+      "to": 2,
+      "evidence": "IT Home and Unite.AI independently covered this release."
+    },
+    {
+      "model": "CloudRobo-WM1.2 (announcement)",
+      "lab": "Huawei Cloud",
+      "date": "2026-11-16",
+      "from": 3,
+      "to": 2,
+      "evidence": "IT Home and Pandaily independently covered this release."
+    },
+    {
+      "model": "Haru-4B",
+      "lab": "higurashi",
+      "date": "2026-11-13",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,489 GitHub stars for higurashi-ai/Haru on December 23."
+    },
+    {
+      "model": "Edge0-145B / Edge0-120B",
+      "lab": "AutoArk (Edge0)",
+      "date": "2026-11-12",
+      "from": 3,
+      "to": 2,
+      "evidence": "11,661 GitHub stars for Edge0-AI/Edge0 on December 23."
+    },
+    {
+      "model": "Gemini Decision 1",
+      "lab": "Google",
+      "date": "2026-11-11",
+      "from": 3,
+      "to": 2,
+      "evidence": "VentureBeat and SiliconANGLE independently covered this release."
+    },
+    {
+      "model": "SenseNova 6.8 Flash (general availability)",
+      "lab": "SenseNova",
+      "date": "2026-11-02",
+      "from": 3,
+      "to": 2,
+      "evidence": "Pandaily and IT Home independently covered this release."
+    },
+    {
+      "model": "Clover-35B-A3B-Preview",
+      "lab": "DiffuSpace",
+      "date": "2026-10-30",
+      "from": 3,
+      "to": 2,
+      "evidence": "Pandaily and IT Home independently covered this release."
+    },
+    {
+      "model": "Surya 2.5",
+      "lab": "Datalab",
+      "date": "2026-10-30",
+      "from": 3,
+      "to": 2,
+      "evidence": "Hugging Face on December 23: 719,195 monthly downloads and 64 likes for datalab-to/surya-ocr-2.5."
+    },
+    {
+      "model": "Pika H3 Flex",
+      "lab": "Pika",
+      "date": "2026-10-29",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,331 GitHub stars for pika-labs/pika-h3-flex on December 23."
+    },
+    {
+      "model": "joey-1",
+      "lab": "Base Labs (Baseten)",
+      "date": "2026-10-29",
+      "from": 3,
+      "to": 2,
+      "evidence": "The Next Web and MarkTechPost independently covered this release."
+    },
+    {
+      "model": "Krea 3",
+      "lab": "Krea",
+      "date": "2026-10-15",
+      "from": 3,
+      "to": 2,
+      "evidence": "TestingCatalog and GIGAZINE independently covered this release."
+    },
+    {
+      "model": "Nemotron 3.5 Transcribe",
+      "lab": "NVIDIA",
+      "date": "2026-10-28",
+      "from": 3,
+      "to": 2,
+      "evidence": "Hugging Face on December 23: 76,530 monthly downloads and 1,053 likes for nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B."
+    },
+    {
+      "model": "LFM3 family",
+      "lab": "Liquid AI",
+      "date": "2026-10-27",
+      "from": 3,
+      "to": 2,
+      "evidence": "Hugging Face on December 23: 147,877 monthly downloads and 1,522 likes for LiquidAI/LFM3-1.7B."
+    },
+    {
+      "model": "Dessa (research preview)",
+      "lab": "Block",
+      "date": "2026-10-23",
+      "from": 3,
+      "to": 2,
+      "evidence": "TechCrunch and The Decoder independently covered this release."
+    },
+    {
+      "model": "WeVisOne-VL 2B / 4B",
+      "lab": "Tencent",
+      "date": "2026-10-23",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,434 GitHub stars for Tencent/WeVisOne-VL on December 23."
+    },
+    {
+      "model": "OlmoEarth v1.3",
+      "lab": "Ai2",
+      "date": "2026-10-22",
+      "from": 3,
+      "to": 2,
+      "evidence": "Unite.AI and SiliconANGLE independently covered this release."
+    },
+    {
+      "model": "Phonon 31m / 40m family (open weights)",
+      "lab": "Gradium",
+      "date": "2026-10-20",
+      "from": 3,
+      "to": 2,
+      "evidence": "Hugging Face on December 23: 577,562 monthly downloads and 231 likes for gradium/phonon-31m-en."
+    },
+    {
+      "model": "Voxtral Transcribe 3 family (public preview)",
+      "lab": "Mistral",
+      "date": "2026-10-20",
+      "from": 3,
+      "to": 2,
+      "evidence": "GIGAZINE and The Decoder independently covered this release."
+    },
+    {
+      "model": "Voxtral TTS 3 (public preview)",
+      "lab": "Mistral",
+      "date": "2026-10-20",
+      "from": 3,
+      "to": 2,
+      "evidence": "GIGAZINE and The Decoder independently covered this release."
+    },
+    {
+      "model": "Hy-Memory-30B-A3B",
+      "lab": "Tencent",
+      "date": "2026-10-16",
+      "from": 3,
+      "to": 2,
+      "evidence": "2,022 GitHub stars for Tencent-Hunyuan/Hy-Memory on December 23."
+    },
+    {
+      "model": "Timestral 5M / 28M / 123M / 209M",
+      "lab": "Mistral",
+      "date": "2026-10-15",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,316 GitHub stars for mistralai/timestral on December 23."
+    },
+    {
+      "model": "LFM2.5-24B-A2B / Base",
+      "lab": "Liquid AI",
+      "date": "2026-10-13",
+      "from": 3,
+      "to": 2,
+      "evidence": "TechRepublic and MarkTechPost independently covered this release."
+    },
+    {
+      "model": "d1 (text-and-vision release)",
+      "lab": "Liquid AI",
+      "date": "2026-10-05",
+      "from": 3,
+      "to": 2,
+      "evidence": "Artificial Analysis Decision Index on December 23: d1.3-ultra ranked sixth and d1.3 ranked eighth."
+    },
+    {
+      "model": "Muse Voice Transcribe",
+      "lab": "Meta",
+      "date": "2026-09-01",
+      "from": 3,
+      "to": 2,
+      "evidence": "VentureBeat and Engadget independently covered this release."
+    },
+    {
+      "model": "Beam (restricted preview)",
+      "lab": "Reflection AI",
+      "date": "2026-10-05",
+      "from": 1,
+      "to": 2,
+      "evidence": "The lab has no two qualifying checks at least 30 days apart."
+    },
+    {
+      "model": "EmbeddingGemma 2",
+      "lab": "Google",
+      "date": "2026-10-06",
+      "from": 3,
+      "to": 2,
+      "evidence": "Hugging Face on December 23: 216,693 monthly downloads and 3,394 likes for google/embeddinggemma-2."
+    },
+    {
+      "model": "MAI-Voice-2.1 / MAI-Voice-2.1-Flash",
+      "lab": "Microsoft",
+      "date": "2026-10-01",
+      "from": 3,
+      "to": 2,
+      "evidence": "The Decoder and SiliconANGLE independently covered this release."
+    },
+    {
+      "model": "Strands Decider 2B",
+      "lab": "AWS Strands Labs",
+      "date": "2026-10-01",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,390 GitHub stars for strands-labs/strands-decider on December 23."
+    },
+    {
+      "model": "FLUX 3 Image",
+      "lab": "Black Forest Labs",
+      "date": "2026-10-01",
+      "from": 3,
+      "to": 2,
+      "evidence": "The Decoder and VentureBeat independently covered this release."
+    },
+    {
+      "model": "CLM-v0.1-8B",
+      "lab": "Contrastive-LM",
+      "date": "2026-09-23",
+      "from": 3,
+      "to": 2,
+      "evidence": "3,291 GitHub stars for Contrastive-LM/CLM on December 23."
+    },
+    {
+      "model": "Ember-1",
+      "lab": "Fireworks AI",
+      "date": "2026-09-23",
+      "from": 3,
+      "to": 2,
+      "evidence": "GIGAZINE and MarkTechPost independently covered this release."
+    },
+    {
+      "model": "Step 5 Preview",
+      "lab": "StepFun",
+      "date": "2026-09-20",
+      "from": 1,
+      "to": 2,
+      "evidence": "The lab has no two qualifying checks at least 30 days apart."
+    },
+    {
+      "model": "Grok Voice Transcribe 2.0",
+      "lab": "xAI",
+      "date": "2026-09-18",
+      "from": 3,
+      "to": 2,
+      "evidence": "SiliconANGLE and The Next Web independently covered this release."
+    },
+    {
+      "model": "Xing4.0-29B-A4B",
+      "lab": "China Telecom AI",
+      "date": "2026-09-17",
+      "from": 3,
+      "to": 2,
+      "evidence": "IT Home and Telecoms Tech News independently covered this release."
+    },
+    {
+      "model": "Needle 3",
+      "lab": "Cactus Compute",
+      "date": "2026-09-17",
+      "from": 3,
+      "to": 2,
+      "evidence": "Hugging Face on December 23: 755,999 monthly downloads and 447 likes for Cactus-Compute/needle3."
+    },
+    {
+      "model": "AuK / AuK-Flash",
+      "lab": "Tencent",
+      "date": "2026-09-09",
+      "from": 3,
+      "to": 2,
+      "evidence": "1,659 GitHub stars for Tencent-Hunyuan/AuK on December 23."
+    },
+    {
+      "model": "K2 Horizon family",
+      "lab": "MBZUAI (IFM)",
+      "date": "2026-09-03",
+      "from": 3,
+      "to": 2,
+      "evidence": "TestingCatalog and MarkTechPost independently covered this release."
     }
   ],
   "dateEvidence": [
@@ -356,6 +860,24 @@
         "https://docs.subq.ai/using-the-api/release-notes/"
       ],
       "result": "The maker records the 2026-10-02 release."
+    },
+    {
+      "models": [
+        "SubQ Savant (early access)"
+      ],
+      "sourceURLs": [
+        "https://subq.ai/introducing-subq-snap"
+      ],
+      "result": "Subquadratic confirmed that selected design partners already had access to its long-context language model."
+    },
+    {
+      "models": [
+        "SubQ 1M-Preview"
+      ],
+      "sourceURLs": [
+        "https://subq.ai/introducing-subq"
+      ],
+      "result": "Subquadratic introduced its first language model in private beta with a one-million-token context window."
     }
   ],
   "rosterReview": {
@@ -376,7 +898,24 @@
       "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index",
       "https://artificialanalysis.ai/speech-to-speech/"
     ],
-    "result": "SubQ Savant 1.5 ranked 18th among current models on the Artificial Analysis Intelligence Index, qualifying Subquadratic for the roster. All named authors with at least 1% of OpenRouter text requests for the week beginning December 14 were already on the roster."
+    "result": "SubQ Savant 1.5 ranked 18th among current models on the Artificial Analysis Intelligence Index, qualifying Subquadratic for the roster. All named authors with at least 1% of OpenRouter text requests for the week beginning December 14 were already on the roster. The original 21 labs are established. StepFun, Reflection AI and Subquadratic have no qualifying checks 30 days apart yet.",
+    "headlineEvidence": [
+      {
+        "model": "Claude Fable 5.1 / Mythos 5.1",
+        "evidence": "First on September 1.",
+        "source": "https://artificialanalysis.ai/articles/claude-fable-5-1"
+      },
+      {
+        "model": "Kimi K3.1 Pro",
+        "evidence": "Fourth on October 23.",
+        "source": "https://artificialanalysis.ai/articles/kimi-k3-1-pro-launch-benchmarks"
+      },
+      {
+        "model": "Muse Spark 1.3",
+        "evidence": "Only Claude Fable 5.1 and Claude Opus 5 ranked ahead of the Max preview on September 2.",
+        "source": "https://artificialanalysis.ai/articles/muse-spark-1-3"
+      }
+    ]
   },
   "exclusions": [
     {
@@ -407,5 +946,6 @@
         "https://openai.com/index/introducing-gpt-6-2-cyber/"
       ]
     }
-  ]
+  ],
+  "recordReview": "ai_model_timeline_record_review_2026_12_23.json"
 }
