@@ -1,0 +1,2706 @@
+{
+  "checked": "2026-12-23",
+  "baseline": "c6fa0018",
+  "scope": "All non-curated Record main entries before the December 23 review. Each row retains its original identity. Outcomes refer to this review only.",
+  "sources": [
+    "https://artificialanalysis.ai/leaderboards/models",
+    "https://openrouter.ai/rankings?view=month",
+    "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+    "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+    "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+    "https://artificialanalysis.ai/music/leaderboard/instrumental",
+    "https://openrouter.ai/rankings/image",
+    "https://openrouter.ai/rankings/video",
+    "https://openrouter.ai/rankings/speech",
+    "https://openrouter.ai/rankings/decisions",
+    "https://openrouter.ai/rankings/transcription",
+    "https://openrouter.ai/rankings/embeddings",
+    "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html",
+    "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index",
+    "https://artificialanalysis.ai/speech-to-speech/"
+  ],
+  "method": "Check the precise release against the roster, availability, independent rankings and usage, maker downloads and model repositories, and independent reporting. Count a family repository once. Hold when no qualifying evidence was verified. A missing metric is unknown. The original release source is in DATA.",
+  "entries": [
+    {
+      "model": "CoWTracker2",
+      "lab": "Meta",
+      "date": "2026-12-23",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (0 monthly downloads, 21 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/facebook/cowtracker2"
+    },
+    {
+      "model": "Nemotron Labs Dory2.0 4B",
+      "lab": "NVIDIA",
+      "date": "2026-12-22",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (645 monthly downloads, 70 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16"
+    },
+    {
+      "model": "ZONOS3-Small",
+      "lab": "Zyphra",
+      "date": "2026-12-22",
+      "outcome": "variant",
+      "detail": "Variant: larger audio model of ZONOS3-Mini"
+    },
+    {
+      "model": "Loyal Puli 30B",
+      "lab": "Loyal AI",
+      "date": "2026-12-22",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (242 monthly downloads, 76 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/LoyalAI/Loyal-Puli-30B"
+    },
+    {
+      "model": "iris-360 Dev",
+      "lab": "Speridlabs",
+      "date": "2026-12-21",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (0 monthly downloads, 78 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/speridlabs/iris-360"
+    },
+    {
+      "model": "iris-360 Pro",
+      "lab": "Speridlabs",
+      "date": "2026-12-21",
+      "outcome": "variant",
+      "detail": "Variant: hosted editing model of iris-360 Dev"
+    },
+    {
+      "model": "SubQ Snap 1.2",
+      "lab": "Subquadratic",
+      "date": "2026-11-11",
+      "outcome": "snapshot",
+      "detail": "Snapshot: version 1.2 of SubQ Snap Preview"
+    },
+    {
+      "model": "ZONOS3-Mini",
+      "lab": "Zyphra",
+      "date": "2026-11-09",
+      "outcome": "hold",
+      "detail": "Zyphra/ZONOS3-Mini had 389,640 monthly downloads and 520 likes. No qualifying result verified.",
+      "releaseSource": "https://www.zyphra.com/our-work/zonos3-mini",
+      "metricSource": "https://huggingface.co/Zyphra/ZONOS3-Mini"
+    },
+    {
+      "model": "SubQ Snap 1.1",
+      "lab": "Subquadratic",
+      "date": "2026-10-22",
+      "outcome": "snapshot",
+      "detail": "Snapshot: version 1.1 of SubQ Snap Preview"
+    },
+    {
+      "model": "Pack of Pups",
+      "lab": "Loyal AI",
+      "date": "2026-12-19",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2756 monthly downloads, 284 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/LoyalAI/Pack-of-Pups"
+    },
+    {
+      "model": "INTELLECT-4",
+      "lab": "Prime Intellect",
+      "date": "2026-12-18",
+      "outcome": "hold",
+      "detail": "PrimeIntellect/INTELLECT-4 had 2,282 monthly downloads and 220 likes. No qualifying result verified.",
+      "releaseSource": "https://www.primeintellect.ai/blog/intellect-4",
+      "metricSource": "https://huggingface.co/PrimeIntellect/INTELLECT-4"
+    },
+    {
+      "model": "Nemotron-Labs Cascade-3-30B-A3B",
+      "lab": "NVIDIA",
+      "date": "2026-12-18",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (14012 monthly downloads, 892 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/Nemotron-Labs-Cascade-3-30B-A3B"
+    },
+    {
+      "model": "TinyASR",
+      "lab": "Telegram",
+      "date": "2026-12-17",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (0 monthly downloads, 88 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/TelegramMessenger/TinyASR"
+    },
+    {
+      "model": "dots.scribe",
+      "lab": "Dots Studio",
+      "date": "2026-12-17",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (566 monthly downloads, 18 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/dots-studio/dots.scribe"
+    },
+    {
+      "model": "Relic-Y2K-20B-Chat",
+      "lab": "General Reasoning",
+      "date": "2026-12-17",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (3354 monthly downloads, 448 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/GeneralReasoning/Relic-Y2K-20B-Chat"
+    },
+    {
+      "model": "Hydra 1 Flash",
+      "lab": "Perplexity",
+      "date": "2026-12-16",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2152 monthly downloads, 322 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/perplexity-ai/hydra-1-flash"
+    },
+    {
+      "model": "GNM v4 perception models",
+      "lab": "Google",
+      "date": "2026-12-16",
+      "outcome": "hold",
+      "detail": "GNM is an ecosystem, not a dedicated repository for the v4 perception models.",
+      "releaseSource": "https://github.com/google/GNM"
+    },
+    {
+      "model": "Loyal 6GB",
+      "lab": "Loyal AI",
+      "date": "2026-12-16",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (386094 monthly downloads, 866 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/LoyalAI/loyal-6gb"
+    },
+    {
+      "model": "Nex-IC",
+      "lab": "Nex AGI",
+      "date": "2026-12-15",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (404 monthly downloads, 11 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nex-agi/Nex-IC"
+    },
+    {
+      "model": "SmolSwarm-9B",
+      "lab": "Hugging Face",
+      "date": "2026-12-15",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2471 monthly downloads, 386 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/HuggingFaceSwarms/SmolSwarm-9B"
+    },
+    {
+      "model": "Caramel-2",
+      "lab": "naklecha",
+      "date": "2026-12-16",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (8044 monthly downloads, 476 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/naklecha/caramel-2"
+    },
+    {
+      "model": "Vapi Sapien",
+      "lab": "Vapi",
+      "date": "2026-12-15",
+      "outcome": "hold",
+      "detail": "Vapi is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Vapi Sapien.",
+      "releaseSource": "https://vapi.ai/blog/introducing-vapi-sapien"
+    },
+    {
+      "model": "FLiTo",
+      "lab": "Apple",
+      "date": "2026-12-15",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (75403 monthly downloads, 917 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/apple/FLiTo"
+    },
+    {
+      "model": "Sage-Decision-1.5 family",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-12-15",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2091 monthly downloads, 7 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/internlm/Sage-Decision-1.5-27B"
+    },
+    {
+      "model": "Kreflux-Reward-9B",
+      "lab": "Kreflux",
+      "date": "2026-12-15",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (33414 monthly downloads, 131 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/Kreflux-AI/Kreflux-Reward-9B"
+    },
+    {
+      "model": "SenseNova 6.9 Flash",
+      "lab": "SenseNova",
+      "date": "2026-12-14",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Pandaily and IT Home independently covered this release.",
+      "sources": [
+        "https://pandaily.com/sensetime-sensenova-6-9-flash-3d-creation-code2video",
+        "https://www.ithome.com/1/042/374.htm"
+      ]
+    },
+    {
+      "model": "Suno v6.1",
+      "lab": "Suno",
+      "date": "2026-12-14",
+      "outcome": "hold",
+      "detail": "The instrumental leaderboard ranks v6, not v6.1.",
+      "releaseSource": "https://suno.com/blog/v6-1-and-v6-1-wild-crisper-vocals-more-control-and-bigger-exploration"
+    },
+    {
+      "model": "Seed3D 3.0",
+      "lab": "ByteDance",
+      "date": "2026-12-14",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "The Next Web and The Decoder independently covered this release.",
+      "sources": [
+        "https://thenextweb.com/news/bytedance-seed3d-3-0-3d-model-parts-robot-simulation",
+        "https://the-decoder.com/bytedances-seed3d-3-0-generates-3d-objects-with-4k-geometry-and-8k-textures/"
+      ]
+    },
+    {
+      "model": "Realtime1-Mini-ATD",
+      "lab": "Fish Audio",
+      "date": "2026-12-14",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2776 monthly downloads, 346 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/fishaudio/realtime1-mini-atd"
+    },
+    {
+      "model": "Bienenelfe-Mini",
+      "lab": "Aleph Alpha",
+      "date": "2026-12-12",
+      "outcome": "hold",
+      "detail": "Aleph-Alpha/Bienenelfe-Mini had 5,150 monthly downloads and 190 likes. No qualifying result verified.",
+      "releaseSource": "https://aleph-alpha.com/en/blog/bienenelfe-mini/",
+      "metricSource": "https://huggingface.co/Aleph-Alpha/Bienenelfe-Mini"
+    },
+    {
+      "model": "SceneFields",
+      "lab": "NVIDIA",
+      "date": "2026-12-12",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (0 monthly downloads, 8 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/scenefields"
+    },
+    {
+      "model": "Supra2.6 Pro Base",
+      "lab": "SupraLabs",
+      "date": "2026-12-12",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (1579 monthly downloads, 21 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/SupraLabs/Supra2.6-Pro-Base"
+    },
+    {
+      "model": "Clef 2",
+      "lab": "Cloudflare",
+      "date": "2026-12-11",
+      "outcome": "hold",
+      "detail": "Cloudflare/clef-2 had 6,738 monthly downloads and 689 likes. No qualifying result verified.",
+      "releaseSource": "https://developers.cloudflare.com/changelog/post/2026-12-11-clef-2-workers-ai/",
+      "metricSource": "https://huggingface.co/Cloudflare/clef-2"
+    },
+    {
+      "model": "Realtime1-Mini-Thinker",
+      "lab": "Fish Audio",
+      "date": "2026-12-11",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2692 monthly downloads, 549 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/fishaudio/realtime1-mini-thinker"
+    },
+    {
+      "model": "Contrastive KERMT v2.1",
+      "lab": "NVIDIA",
+      "date": "2026-12-11",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (0 monthly downloads, 3 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/NV-KERMT-70M-v2-1"
+    },
+    {
+      "model": "Dexter-1 0.8B",
+      "lab": "Steelman Labs",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (5846 monthly downloads, 786 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/SteelmanLabs/Dexter-1-0.8B"
+    },
+    {
+      "model": "OCRia-nano-1.5",
+      "lab": "LlamaIndex",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "LlamaIndex is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for OCRia-nano-1.5.",
+      "releaseSource": "https://www.llamaindex.ai/blog/introducing-ocria-nano-1-5"
+    },
+    {
+      "model": "MAI Code 2.1 (announcement)",
+      "lab": "Microsoft",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "The preview announcement does not establish usable access.",
+      "releaseSource": "https://x.com/MicrosoftAI/status/2131059553689280603"
+    },
+    {
+      "model": "Qwen-SVG",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "The starred Qwen-SVG project publishes research and examples. No usable checkpoint or model service verified.",
+      "releaseSource": "https://qwen.ai/blog?id=qwen-svg"
+    },
+    {
+      "model": "Forge-cyber-1 (limited preview)",
+      "lab": "Fireworks AI",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "Fireworks AI is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Forge-cyber-1 (limited preview).",
+      "releaseSource": "https://fireworks.ai/research/hardening-our-codebase-with-forge-cyber-1-a-specialized-model-for-vulnerability-repair"
+    },
+    {
+      "model": "FLUX 3.1 Video",
+      "lab": "Black Forest Labs",
+      "date": "2026-12-09",
+      "outcome": "hold",
+      "detail": "The top-ten image placements belong to FLUX 3.1 Image. The video model is outside the top ten.",
+      "releaseSource": "https://bfl.ai/blog/flux-3-1-video"
+    },
+    {
+      "model": "groundhog-1",
+      "lab": "Base Labs (Baseten)",
+      "date": "2026-11-20",
+      "outcome": "hold",
+      "detail": "baselabs/groundhog-1 had 4,850 monthly downloads and 32 likes. No qualifying result verified.",
+      "releaseSource": "https://www.baseten.co/blog/meet-bison-1-and-groundhog-1/",
+      "metricSource": "https://huggingface.co/baselabs/groundhog-1"
+    },
+    {
+      "model": "Kanana-2-o-1.3b",
+      "lab": "Kakao",
+      "date": "2026-12-11",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2058 monthly downloads, 23 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/kakaocorp/kanana-2-o-1.3b/blob/5112669c1f031c13c2e648c23fdaaa6e33ad88e3/README.md"
+    },
+    {
+      "model": "Grafana Gavel-1 (private preview)",
+      "lab": "Grafana Labs",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "grafanalabs/gavel-1-flash had 412 monthly downloads and 14 likes. No qualifying result verified.",
+      "releaseSource": "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/",
+      "metricSource": "https://huggingface.co/grafanalabs/gavel-1-flash"
+    },
+    {
+      "model": "Grafana O11y-1 Flash",
+      "lab": "Grafana Labs",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "grafanalabs/o11y-1-flash had 833 monthly downloads and 47 likes. No qualifying result verified.",
+      "releaseSource": "https://grafana.com/press/2026/12/10/grafana-labs-introduces-specialized-open-weight-and-decision-models/",
+      "metricSource": "https://huggingface.co/grafanalabs/o11y-1-flash"
+    },
+    {
+      "model": "QVAC TranscribePsy2 family",
+      "lab": "Tether AI Research",
+      "date": "2026-12-10",
+      "outcome": "hold",
+      "detail": "qvac/TranscribePsy2-250M-EU-sub had 634 monthly downloads and 9 likes. No qualifying result verified.",
+      "releaseSource": "https://tether.io/news/tether-introduces-transcribepsy2-for-offline-speech-recognition-across-25-european-languages/",
+      "metricSource": "https://huggingface.co/qvac/TranscribePsy2-250M-EU-sub"
+    },
+    {
+      "model": "ZAYA1.5-8B-Diffusion",
+      "lab": "Zyphra",
+      "date": "2026-12-10",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "GIGAZINE and MarkTechPost independently covered this release.",
+      "sources": [
+        "https://gigazine.net/gsc_news/en/20261211-zaya1-5-8b-diffusion/",
+        "https://www.marktechpost.com/2026/12/11/zyphra-zaya1-5-8b-diffusion-release/"
+      ]
+    },
+    {
+      "model": "LongCat-AudioDiT2 family",
+      "lab": "Meituan",
+      "date": "2026-12-09",
+      "outcome": "hold",
+      "detail": "Source repository: 41 stars. No qualifying model-specific result verified.",
+      "releaseSource": "https://github.com/meituan-longcat/LongCat-AudioDiT2"
+    },
+    {
+      "model": "Atlas 1.6 Preview",
+      "lab": "Maximo AI",
+      "date": "2026-12-09",
+      "outcome": "hold",
+      "detail": "Maximo AI is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Atlas 1.6 Preview.",
+      "releaseSource": "https://maximoai.co/news/introducing-maximo-atlas-1-6"
+    },
+    {
+      "model": "SkyAudio-V1",
+      "lab": "Skywork AI",
+      "date": "2026-12-09",
+      "outcome": "hold",
+      "detail": "Source repository: 66 stars. No qualifying model-specific result verified.",
+      "releaseSource": "https://github.com/SkyworkAI/SkyAudio-V1"
+    },
+    {
+      "model": "SPECTER3 family",
+      "lab": "Ai2",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "allenai/specter3-base had 1,856 monthly downloads and 15 likes. No qualifying result verified.",
+      "releaseSource": "https://allenai.org/blog/specter3",
+      "metricSource": "https://huggingface.co/allenai/specter3-base"
+    },
+    {
+      "model": "Familiar-1",
+      "lab": "Familiar",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "Familiar is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Familiar-1.",
+      "releaseSource": "https://familiar.io/blog/introducing-familiar-1"
+    },
+    {
+      "model": "GEN-1.6 (early access)",
+      "lab": "Generalist",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "Generalist is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for GEN-1.6 (early access).",
+      "releaseSource": "https://generalistai.com/blog/gen-1.6"
+    },
+    {
+      "model": "Nanbeige4.3-3B",
+      "lab": "Nanbeige",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (25571 monthly downloads, 1827 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/Nanbeige/Nanbeige4.3-3B/commit/8584464d69b60bc92ba00715ca50b332fc23c638"
+    },
+    {
+      "model": "Nex N3-266B-Base",
+      "lab": "Nex AGI / Shanghai Innovation Institute",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "Source repository: 80 stars. No qualifying model-specific result verified.",
+      "releaseSource": "https://github.com/sii-nex/Nex-N3-266B-Base"
+    },
+    {
+      "model": "Sage-Evolve-35B",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (22780 monthly downloads, 59 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/internlm/Sage-Evolve-35B/commit/c251aa663428cf9f02c81480bd97e911233890bd"
+    },
+    {
+      "model": "WeMM-Embedding-Omni family",
+      "lab": "Tencent",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "WeMM-Embedding started with the earlier vision-language models. Its stars do not establish adoption of Omni.",
+      "releaseSource": "https://github.com/Tencent/WeMM-Embedding"
+    },
+    {
+      "model": "Hence-mini family",
+      "lab": "Coline",
+      "date": "2026-12-07",
+      "outcome": "hold",
+      "detail": "ColineApp/hence-mini-4b had 1,843 monthly downloads and 4 likes. No qualifying result verified.",
+      "releaseSource": "https://coline.app/updates/hence-mini",
+      "metricSource": "https://huggingface.co/ColineApp/hence-mini-4b"
+    },
+    {
+      "model": "Atlantic 1.0 family",
+      "lab": "Krummholz AI",
+      "date": "2026-12-07",
+      "outcome": "hold",
+      "detail": "krummholz-ai/Atlantic-27B-1.0 had 1,914 monthly downloads and 1 likes. No qualifying result verified.",
+      "releaseSource": "https://krummholz.ai/field-notes/atlantic-1-0/",
+      "metricSource": "https://huggingface.co/krummholz-ai/Atlantic-27B-1.0"
+    },
+    {
+      "model": "Search-ASR",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-06",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (409 monthly downloads, 7 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/FunAudioLLM/Search-ASR/commit/6068ae842f664d6830b5cd1c79dcd9b5d906f491"
+    },
+    {
+      "model": "OpenThai 2.2",
+      "lab": "iApp Technology",
+      "date": "2026-12-06",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (734 monthly downloads, 14 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/iapp/OpenThai2.2-Qwen4-35b-a3b"
+    },
+    {
+      "model": "Chronos-3 family",
+      "lab": "Amazon",
+      "date": "2026-12-04",
+      "outcome": "hold",
+      "detail": "The forecasting repository spans generations. Chronos-2 downloads do not establish Chronos-3 adoption.",
+      "releaseSource": "https://www.amazon.science/blog/introducing-chronos-3-steering-forecasts-with-natural-language"
+    },
+    {
+      "model": "0GM-2.0",
+      "lab": "0G Labs",
+      "date": "2026-12-04",
+      "outcome": "hold",
+      "detail": "0G Labs is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for 0GM-2.0.",
+      "releaseSource": "https://0g.ai/blog/0gm-2-0-120m-token-memory"
+    },
+    {
+      "model": "MiniCPM5-15B-A2.5B",
+      "lab": "OpenBMB",
+      "date": "2026-12-03",
+      "outcome": "promote",
+      "test": "downloads",
+      "evidence": "Hugging Face on December 23: 133,101 monthly downloads and 1,413 likes for openbmb/MiniCPM5-15B-A2.5B.",
+      "sources": [
+        "https://huggingface.co/openbmb/MiniCPM5-15B-A2.5B"
+      ]
+    },
+    {
+      "model": "QVAC VisionPsy2 family",
+      "lab": "Tether AI Research",
+      "date": "2026-12-03",
+      "outcome": "hold",
+      "detail": "qvac/VisionPsy2-850M had 3,632 monthly downloads and 98 likes. No qualifying result verified.",
+      "releaseSource": "https://huggingface.co/blog/qvac/visionpsy2-blog",
+      "metricSource": "https://huggingface.co/qvac/VisionPsy2-850M"
+    },
+    {
+      "model": "GENESIS 2.0 (announcement)",
+      "lab": "WeRide",
+      "date": "2026-12-09",
+      "outcome": "hold",
+      "detail": "Announced; no public access verified",
+      "releaseSource": "https://ir.weride.ai/news-releases/news-release-details/weride-unveils-genesis-20-advancing-world-models-reconstructing"
+    },
+    {
+      "model": "Magenta RealTime 3",
+      "lab": "Google",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "The Magenta RealTime repository predates version 3. No version-specific threshold verified.",
+      "releaseSource": "https://magenta.withgoogle.com/magenta-realtime-3"
+    },
+    {
+      "model": "MIRAGE family",
+      "lab": "Kyutai",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "kyutai/mirage-Qwen3.5-0.8B had 0 monthly downloads and 1 likes. No qualifying result verified.",
+      "releaseSource": "https://kyutai.org/blog/2026-12-08-mirage/",
+      "metricSource": "https://huggingface.co/kyutai/mirage-Qwen3.5-0.8B"
+    },
+    {
+      "model": "Qwen-Audio-3.1-Understanding",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "Specialist model outside the main line; no evidence test passed",
+      "releaseSource": "https://www.alibabacloud.com/help/en/model-studio/newly-released-models"
+    },
+    {
+      "model": "Theta",
+      "lab": "Weight Space Labs",
+      "date": "2026-12-08",
+      "outcome": "hold",
+      "detail": "mindvu/Mantis had 65 monthly downloads and 0 likes. No qualifying result verified.",
+      "releaseSource": "https://weightspacelabs.ai/theta/",
+      "metricSource": "https://huggingface.co/mindvu/Mantis"
+    },
+    {
+      "model": "Vega (early access)",
+      "lab": "Niantic Spatial",
+      "date": "2026-12-08",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "MIT Technology Review and GIGAZINE independently covered this release.",
+      "sources": [
+        "https://www.technologyreview.com/2026/12/08/1151617/creator-pokemon-go-ai-model-real-world/",
+        "https://gigazine.net/gsc_news/en/20261209-vega-niantic-spatial/"
+      ]
+    },
+    {
+      "model": "Beyond Pixels world model family",
+      "lab": "Kyutai",
+      "date": "2026-12-07",
+      "outcome": "hold",
+      "detail": "Kyutai is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Beyond Pixels world model family.",
+      "releaseSource": "https://kyutai.org/beyondpixels/"
+    },
+    {
+      "model": "Vidu S3 family (research announcement)",
+      "lab": "ShengShu Technology",
+      "date": "2026-12-03",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "2,553 GitHub stars for shengshu-ai/Vidu-S3 on December 23.",
+      "sources": [
+        "https://github.com/shengshu-ai/Vidu-S3"
+      ]
+    },
+    {
+      "model": "Vernier family",
+      "lab": "Ai2",
+      "date": "2026-12-05",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (56 monthly downloads, 18 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/allenai/vernier"
+    },
+    {
+      "model": "Ash family",
+      "lab": "Multiverse Computing",
+      "date": "2026-12-04",
+      "outcome": "hold",
+      "detail": "MultiverseComputingCAI/Ash-LIBERO had 156 monthly downloads and 7 likes. No qualifying result verified.",
+      "releaseSource": "https://huggingface.co/blog/MultiverseComputingCAI/ash-a-compact-robot-model",
+      "metricSource": "https://huggingface.co/MultiverseComputingCAI/Ash-LIBERO"
+    },
+    {
+      "model": "FAR-1 (announcement)",
+      "lab": "Amazon",
+      "date": "2026-12-04",
+      "outcome": "hold",
+      "detail": "Announced; no public access verified",
+      "releaseSource": "https://far.amazon/blog/far-1-base/"
+    },
+    {
+      "model": "Horus family",
+      "lab": "University of Florence / University of Trento",
+      "date": "2026-12-04",
+      "outcome": "hold",
+      "detail": "University of Florence / University of Trento is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Horus family.",
+      "releaseSource": "https://arxiv.org/abs/2612.04594"
+    },
+    {
+      "model": "Juice-1",
+      "lab": "MagicPath",
+      "date": "2026-12-04",
+      "outcome": "hold",
+      "detail": "MagicPath is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Juice-1.",
+      "releaseSource": "https://x.com/skirano/status/2128907172826288167"
+    },
+    {
+      "model": "Nemotron 3.5 Bolt E2B 2GB",
+      "lab": "NVIDIA",
+      "date": "2026-12-04",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (78910 monthly downloads, 133 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Bolt-E2B-2GB"
+    },
+    {
+      "model": "Sico-GUI family",
+      "lab": "Microsoft",
+      "date": "2026-12-04",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Neowin and GIGAZINE independently covered this release.",
+      "sources": [
+        "https://www.neowin.net/news/microsoft-releases-a-local-ai-model-that-can-control-your-android-phone/",
+        "https://gigazine.net/gsc_news/en/20261207-microsoft-sico-gui/"
+      ]
+    },
+    {
+      "model": "FLUNG 8B",
+      "lab": "Black Forest Labs",
+      "date": "2026-12-04",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "The Decoder and Dataconomy independently covered this release.",
+      "sources": [
+        "https://the-decoder.com/black-forest-labs-releases-flung-8b-its-first-language-model-built-with-its-flux-image-generation-technique/",
+        "https://dataconomy.com/2026/12/11/black-forest-labs-releases-flung-8b-its-first-language-model/"
+      ]
+    },
+    {
+      "model": "Haru-122B-A10B-Preview",
+      "lab": "higurashi",
+      "date": "2026-12-03",
+      "outcome": "hold",
+      "detail": "The Haru repository is counted once for its original 4B release. The 122B preview lacks separate qualifying evidence.",
+      "releaseSource": "https://github.com/higurashi-ai/Haru#release"
+    },
+    {
+      "model": "PaddleOCR-VL-1.8",
+      "lab": "Baidu",
+      "date": "2026-12-03",
+      "outcome": "hold",
+      "detail": "PaddleOCR covers the wider toolkit. Its stars cannot be assigned to this checkpoint.",
+      "releaseSource": "https://github.com/PaddlePaddle/PaddleOCR/releases/tag/v3.8.0"
+    },
+    {
+      "model": "Molmo 3 family",
+      "lab": "Ai2",
+      "date": "2026-12-03",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Unite.AI and The Decoder independently covered this release.",
+      "sources": [
+        "https://www.unite.ai/ai2-releases-open-weight-molmo-3-for-3d-vision-and-spatial-reasoning/",
+        "https://the-decoder.com/molmo-3-brings-open-source-3d-spatial-understanding-to-compact-vision-models/"
+      ]
+    },
+    {
+      "model": "MedGemma 2 family",
+      "lab": "Google",
+      "date": "2026-12-03",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "SiliconANGLE and The Decoder independently covered this release.",
+      "sources": [
+        "https://siliconangle.com/2026/12/04/google-unveils-medgemma-2-to-power-ai-agents-in-healthcare/",
+        "https://the-decoder.com/google-releases-medgemma-2-as-an-open-healthcare-ai-that-runs-offline-on-phones-and-local-computers/"
+      ]
+    },
+    {
+      "model": "SOV-Omni-1-Mini",
+      "lab": "Salesforce",
+      "date": "2026-12-03",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "The Next Web and SiliconANGLE independently covered this release.",
+      "sources": [
+        "https://thenextweb.com/news/salesforce-sov-omni-1-mini-open-weight-voice-agent-model",
+        "https://siliconangle.com/2026/12/03/salesforce-open-weight-ai-model-that-turns-spoken-requests-into-actions/"
+      ]
+    },
+    {
+      "model": "Kandinsky World Model 1.5",
+      "lab": "Kandinsky Lab",
+      "date": "2026-12-02",
+      "outcome": "hold",
+      "detail": "kandinskylab/Kandinsky-WM-1.5-AV had 0 monthly downloads and 15 likes. No qualifying result verified.",
+      "releaseSource": "https://www.sberbank.ru/ru/sberpress/all/article?blockID=1303&lang=ru&newsID=02c9da6a-c7d8-4f95-ad7b-cda99ccc46dd&regionID=33&type=NEWS",
+      "metricSource": "https://huggingface.co/kandinskylab/Kandinsky-WM-1.5-AV"
+    },
+    {
+      "model": "Fish Audio Transcribe Stream 2",
+      "lab": "Fish Audio",
+      "date": "2026-12-02",
+      "outcome": "hold",
+      "detail": "Fish Audio is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Fish Audio Transcribe Stream 2.",
+      "releaseSource": "https://fish.audio/blog/fish-audio-transcribe-2/"
+    },
+    {
+      "model": "Fish Audio Transcribe 2 Pro",
+      "lab": "Fish Audio",
+      "date": "2026-12-02",
+      "outcome": "hold",
+      "detail": "Fish Audio is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Fish Audio Transcribe 2 Pro.",
+      "releaseSource": "https://fish.audio/blog/fish-audio-transcribe-2/"
+    },
+    {
+      "model": "MolmoWeb 2 family",
+      "lab": "Ai2",
+      "date": "2026-12-02",
+      "outcome": "hold",
+      "detail": "allenai/molmoweb2_9B had 2,600 monthly downloads and 13 likes. No qualifying result verified.",
+      "releaseSource": "https://allenai.org/blog/molmoweb2",
+      "metricSource": "https://huggingface.co/allenai/molmoweb2_9B"
+    },
+    {
+      "model": "T-Decision-1 family",
+      "lab": "T-Tech",
+      "date": "2026-12-01",
+      "outcome": "hold",
+      "detail": "t-tech/T-Decision-1-4B had 1,748 monthly downloads and 9 likes. No qualifying result verified.",
+      "releaseSource": "https://huggingface.co/blog/t-tech/t-decision-1",
+      "metricSource": "https://huggingface.co/t-tech/T-Decision-1-4B"
+    },
+    {
+      "model": "CellGemma",
+      "lab": "Google",
+      "date": "2026-12-01",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "The Decoder and SiliconANGLE independently covered this release.",
+      "sources": [
+        "https://the-decoder.com/google-deepminds-new-ai-maps-active-human-genes-to-predict-how-drugs-and-immune-signals-alter-cell-behavior/",
+        "https://siliconangle.com/2026/12/01/google-deepmind-launches-lightweight-cellgemma-model-to-accelerate-cancer-treatment-research/"
+      ]
+    },
+    {
+      "model": "CodonFM 5B",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "outcome": "hold",
+      "detail": "Legal, medical or life-science specialization",
+      "releaseSource": "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+    },
+    {
+      "model": "Kumo Transaction (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "outcome": "hold",
+      "detail": "Training toolkit without pretrained weights. Keep the historical announcement only.",
+      "releaseSource": "https://docs.nvidia.com/sdgm/structured-data-models/models/kumo-transaction"
+    },
+    {
+      "model": "Nemotron 4 family (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-12-01",
+      "outcome": "hold",
+      "detail": "No verified Super, Ultra or Lightning release for this announced family.",
+      "releaseSource": "https://nvidianews.nvidia.com/news/nvidia-open-models-advance-frontier-for-enterprises-and-industries"
+    },
+    {
+      "model": "DR Tulu 2 4B",
+      "lab": "Ai2",
+      "date": "2026-12-01",
+      "outcome": "hold",
+      "detail": "Ai2 is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for DR Tulu 2 4B.",
+      "releaseSource": "https://allenai.org/blog/dr-tulu2"
+    },
+    {
+      "model": "MobileLLM-R2 family",
+      "lab": "Meta",
+      "date": "2026-11-30",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (300 monthly downloads, 28 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/facebook/MobileLLM-R2-2.5B"
+    },
+    {
+      "model": "Nemotron 3.5 Rerank 1B",
+      "lab": "NVIDIA",
+      "date": "2026-11-30",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (34480 monthly downloads, 27 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-1B-BF16"
+    },
+    {
+      "model": "Olmicro family",
+      "lab": "Ai2",
+      "date": "2026-11-30",
+      "outcome": "hold",
+      "detail": "Ai2 is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Olmicro family.",
+      "releaseSource": "https://allenai.org/blog/olmicro"
+    },
+    {
+      "model": "Kandinsky 6.5 Image Pro",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "outcome": "hold",
+      "detail": "Kandinsky Lab is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Kandinsky 6.5 Image Pro.",
+      "releaseSource": "https://www.sberbank.com/ru/news-and-media/press-releases/article?blockID=7&lang=ru&newsID=04e81e59-e42a-4bce-b4bd-7400fc372b26&regionID=50&type=NEWS"
+    },
+    {
+      "model": "Kandinsky 6.5 Video Pro",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "outcome": "hold",
+      "detail": "Kandinsky Lab is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Kandinsky 6.5 Video Pro.",
+      "releaseSource": "https://www.sberbank.com/ru/news-and-media/press-releases/article?blockID=7&lang=ru&newsID=04e81e59-e42a-4bce-b4bd-7400fc372b26&regionID=50&type=NEWS"
+    },
+    {
+      "model": "Kandinsky ImageSR 2.0",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "outcome": "hold",
+      "detail": "kandinskylab/Kandinsky-ImageSR-2.0 had 18,131 monthly downloads and 1,488 likes. No qualifying result verified.",
+      "releaseSource": "https://www.sberbank.com/ru/news-and-media/press-releases/article?blockID=7&lang=ru&newsID=04e81e59-e42a-4bce-b4bd-7400fc372b26&regionID=50&type=NEWS",
+      "metricSource": "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0"
+    },
+    {
+      "model": "Kandinsky 6.0 Video SR 2.0",
+      "lab": "Kandinsky Lab",
+      "date": "2026-11-26",
+      "outcome": "hold",
+      "detail": "Source repository: 211 stars. No qualifying model-specific result verified.",
+      "releaseSource": "https://github.com/kandinskylab/kandinsky-video-sr#-news"
+    },
+    {
+      "model": "Aure v2",
+      "lab": "DeepL",
+      "date": "2026-11-26",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Unite.AI and Business Insider Japan independently covered this release.",
+      "sources": [
+        "https://www.unite.ai/deepl-launches-aure-v2-with-end-to-end-speech-translation/",
+        "https://www.businessinsider.jp/article/2612-ai-voice-translation-deepl-aure-v2/"
+      ]
+    },
+    {
+      "model": "Tripo H3.5 Preview",
+      "lab": "Tripo",
+      "date": "2026-11-25",
+      "outcome": "hold",
+      "detail": "Tripo is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Tripo H3.5 Preview.",
+      "releaseSource": "https://www.tripo3d.ai/blog/tripo-h3-5"
+    },
+    {
+      "model": "Amazon Transcribe Turbo",
+      "lab": "Amazon",
+      "date": "2026-11-25",
+      "outcome": "hold",
+      "detail": "Support-class model",
+      "releaseSource": "https://aws.amazon.com/about-aws/whats-new/2026/11/transcribe-turbo-preview/"
+    },
+    {
+      "model": "Chariot-1 LLM (showcase)",
+      "lab": "Chariot",
+      "date": "2026-11-25",
+      "outcome": "hold",
+      "detail": "Chariot is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Chariot-1 LLM (showcase).",
+      "releaseSource": "https://chariot.in/chariot-one/"
+    },
+    {
+      "model": "Canto-2",
+      "lab": "Wispr Flow",
+      "date": "2026-11-24",
+      "outcome": "hold",
+      "detail": "Wispr Flow is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Canto-2.",
+      "releaseSource": "https://wisprflow.ai/post/introducing-canto-2"
+    },
+    {
+      "model": "RoboTracker / RoboTracker-Warp",
+      "lab": "Ai2",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "allenai/RoboTracker had 0 monthly downloads and 5 likes. No qualifying result verified.",
+      "releaseSource": "https://allenai.org/blog/robotrack",
+      "metricSource": "https://huggingface.co/allenai/RoboTracker"
+    },
+    {
+      "model": "Chariot-1-TTS-Multilingual",
+      "lab": "Chariot",
+      "date": "2026-11-12",
+      "outcome": "hold",
+      "detail": "Chariot is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Chariot-1-TTS-Multilingual.",
+      "releaseSource": "https://chariot.in/news/introducing-chariot-1-tts-multilingual/"
+    },
+    {
+      "model": "Aure",
+      "lab": "DeepL",
+      "date": "2026-11-11",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "IT Home and The Decoder independently covered this release.",
+      "sources": [
+        "https://www.ithome.com/1/025/810.htm",
+        "https://the-decoder.com/with-its-new-voice-model-deepl-voice-now-translates-intonation-and-speaking-speed-into-other-languages-as-well/"
+      ]
+    },
+    {
+      "model": "Alpamayo 2 Edge (announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-10-21",
+      "outcome": "hold",
+      "detail": "Weights confirmed, but this compact driving variant is outside the lead series and has no qualifying independent result.",
+      "releaseSource": "https://nvidianews.nvidia.com/news/european-mobility-leaders-build-safe-vehicles-and-robotaxi-fleets-on-nvidia-hyperion"
+    },
+    {
+      "model": "RD Flow 64",
+      "lab": "Retro Diffusion",
+      "date": "2026-11-24",
+      "outcome": "hold",
+      "detail": "Retro-Diffusion/rd-flow-64 had 17,496 monthly downloads and 84 likes. No qualifying result verified.",
+      "releaseSource": "https://retrodiffusion.ai/blog/rd-flow-64-technical-report",
+      "metricSource": "https://huggingface.co/Retro-Diffusion/rd-flow-64"
+    },
+    {
+      "model": "OCRia-nano-1",
+      "lab": "LlamaIndex",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "orz99/OCRia-nano-1 had 0 monthly downloads and 1 likes. No qualifying result verified.",
+      "releaseSource": "https://www.llamaindex.ai/blog/introducing-ocria-nano-1",
+      "metricSource": "https://huggingface.co/orz99/OCRia-nano-1"
+    },
+    {
+      "model": "Raon-1 mini (preview)",
+      "lab": "KRAFTON",
+      "date": "2026-10-21",
+      "outcome": "hold",
+      "detail": "KRAFTON/Raon-1-mini had 7,068 monthly downloads and 216 likes. No qualifying result verified.",
+      "releaseSource": "https://press.krafton.com/pt-BR/KRAFTON-ANNOUNCES-THIRD-QUARTER-2026-RESULTS",
+      "metricSource": "https://huggingface.co/KRAFTON/Raon-1-mini"
+    },
+    {
+      "model": "Solar Pro 4",
+      "lab": "Upstage",
+      "date": "2026-08-20",
+      "outcome": "hold",
+      "detail": "The current intelligence board shows no score. The earlier index score does not establish a current top-30 place.",
+      "releaseSource": "https://www.upstage.ai/news/upstage-ai-unveils-solar-pro-4-scoring-42-on-artificial-analysis-index-to-rank"
+    },
+    {
+      "model": "MAGI-2 Preview",
+      "lab": "Sand.ai",
+      "date": "2026-08-05",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,011 GitHub stars for SandAI-org/MAGI-2-preview on December 23.",
+      "sources": [
+        "https://github.com/SandAI-org/MAGI-2-preview"
+      ]
+    },
+    {
+      "model": "Hy-MT3 family",
+      "lab": "Tencent",
+      "date": "2026-11-24",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "IT Home and GIGAZINE independently covered this release.",
+      "sources": [
+        "https://www.ithome.com/1/031/681.htm",
+        "https://gigazine.net/gsc_news/en/20261125-hy-mt3-tencent-translation-ai/"
+      ]
+    },
+    {
+      "model": "Solar Mini 4.5 Preview",
+      "lab": "Upstage",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "Upstage is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Solar Mini 4.5 Preview.",
+      "releaseSource": "https://console.upstage.ai/docs/models/solar-mini-4-5-preview"
+    },
+    {
+      "model": "MemT-1.0-Pro",
+      "lab": "MemTensor",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (4271 monthly downloads, 131 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/MemTensor/MemT-1.0-Pro"
+    },
+    {
+      "model": "SenseNova-RoboRSI-27B",
+      "lab": "SenseNova",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "RoboLab rank 8 uses GPT-6 Astra with the RoboRSI interface. The framework repository includes multiple models and an evaluation suite.",
+      "releaseSource": "https://github.com/OpenSenseNova/SenseNova-RoboRSI"
+    },
+    {
+      "model": "WePocketModel 1.0 family",
+      "lab": "Tencent",
+      "date": "2026-11-23",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,331 GitHub stars for Tencent/WePocketModel on December 23.",
+      "sources": [
+        "https://github.com/Tencent/WePocketModel"
+      ]
+    },
+    {
+      "model": "Qwen-Audio-3.1-Live",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "Variant: further member of the Qwen-Audio 3.1 voice line",
+      "releaseSource": "https://help.aliyun.com/en/model-studio/newly-released-models"
+    },
+    {
+      "model": "Qwen-Audio-3.1-Captioner",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "Support-class model",
+      "releaseSource": "https://help.aliyun.com/en/model-studio/newly-released-models"
+    },
+    {
+      "model": "HungerG (Qoder preview)",
+      "lab": "Undisclosed (stealth)",
+      "date": "2026-11-23",
+      "outcome": "hold",
+      "detail": "No named maker",
+      "releaseSource": "https://docs.qoder.com/events/hungerg-free"
+    },
+    {
+      "model": "LingSante-3.1-flash",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-11-22",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Unite.AI and MarkTechPost independently covered this release.",
+      "sources": [
+        "https://www.unite.ai/ant-group-begins-open-weight-release-of-lingsante-medical-ai-models/",
+        "https://www.marktechpost.com/2026/11/28/ant-group-lingsante-3-1-flash-open-source-medical-ai/"
+      ]
+    },
+    {
+      "model": "LingSante-3.1-air-VL",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-11-22",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Unite.AI and MarkTechPost independently covered this release.",
+      "sources": [
+        "https://www.unite.ai/ant-group-begins-open-weight-release-of-lingsante-medical-ai-models/",
+        "https://www.marktechpost.com/2026/11/28/ant-group-lingsante-3-1-flash-open-source-medical-ai/"
+      ]
+    },
+    {
+      "model": "WeMM-Video family",
+      "lab": "Tencent",
+      "date": "2026-11-20",
+      "outcome": "hold",
+      "detail": "Source repository: 341 stars. No qualifying model-specific result verified.",
+      "releaseSource": "https://github.com/Tencent/WeMM-Video"
+    },
+    {
+      "model": "Ideogram 4.6",
+      "lab": "Ideogram",
+      "date": "2026-11-19",
+      "outcome": "hold",
+      "detail": "Ideogram is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Ideogram 4.6.",
+      "releaseSource": "https://ideogram.ai/models/4.6/"
+    },
+    {
+      "model": "Olala mini 7A1B",
+      "lab": "OVHcloud",
+      "date": "2026-11-19",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "IT Home and Unite.AI independently covered this release.",
+      "sources": [
+        "https://www.ithome.com/1/028/453.htm",
+        "https://www.unite.ai/ovhcloud-introduces-olala-mini-7a1b-as-its-first-open-source-llm/"
+      ]
+    },
+    {
+      "model": "DaisyRose-27B",
+      "lab": "RadixArk",
+      "date": "2026-11-18",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://huggingface.co/blog/RadixArk/daisyrose-27b-pushing-the-frontier-of-post-trainin"
+    },
+    {
+      "model": "Phai-A1 (announcement)",
+      "lab": "Phancy",
+      "date": "2026-11-18",
+      "outcome": "hold",
+      "detail": "PhaiModelLab/Phai-A1-35B-1M had 575 monthly downloads and 47 likes. No qualifying result verified.",
+      "releaseSource": "https://phai.phanthy.com/",
+      "metricSource": "https://huggingface.co/PhaiModelLab/Phai-A1-35B-1M"
+    },
+    {
+      "model": "Phai-M1",
+      "lab": "Phancy",
+      "date": "2026-11-18",
+      "outcome": "hold",
+      "detail": "PhaiModelLab/Phai-M1 had 14,506 monthly downloads and 19 likes. No qualifying result verified.",
+      "releaseSource": "https://phai.phanthy.com/",
+      "metricSource": "https://huggingface.co/PhaiModelLab/Phai-M1"
+    },
+    {
+      "model": "Astra for Law 6.2",
+      "lab": "OpenAI",
+      "date": "2026-11-17",
+      "outcome": "hold",
+      "detail": "legal configuration of GPT-6.2 Astra",
+      "releaseSource": "https://openai.com/index/astra-law-6-2/"
+    },
+    {
+      "model": "MAI Cyber 2 Flash (announcement)",
+      "lab": "Microsoft",
+      "date": "2026-11-17",
+      "outcome": "hold",
+      "detail": "A scheduled December rollout does not demonstrate actual access.",
+      "releaseSource": "https://microsoft.ai/news/introducing-mai-cyber-2-flash/"
+    },
+    {
+      "model": "Sarvam-105B-1711",
+      "lab": "Sarvam AI",
+      "date": "2026-11-17",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2431 monthly downloads, 30 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/sarvamai/sarvam-105b-1711"
+    },
+    {
+      "model": "Avatar 6",
+      "lab": "HeyGen",
+      "date": "2026-11-17",
+      "outcome": "hold",
+      "detail": "HeyGen is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Avatar 6.",
+      "releaseSource": "https://www.prnewswire.com/news-releases/heygen-introduces-avatar-6-an-audio-driven-context-aware-ai-model-that-alleviates-repetitive-or-unnatural-motion-in-ai-generated-video-302942527.html"
+    },
+    {
+      "model": "CloudRobo-WM1.2 (announcement)",
+      "lab": "Huawei Cloud",
+      "date": "2026-11-16",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "IT Home and Pandaily independently covered this release.",
+      "sources": [
+        "https://www.ithome.com/1/027/684.htm",
+        "https://pandaily.com/huawei-cloud-cloudrobo-wm1-2-gitcode-open-source",
+        "https://support.huaweicloud.com/cloudrobo_faq/cloudrobo_06_0005.html"
+      ]
+    },
+    {
+      "model": "Sage S2.1 Flash",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-11-15",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (3167 monthly downloads, 148 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/internlm/Sage-S2.1-Flash"
+    },
+    {
+      "model": "Duo 1.2 Causal Base",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-11-13",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (61202 monthly downloads, 11 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/inclusionAI/Duo-1.2-causal-base"
+    },
+    {
+      "model": "HY-World 2.1 Panorama (hosted release)",
+      "lab": "Tencent",
+      "date": "2026-11-13",
+      "outcome": "hold",
+      "detail": "Variant: panorama variant of HY-World 2.1",
+      "releaseSource": "https://openrouter.ai/tencent/hy-world-2.1-panorama/"
+    },
+    {
+      "model": "Recraft V4.1 Flash V2",
+      "lab": "Recraft",
+      "date": "2026-11-13",
+      "outcome": "hold",
+      "detail": "Recraft is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Recraft V4.1 Flash V2.",
+      "releaseSource": "https://feedback.recraft.ai/changelog"
+    },
+    {
+      "model": "MiniMax-H3-Image-PE",
+      "lab": "MiniMax",
+      "date": "2026-11-10",
+      "outcome": "hold",
+      "detail": "The popular image generator is distinct from the prompt expansion checkpoint.",
+      "releaseSource": "https://huggingface.co/MiniMaxAI/MiniMax-H3-Image-PE"
+    },
+    {
+      "model": "CSAM Image Classifier",
+      "lab": "OpenAI",
+      "date": "2026-11-16",
+      "outcome": "hold",
+      "detail": "Support-class model",
+      "releaseSource": "https://developers.openai.com/api/docs/changelog"
+    },
+    {
+      "model": "LongCat-Video-Avatar 1.6",
+      "lab": "Meituan",
+      "date": "2026-11-15",
+      "outcome": "hold",
+      "detail": "LongCat-Video stars cover the wider project, not this avatar revision.",
+      "releaseSource": "https://github.com/meituan-longcat/LongCat-Video"
+    },
+    {
+      "model": "Agnes 2.5 Pro Theta",
+      "lab": "Agnes AI",
+      "date": "2026-11-15",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (599 monthly downloads, 36 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/Agnes-AI/Agnes-2.5-Pro-Theta"
+    },
+    {
+      "model": "Haru-4B",
+      "lab": "higurashi",
+      "date": "2026-11-13",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,489 GitHub stars for higurashi-ai/Haru on December 23.",
+      "sources": [
+        "https://github.com/higurashi-ai/Haru"
+      ]
+    },
+    {
+      "model": "HeyGen Decision 1",
+      "lab": "HeyGen",
+      "date": "2026-11-13",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://developers.heygen.com/docs/models/heygen-decision"
+    },
+    {
+      "model": "Bielik-One family",
+      "lab": "SpeakLeash / Cyfronet AGH",
+      "date": "2026-11-12",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://www.bielik.ai/en/blog/launching-bielik-11b-v31-dflash-and-the-bielik-one-family"
+    },
+    {
+      "model": "Edge0-145B / Edge0-120B",
+      "lab": "AutoArk (Edge0)",
+      "date": "2026-11-12",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "11,661 GitHub stars for Edge0-AI/Edge0 on December 23.",
+      "sources": [
+        "https://github.com/Edge0-AI/Edge0"
+      ]
+    },
+    {
+      "model": "Granite 4.1 3B / 8B LLMON Preview",
+      "lab": "IBM",
+      "date": "2026-11-12",
+      "outcome": "hold",
+      "detail": "IBM is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Granite 4.1 3B / 8B LLMON Preview.",
+      "releaseSource": "https://huggingface.co/blog/ibm-granite/llmon-an-llm-native-markup-language-now-in-granite"
+    },
+    {
+      "model": "Hark Handoff²",
+      "lab": "Hark",
+      "date": "2026-11-12",
+      "outcome": "hold",
+      "detail": "Hark is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Hark Handoff².",
+      "releaseSource": "https://hark.com/articles/introducing-hark-handoff-now-2x-faster"
+    },
+    {
+      "model": "MetaEncoder v1",
+      "lab": "Meta",
+      "date": "2026-11-12",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (672 monthly downloads, 56 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/facebook/meta-encoder-v1"
+    },
+    {
+      "model": "SOV-Transcribe-1",
+      "lab": "Salesforce",
+      "date": "2026-11-12",
+      "outcome": "hold",
+      "detail": "salesforce-sovereign-intelligence/SOV-Transcribe-1 had 1,148 monthly downloads and 81 likes. No qualifying result verified.",
+      "releaseSource": "https://huggingface.co/blog/salesforce-sovereign-intelligence/sov-transcribe-1",
+      "metricSource": "https://huggingface.co/salesforce-sovereign-intelligence/SOV-Transcribe-1"
+    },
+    {
+      "model": "Scribe v3 Medical (announcement)",
+      "lab": "ElevenLabs",
+      "date": "2026-11-11",
+      "outcome": "hold",
+      "detail": "An announcement alone does not establish access to this medical configuration.",
+      "releaseSource": "https://elevenlabs.io/blog/nyc-summit"
+    },
+    {
+      "model": "GR00T 2 / Turbo (research announcement)",
+      "lab": "NVIDIA",
+      "date": "2026-11-09",
+      "outcome": "hold",
+      "detail": "The research page schedules code. The December announcement does not establish access to the announced weights.",
+      "releaseSource": "https://blogs.nvidia.com/blog/robotics-simulation-advancements-corl/"
+    },
+    {
+      "model": "Gemini Decision 1",
+      "lab": "Google",
+      "date": "2026-11-11",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "VentureBeat and SiliconANGLE independently covered this release.",
+      "sources": [
+        "https://venturebeat.com/ai/googles-gemini-decision-1-model-scores-up-to-1-000-questions-in-one-api-call",
+        "https://siliconangle.com/2026/11/11/google-enters-the-decision-model-market-with-gemini-decisions-api/"
+      ]
+    },
+    {
+      "model": "PAN 2",
+      "lab": "MBZUAI (IFM)",
+      "date": "2026-11-11",
+      "outcome": "hold",
+      "detail": "IFM/PAN2 had 528 monthly downloads and 221 likes. No qualifying result verified.",
+      "releaseSource": "https://mbzuai.ac.ae/news-events/news/the-institute-foundation-models-unveils-pan-2-open-world-model-physical",
+      "metricSource": "https://huggingface.co/IFM/PAN2"
+    },
+    {
+      "model": "BotPsy-0.8B",
+      "lab": "Tether AI Research",
+      "date": "2026-11-11",
+      "outcome": "hold",
+      "detail": "qvac/BotPsy-0.8B had 1,477 monthly downloads and 43 likes. No qualifying result verified.",
+      "releaseSource": "https://tether.io/news/tethers-800m-ai-agent-beats-models-2-5x-its-size-on-everyday-phone-tasks/",
+      "metricSource": "https://huggingface.co/qvac/BotPsy-0.8B"
+    },
+    {
+      "model": "Bielik-11B-v3.1 DFlash",
+      "lab": "SpeakLeash / Cyfronet AGH",
+      "date": "2026-11-11",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (282 monthly downloads, 4 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/speakleash/Bielik-11B-v3.1-DFlash"
+    },
+    {
+      "model": "ERNIE-Wizshot-ME (documented API availability)",
+      "lab": "Baidu",
+      "date": "2026-11-11",
+      "outcome": "hold",
+      "detail": "the only event is a documentation listing; no ranking or coverage found",
+      "releaseSource": "https://cloud.baidu.com/doc/qianfan-api/s/8mwbylac7"
+    },
+    {
+      "model": "Bielik-11B-v3.1-Instruct",
+      "lab": "SpeakLeash / Cyfronet AGH",
+      "date": "2026-11-10",
+      "outcome": "hold",
+      "detail": "speakleash/Bielik-11B-v3.1-Instruct had 1,067 monthly downloads and 69 likes. No qualifying result verified.",
+      "releaseSource": "https://www.bielik.ai/en/blog/launching-bielik-11b-v31-dflash-and-the-bielik-one-family",
+      "metricSource": "https://huggingface.co/speakleash/Bielik-11B-v3.1-Instruct"
+    },
+    {
+      "model": "Nex-N2.6 (hosted release)",
+      "lab": "Nex AGI",
+      "date": "2026-11-10",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://openrouter.ai/nex-agi/nex-n2.6"
+    },
+    {
+      "model": "K-EXAONE 2.5 (API release)",
+      "lab": "LG AI",
+      "date": "2026-11-09",
+      "outcome": "hold",
+      "detail": "LG AI is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for K-EXAONE 2.5 (API release).",
+      "releaseSource": "https://www.lgresearch.ai/news/view?seq=755"
+    },
+    {
+      "model": "Shizuku-Duplex (research announcement)",
+      "lab": "Shizuku AI",
+      "date": "2026-11-08",
+      "outcome": "hold",
+      "detail": "announced; nothing usable yet",
+      "releaseSource": "https://shizuku.ai/en/blog/1/"
+    },
+    {
+      "model": "Arete-27B",
+      "lab": "Nous Research",
+      "date": "2026-11-06",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (7305 monthly downloads, 642 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/NousResearch/Arete-27B"
+    },
+    {
+      "model": "Kanana-2-v-decide-3b-2611",
+      "lab": "Kakao",
+      "date": "2026-11-06",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2333 monthly downloads, 44 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/kakaocorp/kanana-2-v-decide-3b-2611"
+    },
+    {
+      "model": "P-Video-2-Pro-Replace",
+      "lab": "Pruna AI",
+      "date": "2026-11-05",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://www.pruna.ai/p-video-2-pro-replace"
+    },
+    {
+      "model": "Lion-ER family (public release announcement)",
+      "lab": "Lion Rock AI Lab",
+      "date": "2026-11-04",
+      "outcome": "hold",
+      "detail": "cmriat/lion-ER-35B-A3B had 69 monthly downloads and 1 likes. No qualifying result verified.",
+      "releaseSource": "https://pandaily.com/china-merchants-lionrock-ai-lab-lion-er-35b-a3b-embodied-reasoning-model-open-source/",
+      "metricSource": "https://huggingface.co/cmriat/lion-ER-35B-A3B"
+    },
+    {
+      "model": "Soniox STT v6",
+      "lab": "Soniox",
+      "date": "2026-11-03",
+      "outcome": "hold",
+      "detail": "Soniox is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Soniox STT v6.",
+      "releaseSource": "https://soniox.com/blog/soniox-stt-v6"
+    },
+    {
+      "model": "Apollo World (public unveiling)",
+      "lab": "Baidu",
+      "date": "2026-11-03",
+      "outcome": "hold",
+      "detail": "No external access verified for the driving simulation model.",
+      "releaseSource": "https://www3.xinhuanet.com/tech/20261104/38e7bae3b4094da796b3f51e2252cefe/c.html"
+    },
+    {
+      "model": "Hume Audio Decisions",
+      "lab": "Hume AI",
+      "date": "2026-11-02",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://dev.hume.ai/audio-decisions/changelog/2026/11/2"
+    },
+    {
+      "model": "Eleven SFX v3 (general availability)",
+      "lab": "ElevenLabs",
+      "date": "2026-11-02",
+      "outcome": "hold",
+      "detail": "ElevenLabs is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Eleven SFX v3 (general availability).",
+      "releaseSource": "https://elevenlabs.io/docs/changelog/2026/11/2"
+    },
+    {
+      "model": "SenseNova 6.8 Flash (general availability)",
+      "lab": "SenseNova",
+      "date": "2026-11-02",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Pandaily and IT Home independently covered this release.",
+      "sources": [
+        "https://pandaily.com/sensetime-sensenova-6-8-flash-official-release-long-term-memory-animated-ppt-blender-figma/",
+        "https://www.ithome.com/1/021/487.htm"
+      ]
+    },
+    {
+      "model": "Maya Transcribe",
+      "lab": "Maya Research",
+      "date": "2026-11-02",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (926 monthly downloads, 2 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/maya-research/maya-transcribe"
+    },
+    {
+      "model": "Eleven Realtime v1 Mini / Max (general availability)",
+      "lab": "ElevenLabs",
+      "date": "2026-11-02",
+      "outcome": "hold",
+      "detail": "ElevenLabs is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Eleven Realtime v1 Mini / Max (general availability).",
+      "releaseSource": "https://elevenlabs.io/docs/changelog/2026/11/2"
+    },
+    {
+      "model": "Drex Max v1 (open weights)",
+      "lab": "Nace AI",
+      "date": "2026-11-01",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (607 monthly downloads, 58 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nace-ai/drex-max-v1"
+    },
+    {
+      "model": "&Tutor v0.1",
+      "lab": "Humans&",
+      "date": "2026-10-30",
+      "outcome": "hold",
+      "detail": "Humans& is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for &Tutor v0.1.",
+      "releaseSource": "https://tutor.humansand.ai/blog/model-card"
+    },
+    {
+      "model": "Maya 2 Native (checkpoint 1.0)",
+      "lab": "Maya Research",
+      "date": "2026-10-25",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (9288 monthly downloads, 199 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/maya-research/maya2-native"
+    },
+    {
+      "model": "Ampersand v0.1",
+      "lab": "Humans&",
+      "date": "2026-10-20",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://ampersand.humansand.ai/blog/model-card.html"
+    },
+    {
+      "model": "CCORE GLB-3D-Coder 4B",
+      "lab": "CCORE",
+      "date": "2026-11-05",
+      "outcome": "hold",
+      "detail": "The popular 3D-Coder checkpoint is not the GLB-3D-Coder release.",
+      "releaseSource": "https://huggingface.co/ccore/Qwen3.5-4B-GLB-3D-Coder"
+    },
+    {
+      "model": "TwIL-8B",
+      "lab": "webAI",
+      "date": "2026-11-04",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (96716 monthly downloads, 477 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/webAI-Official/TwIL-8B"
+    },
+    {
+      "model": "P-JiT 21K",
+      "lab": "Linum",
+      "date": "2026-11-04",
+      "outcome": "hold",
+      "detail": "Linum is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for P-JiT 21K.",
+      "releaseSource": "https://www.linum.ai/field-notes/pjit-21k"
+    },
+    {
+      "model": "Pangram Image 1.0 / Image Flash 1.0",
+      "lab": "Pangram",
+      "date": "2026-11-04",
+      "outcome": "hold",
+      "detail": "Pangram is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Pangram Image 1.0 / Image Flash 1.0.",
+      "releaseSource": "https://www.pangram.com/blog/introducing-pangram-image-1-0"
+    },
+    {
+      "model": "Dharma Field Extractor",
+      "lab": "Dharma AI",
+      "date": "2026-11-04",
+      "outcome": "hold",
+      "detail": "Dharma AI is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Dharma Field Extractor.",
+      "releaseSource": "https://huggingface.co/blog/Dharma-AI/dharma-field-extractor"
+    },
+    {
+      "model": "Sarvam Prism",
+      "lab": "Sarvam AI",
+      "date": "2026-11-03",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://www.sarvam.ai/blogs/sarvam-prism"
+    },
+    {
+      "model": "P-H3-Image",
+      "lab": "Pruna AI",
+      "date": "2026-11-03",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://www.pruna.ai/blog/oss-p-h3-image-launch"
+    },
+    {
+      "model": "Hydrogen-1.0",
+      "lab": "Deep Principle",
+      "date": "2026-11-02",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (4209 monthly downloads, 206 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/deep-principle/Hydrogen-1.0"
+    },
+    {
+      "model": "Mage-VL-Cowork",
+      "lab": "Microsoft",
+      "date": "2026-10-30",
+      "outcome": "hold",
+      "detail": "Mage was created for earlier video models. Its aggregate stars do not establish adoption of Cowork.",
+      "releaseSource": "https://huggingface.co/microsoft/Mage-VL-Cowork/commits/main"
+    },
+    {
+      "model": "Clover-35B-A3B-Preview",
+      "lab": "DiffuSpace",
+      "date": "2026-10-30",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Pandaily and IT Home independently covered this release.",
+      "sources": [
+        "https://pandaily.com/diffuspace-clover-35b-a3b-preview-open-source-diffusion-language-model-swe-bench-73-6",
+        "https://www.ithome.com/0/1019/783.htm"
+      ]
+    },
+    {
+      "model": "GPT-Rosalind-6 Research (limited access)",
+      "lab": "OpenAI",
+      "date": "2026-10-30",
+      "outcome": "hold",
+      "detail": "life-sciences access tier on GPT-6 Astra weights",
+      "releaseSource": "https://deploymentsafety.openai.com/gpt-rosalind-6"
+    },
+    {
+      "model": "SenseNova-Loop-9B-Preview",
+      "lab": "SenseNova",
+      "date": "2026-10-30",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (2886 monthly downloads, 317 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/sensenova/SenseNova-Loop-9B-Preview"
+    },
+    {
+      "model": "TBC mischief 1",
+      "lab": "The Biological Computing Co.",
+      "date": "2026-10-30",
+      "outcome": "hold",
+      "detail": "The Biological Computing Co. is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for TBC mischief 1.",
+      "releaseSource": "https://www.tbc.co/press-releases/neuron-derived-ai-video-model"
+    },
+    {
+      "model": "Surya 2.5",
+      "lab": "Datalab",
+      "date": "2026-10-30",
+      "outcome": "promote",
+      "test": "downloads",
+      "evidence": "Hugging Face on December 23: 719,195 monthly downloads and 64 likes for datalab-to/surya-ocr-2.5.",
+      "sources": [
+        "https://huggingface.co/datalab-to/surya-ocr-2.5"
+      ]
+    },
+    {
+      "model": "Pika H3 Flex",
+      "lab": "Pika",
+      "date": "2026-10-29",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,331 GitHub stars for pika-labs/pika-h3-flex on December 23.",
+      "sources": [
+        "https://github.com/pika-labs/pika-h3-flex"
+      ]
+    },
+    {
+      "model": "Phonic-1",
+      "lab": "Phonic",
+      "date": "2026-10-29",
+      "outcome": "hold",
+      "detail": "Phonic is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Phonic-1.",
+      "releaseSource": "https://phonic.ai/blog/phonic-1"
+    },
+    {
+      "model": "joey-1",
+      "lab": "Base Labs (Baseten)",
+      "date": "2026-10-29",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "The Next Web and MarkTechPost independently covered this release.",
+      "sources": [
+        "https://thenextweb.com/news/baseten-joey-1-decision-model-open-weights",
+        "https://www.marktechpost.com/2026/10/29/baseten-joey-1-2b-decision-model/"
+      ]
+    },
+    {
+      "model": "GLM-5.3-FlashX-Legal (AutoClaw release)",
+      "lab": "Z.ai (Zhipu)",
+      "date": "2026-10-29",
+      "outcome": "hold",
+      "detail": "legal configuration of GLM-5.3-FlashX",
+      "releaseSource": "https://autoclaw.z.ai/blog/model/GLM-5.3-flashX-Legal/"
+    },
+    {
+      "model": "GO-3 (research preview)",
+      "lab": "AGIBOT",
+      "date": "2026-10-29",
+      "outcome": "hold",
+      "detail": "No verified usable checkpoint for the announced robot model.",
+      "releaseSource": "https://www.agibot.com/article/231/detail/133.html"
+    },
+    {
+      "model": "Particle-1",
+      "lab": "Particle AI",
+      "date": "2026-10-28",
+      "outcome": "hold",
+      "detail": "Particle AI is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Particle-1.",
+      "releaseSource": "https://particle.ai/blog/introducing-particle-1"
+    },
+    {
+      "model": "Cosmos3-H-Dreams",
+      "lab": "NVIDIA",
+      "date": "2026-10-20",
+      "outcome": "hold",
+      "detail": "Variant: surgical-simulation checkpoint of Cosmos 3",
+      "releaseSource": "https://huggingface.co/blog/nvidia/cosmos3-h-dreams"
+    },
+    {
+      "model": "Nemotron Labs Dory 1.0 4B",
+      "lab": "NVIDIA",
+      "date": "2026-10-16",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (12031 monthly downloads, 300 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory1.0-4B-BF16"
+    },
+    {
+      "model": "Krea 3",
+      "lab": "Krea",
+      "date": "2026-10-15",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "TestingCatalog and GIGAZINE independently covered this release.",
+      "sources": [
+        "https://www.testingcatalog.com/krea-launched-krea-3-for-fast-and-precise-image-editing/",
+        "https://gigazine.net/gsc_news/en/20261016-krea-3-beta/"
+      ]
+    },
+    {
+      "model": "HiRO-ACEv2",
+      "lab": "Ai2",
+      "date": "2026-10-14",
+      "outcome": "hold",
+      "detail": "allenai/HiRO-ACEv2 had 0 monthly downloads and 5 likes. No qualifying result verified.",
+      "releaseSource": "https://huggingface.co/blog/allenai/hiro-acev2",
+      "metricSource": "https://huggingface.co/allenai/HiRO-ACEv2"
+    },
+    {
+      "model": "Voxtral Mini 4B Realtime Arabic",
+      "lab": "Mistral",
+      "date": "2026-10-09",
+      "outcome": "hold",
+      "detail": "Downloads for the original Voxtral Mini Realtime do not apply to the Arabic adaptation.",
+      "releaseSource": "https://huggingface.co/mistralai/Voxtral-Mini-4B-Realtime-Arabic"
+    },
+    {
+      "model": "Kandinsky 6.0 Video Lite / Pro",
+      "lab": "Kandinsky Lab",
+      "date": "2026-10-06",
+      "outcome": "hold",
+      "detail": "Source repository: 369 stars. No qualifying model-specific result verified.",
+      "releaseSource": "https://github.com/kandinskylab/kandinsky-6"
+    },
+    {
+      "model": "Rho-1 (research preview)",
+      "lab": "Reka",
+      "date": "2026-10-05",
+      "outcome": "hold",
+      "detail": "Reka is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Rho-1 (research preview).",
+      "releaseSource": "https://reka.ai/news/rho-1-collapsing-the-multimodal-stack"
+    },
+    {
+      "model": "Cactus Whistle",
+      "lab": "Cactus Compute",
+      "date": "2026-10-02",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (33251 monthly downloads, 573 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/Cactus-Compute/whistle"
+    },
+    {
+      "model": "Chord",
+      "lab": "Decagon",
+      "date": "2026-10-01",
+      "outcome": "hold",
+      "detail": "Decagon is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Chord.",
+      "releaseSource": "https://decagon.ai/blog/decagon-chord-voice-model"
+    },
+    {
+      "model": "Nemotron 3.5 Transcribe",
+      "lab": "NVIDIA",
+      "date": "2026-10-28",
+      "outcome": "promote",
+      "test": "downloads",
+      "evidence": "Hugging Face on December 23: 76,530 monthly downloads and 1,053 likes for nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B.",
+      "sources": [
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B"
+      ]
+    },
+    {
+      "model": "Granite Switch 4.1 family",
+      "lab": "IBM",
+      "date": "2026-10-14",
+      "outcome": "hold",
+      "detail": "ibm-granite/granite-switch-4.1-30b had 2,781 monthly downloads and 50 likes. No qualifying result verified.",
+      "releaseSource": "https://huggingface.co/blog/ibm-granite/granite-switch-4-1",
+      "metricSource": "https://huggingface.co/ibm-granite/granite-switch-4.1-30b"
+    },
+    {
+      "model": "Prism",
+      "lab": "Rime",
+      "date": "2026-10-28",
+      "outcome": "hold",
+      "detail": "Rime is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Prism.",
+      "releaseSource": "https://www.rime.ai/resources/prism-first-speech-to-speech-for-enterprise"
+    },
+    {
+      "model": "LFM3 family",
+      "lab": "Liquid AI",
+      "date": "2026-10-27",
+      "outcome": "promote",
+      "test": "downloads",
+      "evidence": "Hugging Face on December 23: 147,877 monthly downloads and 1,522 likes for LiquidAI/LFM3-1.7B.",
+      "sources": [
+        "https://huggingface.co/LiquidAI/LFM3-1.7B"
+      ]
+    },
+    {
+      "model": "Giotto Alto / Solo",
+      "lab": "Giotto AI",
+      "date": "2026-10-27",
+      "outcome": "hold",
+      "detail": "Giotto AI is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Giotto Alto / Solo.",
+      "releaseSource": "https://www.eqs-news.com/news/corporate/giotto-launches-sovereign-ai-family-to-make-ai-public-infrastructure/165f1e84-de97-428b-b77a-9e3c65dd5b57_en"
+    },
+    {
+      "model": "Hy-SimulMT-30B-A3B",
+      "lab": "Tencent",
+      "date": "2026-10-26",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (496 monthly downloads, 52 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/tencent/Hy-SimulMT-30B-A3B"
+    },
+    {
+      "model": "Nanbeige4.3-33B",
+      "lab": "Nanbeige",
+      "date": "2026-10-24",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (11918 monthly downloads, 1038 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/Nanbeige/Nanbeige4.3-33B"
+    },
+    {
+      "model": "Dessa (research preview)",
+      "lab": "Block",
+      "date": "2026-10-23",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "TechCrunch and The Decoder independently covered this release.",
+      "sources": [
+        "https://techcrunch.com/2026/10/24/blocks-new-voice-model-sounds-eerily-human/",
+        "https://the-decoder.com/blocks-new-ai-model-dessa-was-trained-entirely-on-human-speech-to-catch-emotions-text-based-models-miss/",
+        "https://block.xyz/dessa"
+      ]
+    },
+    {
+      "model": "WeVisOne-VL 2B / 4B",
+      "lab": "Tencent",
+      "date": "2026-10-23",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,434 GitHub stars for Tencent/WeVisOne-VL on December 23.",
+      "sources": [
+        "https://github.com/Tencent/WeVisOne-VL"
+      ]
+    },
+    {
+      "model": "RynnUnify-Base",
+      "lab": "Alibaba (DAMO Academy)",
+      "date": "2026-10-22",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (76 monthly downloads, 4 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/Alibaba-DAMO-Academy/RynnUnify-Base"
+    },
+    {
+      "model": "Nemotron 3.5 Bolt E4B 4GB",
+      "lab": "NVIDIA",
+      "date": "2026-10-23",
+      "outcome": "hold",
+      "detail": "built on Gemma 4 E4B",
+      "releaseSource": "https://research.nvidia.com/labs/nemotron/Nemotron-3.5-Bolt-E4B-4GB/"
+    },
+    {
+      "model": "OlmoEarth v1.3",
+      "lab": "Ai2",
+      "date": "2026-10-22",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "Unite.AI and SiliconANGLE independently covered this release.",
+      "sources": [
+        "https://www.unite.ai/ai2-releases-olmoearth-v1-3-with-global-10m-satellite-embeddings/",
+        "https://siliconangle.com/2026/10/22/ai2-releases-olmoearth-v1-3-state-of-the-art-ai-ready-satellite-embeddings-for-the-whole-planet/"
+      ]
+    },
+    {
+      "model": "mammoth-1 / elephant-1",
+      "lab": "Base Labs (Baseten)",
+      "date": "2026-10-21",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://www.baseten.co/blog/the-best-decision-models-in-the-world-mammoth-1-and-elephant-1/"
+    },
+    {
+      "model": "Phonon 31m / 40m family (open weights)",
+      "lab": "Gradium",
+      "date": "2026-10-20",
+      "outcome": "promote",
+      "test": "downloads",
+      "evidence": "Hugging Face on December 23: 577,562 monthly downloads and 231 likes for gradium/phonon-31m-en.",
+      "sources": [
+        "https://huggingface.co/gradium/phonon-31m-en"
+      ]
+    },
+    {
+      "model": "Rerank 5 Pro / Fast",
+      "lab": "Cohere",
+      "date": "2026-10-21",
+      "outcome": "hold",
+      "detail": "Cohere is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Rerank 5 Pro / Fast.",
+      "releaseSource": "https://docs.cohere.com/v2/changelog/rerank-v5"
+    },
+    {
+      "model": "Nemotron 3.5 Embed 1B / 8B",
+      "lab": "NVIDIA",
+      "date": "2026-10-20",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (39789 monthly downloads, 50 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/Nemotron-3.5-Embed-8B-BF16"
+    },
+    {
+      "model": "Nemotron 3.5 Rerank 8B",
+      "lab": "NVIDIA",
+      "date": "2026-10-20",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (25392 monthly downloads, 63 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/Nemotron-3.5-Rerank-8B-BF16"
+    },
+    {
+      "model": "Voxtral Transcribe 3 family (public preview)",
+      "lab": "Mistral",
+      "date": "2026-10-20",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "GIGAZINE and The Decoder independently covered this release.",
+      "sources": [
+        "https://gigazine.net/gsc_news/en/20261021-voxtral-3/",
+        "https://the-decoder.com/mistral-ai-launches-voxtral-3-a-full-voice-agent-stack-that-listens-thinks-and-talks-in-real-time/"
+      ]
+    },
+    {
+      "model": "Voxtral TTS 3 (public preview)",
+      "lab": "Mistral",
+      "date": "2026-10-20",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "GIGAZINE and The Decoder independently covered this release.",
+      "sources": [
+        "https://gigazine.net/gsc_news/en/20261021-voxtral-3/",
+        "https://the-decoder.com/mistral-ai-launches-voxtral-3-a-full-voice-agent-stack-that-listens-thinks-and-talks-in-real-time/"
+      ]
+    },
+    {
+      "model": "Clairic (preview)",
+      "lab": "Cloudflare",
+      "date": "2026-10-19",
+      "outcome": "hold",
+      "detail": "Cloudflare/clairic had 2,045 monthly downloads and 251 likes. No qualifying result verified.",
+      "releaseSource": "https://blog.cloudflare.com/clairic-extraction-model?ref=explainx",
+      "metricSource": "https://huggingface.co/Cloudflare/clairic"
+    },
+    {
+      "model": "GoTo-AI-Gemma-3-27B-IT",
+      "lab": "GoTo / AI Singapore",
+      "date": "2026-10-19",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (872 monthly downloads, 28 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/GoToCompany/gemma3-27b-cpt-gotoai-v3-instruct"
+    },
+    {
+      "model": "Maxwell (controlled early access)",
+      "lab": "doubleAI",
+      "date": "2026-10-19",
+      "outcome": "hold",
+      "detail": "The maker invites applications and describes availability as forthcoming. Coverage alone cannot establish access.",
+      "releaseSource": "https://heymaxwell.ai/"
+    },
+    {
+      "model": "Nemotron 3.5 Parse",
+      "lab": "NVIDIA",
+      "date": "2026-10-17",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (24039 monthly downloads, 279 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/nvidia/Nemotron-3.5-Parse"
+    },
+    {
+      "model": "Glimpse (research preview)",
+      "lab": "Elorian",
+      "date": "2026-10-16",
+      "outcome": "hold",
+      "detail": "Elorian is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Glimpse (research preview).",
+      "releaseSource": "https://elorian.ai/blog/introducing-glimpse"
+    },
+    {
+      "model": "Hy-Memory-30B-A3B",
+      "lab": "Tencent",
+      "date": "2026-10-16",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "2,022 GitHub stars for Tencent-Hunyuan/Hy-Memory on December 23.",
+      "sources": [
+        "https://github.com/Tencent-Hunyuan/Hy-Memory"
+      ]
+    },
+    {
+      "model": "Jais 3 family",
+      "lab": "MBZUAI (IFM)",
+      "date": "2026-10-15",
+      "outcome": "hold",
+      "detail": "inception42/Jais-3-7B had 4,052 monthly downloads and 10 likes. No qualifying result verified.",
+      "releaseSource": "https://ifm.ai/jais3/press-release/",
+      "metricSource": "https://huggingface.co/inception42/Jais-3-7B"
+    },
+    {
+      "model": "Jais Speech",
+      "lab": "MBZUAI (IFM)",
+      "date": "2026-10-15",
+      "outcome": "hold",
+      "detail": "IFM/Jais-ASR had 10,756 monthly downloads and 32 likes. No qualifying result verified.",
+      "releaseSource": "https://ifm.ai/jais3/press-release/",
+      "metricSource": "https://huggingface.co/IFM/Jais-ASR"
+    },
+    {
+      "model": "Timestral 5M / 28M / 123M / 209M",
+      "lab": "Mistral",
+      "date": "2026-10-15",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,316 GitHub stars for mistralai/timestral on December 23.",
+      "sources": [
+        "https://github.com/mistralai/timestral"
+      ]
+    },
+    {
+      "model": "kettei fat / chub / core / dot",
+      "lab": "Sqwish Labs",
+      "date": "2026-10-14",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://sqwish.ai/blog/your-ai-agent-is-writing-essays-to-tick-boxes"
+    },
+    {
+      "model": "LFM2.5-24B-A2B / Base",
+      "lab": "Liquid AI",
+      "date": "2026-10-13",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "TechRepublic and MarkTechPost independently covered this release.",
+      "sources": [
+        "https://www.techrepublic.com/article/news-liquid-ai-lfm25-24b-a2b-local-ai/",
+        "https://www.marktechpost.com/2026/10/14/liquid-ai-lfm2-5-24b-a2b/"
+      ]
+    },
+    {
+      "model": "Natura-1 (research announcement)",
+      "lab": "Nature Will",
+      "date": "2026-10-13",
+      "outcome": "hold",
+      "detail": "Demonstrations do not establish outside access to the model.",
+      "releaseSource": "https://www.prnewswire.com/news-releases/physical-ai-lab-nature-will-unveils-natura-1-as-first-general-foundational-model-for-the-physical-world-302906608.html"
+    },
+    {
+      "model": "GLM-Legal (beta announcement)",
+      "lab": "Z.ai (Zhipu)",
+      "date": "2026-10-12",
+      "outcome": "hold",
+      "detail": "The announcement requests beta applications. The later FlashX legal model has a distinct identity.",
+      "releaseSource": "https://z.ai/blog/glm-legal"
+    },
+    {
+      "model": "MISSINGNO.",
+      "lab": "Undisclosed (stealth)",
+      "date": "2026-10-10",
+      "outcome": "hold",
+      "detail": "No named maker",
+      "releaseSource": "https://nousresearch.com/"
+    },
+    {
+      "model": "Celeris-1 Decision",
+      "lab": "Celeris",
+      "date": "2026-10-08",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://celeris.ai/celeris-1-decision"
+    },
+    {
+      "model": "Mellum2.1 Thinking",
+      "lab": "JetBrains",
+      "date": "2026-10-08",
+      "outcome": "hold",
+      "detail": "JetBrains/Mellum2.1-12B-A2.5B-Thinking had 13,320 monthly downloads and 219 likes. No qualifying result verified.",
+      "releaseSource": "https://blog.jetbrains.com/ai/2026/10/mellum2-1-gets-to-work-a-fast-open-model-for-coding-agents/",
+      "metricSource": "https://huggingface.co/JetBrains/Mellum2.1-12B-A2.5B-Thinking"
+    },
+    {
+      "model": "Bolmo Bwen / Blama family",
+      "lab": "Ai2",
+      "date": "2026-10-07",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://allenai.org/blog/bolmo-nature"
+    },
+    {
+      "model": "Glyph Cluster",
+      "lab": "Undisclosed (stealth)",
+      "date": "2026-10-07",
+      "outcome": "hold",
+      "detail": "No named maker",
+      "releaseSource": "https://vercel.com/changelog/glyph-cluster-is-now-available-in-stealth-for-free-on-ai-gateway"
+    },
+    {
+      "model": "Falcon-Emirati",
+      "lab": "TII",
+      "date": "2026-10-06",
+      "outcome": "hold",
+      "detail": "TII is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Falcon-Emirati.",
+      "releaseSource": "https://falconllm-staging.tii.ae/tii-launches-falcon-emirati-alongside-new-arabic-ai-models-for-speech-and-visual-text-understanding.html"
+    },
+    {
+      "model": "Falcon-ASR",
+      "lab": "TII",
+      "date": "2026-10-06",
+      "outcome": "hold",
+      "detail": "TII is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Falcon-ASR.",
+      "releaseSource": "https://falconllm-staging.tii.ae/tii-launches-falcon-emirati-alongside-new-arabic-ai-models-for-speech-and-visual-text-understanding.html"
+    },
+    {
+      "model": "Falcon-OCR-Arabic",
+      "lab": "TII",
+      "date": "2026-10-06",
+      "outcome": "hold",
+      "detail": "TII is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Falcon-OCR-Arabic.",
+      "releaseSource": "https://falconllm-staging.tii.ae/tii-launches-falcon-emirati-alongside-new-arabic-ai-models-for-speech-and-visual-text-understanding.html"
+    },
+    {
+      "model": "d1 (text-and-vision release)",
+      "lab": "Liquid AI",
+      "date": "2026-10-05",
+      "outcome": "promote",
+      "test": "board",
+      "evidence": "Artificial Analysis Decision Index on December 23: d1.3-ultra ranked sixth and d1.3 ranked eighth.",
+      "sources": [
+        "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index"
+      ]
+    },
+    {
+      "model": "Kolibri 1",
+      "lab": "Aleph Alpha",
+      "date": "2026-10-03",
+      "outcome": "hold",
+      "detail": "Aleph Alpha is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Kolibri 1.",
+      "releaseSource": "https://aleph-alpha.com/en/blog/kolibri-has-landed-a-sovereign-open-weight-model/"
+    },
+    {
+      "model": "AstaBrief 8B",
+      "lab": "Ai2",
+      "date": "2026-10-02",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://allenai.org/blog/astabrief"
+    },
+    {
+      "model": "Mercury Decide",
+      "lab": "Inception",
+      "date": "2026-09-30",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://openrouter.ai/inception/mercury-decide"
+    },
+    {
+      "model": "Mercury Voice",
+      "lab": "Inception",
+      "date": "2026-09-29",
+      "outcome": "hold",
+      "detail": "Inception is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Mercury Voice.",
+      "releaseSource": "https://www.inceptionlabs.ai/blog/introducing-mercury-voice"
+    },
+    {
+      "model": "Julia 1",
+      "lab": "Supersonic Labs",
+      "date": "2026-09-26",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://www.marktechpost.com/2026/09/26/supersonic-labs-releases-julia-1-a-144-3m-parameter-open-decision-model-that-runs-on-a-cpu/"
+    },
+    {
+      "model": "THIS/THAT Model 1.2",
+      "lab": "FLock.io",
+      "date": "2026-09-25",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://www.flock.io/blog/flockios-this--that-model-is-for-high-speed-low-cost-decision-making"
+    },
+    {
+      "model": "Solar Decide",
+      "lab": "Upstage",
+      "date": "2026-09-22",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://console.upstage.ai/docs/models/solar-decide"
+    },
+    {
+      "model": "Altar-1",
+      "lab": "Aikido Security",
+      "date": "2026-09-21",
+      "outcome": "hold",
+      "detail": "Built on another lab's model",
+      "releaseSource": "https://www.aikido.dev/blog/aikido-altar-open-weight-ai-sovereign-security"
+    },
+    {
+      "model": "Music v2.5",
+      "lab": "ElevenLabs",
+      "date": "2026-09-11",
+      "outcome": "hold",
+      "detail": "ElevenLabs is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Music v2.5.",
+      "releaseSource": "https://elevenlabs.io/blog/music-v2-5-model"
+    },
+    {
+      "model": "Muse Voice Transcribe",
+      "lab": "Meta",
+      "date": "2026-09-01",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "VentureBeat and Engadget independently covered this release.",
+      "sources": [
+        "https://venturebeat.com/technology/meta-prices-muse-voice-transcribe-at-0-18-an-hour-with-real-time-diarization-for-20-speakers-a-steal-for-enterprises",
+        "https://www.engadget.com/2249112/meta-new-ai-transcription-model-can-distinguist-between-multiple-speakers-and-languages-in-real-time/"
+      ]
+    },
+    {
+      "model": "EmbeddingGemma 2",
+      "lab": "Google",
+      "date": "2026-10-06",
+      "outcome": "promote",
+      "test": "downloads",
+      "evidence": "Hugging Face on December 23: 216,693 monthly downloads and 3,394 likes for google/embeddinggemma-2.",
+      "sources": [
+        "https://huggingface.co/google/embeddinggemma-2"
+      ]
+    },
+    {
+      "model": "pplx-embed-v2-late family",
+      "lab": "Perplexity",
+      "date": "2026-10-07",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (693 monthly downloads, 48 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/perplexity-ai/pplx-embed-v2-late-9b"
+    },
+    {
+      "model": "Clef / Clef-flash",
+      "lab": "Cloudflare",
+      "date": "2026-10-01",
+      "outcome": "hold",
+      "detail": "Outside the roster. No qualifying placement on the Decision Index or OpenRouter decisions chart, or other verified evidence for promotion.",
+      "releaseSource": "https://blog.cloudflare.com/clef-decision-models/"
+    },
+    {
+      "model": "MAI-Voice-2.1 / MAI-Voice-2.1-Flash",
+      "lab": "Microsoft",
+      "date": "2026-10-01",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "The Decoder and SiliconANGLE independently covered this release.",
+      "sources": [
+        "https://the-decoder.com/microsoft-ai-releases-new-transcription-and-text-to-speech-models-for-voice-agents/",
+        "https://siliconangle.com/2026/10/01/microsoft-targets-ultra-realistic-voice-agents-with-its-first-streaming-transcription-model/"
+      ]
+    },
+    {
+      "model": "Strands Decider 2B",
+      "lab": "AWS Strands Labs",
+      "date": "2026-10-01",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,390 GitHub stars for strands-labs/strands-decider on December 23.",
+      "sources": [
+        "https://github.com/strands-labs/strands-decider"
+      ]
+    },
+    {
+      "model": "FLUX 3 Image",
+      "lab": "Black Forest Labs",
+      "date": "2026-10-01",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "The Decoder and VentureBeat independently covered this release.",
+      "sources": [
+        "https://the-decoder.com/black-forest-labs-launches-flux-3-image-with-multi-step-editing-that-leaves-the-rest-of-your-picture-alone/",
+        "https://venturebeat.com/technology/black-forest-labs-launches-flux-3-capable-of-generating-images-and-20-second-video-with-audio-but-in-limited-release-to-start"
+      ]
+    },
+    {
+      "model": "Griffin-Lite (research preview)",
+      "lab": "Tavus",
+      "date": "2026-10-01",
+      "outcome": "hold",
+      "detail": "Tavus is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Griffin-Lite (research preview).",
+      "releaseSource": "https://www.tavus.io/griffin"
+    },
+    {
+      "model": "pplx-embed-v2-context-9b-preview",
+      "lab": "Perplexity",
+      "date": "2026-09-30",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (268 monthly downloads, 76 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/perplexity-ai/pplx-embed-v2-context-9b-preview"
+    },
+    {
+      "model": "Pareto 26.10 Preview",
+      "lab": "Unbiased",
+      "date": "2026-10-01",
+      "outcome": "hold",
+      "detail": "system that blends other labs' models",
+      "releaseSource": "https://unbiased.ai/changelog/"
+    },
+    {
+      "model": "Cohere Embed 5 family",
+      "lab": "Cohere",
+      "date": "2026-09-30",
+      "outcome": "hold",
+      "detail": "Cohere is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Cohere Embed 5 family.",
+      "releaseSource": "https://docs.cohere.com/changelog/embed-v5"
+    },
+    {
+      "model": "Naive-N0.5-Flash",
+      "lab": "NaiveAI",
+      "date": "2026-09-27",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (7036 monthly downloads, 214 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/NaiveAI/Naive-N0.5-Flash"
+    },
+    {
+      "model": "Perceptron Mk1.5",
+      "lab": "Perceptron",
+      "date": "2026-09-25",
+      "outcome": "hold",
+      "detail": "Perceptron is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Perceptron Mk1.5.",
+      "releaseSource": "https://docs.perceptron.inc/perceptron-mk1.5/changelog"
+    },
+    {
+      "model": "Pixel Canary",
+      "lab": "Undisclosed (stealth)",
+      "date": "2026-09-25",
+      "outcome": "hold",
+      "detail": "No named maker",
+      "releaseSource": "https://vercel.com/changelog/pixel-canary-is-now-available-in-stealth-for-free-on-ai-gateway"
+    },
+    {
+      "model": "Space Bunny Alpha",
+      "lab": "Undisclosed (stealth)",
+      "date": "2026-09-23",
+      "outcome": "hold",
+      "detail": "No named maker",
+      "releaseSource": "https://openrouter.ai/stealth/space-bunny-alpha"
+    },
+    {
+      "model": "Aion 3.5 / Aion 3.5 Mini",
+      "lab": "AionLabs",
+      "date": "2026-09-23",
+      "outcome": "hold",
+      "detail": "roleplay systems built from several GLM-based models",
+      "releaseSource": "https://openrouter.ai/aion-labs/aion-3.5"
+    },
+    {
+      "model": "CLM-v0.1-8B",
+      "lab": "Contrastive-LM",
+      "date": "2026-09-23",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "3,291 GitHub stars for Contrastive-LM/CLM on December 23.",
+      "sources": [
+        "https://github.com/Contrastive-LM/CLM"
+      ]
+    },
+    {
+      "model": "Qwen-Audio-3.1-Realtime-Plus",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-09-20",
+      "outcome": "hold",
+      "detail": "Variant: update in the Qwen-Audio 3.1 voice line",
+      "releaseSource": "https://docs.qwencloud.com/changelog/models"
+    },
+    {
+      "model": "LFM2.5-VL-3B-DSpark",
+      "lab": "Liquid AI",
+      "date": "2026-09-24",
+      "outcome": "hold",
+      "detail": "LiquidAI/LFM2.5-VL-3B-DSpark had 469 monthly downloads and 22 likes. No qualifying result verified.",
+      "releaseSource": "https://www.liquid.ai/blog/lfm2-5-vl-dspark",
+      "metricSource": "https://huggingface.co/LiquidAI/LFM2.5-VL-3B-DSpark"
+    },
+    {
+      "model": "VeriLoop E2",
+      "lab": "Tsinghua SIGS Robot Lab",
+      "date": "2026-09-24",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (712 monthly downloads, 61 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/tsinghua-sigs-robot-lab/VeriLoop-E2"
+    },
+    {
+      "model": "Ember-1",
+      "lab": "Fireworks AI",
+      "date": "2026-09-23",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "GIGAZINE and MarkTechPost independently covered this release.",
+      "sources": [
+        "https://gigazine.net/gsc_news/en/20260928-ember-1-fireworks/",
+        "https://www.marktechpost.com/2026/09/28/fireworks-ai-releases-ember-1-a-post-trained-kimi-k3-that-uses-about-40-fewer-tokens/"
+      ]
+    },
+    {
+      "model": "Solar Mini 4",
+      "lab": "Upstage",
+      "date": "2026-09-22",
+      "outcome": "hold",
+      "detail": "Upstage is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Solar Mini 4.",
+      "releaseSource": "https://console.upstage.ai/api/chat"
+    },
+    {
+      "model": "Grok Voice Transcribe 2.0",
+      "lab": "xAI",
+      "date": "2026-09-18",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "SiliconANGLE and The Next Web independently covered this release.",
+      "sources": [
+        "https://siliconangle.com/2026/09/21/spacex-launches-grok-4-7-with-long-horizon-processing-safety-upgrades/",
+        "https://thenextweb.com/news/spacexai-transcribe-2-ten-cents-production-audio-credentials"
+      ]
+    },
+    {
+      "model": "Antigravity Agent 09-2026",
+      "lab": "Google",
+      "date": "2026-09-17",
+      "outcome": "hold",
+      "detail": "managed-agent snapshot that runs on a Gemini model",
+      "releaseSource": "https://ai.google.dev/gemini-api/docs/changelog"
+    },
+    {
+      "model": "Qwen3.8-LiveTranslate-Flash-Realtime",
+      "lab": "Alibaba (Qwen)",
+      "date": "2026-09-17",
+      "outcome": "hold",
+      "detail": "Support-class model",
+      "releaseSource": "https://docs.qwencloud.com/changelog/models"
+    },
+    {
+      "model": "Ternary Bonsai 2 27B",
+      "lab": "PrismML",
+      "date": "2026-09-17",
+      "outcome": "hold",
+      "detail": "ternary quantization of Qwen3.8-27B",
+      "releaseSource": "https://prismml.com/news/prismml-launches-bonsai-2-27b"
+    },
+    {
+      "model": "Pareto 26.9",
+      "lab": "Unbiased",
+      "date": "2026-09-17",
+      "outcome": "hold",
+      "detail": "system that blends other labs' models",
+      "releaseSource": "https://unbiased.ai/model-card/"
+    },
+    {
+      "model": "Xing4.0-29B-A4B",
+      "lab": "China Telecom AI",
+      "date": "2026-09-17",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "IT Home and Telecoms Tech News independently covered this release.",
+      "sources": [
+        "https://m.ithome.com/mip/html/1004530.htm",
+        "https://www.telecomstechnews.com/news/china-telecom-ai-xing4-0-29b-a4b-open-model/"
+      ]
+    },
+    {
+      "model": "SPARSEUP",
+      "lab": "Linkup Research",
+      "date": "2026-09-17",
+      "outcome": "hold",
+      "detail": "Linkup-Platform/linkup-sparseup-embed-v1 had 649 monthly downloads and 66 likes. No qualifying result verified.",
+      "releaseSource": "https://www.linkup.so/blog/introducing-sparseup-by-linkup",
+      "metricSource": "https://huggingface.co/Linkup-Platform/linkup-sparseup-embed-v1"
+    },
+    {
+      "model": "Needle 3",
+      "lab": "Cactus Compute",
+      "date": "2026-09-17",
+      "outcome": "promote",
+      "test": "downloads",
+      "evidence": "Hugging Face on December 23: 755,999 monthly downloads and 447 likes for Cactus-Compute/needle3.",
+      "sources": [
+        "https://huggingface.co/Cactus-Compute/needle3"
+      ]
+    },
+    {
+      "model": "HuatuoGPT-3-9B",
+      "lab": "Freedom Intelligence",
+      "date": "2026-09-17",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (1758 monthly downloads, 12 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/FreedomIntelligence/HuatuoGPT-3-9B"
+    },
+    {
+      "model": "XGEN-JING / JING-Flash-v1",
+      "lab": "XGEN Labs",
+      "date": "2026-09-16",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (3849 monthly downloads, 194 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/XGENlabs/XGEN-JING"
+    },
+    {
+      "model": "WeVisDoc-2B / 4B",
+      "lab": "Tencent",
+      "date": "2026-09-16",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (13360 monthly downloads, 51 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/tencent/WeVisDoc-4B"
+    },
+    {
+      "model": "Koa",
+      "lab": "Salesforce",
+      "date": "2026-09-15",
+      "outcome": "hold",
+      "detail": "The Decision Index leader is Koa Decisions, based on Gemma. This CRM reasoning model uses Nemotron.",
+      "releaseSource": "https://www.salesforce.com/news/press-releases/2026/09/15/koa-reasoning-model/"
+    },
+    {
+      "model": "open-1b",
+      "lab": "Gensyn",
+      "date": "2026-09-15",
+      "outcome": "hold",
+      "detail": "Gensyn/open-1b-base had 101 monthly downloads and 8 likes. No qualifying result verified.",
+      "releaseSource": "https://www.gensyn.ai/news/introducing-open-1b-auditable-training",
+      "metricSource": "https://huggingface.co/Gensyn/open-1b-base"
+    },
+    {
+      "model": "Atria Dawn Preview",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-09-11",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (1934 monthly downloads, 235 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/internlm/Atria-Dawn-Preview"
+    },
+    {
+      "model": "Fugu Max / Fugu Ultra v2",
+      "lab": "Sakana AI",
+      "date": "2026-09-11",
+      "outcome": "hold",
+      "detail": "The June Fugu project predates the September orchestration tiers. No dedicated repository verified.",
+      "releaseSource": "https://sakana.ai/fugu-max-release/"
+    },
+    {
+      "model": "Agnes-3.0-Flash Preview",
+      "lab": "Agnes AI",
+      "date": "2026-09-11",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (461 monthly downloads, 217 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/Agnes-AI/Agnes-3.0-Flash"
+    },
+    {
+      "model": "SWE-2",
+      "lab": "Cognition",
+      "date": "2026-09-10",
+      "outcome": "hold",
+      "detail": "Coverage of SWE-2 Flash does not establish a second report for the original checkpoint.",
+      "releaseSource": "https://cognition.com/blog/swe-2"
+    },
+    {
+      "model": "YuE2-3B",
+      "lab": "M-A-P",
+      "date": "2026-09-10",
+      "outcome": "hold",
+      "detail": "The YuE repository dates to the first generation. Its stars do not establish adoption of YuE2.",
+      "releaseSource": "https://huggingface.co/m-a-p/YuE2-3B"
+    },
+    {
+      "model": "AuK / AuK-Flash",
+      "lab": "Tencent",
+      "date": "2026-09-09",
+      "outcome": "promote",
+      "test": "repository",
+      "evidence": "1,659 GitHub stars for Tencent-Hunyuan/AuK on December 23.",
+      "sources": [
+        "https://github.com/Tencent-Hunyuan/AuK"
+      ]
+    },
+    {
+      "model": "Nex-N2.5 family",
+      "lab": "Nex AGI",
+      "date": "2026-09-08",
+      "outcome": "hold",
+      "detail": "post-trained on Qwen and DeepSeek bases",
+      "releaseSource": "https://nex-agi.com/"
+    },
+    {
+      "model": "Mercury 2.5",
+      "lab": "Inception",
+      "date": "2026-09-08",
+      "outcome": "hold",
+      "detail": "Inception is outside the roster. No qualifying ranking, adoption, independent reporting or first-of-kind evidence verified for Mercury 2.5.",
+      "releaseSource": "https://www.inceptionlabs.ai/blog/introducing-mercury-2-5"
+    },
+    {
+      "model": "Spark X2.5",
+      "lab": "iFLYTEK",
+      "date": "2026-09-07",
+      "outcome": "hold",
+      "detail": "Reporting on the smaller X2.5 edge models does not establish coverage of this 293B release.",
+      "releaseSource": "https://www.xfyun.cn/doc/spark/TokenPlan.html"
+    },
+    {
+      "model": "LLaDA2.2-mini",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-09-05",
+      "outcome": "hold",
+      "detail": "Maker checkpoint below the adoption thresholds (821 monthly downloads, 38 likes). No other test verified.",
+      "releaseSource": "https://huggingface.co/inclusionAI/LLaDA2.2-mini"
+    },
+    {
+      "model": "Ling-3.0-flash-Sante",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-09-04",
+      "outcome": "hold",
+      "detail": "medical configuration of Ling-3.0-flash",
+      "releaseSource": "https://openrouter.ai/inclusionai/ling-3.0-flash-sante"
+    },
+    {
+      "model": "K2 Horizon family",
+      "lab": "MBZUAI (IFM)",
+      "date": "2026-09-03",
+      "outcome": "promote",
+      "test": "coverage",
+      "evidence": "TestingCatalog and MarkTechPost independently covered this release.",
+      "sources": [
+        "https://www.testingcatalog.com/ifm-releases-k2-horizon-6-models-with-full-training-record/",
+        "https://www.marktechpost.com/2026/09/06/ifm-releases-k2-horizon-six-apache-2-0-models-from-0-9b-to-375b/"
+      ]
+    }
+  ]
+}

@@ -49,12 +49,46 @@ function embedLevels(html, doc) {
   if (!html.includes('<script id="timeline-core">')) throw new Error('Missing timeline-core block');
   return html.replace('<script id="timeline-core">', () => block + '<script id="timeline-core">');
 }
+const validDate = date => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+  Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0, 10) === date;
+
+function establishedLabs(doc, fail) {
+  const policy = doc.headlinePolicy;
+  const established = new Set();
+  if (!object(policy) || !Array.isArray(policy.originalRoster) || !object(policy.checks)) {
+    fail('headlinePolicy needs originalRoster and checks');
+    return established;
+  }
+  for (const lab of policy.originalRoster) {
+    if (!doc.roster.includes(lab) || established.has(lab)) fail('originalRoster must contain distinct roster labs');
+    established.add(lab);
+  }
+  for (const lab of doc.roster) {
+    if (established.has(lab)) continue;
+    const checks = policy.checks[lab];
+    if (!Array.isArray(checks) || !checks.length) {
+      fail(`${lab}: missing qualifying check`);
+      continue;
+    }
+    const dates = [];
+    for (const check of checks) {
+      const valid = object(check) && validDate(check.date) && check.date <= doc.checked && text(check.source) &&
+        ((check.measure === 'intelligenceRank' && text(check.model) && Number.isInteger(check.value) && check.value >= 1 && check.value <= 25) ||
+         (check.measure === 'textRequestPercent' && Number.isFinite(check.value) && check.value >= 1 && check.value <= 100));
+      if (valid) dates.push(Date.parse(check.date));
+      else fail(`${lab}: invalid qualifying check`);
+    }
+    if (Math.max(...dates) - Math.min(...dates) >= 30 * 86400000) established.add(lab);
+  }
+  return established;
+}
+
 function validateLevels(data, doc) {
   const errors = [];
   const fail = s => errors.push(s);
   if (!object(doc)) return ['Levels document must be an object'];
   const date = doc.checked;
-  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0, 10) !== date) fail('checked must be a real ISO date');
+  if (!validDate(date)) fail('checked must be a real ISO date');
   for (const name of ['entries', 'fields', 'roster']) if (!Array.isArray(doc[name])) fail(`${name} must be an array`);
   if (!Array.isArray(doc.entries) || !Array.isArray(doc.fields) || !Array.isArray(doc.roster)) return errors;
   const fieldsValid = doc.fields.length > 0 && doc.fields.every(f => typeof f === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(f)) && new Set(doc.fields).size === doc.fields.length;
@@ -63,6 +97,7 @@ function validateLevels(data, doc) {
   const labs = new Set(data.map(row => row.lab));
   if (new Set(doc.roster).size !== doc.roster.length || doc.roster.some(lab => typeof lab !== 'string' || !labs.has(lab))) fail('roster must contain distinct DATA labs');
   const rows = new Map(data.map(row => [key(row), row]));
+  const established = doc.headlinePolicy === undefined ? null : establishedLabs(doc, fail);
   const entries = new Map();
   for (const [index, entry] of doc.entries.entries()) {
     if (!object(entry)) { fail(`entry ${index} must be an object`); continue; }
@@ -77,6 +112,13 @@ function validateLevels(data, doc) {
     if (!text(entry.reason)) fail(`${name}: missing reason`);
     if (Object.hasOwn(entry, 'evidence') && !text(entry.evidence)) fail(`${name}: invalid evidence`);
     if (entry.level === 1 && !doc.roster.includes(entry.lab)) fail(`${name}: level 1 lab not in roster`);
+    if (entry.level === 1 && established && !String(entry.reason).startsWith('Curated history')) {
+      if (entry.reason === 'Ranked in the top five on the intelligence index') {
+        if (!text(entry.evidence)) fail(`${name}: missing top-five evidence`);
+      } else if (!established.has(entry.lab)) {
+        fail(`${name}: Headline requires an established lab or a top-five result`);
+      }
+    }
     if (entry.level === 2 && !Object.hasOwn(entry, 'of') && !doc.roster.includes(entry.lab) && !String(entry.reason).startsWith('Curated history') && !text(entry.evidence)) fail(`${name}: Notable entry outside the roster needs evidence`);
     if (Object.hasOwn(entry, 'of')) {
       if (entry.level !== 3 || !object(entry.of) || !text(entry.of.model) || !text(entry.of.date) || !['stage', 'snapshot', 'variant'].includes(entry.kind) || !text(entry.label)) fail(`${name}: invalid fold`);

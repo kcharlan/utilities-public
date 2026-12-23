@@ -83,7 +83,13 @@
    "date": "2026-12-22",
    "level": 3,
    "field": "audio",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Variant: larger audio model",
+   "of": {
+    "model": "ZONOS3-Mini",
+    "date": "2026-11-09"
+   },
+   "kind": "variant",
+   "label": "larger audio model"
   },
   {
    "model": "Loyal Puli 30B",
@@ -99,7 +105,7 @@
    "date": "2026-12-21",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
+   "reason": "Ranked in the top five on the intelligence index",
    "evidence": "Artificial Analysis Intelligence Index rank 1 among current models on December 23."
   },
   {
@@ -137,9 +143,15 @@
    "model": "SubQ Savant 1.5",
    "lab": "Subquadratic",
    "date": "2026-12-21",
-   "level": 1,
+   "level": 3,
    "field": "general",
-   "reason": "Roster lab, top general model"
+   "reason": "Snapshot: version 1.5",
+   "of": {
+    "model": "SubQ Savant (early access)",
+    "date": "2026-10-12"
+   },
+   "kind": "snapshot",
+   "label": "version 1.5"
   },
   {
    "model": "iris-360 Dev",
@@ -155,7 +167,13 @@
    "date": "2026-12-21",
    "level": 3,
    "field": "image",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Variant: hosted editing model",
+   "of": {
+    "model": "iris-360 Dev",
+    "date": "2026-12-21"
+   },
+   "kind": "variant",
+   "label": "hosted editing model"
   },
   {
    "model": "Kandinsky ImageSR 2.0 Flash",
@@ -179,8 +197,8 @@
    "field": "general",
    "reason": "Later stage: public preview",
    "of": {
-    "model": "SubQ Savant 1.4",
-    "date": "2026-11-11"
+    "model": "SubQ Savant (early access)",
+    "date": "2026-10-12"
    },
    "kind": "stage",
    "label": "public preview"
@@ -189,9 +207,15 @@
    "model": "SubQ Savant 1.4",
    "lab": "Subquadratic",
    "date": "2026-11-11",
-   "level": 1,
+   "level": 3,
    "field": "general",
-   "reason": "Roster lab, top general model"
+   "reason": "Snapshot: version 1.4",
+   "of": {
+    "model": "SubQ Savant (early access)",
+    "date": "2026-10-12"
+   },
+   "kind": "snapshot",
+   "label": "version 1.4"
   },
   {
    "model": "SubQ Snap 1.2",
@@ -199,7 +223,13 @@
    "date": "2026-11-11",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Snapshot: version 1.2",
+   "of": {
+    "model": "SubQ Snap Preview",
+    "date": "2026-10-02"
+   },
+   "kind": "snapshot",
+   "label": "version 1.2"
   },
   {
    "model": "ZONOS3-Mini",
@@ -215,7 +245,13 @@
    "date": "2026-10-22",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Snapshot: version 1.1",
+   "of": {
+    "model": "SubQ Snap Preview",
+    "date": "2026-10-02"
+   },
+   "kind": "snapshot",
+   "label": "version 1.1"
   },
   {
    "model": "SubQ Snap Preview",
@@ -223,7 +259,8 @@
    "date": "2026-10-02",
    "level": 2,
    "field": "other",
-   "reason": "first decision model from a roster lab"
+   "reason": "first decision model from a roster lab",
+   "evidence": "Snap 1.3 placed fourth on the December 23 Artificial Analysis Decision Index with a score of 77."
   },
   {
    "model": "Pack of Pups",
@@ -531,9 +568,10 @@
    "model": "SenseNova 6.9 Flash",
    "lab": "SenseNova",
    "date": "2026-12-14",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "Pandaily and IT Home independently covered this release."
   },
   {
    "model": "Kling 4.5 Preview",
@@ -584,9 +622,10 @@
    "model": "Seed3D 3.0",
    "lab": "ByteDance",
    "date": "2026-12-14",
-   "level": 3,
+   "level": 2,
    "field": "image",
-   "reason": "Specialist model outside the main line; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "The Next Web and The Decoder independently covered this release."
   },
   {
    "model": "Realtime1-Mini",
@@ -635,7 +674,7 @@
    "date": "2026-12-11",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
+   "reason": "Ranked in the top five on the intelligence index",
    "evidence": "Artificial Analysis Intelligence Index rank 2 among current models on December 16, with a score of 64."
   },
   {
@@ -864,9 +903,10 @@
    "model": "ZAYA1.5-8B-Diffusion",
    "lab": "Zyphra",
    "date": "2026-12-10",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "GIGAZINE and MarkTechPost independently covered this release."
   },
   {
    "model": "Ideogram 4.6 Dev (open weights)",
@@ -1005,10 +1045,15 @@
    "model": "SubQ Snap 1.3",
    "lab": "Subquadratic",
    "date": "2026-12-07",
-   "level": 2,
+   "level": 3,
    "field": "other",
-   "reason": "Independent evidence",
-   "evidence": "Artificial Analysis Decision Index v2.1, December 16: top ten with a score of 77."
+   "reason": "Snapshot: version 1.3",
+   "of": {
+    "model": "SubQ Snap Preview",
+    "date": "2026-10-02"
+   },
+   "kind": "snapshot",
+   "label": "version 1.3"
   },
   {
    "model": "OpenThai 2.2.1",
@@ -1060,9 +1105,10 @@
    "model": "MiniCPM5-15B-A2.5B",
    "lab": "OpenBMB",
    "date": "2026-12-03",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Hugging Face on December 23: 133,101 monthly downloads and 1,413 likes for openbmb/MiniCPM5-15B-A2.5B."
   },
   {
    "model": "QVAC VisionPsy2 family",
@@ -1152,9 +1198,10 @@
    "model": "Vega (early access)",
    "lab": "Niantic Spatial",
    "date": "2026-12-08",
-   "level": 3,
+   "level": 2,
    "field": "world",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "MIT Technology Review and GIGAZINE independently covered this release."
   },
   {
    "model": "Beyond Pixels world model family",
@@ -1251,9 +1298,10 @@
    "model": "Vidu S3 family (research announcement)",
    "lab": "ShengShu Technology",
    "date": "2026-12-03",
-   "level": 3,
+   "level": 2,
    "field": "video",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "2,553 GitHub stars for shengshu-ai/Vidu-S3 on December 23."
   },
   {
    "model": "Scribe v3 Live Medical (ElevenAgents release)",
@@ -1321,9 +1369,10 @@
    "model": "Sico-GUI family",
    "lab": "Microsoft",
    "date": "2026-12-04",
-   "level": 3,
+   "level": 2,
    "field": "coding",
-   "reason": "Specialist model outside the main line; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "Neowin and GIGAZINE independently covered this release."
   },
   {
    "model": "Qwen4-35B-A3B",
@@ -1337,9 +1386,10 @@
    "model": "FLUNG 8B",
    "lab": "Black Forest Labs",
    "date": "2026-12-04",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "The Decoder and Dataconomy independently covered this release."
   },
   {
    "model": "Haru-122B-A10B-Preview",
@@ -1395,25 +1445,28 @@
    "model": "Molmo 3 family",
    "lab": "Ai2",
    "date": "2026-12-03",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "Unite.AI and The Decoder independently covered this release."
   },
   {
    "model": "MedGemma 2 family",
    "lab": "Google",
    "date": "2026-12-03",
-   "level": 3,
+   "level": 2,
    "field": "science",
-   "reason": "Legal, medical or life-science specialization"
+   "reason": "Independent coverage",
+   "evidence": "SiliconANGLE and The Decoder independently covered this release."
   },
   {
    "model": "SOV-Omni-1-Mini",
    "lab": "Salesforce",
    "date": "2026-12-03",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "The Next Web and SiliconANGLE independently covered this release."
   },
   {
    "model": "Kandinsky World Model 1.5",
@@ -1526,9 +1579,10 @@
    "model": "CellGemma",
    "lab": "Google",
    "date": "2026-12-01",
-   "level": 3,
+   "level": 2,
    "field": "science",
-   "reason": "Legal, medical or life-science specialization"
+   "reason": "Independent coverage",
+   "evidence": "The Decoder and SiliconANGLE independently covered this release."
   },
   {
    "model": "Ergo-1.0",
@@ -1632,9 +1686,9 @@
    "model": "Step 5",
    "lab": "StepFun",
    "date": "2026-11-30",
-   "level": 1,
+   "level": 2,
    "field": "general",
-   "reason": "Roster lab, new top general model",
+   "reason": "Roster flagship pending sustained qualification",
    "evidence": "Artificial Analysis current intelligence index rank 15 (score 40) on December 2."
   },
   {
@@ -1649,10 +1703,15 @@
    "model": "d1.3-ultra",
    "lab": "Liquid AI",
    "date": "2026-11-27",
-   "level": 2,
+   "level": 3,
    "field": "other",
-   "reason": "Independent evidence",
-   "evidence": "Artificial Analysis Decision Index v2.1 lists d1.3-ultra among its ten leading decision models."
+   "reason": "Snapshot: v1.3 Ultra",
+   "of": {
+    "model": "d1 (text-and-vision release)",
+    "date": "2026-10-05"
+   },
+   "kind": "snapshot",
+   "label": "v1.3 Ultra"
   },
   {
    "model": "GigaChat 4 family",
@@ -1699,9 +1758,10 @@
    "model": "Aure v2",
    "lab": "DeepL",
    "date": "2026-11-26",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "Unite.AI and Business Insider Japan independently covered this release."
   },
   {
    "model": "Tripo H3.5 Preview",
@@ -1755,9 +1815,10 @@
    "model": "Aure",
    "lab": "DeepL",
    "date": "2026-11-11",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "IT Home and The Decoder independently covered this release."
   },
   {
    "model": "Alpamayo 2 Edge (open weights)",
@@ -1985,9 +2046,10 @@
    "model": "MAGI-2 Preview",
    "lab": "Sand.ai",
    "date": "2026-08-05",
-   "level": 3,
+   "level": 2,
    "field": "video",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "1,011 GitHub stars for SandAI-org/MAGI-2-preview on December 23."
   },
   {
    "model": "Aion 1.0 Instruct (Edge developer preview)",
@@ -2016,9 +2078,10 @@
    "model": "Hy-MT3 family",
    "lab": "Tencent",
    "date": "2026-11-24",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Support-class model"
+   "reason": "Independent coverage",
+   "evidence": "IT Home and GIGAZINE independently covered this release."
   },
   {
    "model": "GPT-6.2 Sol (November 23, ChatGPT)",
@@ -2093,10 +2156,10 @@
    "model": "WePocketModel 1.0 family",
    "lab": "Tencent",
    "date": "2026-11-23",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "WeChat team family outside the Hy main line; light adoption",
-   "evidence": "GitHub: 195 stars"
+   "reason": "Independent evidence",
+   "evidence": "1,331 GitHub stars for Tencent/WePocketModel on December 23."
   },
   {
    "model": "Qwen-Audio-3.1-Live",
@@ -2126,17 +2189,19 @@
    "model": "LingSante-3.1-flash",
    "lab": "Ant Group (inclusionAI)",
    "date": "2026-11-22",
-   "level": 3,
+   "level": 2,
    "field": "science",
-   "reason": "medical configuration of Ling 3.1 Flash"
+   "reason": "Independent coverage",
+   "evidence": "Unite.AI and MarkTechPost independently covered this release."
   },
   {
    "model": "LingSante-3.1-air-VL",
    "lab": "Ant Group (inclusionAI)",
    "date": "2026-11-22",
-   "level": 3,
+   "level": 2,
    "field": "science",
-   "reason": "medical configuration of the Ling air model"
+   "reason": "Independent coverage",
+   "evidence": "Unite.AI and MarkTechPost independently covered this release."
   },
   {
    "model": "Sarvam-105B-1711 (hosted rollout)",
@@ -2210,9 +2275,10 @@
    "model": "Olala mini 7A1B",
    "lab": "OVHcloud",
    "date": "2026-11-19",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "IT Home and Unite.AI independently covered this release."
   },
   {
    "model": "Gemini 4 Neon",
@@ -2220,7 +2286,7 @@
    "date": "2026-11-18",
    "level": 1,
    "field": "general",
-   "reason": "ranks third on the intelligence index, above Gemini 4 Carbon",
+   "reason": "Ranked in the top five on the intelligence index",
    "evidence": "intelligence index rank 3 (score 61)"
   },
   {
@@ -2391,7 +2457,7 @@
    "date": "2026-11-17",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
+   "reason": "Ranked in the top five on the intelligence index",
    "evidence": "intelligence index rank 2 (score 62)"
   },
   {
@@ -2443,9 +2509,10 @@
    "model": "CloudRobo-WM1.2 (announcement)",
    "lab": "Huawei Cloud",
    "date": "2026-11-16",
-   "level": 3,
+   "level": 2,
    "field": "world",
-   "reason": "announced; nothing usable yet"
+   "reason": "Independent coverage",
+   "evidence": "IT Home and Pandaily independently covered this release."
   },
   {
    "model": "Seedance 2.5 Flash (API release)",
@@ -2567,9 +2634,10 @@
    "model": "Haru-4B",
    "lab": "higurashi",
    "date": "2026-11-13",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Built on another lab's model"
+   "reason": "Independent evidence",
+   "evidence": "1,489 GitHub stars for higurashi-ai/Haru on December 23."
   },
   {
    "model": "Ling-3.2-flash",
@@ -2585,7 +2653,7 @@
    "date": "2026-11-13",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Atlas (public access)",
@@ -2607,15 +2675,16 @@
    "date": "2026-11-12",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Edge0-145B / Edge0-120B",
    "lab": "AutoArk (Edge0)",
    "date": "2026-11-12",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "11,661 GitHub stars for Edge0-AI/Edge0 on December 23."
   },
   {
    "model": "Gemini 4 Hydrogen",
@@ -2747,9 +2816,10 @@
    "model": "Gemini Decision 1",
    "lab": "Google",
    "date": "2026-11-11",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "first decision model from a roster lab",
+   "evidence": "VentureBeat and SiliconANGLE independently covered this release."
   },
   {
    "model": "PAN 2",
@@ -2858,7 +2928,7 @@
    "date": "2026-11-09",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
+   "reason": "Ranked in the top five on the intelligence index",
    "evidence": "intelligence index rank 1 (score 65)"
   },
   {
@@ -2910,7 +2980,7 @@
    "date": "2026-11-06",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Mistral Large 4 (general availability)",
@@ -2992,7 +3062,7 @@
    "date": "2026-11-02",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Eleven SFX v3 (general availability)",
@@ -3006,9 +3076,10 @@
    "model": "SenseNova 6.8 Flash (general availability)",
    "lab": "SenseNova",
    "date": "2026-11-02",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "Pandaily and IT Home independently covered this release."
   },
   {
    "model": "Maya Transcribe",
@@ -3032,7 +3103,7 @@
    "date": "2026-11-01",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "&Tutor v0.1",
@@ -3202,7 +3273,7 @@
    "date": "2026-11-03",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "P-H3-Image",
@@ -3233,9 +3304,10 @@
    "model": "Clover-35B-A3B-Preview",
    "lab": "DiffuSpace",
    "date": "2026-10-30",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "Pandaily and IT Home independently covered this release."
   },
   {
    "model": "GPT-Rosalind-6 Research (limited access)",
@@ -3265,17 +3337,19 @@
    "model": "Surya 2.5",
    "lab": "Datalab",
    "date": "2026-10-30",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Hugging Face on December 23: 719,195 monthly downloads and 64 likes for datalab-to/surya-ocr-2.5."
   },
   {
    "model": "Pika H3 Flex",
    "lab": "Pika",
    "date": "2026-10-29",
-   "level": 3,
+   "level": 2,
    "field": "video",
-   "reason": "Built on another lab's model"
+   "reason": "Independent evidence",
+   "evidence": "1,331 GitHub stars for pika-labs/pika-h3-flex on December 23."
   },
   {
    "model": "Phonic-1",
@@ -3289,9 +3363,10 @@
    "model": "joey-1",
    "lab": "Base Labs (Baseten)",
    "date": "2026-10-29",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Independent coverage",
+   "evidence": "The Next Web and MarkTechPost independently covered this release."
   },
   {
    "model": "GLM-5.3-FlashX-Legal (AutoClaw release)",
@@ -3369,9 +3444,10 @@
    "model": "Krea 3",
    "lab": "Krea",
    "date": "2026-10-15",
-   "level": 3,
+   "level": 2,
    "field": "image",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "TestingCatalog and GIGAZINE independently covered this release."
   },
   {
    "model": "HiRO-ACEv2",
@@ -3467,9 +3543,10 @@
    "model": "Nemotron 3.5 Transcribe",
    "lab": "NVIDIA",
    "date": "2026-10-28",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Support-class model"
+   "reason": "Independent evidence",
+   "evidence": "Hugging Face on December 23: 76,530 monthly downloads and 1,053 likes for nvidia/NVIDIA-Nemotron-3.5-Transcribe-30B-A4B."
   },
   {
    "model": "Granite Switch 4.1 family",
@@ -3485,7 +3562,7 @@
    "date": "2026-10-28",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
+   "reason": "Ranked in the top five on the intelligence index",
    "evidence": "intelligence index rank 4 (score 60)"
   },
   {
@@ -3509,9 +3586,10 @@
    "model": "LFM3 family",
    "lab": "Liquid AI",
    "date": "2026-10-27",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Hugging Face on December 23: 147,877 monthly downloads and 1,522 likes for LiquidAI/LFM3-1.7B."
   },
   {
    "model": "MAI Image 2.7 (preview)",
@@ -3569,17 +3647,19 @@
    "model": "Dessa (research preview)",
    "lab": "Block",
    "date": "2026-10-23",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "TechCrunch and The Decoder independently covered this release."
   },
   {
    "model": "WeVisOne-VL 2B / 4B",
    "lab": "Tencent",
    "date": "2026-10-23",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Support-class model"
+   "reason": "Independent evidence",
+   "evidence": "1,434 GitHub stars for Tencent/WeVisOne-VL on December 23."
   },
   {
    "model": "RynnUnify-Base",
@@ -3609,8 +3689,8 @@
    "date": "2026-10-23",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
-   "evidence": "intelligence index rank 12 (score 46); OpenRouter monthly tokens rank 9; Hugging Face: 2,448 likes"
+   "reason": "Ranked in the top five on the intelligence index",
+   "evidence": "Fourth on October 23."
   },
   {
    "model": "Kimi K3.1 Pro Highspeed",
@@ -3655,9 +3735,10 @@
    "model": "OlmoEarth v1.3",
    "lab": "Ai2",
    "date": "2026-10-22",
-   "level": 3,
+   "level": 2,
    "field": "science",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "Unite.AI and SiliconANGLE independently covered this release."
   },
   {
    "model": "Flint",
@@ -3674,15 +3755,16 @@
    "date": "2026-10-21",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Phonon 31m / 40m family (open weights)",
    "lab": "Gradium",
    "date": "2026-10-20",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Hugging Face on December 23: 577,562 monthly downloads and 231 likes for gradium/phonon-31m-en."
   },
   {
    "model": "Rerank 5 Pro / Fast",
@@ -3712,17 +3794,19 @@
    "model": "Voxtral Transcribe 3 family (public preview)",
    "lab": "Mistral",
    "date": "2026-10-20",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Support-class model"
+   "reason": "Independent coverage",
+   "evidence": "GIGAZINE and The Decoder independently covered this release."
   },
   {
    "model": "Voxtral TTS 3 (public preview)",
    "lab": "Mistral",
    "date": "2026-10-20",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Support-class model"
+   "reason": "Independent coverage",
+   "evidence": "GIGAZINE and The Decoder independently covered this release."
   },
   {
    "model": "Mercury 3",
@@ -3819,9 +3903,10 @@
    "model": "Hy-Memory-30B-A3B",
    "lab": "Tencent",
    "date": "2026-10-16",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Support-class model"
+   "reason": "Independent evidence",
+   "evidence": "2,022 GitHub stars for Tencent-Hunyuan/Hy-Memory on December 23."
   },
   {
    "model": "pplx-decider-v1.2 / decider-flash-v1.2",
@@ -3954,9 +4039,10 @@
    "model": "Timestral 5M / 28M / 123M / 209M",
    "lab": "Mistral",
    "date": "2026-10-15",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Support-class model"
+   "reason": "Independent evidence",
+   "evidence": "1,316 GitHub stars for mistralai/timestral on December 23."
   },
   {
    "model": "Step 5 Preview (open weights)",
@@ -3992,7 +4078,7 @@
    "date": "2026-10-14",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Grok Voice 3.0",
@@ -4057,9 +4143,10 @@
    "model": "LFM2.5-24B-A2B / Base",
    "lab": "Liquid AI",
    "date": "2026-10-13",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "TechRepublic and MarkTechPost independently covered this release."
   },
   {
    "model": "Natura-1 (research announcement)",
@@ -4165,7 +4252,7 @@
    "date": "2026-10-08",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Mellum2.1 Thinking",
@@ -4255,9 +4342,10 @@
    "model": "d1 (text-and-vision release)",
    "lab": "Liquid AI",
    "date": "2026-10-05",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis Decision Index on December 23: d1.3-ultra ranked sixth and d1.3 ranked eighth."
   },
   {
    "model": "Kolibri 1",
@@ -4281,7 +4369,7 @@
    "date": "2026-09-30",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "GLiDE",
@@ -4306,7 +4394,7 @@
    "date": "2026-09-26",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "THIS/THAT Model 1.2",
@@ -4314,7 +4402,7 @@
    "date": "2026-09-25",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Solar Decide",
@@ -4322,7 +4410,7 @@
    "date": "2026-09-22",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "Altar-1",
@@ -4353,9 +4441,10 @@
    "model": "Muse Voice Transcribe",
    "lab": "Meta",
    "date": "2026-09-01",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Support-class model"
+   "reason": "Independent coverage",
+   "evidence": "VentureBeat and Engadget independently covered this release."
   },
   {
    "model": "SeedRealtime",
@@ -4471,18 +4560,19 @@
    "model": "Beam (restricted preview)",
    "lab": "Reflection AI",
    "date": "2026-10-05",
-   "level": 1,
+   "level": 2,
    "field": "general",
-   "reason": "Roster lab, top general model",
-   "evidence": "Reflection AI joined the roster on December 16. Beam was its flagship at launch and became publicly available in October."
+   "reason": "Roster flagship pending sustained qualification",
+   "evidence": "Reflection AI first qualified on December 16 through Beam 2.0 (pre-RL)."
   },
   {
    "model": "EmbeddingGemma 2",
    "lab": "Google",
    "date": "2026-10-06",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Support-class model"
+   "reason": "Independent evidence",
+   "evidence": "Hugging Face on December 23: 216,693 monthly downloads and 3,394 likes for google/embeddinggemma-2."
   },
   {
    "model": "Claude Haiku 5.5",
@@ -4567,15 +4657,16 @@
    "date": "2026-10-01",
    "level": 3,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Lab outside the roster; no evidence test passed"
   },
   {
    "model": "MAI-Voice-2.1 / MAI-Voice-2.1-Flash",
    "lab": "Microsoft",
    "date": "2026-10-01",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Support-class model"
+   "reason": "Independent coverage",
+   "evidence": "The Decoder and SiliconANGLE independently covered this release."
   },
   {
    "model": "MAI-Transcribe-2-Streaming",
@@ -4604,18 +4695,19 @@
    "model": "Strands Decider 2B",
    "lab": "AWS Strands Labs",
    "date": "2026-10-01",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Independent evidence",
+   "evidence": "1,390 GitHub stars for strands-labs/strands-decider on December 23."
   },
   {
    "model": "FLUX 3 Image",
    "lab": "Black Forest Labs",
    "date": "2026-10-01",
-   "level": 3,
+   "level": 2,
    "field": "image",
-   "reason": "Lab outside the roster; no evidence test passed",
-   "evidence": "image arena rank 21; Black Forest Labs holds 3% of OpenRouter image requests; covered by The Decoder only"
+   "reason": "Independent coverage",
+   "evidence": "The Decoder and VentureBeat independently covered this release."
   },
   {
    "model": "Griffin-Lite (research preview)",
@@ -4828,9 +4920,10 @@
    "model": "CLM-v0.1-8B",
    "lab": "Contrastive-LM",
    "date": "2026-09-23",
-   "level": 3,
+   "level": 2,
    "field": "other",
-   "reason": "Decision model after the first"
+   "reason": "Independent evidence",
+   "evidence": "3,291 GitHub stars for Contrastive-LM/CLM on December 23."
   },
   {
    "model": "Qwen-Audio-3.1-Realtime-Plus",
@@ -4905,9 +4998,10 @@
    "model": "Ember-1",
    "lab": "Fireworks AI",
    "date": "2026-09-23",
-   "level": 3,
+   "level": 2,
    "field": "coding",
-   "reason": "Built on another lab's model"
+   "reason": "Independent coverage",
+   "evidence": "GIGAZINE and MarkTechPost independently covered this release."
   },
   {
    "model": "Claude Opus 5.5",
@@ -4915,7 +5009,7 @@
    "date": "2026-09-22",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
+   "reason": "Ranked in the top five on the intelligence index",
    "evidence": "intelligence index rank 5 (score 59); OpenRouter monthly tokens rank 5"
   },
   {
@@ -4979,9 +5073,9 @@
    "model": "Step 5 Preview",
    "lab": "StepFun",
    "date": "2026-09-20",
-   "level": 1,
+   "level": 2,
    "field": "general",
-   "reason": "Roster lab, new top general model",
+   "reason": "Roster flagship pending sustained qualification",
    "evidence": "Artificial Analysis current intelligence index rank 25 (score 29) on November 26."
   },
   {
@@ -4997,9 +5091,10 @@
    "model": "Grok Voice Transcribe 2.0",
    "lab": "xAI",
    "date": "2026-09-18",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Support-class model"
+   "reason": "Independent coverage",
+   "evidence": "SiliconANGLE and The Next Web independently covered this release."
   },
   {
    "model": "Qwen3.8-Omni-Flash",
@@ -5054,9 +5149,10 @@
    "model": "Xing4.0-29B-A4B",
    "lab": "China Telecom AI",
    "date": "2026-09-17",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent coverage",
+   "evidence": "IT Home and Telecoms Tech News independently covered this release."
   },
   {
    "model": "SPARSEUP",
@@ -5070,9 +5166,10 @@
    "model": "Needle 3",
    "lab": "Cactus Compute",
    "date": "2026-09-17",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Hugging Face on December 23: 755,999 monthly downloads and 447 likes for Cactus-Compute/needle3."
   },
   {
    "model": "HuatuoGPT-3-9B",
@@ -5204,9 +5301,10 @@
    "model": "AuK / AuK-Flash",
    "lab": "Tencent",
    "date": "2026-09-09",
-   "level": 3,
+   "level": 2,
    "field": "audio",
-   "reason": "Support-class model"
+   "reason": "Independent evidence",
+   "evidence": "1,659 GitHub stars for Tencent-Hunyuan/AuK on December 23."
   },
   {
    "model": "Nex-N2.5 family",
@@ -5288,10 +5386,10 @@
    "model": "K2 Horizon family",
    "lab": "MBZUAI (IFM)",
    "date": "2026-09-03",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed",
-   "evidence": "intelligence index rank 41 (score 18); covered by The National, quoting only the lab; below the median of comparable models on the index"
+   "reason": "Independent coverage",
+   "evidence": "TestingCatalog and MarkTechPost independently covered this release."
   },
   {
    "model": "MAI-Transcribe-2",
@@ -5847,7 +5945,8 @@
    "date": "2026-09-01",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model"
+   "reason": "Ranked in the top five on the intelligence index",
+   "evidence": "First on September 1."
   },
   {
    "model": "Gemini 1.0 Ultra",
@@ -6280,8 +6379,8 @@
    "date": "2026-09-02",
    "level": 1,
    "field": "general",
-   "reason": "Roster lab, top general model",
-   "evidence": "OpenRouter monthly tokens rank 14"
+   "reason": "Ranked in the top five on the intelligence index",
+   "evidence": "Only Claude Fable 5.1 and Claude Opus 5 ranked ahead of the Max preview on September 2."
   },
   {
    "model": "Grok-1.5",
@@ -8034,6 +8133,23 @@
    "level": 1,
    "field": "general",
    "reason": "Curated history: roster lab, top general model"
+  },
+  {
+   "model": "SubQ Savant (early access)",
+   "lab": "Subquadratic",
+   "date": "2026-10-12",
+   "level": 2,
+   "field": "general",
+   "reason": "Roster flagship pending sustained qualification",
+   "evidence": "Savant 1.5 ranked 18th on the December 23 Intelligence Index, qualifying Subquadratic for the roster."
+  },
+  {
+   "model": "SubQ 1M-Preview",
+   "lab": "Subquadratic",
+   "date": "2026-05-05",
+   "level": 2,
+   "field": "general",
+   "reason": "Roster flagship pending sustained qualification"
   }
  ],
  "labs": {
@@ -8290,8 +8406,8 @@
    "source": "https://huggingface.co/iapp/OpenThai2.2-Qwen4-35b-a3b"
   },
   "Subquadratic": {
-   "about": "AI company that builds the SubQ Snap decision models and long-context language models.",
-   "source": "https://subq.ai/"
+   "about": "Miami AI startup developing long-context Savant language models and Snap decision models.",
+   "source": "https://www.technologyreview.com/2026/06/19/1139313/a-startup-claims-it-broke-through-a-bottleneck-thats-holding-back-llms/"
   },
   "naklecha": {
    "about": "Independent developer who publishes the Caramel speech models.",
@@ -8336,13 +8452,89 @@
   "Fastino": {
    "about": "AI company that develops the GLiDE family of decision models.",
    "source": "https://fastino.ai/blog/glide-decision-model-family"
+  },
+  "SenseNova": {
+   "about": "SenseTime’s AI model family for language, multimodal reasoning and content generation.",
+   "source": "https://www.sensetime.com/en/news/sensenova-6-9-flash-20261216-1725"
+  },
+  "Salesforce": {
+   "about": "Enterprise software company that builds customer relationship management systems and AI models for business workflows.",
+   "source": "https://huggingface.co/blog/salesforce-sovereign-intelligence/sov-omni-1-mini"
+  },
+  "DeepL": {
+   "about": "Cologne-based language technology company founded in 2017 that develops translation and speech models.",
+   "source": "https://www.deepl.com/en/press-release/aure-voice-ai-model"
+  },
+  "OVHcloud": {
+   "about": "French cloud infrastructure provider that develops open language models for local and cloud use.",
+   "source": "https://huggingface.co/OVHaiLLM/Olala-v1.0-mini-7A1B"
+  },
+  "Huawei Cloud": {
+   "about": "Huawei’s cloud computing division, which develops AI infrastructure and models for robotics.",
+   "source": "https://www.huaweicloud.com/news/2026/20261116171910882.html"
+  },
+  "higurashi": {
+   "about": "AI research group developing Haru models for real-time spoken conversation.",
+   "source": "https://github.com/higurashi-ai/Haru"
+  },
+  "AutoArk (Edge0)": {
+   "about": "AutoArk develops the Edge0 family of language models for local inference on personal devices.",
+   "source": "https://github.com/Edge0-AI/Edge0"
+  },
+  "DiffuSpace": {
+   "about": "Research team developing diffusion language models for coding and reasoning.",
+   "source": "https://huggingface.co/blog/Diffuspace/clover-35b-a3b-preview"
+  },
+  "Datalab": {
+   "about": "Document AI company that develops Surya models for OCR and document layout analysis.",
+   "source": "https://www.datalab.to/blog/surya-2-5"
+  },
+  "Pika": {
+   "about": "AI video company that builds tools and models for generating and editing video.",
+   "source": "https://pika.art/blog/pika-h3-flex"
+  },
+  "Krea": {
+   "about": "Creative AI company developing image generation and editing models.",
+   "source": "https://www.krea.ai/blog/introducing-krea-3"
+  },
+  "Block": {
+   "about": "Financial technology company whose AI research includes speech models trained on human conversation.",
+   "source": "https://block.xyz/dessa"
+  },
+  "Gradium": {
+   "about": "Voice AI company developing speech synthesis and recognition models for servers and devices.",
+   "source": "https://gradium.ai/blog/release-phonon-open-weight"
+  },
+  "AWS Strands Labs": {
+   "about": "AWS research team building decision models for the open-source Strands Agents project.",
+   "source": "https://strandsagents.com/blog/introducing-strands-decider/"
+  },
+  "Contrastive-LM": {
+   "about": "Research team developing contrastive language models to score actions in context.",
+   "source": "https://github.com/Contrastive-LM/CLM"
+  },
+  "Fireworks AI": {
+   "about": "AI inference company that develops and serves models for reasoning and software development.",
+   "source": "https://fireworks.ai/blog/ember-1"
+  },
+  "China Telecom AI": {
+   "about": "China Telecom’s AI research organization, which develops the Xing family of language models.",
+   "source": "https://www.chinatelecom.com.cn/ct/news/jtxw/168741.html"
+  },
+  "Cactus Compute": {
+   "about": "Research team building models and inference software for on-device automation.",
+   "source": "https://huggingface.co/Cactus-Compute/needle3"
+  },
+  "MBZUAI (IFM)": {
+   "about": "The Institute of Foundation Models at Mohamed bin Zayed University of Artificial Intelligence develops open models.",
+   "source": "https://ifm.ai/blog/k2/"
   }
  },
  "reasonText": {
   "Curated history": "Picked for the timeline's original curated history.",
   "Curated history: roster lab, top general model": "A major lab's top general model at the time.",
-  "Roster lab, top general model": "A major lab's new top general model.",
-  "Roster lab, new top general model": "A major lab's new top general model.",
+  "Roster lab, top general model": "A new flagship generation from an established lab.",
+  "Roster lab, new top general model": "A new flagship generation from an established lab.",
   "Roster lab, mid model in the main line": "Mid-size model in a major lab's main line.",
   "Roster lab, small model in the main line": "Small model in a major lab's main line.",
   "Roster lab, open-weight model in the main line": "Open-weight model in a major lab's main line.",
@@ -8362,7 +8554,6 @@
   "Lab outside the roster; no current evidence test passed": "Not featured: it meets no current ranking, usage, adoption or coverage bar.",
   "Support-class model": "Supporting model, such as transcription, embeddings or reranking, that met no ranking, usage or coverage bar.",
   "Built on another lab's model": "Built on another lab's model.",
-  "Decision model after the first": "A later decision model that met no ranking, usage or coverage bar.",
   "Announced; no public access verified": "Announced, with no public access confirmed yet.",
   "announced; nothing usable yet": "Announced, with nothing usable yet.",
   "Legal, medical or life-science specialization": "Legal, medical or life-science version of an existing model.",
@@ -8371,6 +8562,69 @@
   "Specialist model outside the main line; no evidence test passed": "Specialist model outside the lab's main line that met no ranking, usage or coverage bar.",
   "Specialized model outside the lab’s main line": "Specialist model outside the lab's main line.",
   "Post-trained Gemma checkpoint outside the main line": "Post-trained Gemma model outside the lab's main line.",
-  "Mobile research line outside the main general-model line": "Mobile research model outside the lab's main general-model line."
+  "Mobile research line outside the main general-model line": "Mobile research model outside the lab's main general-model line.",
+  "Roster flagship pending sustained qualification": "This lab has qualified for the roster but has yet to qualify again at least 30 days later.",
+  "Ranked in the top five on the intelligence index": "This model reached the top five on the Artificial Analysis Intelligence Index."
+ },
+ "headlinePolicy": {
+  "originalRoster": [
+   "OpenAI",
+   "Anthropic",
+   "Google",
+   "Meta",
+   "xAI",
+   "Microsoft",
+   "Amazon",
+   "NVIDIA",
+   "Apple",
+   "Thinking Machines",
+   "DeepSeek",
+   "Alibaba (Qwen)",
+   "Moonshot",
+   "Z.ai (Zhipu)",
+   "MiniMax",
+   "ByteDance",
+   "Tencent",
+   "Baidu",
+   "Mistral",
+   "Xiaomi",
+   "Ant Group (inclusionAI)"
+  ],
+  "checks": {
+   "StepFun": [
+    {
+     "date": "2026-11-26",
+     "model": "Step 5 Preview",
+     "measure": "intelligenceRank",
+     "value": 25,
+     "source": "https://artificialanalysis.ai/leaderboards/models"
+    },
+    {
+     "date": "2026-12-23",
+     "model": "Step 5",
+     "measure": "intelligenceRank",
+     "value": 22,
+     "source": "https://artificialanalysis.ai/leaderboards/models"
+    }
+   ],
+   "Reflection AI": [
+    {
+     "date": "2026-12-16",
+     "model": "Beam 2.0 (pre-RL)",
+     "measure": "intelligenceRank",
+     "value": 25,
+     "source": "https://artificialanalysis.ai/leaderboards/models"
+    }
+   ],
+   "Subquadratic": [
+    {
+     "date": "2026-12-23",
+     "model": "SubQ Savant 1.5",
+     "measure": "intelligenceRank",
+     "value": 18,
+     "source": "https://artificialanalysis.ai/leaderboards/models"
+    }
+   ]
+  }
  }
 }

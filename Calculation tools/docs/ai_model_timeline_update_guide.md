@@ -37,7 +37,11 @@ Use the `roster` array in the levels file for current membership.
 
 A lab joins the roster when, on an update run, it has a current model in the top 25 of the intelligence index or at least 1% of OpenRouter text requests. Add the lab to `roster` before classifying new entries or applying [Promotion](#promotion).
 
-The roster only grows. A lab that ages out of both measures stays because its earlier Headline rows depend on it. The initial roster also retains curated platform companies for their reach.
+The roster only grows. Keep membership separate from eligibility for automatic Headline treatment. The 21 original labs in `headlinePolicy.originalRoster` in the levels file are established. For every later entrant, record the first qualifying check under `headlinePolicy.checks`, with its date, measure, value and source. Add a second qualifying check when at least **30 calendar days** have elapsed between the two UTC check dates. Either measure can qualify on either date. November 26 to December 23 is only 27 days. Time alone, consecutive updates and two measures on the same day do not qualify.
+
+Use `intelligenceRank` with the model name and rank from 1 through 25, or `textRequestPercent` with the lab's share in percentage points (1 means 1%). Preserve the original observation and its source. The validator checks the dates and thresholds.
+
+Once established, a lab keeps that status. Until then its flagship generations are Notable unless they qualify directly through the top five. A top-five result applies immediately to that model alone. Use the reason `Ranked in the top five on the intelligence index` and record the rank, date and source in the manifest. Keep prior qualifying results when rankings change. On the second qualifying check at least 30 days after the first, reassess non-curated main entries under Promotion.
 
 ## Rules
 
@@ -46,7 +50,7 @@ Apply [Folding](#folding) before classifying a row. For a main entry without a t
 1. **Announced with nothing usable is level 3** until something can be used or downloaded.
 2. **A current model in the top five of the intelligence index is level 1.** Apply [Roster](#roster) to its lab first.
 3. **Roster labs.**
-   - The lab's new top general model is level 1.
+   - A **new flagship generation** from an established lab is level 1. Look for a new flagship family, a new base model or a substantial architecture change documented by the maker. A version number, a new highest score within the lab or a new serving tier alone is insufficient. A distinct successor based on post-training the previous flagship is Notable unless it qualifies through the top five. A new top general model from a lab still awaiting its second check is also Notable. Keep the descriptive tier (for example, `flagship` or `mid`) separate from the editorial level.
    - A mid or small model in its main line is level 2.
    - An open-weight general model in its main line is level 2.
    - Its lead model in image, video, real-time voice, music, world models and robotics, coding, science or cyber is level 2 when it is a new numbered version of a line already in the timeline, or the lab's first model in that field. Its first public decision model also qualifies.
@@ -71,9 +75,13 @@ Apply these tests where the [Rules](#rules) call for evidence. Passing one quali
 
 ### Promotion
 
-Re-check main entries below level 1 using the updated roster, excluding the [curated history](#rows-dated-before-september-2026). Apply the rules in order and promote entries that qualify for a higher level. Reassess an announcement when a later milestone makes the model usable. Record the change under [Level changes](#level-changes). Aging out of a ranking leaves the level in place.
+Re-check main entries below level 1 using the updated roster, excluding the [curated history](#rows-dated-before-september-2026). Apply the rules in order and promote entries that qualify for a higher level. Reassess an announcement when a later milestone makes the model usable. Record the change under [Level changes](#level-changes). Aging out of a ranking leaves the level in place. The December 23 review applied the revised Headline policy once to existing non-curated entries. Later reviews retain earned levels unless correcting a classification or fold.
+
+Check the exact model and version on each applicable board. A related product, a different checkpoint or a harness running another model cannot supply the evidence. Credit a dedicated family repository once to its main entry. Exclude general frameworks and repositories for other generations. For coverage, record two independent reports about the release, excluding syndicated copies and announcement rewrites. A failed lookup is not evidence of low adoption. Check another maker source or record the limitation.
 
 ## Folding
+
+For a numbered revision, check whether the maker describes a new model or an update to the same one. Keep the evidence for a qualifying revision on the main entry, naming the revision that earned it. Keep access changes as separate stages pointing directly to that same main entry.
 
 When one model has several rows, its earliest verified release, formal announcement or access milestone for the base model is the main entry and carries the level. Keep the current main entry if it shares that earliest date. Each folded row has level 3, `of`, `kind` and `label`, and the main entry's `field`.
 
@@ -136,6 +144,8 @@ Curated main entries are identified by a `reason` starting with `Curated history
 Apply the current rules to newly discovered rows, whatever their date, including the main-entry transfer rule under [Folding](#folding).
 
 ## Level changes
+
+The [December 23 Record review](ai_model_timeline_record_review_2026_12_23.json) records the starting population, outcomes and sources for all 306 non-curated Record main entries at that point. Keep this historical record intact when new evidence changes a level.
 
 In a new update manifest, record each previously classified row whose stored level changed as `{model, lab, date, from, to, evidence}` in `levelChanges`. Use the row identity after that manifest's corrections and record one net change per row. `evidence` is a non-empty explanation of the promotion or fold.
 

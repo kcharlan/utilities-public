@@ -118,6 +118,8 @@ The [levels file](docs/ai_model_timeline_levels.json) stores classification meta
 
 The `docs/ai_model_timeline_update_sources_*.json` manifests record the sources and corrections for each data update; the tests check the embedded data against them, so keep them when updating the timeline.
 
+The [December 23 Record review](docs/ai_model_timeline_record_review_2026_12_23.json) lists all 306 decisions and the evidence for each promotion. The [roster rules](docs/ai_model_timeline_update_guide.md#roster) explain when a lab's new flagship generations qualify for Headline.
+
 Open it directly or use the installed [AI model timeline](http://127.0.0.1:7711/calculators/ai-model-timeline.html); its Help button describes the live controls. Its direct-copy installer (`tools/deploy_ai_model_timeline.mjs`) and read-only drift audit are documented in [Local Deployment Synchronization](../docs/local_deployment_sync.md#calculator-page-direct-copy-deployments).
 
 ## Usage

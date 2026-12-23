@@ -18,6 +18,25 @@ const rowKey = row => JSON.stringify([row.model,row.lab,row.date]);
 const eligibleKeys = new Set(levels.entries.filter(row => row.level <= 2 && !row.of).map(rowKey));
 const eligible = data.filter(row => eligibleKeys.has(rowKey(row)));
 
+test('December 23 Record review accounts for each decision and links promotions to the manifest', () => {
+  const review = require('../docs/ai_model_timeline_record_review_2026_12_23.json');
+  const manifest = require('../docs/ai_model_timeline_update_sources_2026_12_23.json');
+  const changes = new Set(manifest.levelChanges.filter(c => c.from === 3 && c.to === 2).map(rowKey));
+  const keys = new Set(data.map(rowKey));
+  assert.equal(review.entries.length, 306);
+  assert.equal(new Set(review.entries.map(rowKey)).size, 306);
+  const counts = {};
+  for (const row of review.entries) {
+    assert.ok(keys.has(rowKey(row)), row.model);
+    counts[row.outcome] = (counts[row.outcome] || 0) + 1;
+    if (row.outcome === 'promote') {
+      assert.ok(changes.has(rowKey(row)), row.model);
+      assert.ok(new Set(row.sources).size >= (row.test === 'coverage' ? 2 : 1), row.model);
+    } else assert.ok(row.detail, row.model);
+  }
+  assert.deepEqual(counts, {promote:54, hold:248, snapshot:2, variant:2});
+});
+
 test('November 17 update records Astra and Sol as separate OpenAI releases', () => {
   const releases = data.filter(row => row.lab === 'OpenAI' && row.date === '2026-11-17' && ['flagship', 'mid'].includes(row.tier));
   assert.deepEqual(releases.map(({model, tier}) => [model, tier]).sort(), [
