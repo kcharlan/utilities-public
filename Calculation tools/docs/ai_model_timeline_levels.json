@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-19",
+ "checked": "2026-12-23",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -23,7 +23,8 @@
   "Xiaomi",
   "Ant Group (inclusionAI)",
   "StepFun",
-  "Reflection AI"
+  "Reflection AI",
+  "Subquadratic"
  ],
  "fields": [
   "general",
@@ -46,6 +47,184 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "GLM-5.4 (open weights)",
+   "lab": "Z.ai (Zhipu)",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "GLM-5.4 (Coding Plan release)",
+    "date": "2026-11-23"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "CoWTracker2",
+   "lab": "Meta",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "other",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Nemotron Labs Dory2.0 4B",
+   "lab": "NVIDIA",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "general",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "ZONOS3-Small",
+   "lab": "Zyphra",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Loyal Puli 30B",
+   "lab": "Loyal AI",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Claude Opus 5.6",
+   "lab": "Anthropic",
+   "date": "2026-12-21",
+   "level": 1,
+   "field": "general",
+   "reason": "Roster lab, top general model",
+   "evidence": "Artificial Analysis Intelligence Index rank 1 among current models on December 23."
+  },
+  {
+   "model": "Claude Sonnet 5.6",
+   "lab": "Anthropic",
+   "date": "2026-12-21",
+   "level": 1,
+   "field": "general",
+   "reason": "Ranked in the top five on the intelligence index",
+   "evidence": "Artificial Analysis Intelligence Index rank 4 among current models on December 23."
+  },
+  {
+   "model": "Kimi K3.2 Flash",
+   "lab": "Moonshot",
+   "date": "2026-12-21",
+   "level": 2,
+   "field": "general",
+   "reason": "Roster lab, mid model in the main line"
+  },
+  {
+   "model": "GPT-6.2 Cyber (limited access)",
+   "lab": "OpenAI",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: limited access",
+   "of": {
+    "model": "GPT-6.2 Cyber (announcement)",
+    "date": "2026-12-01"
+   },
+   "kind": "stage",
+   "label": "limited access"
+  },
+  {
+   "model": "SubQ Savant 1.5",
+   "lab": "Subquadratic",
+   "date": "2026-12-21",
+   "level": 1,
+   "field": "general",
+   "reason": "Roster lab, top general model"
+  },
+  {
+   "model": "iris-360 Dev",
+   "lab": "Speridlabs",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "image",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "iris-360 Pro",
+   "lab": "Speridlabs",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "image",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Kandinsky ImageSR 2.0 Flash",
+   "lab": "Kandinsky Lab",
+   "date": "2026-12-18",
+   "level": 3,
+   "field": "image",
+   "reason": "Variant: smaller one-step model",
+   "of": {
+    "model": "Kandinsky ImageSR 2.0",
+    "date": "2026-11-26"
+   },
+   "kind": "variant",
+   "label": "smaller one-step model"
+  },
+  {
+   "model": "SubQ Savant 1.4 (public preview)",
+   "lab": "Subquadratic",
+   "date": "2026-12-02",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: public preview",
+   "of": {
+    "model": "SubQ Savant 1.4",
+    "date": "2026-11-11"
+   },
+   "kind": "stage",
+   "label": "public preview"
+  },
+  {
+   "model": "SubQ Savant 1.4",
+   "lab": "Subquadratic",
+   "date": "2026-11-11",
+   "level": 1,
+   "field": "general",
+   "reason": "Roster lab, top general model"
+  },
+  {
+   "model": "SubQ Snap 1.2",
+   "lab": "Subquadratic",
+   "date": "2026-11-11",
+   "level": 3,
+   "field": "other",
+   "reason": "Decision model after the first"
+  },
+  {
+   "model": "ZONOS3-Mini",
+   "lab": "Zyphra",
+   "date": "2026-11-09",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "SubQ Snap 1.1",
+   "lab": "Subquadratic",
+   "date": "2026-10-22",
+   "level": 3,
+   "field": "other",
+   "reason": "Decision model after the first"
+  },
+  {
+   "model": "SubQ Snap Preview",
+   "lab": "Subquadratic",
+   "date": "2026-10-02",
+   "level": 2,
+   "field": "other",
+   "reason": "first decision model from a roster lab"
+  },
   {
    "model": "Pack of Pups",
    "lab": "Loyal AI",
@@ -360,9 +539,10 @@
    "model": "Kling 4.5 Preview",
    "lab": "Kuaishou",
    "date": "2026-12-14",
-   "level": 3,
+   "level": 2,
    "field": "video",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Artificial Analysis ranked Kling 4.5 Preview first for text-to-video on December 23."
   },
   {
    "model": "MiniMax-M4-Highspeed",
@@ -1377,9 +1557,10 @@
    "model": "GPT-6.2 Cyber (announcement)",
    "lab": "OpenAI",
    "date": "2026-12-01",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Announced; no public access verified"
+   "reason": "Roster lab, lead cyber model",
+   "evidence": "OpenAI made its new Cyber model available to select Daybreak Red customers on December 21."
   },
   {
    "model": "CodonFM 5B",
@@ -7856,6 +8037,10 @@
   }
  ],
  "labs": {
+  "Speridlabs": {
+   "about": "AI lab that develops image models for generating panoramic scenes from text and photographs.",
+   "source": "https://huggingface.co/speridlabs/iris-360"
+  },
   "Loyal AI": {
    "about": "Loyal AI develops compact language models for personal assistants that run locally.",
    "source": "https://huggingface.co/LoyalAI/loyal-6gb"

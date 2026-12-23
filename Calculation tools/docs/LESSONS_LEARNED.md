@@ -35,6 +35,8 @@
 - **Overlapping marks can still be selectable.** New dates change chart spacing and can put a main mark entirely beneath other marks on a phone. Test the tooltip from real clicks in the full view and check the circle's direct hit after filtering to the release.
 - **Distinct dates can share a pixel.** Promoting a lab moves its releases out of shared lanes and changes which dots cover one another. Stack close centers using the initial horizontal scale, then reuse vertical slots as the dates spread out. Keep both natural clicks and hover checks in the dense phone view.
 
+- **Select tooltip fixtures by entry type.** The first release can be a folded stage. Test a main entry’s `reason` and a stage’s `label` separately and click the dot matching the selected row.
+
 ## Annuity Studio
 
 - **Seed storage only on the target document.** A context init script can run on the initial `about:blank` page, where accessing local storage throws. Install error guards before creating tabs and limit file-fixture seeding to `file:` so setup errors stay visible.

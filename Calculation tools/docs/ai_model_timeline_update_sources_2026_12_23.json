@@ -1,0 +1,411 @@
+{
+  "checked": "2026-12-23",
+  "latestRelease": "2026-12-23",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_19.json",
+  "preservedHistoricalRows": 877,
+  "additions": [
+    {
+      "model": "GLM-5.4 (open weights)",
+      "lab": "Z.ai (Zhipu)",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "Public weights for Z.ai’s multimodal flagship are now available for local inference. The Coding Plan launch was November 23 and public API access followed December 2.",
+      "source": "https://huggingface.co/zai-org/GLM-5.4"
+    },
+    {
+      "model": "CoWTracker2",
+      "lab": "Meta",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "Tracks points forward and backward through video and predicts their visibility and whether they are moving.",
+      "source": "https://huggingface.co/facebook/cowtracker2"
+    },
+    {
+      "model": "Nemotron Labs Dory2.0 4B",
+      "lab": "NVIDIA",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "A 4B language model that can repeat a block of layers more times at inference for harder prompts.",
+      "source": "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16"
+    },
+    {
+      "model": "ZONOS3-Small",
+      "lab": "Zyphra",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "A 61B mixture-of-experts model for speech synthesis, transcription and audio understanding. It activates 3.9B parameters per token.",
+      "source": "https://huggingface.co/Zyphra/ZONOS3-Small"
+    },
+    {
+      "model": "Loyal Puli 30B",
+      "lab": "Loyal AI",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "Text-only checkpoint derived from Muse Glimmer 1.5 for local assistants. It uses ternary weights and supports tool calls.",
+      "source": "https://huggingface.co/LoyalAI/Loyal-Puli-30B"
+    },
+    {
+      "model": "Claude Opus 5.6",
+      "lab": "Anthropic",
+      "date": "2026-12-21",
+      "tier": "flagship",
+      "note": "Anthropic reports stronger visual and spatial reasoning for tasks such as reading dense charts and building simulations.",
+      "source": "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
+    },
+    {
+      "model": "Claude Sonnet 5.6",
+      "lab": "Anthropic",
+      "date": "2026-12-21",
+      "tier": "mid",
+      "note": "New default on Claude’s free plan. Anthropic reports more reliable performance on high-volume work at the same token price as Sonnet 5.5.",
+      "source": "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
+    },
+    {
+      "model": "Kimi K3.2 Flash",
+      "lab": "Moonshot",
+      "date": "2026-12-21",
+      "tier": "mid",
+      "note": "Smaller Kimi model with a 1M-token context and image and video input. Launched in Kimi Work, Kimi Code, the web app and mobile app.",
+      "source": "https://www.kimi.com/en/blog/kimi-k3-2-flash"
+    },
+    {
+      "model": "GPT-6.2 Cyber (limited access)",
+      "lab": "OpenAI",
+      "date": "2026-12-21",
+      "tier": "specialty",
+      "note": "OpenAI granted select Daybreak Red customers access to the model announced December 1, including through Amazon Bedrock.",
+      "source": "https://openai.com/index/introducing-gpt-6-2-cyber/"
+    },
+    {
+      "model": "SubQ Savant 1.5",
+      "lab": "Subquadratic",
+      "date": "2026-12-21",
+      "tier": "flagship",
+      "note": "Retains the 4M-token context window and improves tool use and completion of long coding tasks.",
+      "source": "https://subq.ai/subq-savant-1-5"
+    },
+    {
+      "model": "iris-360 Dev",
+      "lab": "Speridlabs",
+      "date": "2026-12-21",
+      "tier": "open-weights",
+      "note": "A 9B model that generates a 360° panorama from text, photos or both. The weights are licensed for noncommercial use.",
+      "source": "https://huggingface.co/speridlabs/iris-360"
+    },
+    {
+      "model": "iris-360 Pro",
+      "lab": "Speridlabs",
+      "date": "2026-12-21",
+      "tier": "specialty",
+      "note": "Speridlabs announced its hosted model for editing and repairing panoramas alongside the downloadable Dev model.",
+      "source": "https://huggingface.co/speridlabs/iris-360/blob/062d32569f5299e904003916be7141e9cce19244/README.md"
+    },
+    {
+      "model": "Kandinsky ImageSR 2.0 Flash",
+      "lab": "Kandinsky Lab",
+      "date": "2026-12-18",
+      "tier": "open-weights",
+      "note": "A 2B version of ImageSR that enhances or upscales images in one step without a text prompt.",
+      "source": "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash"
+    },
+    {
+      "model": "SubQ Savant 1.4 (public preview)",
+      "lab": "Subquadratic",
+      "date": "2026-12-02",
+      "tier": "flagship",
+      "note": "Subquadratic opened the API preview to any organization with an API key.",
+      "source": "https://docs.subq.ai/using-the-api/release-notes/"
+    },
+    {
+      "model": "SubQ Savant 1.4",
+      "lab": "Subquadratic",
+      "date": "2026-11-11",
+      "tier": "flagship",
+      "note": "Early access to a reasoning model with a 4M-token context window, previously served as SubQ Preview.",
+      "source": "https://docs.subq.ai/using-the-api/release-notes/"
+    },
+    {
+      "model": "SubQ Snap 1.2",
+      "lab": "Subquadratic",
+      "date": "2026-11-11",
+      "tier": "specialty",
+      "note": "Updated decision model designed to return the same choice when answer options are reordered.",
+      "source": "https://docs.subq.ai/using-the-api/release-notes/"
+    },
+    {
+      "model": "ZONOS3-Mini",
+      "lab": "Zyphra",
+      "date": "2026-11-09",
+      "tier": "open-weights",
+      "note": "Compact text-to-speech model for local voice cloning in browsers and on mobile devices.",
+      "source": "https://www.zyphra.com/our-work/zonos3-mini"
+    },
+    {
+      "model": "SubQ Snap 1.1",
+      "lab": "Subquadratic",
+      "date": "2026-10-22",
+      "tier": "specialty",
+      "note": "Public preview checkpoint that became the default model in the Decisions API.",
+      "source": "https://docs.subq.ai/using-the-api/release-notes/"
+    },
+    {
+      "model": "SubQ Snap Preview",
+      "lab": "Subquadratic",
+      "date": "2026-10-02",
+      "tier": "specialty",
+      "note": "First SubQ Decisions API model. Returns probabilities for yes/no, multiple-choice and scoring questions.",
+      "source": "https://docs.subq.ai/using-the-api/release-notes/"
+    }
+  ],
+  "corrections": [],
+  "levelChanges": [
+    {
+      "model": "Kling 4.5 Preview",
+      "lab": "Kuaishou",
+      "date": "2026-12-14",
+      "from": 3,
+      "to": 2,
+      "evidence": "Artificial Analysis ranked Kling 4.5 Preview first for text-to-video on December 23."
+    },
+    {
+      "model": "GPT-6.2 Cyber (announcement)",
+      "lab": "OpenAI",
+      "date": "2026-12-01",
+      "from": 3,
+      "to": 2,
+      "evidence": "OpenAI made its new Cyber model available to select Daybreak Red customers on December 21."
+    }
+  ],
+  "dateEvidence": [
+    {
+      "models": [
+        "GLM-5.4 (open weights)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/zai-org/GLM-5.4",
+        "https://huggingface.co/zai-org/GLM-5.4/commits/main"
+      ],
+      "result": "The public weight files appear in the December 23 initial commit. The December 1 repository creation date does not establish public access."
+    },
+    {
+      "models": [
+        "CoWTracker2"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/facebook/cowtracker2",
+        "https://huggingface.co/facebook/cowtracker2/commits/main"
+      ],
+      "result": "The maker committed the checkpoint on 2026-12-23 UTC."
+    },
+    {
+      "models": [
+        "Nemotron Labs Dory2.0 4B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16",
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16/commits/main"
+      ],
+      "result": "The model card explicitly dates the Hugging Face release to December 22. Repository setup began December 20."
+    },
+    {
+      "models": [
+        "ZONOS3-Small"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Zyphra/ZONOS3-Small",
+        "https://huggingface.co/Zyphra/ZONOS3-Small/commits/main"
+      ],
+      "result": "The maker committed the checkpoint on 2026-12-22 UTC."
+    },
+    {
+      "models": [
+        "Loyal Puli 30B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/LoyalAI/Loyal-Puli-30B",
+        "https://huggingface.co/LoyalAI/Loyal-Puli-30B/commits/main"
+      ],
+      "result": "The maker committed the checkpoint on 2026-12-22 UTC."
+    },
+    {
+      "models": [
+        "Claude Opus 5.6"
+      ],
+      "sourceURLs": [
+        "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
+      ],
+      "result": "The maker records the 2026-12-21 release."
+    },
+    {
+      "models": [
+        "Claude Sonnet 5.6"
+      ],
+      "sourceURLs": [
+        "https://www.anthropic.com/claude-opus-5-6-and-sonnet-5-6"
+      ],
+      "result": "The maker records the 2026-12-21 release."
+    },
+    {
+      "models": [
+        "Kimi K3.2 Flash"
+      ],
+      "sourceURLs": [
+        "https://www.kimi.com/en/blog/kimi-k3-2-flash",
+        "https://www.kimi.com/code/docs/en/kimi-code/whats-new.html"
+      ],
+      "result": "The maker records the 2026-12-21 release."
+    },
+    {
+      "models": [
+        "GPT-6.2 Cyber (limited access)"
+      ],
+      "sourceURLs": [
+        "https://openai.com/index/introducing-gpt-6-2-cyber/"
+      ],
+      "result": "The maker records the 2026-12-21 release."
+    },
+    {
+      "models": [
+        "SubQ Savant 1.5"
+      ],
+      "sourceURLs": [
+        "https://subq.ai/subq-savant-1-5"
+      ],
+      "result": "The maker records the 2026-12-21 release."
+    },
+    {
+      "models": [
+        "iris-360 Dev"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/speridlabs/iris-360",
+        "https://huggingface.co/speridlabs/iris-360/commits/main"
+      ],
+      "result": "The maker committed the checkpoint on 2026-12-21 UTC."
+    },
+    {
+      "models": [
+        "iris-360 Pro"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/speridlabs/iris-360/blob/062d32569f5299e904003916be7141e9cce19244/README.md",
+        "https://speridlabs.com/research/iris-360"
+      ],
+      "result": "The December 21 model card names Pro and confirms hosted access."
+    },
+    {
+      "models": [
+        "Kandinsky ImageSR 2.0 Flash"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash",
+        "https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0-Flash/commits/main"
+      ],
+      "result": "The maker committed the checkpoint on 2026-12-18 UTC."
+    },
+    {
+      "models": [
+        "SubQ Savant 1.4 (public preview)"
+      ],
+      "sourceURLs": [
+        "https://docs.subq.ai/using-the-api/release-notes/"
+      ],
+      "result": "The maker records the 2026-12-02 release."
+    },
+    {
+      "models": [
+        "SubQ Savant 1.4"
+      ],
+      "sourceURLs": [
+        "https://docs.subq.ai/using-the-api/release-notes/"
+      ],
+      "result": "The maker records the 2026-11-11 release."
+    },
+    {
+      "models": [
+        "SubQ Snap 1.2"
+      ],
+      "sourceURLs": [
+        "https://docs.subq.ai/using-the-api/release-notes/"
+      ],
+      "result": "The maker records the 2026-11-11 release."
+    },
+    {
+      "models": [
+        "ZONOS3-Mini"
+      ],
+      "sourceURLs": [
+        "https://www.zyphra.com/our-work/zonos3-mini"
+      ],
+      "result": "The maker records the 2026-11-09 release."
+    },
+    {
+      "models": [
+        "SubQ Snap 1.1"
+      ],
+      "sourceURLs": [
+        "https://docs.subq.ai/using-the-api/release-notes/"
+      ],
+      "result": "The maker records the 2026-10-22 release."
+    },
+    {
+      "models": [
+        "SubQ Snap Preview"
+      ],
+      "sourceURLs": [
+        "https://docs.subq.ai/using-the-api/release-notes/"
+      ],
+      "result": "The maker records the 2026-10-02 release."
+    }
+  ],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month",
+      "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+      "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+      "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+      "https://artificialanalysis.ai/music/leaderboard/instrumental",
+      "https://openrouter.ai/rankings/image",
+      "https://openrouter.ai/rankings/video",
+      "https://openrouter.ai/rankings/speech",
+      "https://openrouter.ai/rankings/decisions",
+      "https://openrouter.ai/rankings/transcription",
+      "https://openrouter.ai/rankings/embeddings",
+      "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html",
+      "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index",
+      "https://artificialanalysis.ai/speech-to-speech/"
+    ],
+    "result": "SubQ Savant 1.5 ranked 18th among current models on the Artificial Analysis Intelligence Index, qualifying Subquadratic for the roster. All named authors with at least 1% of OpenRouter text requests for the week beginning December 14 were already on the roster."
+  },
+  "exclusions": [
+    {
+      "candidate": "Kimi K3.2 Flash API and open weights",
+      "reason": "Moonshot described both as future releases at launch.",
+      "sources": [
+        "https://www.kimi.com/en/blog/kimi-k3-2-flash"
+      ]
+    },
+    {
+      "candidate": "Dory2.0 GGUF and NVFP4",
+      "reason": "Additional formats of the same checkpoint.",
+      "sources": [
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-BF16"
+      ]
+    },
+    {
+      "candidate": "Mureka V9.6",
+      "reason": "The instrumental board ranks it second, but the maker’s changelog mentions it in an older duration-control note without establishing its release date.",
+      "sources": [
+        "https://platform.mureka.ai/docs/en/changelog.html"
+      ]
+    },
+    {
+      "candidate": "GPT-6.3 Astra in Daybreak Red",
+      "reason": "A change to safeguards for an existing model.",
+      "sources": [
+        "https://openai.com/index/introducing-gpt-6-2-cyber/"
+      ]
+    }
+  ]
+}
