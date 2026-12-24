@@ -121,6 +121,7 @@ public struct Collector: Sendable {
             let outcome = try store.append(
               drive, date: date, zone: zone, note: note, confirming: decision,
               linkImport: linkImport)
+            try store.refreshEvents(policy: settings.policy)
             return outcome
           }
         }

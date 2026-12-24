@@ -1,9 +1,12 @@
 import Foundation
 
 enum SettingRule: Sendable {
-  case boolean, positive, retention, frequency, location, warning, level
+  case boolean, positive, retention, frequency, location, warning, level, high, low, minimum
   func accepts(_ value: String) -> Bool {
     switch self {
+    case .high, .low, .minimum:
+      guard let n = Double(value), n.isFinite else { return false }
+      return self == .high ? n > 1 : self == .low ? n > 0 && n < 1 : n >= 0
     case .boolean: return ["true", "false"].contains(value)
     case .positive:
       return Int(value).map { $0 > 0 && $0 <= Int.max / 1_048_576 && String($0) == value } ?? false
@@ -19,6 +22,9 @@ enum SettingRule: Sendable {
 struct MaintenanceSettings: Codable, Equatable, Sendable {
   static let levels = ["error", "warning", "info", "debug", "trace"]
   static let registry: [String: (SettingRule, String)] = [
+    "anomaly.high": (.high, "2"), "anomaly.low": (.low, "0.5"),
+    "anomaly.minimumGB": (.minimum, "20"),
+    "anomaly.windowDays": (.retention, "30"), "anomaly.minimumDays": (.retention, "14"),
     "backup.enabled": (.boolean, "true"), "backup.changedOnly": (.boolean, "true"),
     "backup.verify": (.boolean, "true"), "backup.frequency": (.frequency, "daily"),
     "backup.location": (.location, "Backups"), "backup.retention.daily": (.retention, "7"),
@@ -44,6 +50,7 @@ struct MaintenanceSettings: Codable, Equatable, Sendable {
   }
   func validate() throws {
     guard values.allSatisfy({ Self.registry[$0.key]?.0.accepts($0.value) == true }),
+      number("anomaly.windowDays") >= number("anomaly.minimumDays"),
       number("logging.totalMiB") >= number("logging.fileMiB") * 2,
       ["error", "warning", "info"].contains(previous),
       (verboseUntil != nil) == ["debug", "trace"].contains(self["logging.level"]),
@@ -67,7 +74,7 @@ extension Collector {
   }
   public func configure(_ key: String, _ value: String, hours: Int? = nil) throws -> String {
     guard Self.validSetting(key, value, hours: hours) else { throw Fault("Invalid setting.") }
-    if key == "logging.totalMiB" || key == "logging.fileMiB" {
+    if key == "logging.totalMiB" || key == "logging.fileMiB" || key.hasPrefix("anomaly.") {
       try access.state(write: false) {
         var policy = try access.settings().policy
         policy.values[key] = value

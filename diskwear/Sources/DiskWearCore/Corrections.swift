@@ -22,6 +22,7 @@ public struct HistoryRow: Codable, Equatable, Sendable {
   public let instant: Double?
   public let wear: WearEvidence?
   public let original: ImportedInterval?
+  public internal(set) var telemetry: Telemetry?
 
   public var delta: UInt128 {
     guard let low, let first = UInt128(low), let last = UInt128(written), first <= last else {
@@ -151,7 +152,10 @@ extension Store {
           wear: wear, original: original))
     }
     for row in try rows(
-      "SELECT id,printf('%!.17g',instant),written,note,percentageUsed FROM readings WHERE series=? ORDER BY id",
+      """
+      SELECT id,printf('%!.17g',instant),written,note,percentageUsed,offset,source,read,spare,
+        temperature,powerOnHours,mediaErrors,warning,passed,alerts FROM readings WHERE series=? ORDER BY id
+      """,
       [series])
     {
       guard let id = row[0], let text = try effective(id, .instant, row[1]),
@@ -171,7 +175,7 @@ extension Store {
           endLabel: nil, low: result.last?.written, note: try effective(id, .note, row[3]),
           written: written,
           instant: time, wear: WearEvidence(percent: percent, bound: false, qualifierTB: nil),
-          original: nil))
+          original: nil, telemetry: try Telemetry(row)))
     }
     return result
   }
@@ -282,8 +286,8 @@ extension Collector {
                 String(r.id), r.target, r.field.rawValue, r.before, r.after, r.reason, r.actor,
                 String(now().timeIntervalSince1970),
               ])
-            guard let series = correction.after.first?.series else { throw changed }
-            _ = try db.timeline(series)
+            guard !correction.after.isEmpty else { throw changed }
+            try db.refreshEvents(policy: access.settings().policy)
             try db.advance()
           }
         }

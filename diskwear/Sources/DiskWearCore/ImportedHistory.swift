@@ -107,6 +107,7 @@ extension Collector {
             try db.execute("INSERT INTO intervals VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", row)
           }
           try db.execute("INSERT INTO receipts VALUES(?,?,?,?)", receipt)
+          try db.refreshEvents(policy: access.settings().policy)
           try db.advance()
         } validate: { db in
           let actual = try db.rows("SELECT * FROM intervals ORDER BY sourceOrder")

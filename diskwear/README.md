@@ -19,6 +19,13 @@ Run `make -C diskwear test-transfer` for synthetic transfer, correction, rollbac
 and workbook checks. It also builds both optimized products from a disposable
 source tree without the one-time utility. The full suite includes these checks.
 
+Reporting tests use an ignored Python environment. Create it only if absent with
+`/opt/homebrew/bin/python3 -m venv diskwear/.venv`, then run
+`diskwear/.venv/bin/python -m pip install -r diskwear/Tests/Browser/requirements.txt`.
+Run `make -C diskwear test-reports` for the reporting, CLI and browser checks.
+Both this target and the full suite download Chromium into a private temporary
+directory, then test generated files offline and remove the browser with the fixture.
+
 ## Usage
 
 Use the binaries under `diskwear/.build/debug/` after a debug build.
@@ -39,6 +46,71 @@ The first unambiguous capture starts a series. A changed drive or decreased coun
 collection. Review the pending fingerprint, time and counter in the window, then confirm to probe again and record the
 fresh reading. Cancel leaves the decision pending. Returning drives resume their latest
 series when time and writes allow. A reset starts a separate series.
+
+## History, activity and exports
+
+```sh
+diskwear history --daily --from 2000-02-28 --until 2000-03-01
+diskwear history --intervals --last 10 --series all --json
+diskwear events --type warning --from 2000-01-01
+diskwear wear --until 2000-12-31
+diskwear export html --quarterly
+diskwear export csv --intervals --output "$PRIVATE_REPORT_DIRECTORY"
+diskwear export json
+```
+
+All four commands accept `--series ID|all`, `--from YYYY-MM-DD` and
+`--until YYYY-MM-DD`. Omit either bound to leave that side open. Dates include
+the entire final day in the reporting time zone, even across daylight saving.
+An imported date stays a calendar label. Raw history selects observations by
+instant and imports by end label. Intervals include overlapping spans with
+their actual prior observation, even when it falls outside the filter.
+History orders by end time or period start, then series and row ID. `--last N`
+keeps the final N rows across that combined result. The queries accept `--json`.
+
+Choose one of `--raw`, `--intervals`, `--daily`, `--weekly` (Monday start),
+`--monthly`, `--quarterly` or `--yearly` for history and export. History and
+JSON export default to raw. CSV and HTML default to intervals. JSON export
+defaults to all series, including unbound imports. Other queries default to the
+selected series, or all if none is selected. Events and raw JSON include host
+failures once when the series option is omitted or set to all.
+
+Each NVMe unit is 512,000 bytes. GB and TB use decimal powers. Measured GB/day
+uses the exact write delta over elapsed seconds scaled to 86,400 seconds.
+Calendar totals count only whole spans inside the query and period. A midnight
+close can finish the previous period. **Unallocated** lists a crossing span
+once at its closing period or last intersecting period, with its full delta.
+A bridge from a date-only import has unknown duration. Equal instants also
+have no rate. **Partial**, **gap** and **unmeasured boundary** identify missing
+coverage. **Unknown** means no eligible total. Legacy rates use inclusive days
+and retain the saved results. **Overlap** means days shared by legacy spans
+count once in the rate denominator. No writes are prorated.
+
+Observed activity groups measured spans by closing time and weights by elapsed
+duration. Midnight belongs to the preceding day, so overnight activity can have
+a rate even when the calendar total is unknown. Legacy rates appear as separate
+spans. In HTML, follow the orange marks to the event evidence below the table.
+Keep reports private. Exports contain notes and may contain original import
+cells. JSON includes provenance, telemetry, exact counters, revisions, events
+and coverage. CSV protects spreadsheet formulas. HTML needs no network or scripts.
+Files default to Exports. Specify an existing directory with `--output`.
+Repeated names receive a suffix.
+
+Filter events with `--type wear|warning|media|spare|gap|device|counter|note|anomaly|failure`.
+Wear starts with the first observed percentage and marks decreases and skipped
+levels. Changes to SMART verdicts and masks, media error increases and spare
+drops use the preceding observed value. Corrections recompute the effective
+timeline. Anomaly detection uses the series' original analysis zone and the full
+history, independent of report filters. It requires 18–30 eligible elapsed hours
+per closing day. Missed dates and spans through interruptions are excluded.
+The defaults compare against at least 14 valid days in the preceding 30 days
+and require a difference of at least 20 GB/day, strictly above twice the median
+or below half of it. A zero median permits positive high deviations only.
+
+Use `config set` with `anomaly.windowDays` (1–365), `anomaly.minimumDays`
+(1 through the window), `anomaly.high` (above 1), `anomaly.low` (between 0 and 1)
+and `anomaly.minimumGB` (nonnegative). Lower the minimum sample count before
+shortening the window below it.
 
 ## One-time private transfer
 
@@ -192,4 +264,4 @@ configured paths, serials and private device identifiers are excluded.
 
 [Implementation plan](docs/diskwear_implementation_plan.md)
 
-The plan also describes later reporting, scheduling and interface work.
+The plan also describes later scheduling and interface work.

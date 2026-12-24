@@ -12,6 +12,14 @@ test-suite:
 	swift test -Xswiftc -warnings-as-errors
 	zsh Tests/ReleaseChecks/commands.zsh
 	$(MAKE) --no-print-directory workbook-suite
+	zsh Tests/Browser/reports.zsh
+.PHONY: test-reports reports-suite
+test-reports:
+	@umask 077; $(CHECK) $(MAKE) --no-print-directory reports-suite
+reports-suite:
+	swift build -Xswiftc -warnings-as-errors
+	swift test -Xswiftc -warnings-as-errors --filter ReportingTests
+	zsh Tests/Browser/reports.zsh
 test-transfer:
 	@umask 077; $(CHECK) $(MAKE) --no-print-directory transfer-suite
 transfer-suite:

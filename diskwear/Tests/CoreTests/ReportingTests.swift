@@ -1,0 +1,321 @@
+import Foundation
+import Testing
+
+@testable import DiskWearCore
+
+@Suite(.serialized) struct ReportingTests {
+  func reading(
+    _ i: Int, _ time: Double, _ low: Int?, _ units: Int, _ note: String? = nil, wear: UInt8 = 1
+  ) -> HistoryRow {
+    HistoryRow(
+      id: String(i), series: "FAKE", startBoundary: nil, endBoundary: nil, startLabel: nil,
+      endLabel: nil,
+      low: low.map(String.init), note: note, written: String(units), instant: time,
+      wear: WearEvidence(percent: wear, bound: false, qualifierTB: nil), original: nil)
+  }
+
+  func build(_ rows: [HistoryRow], _ query: ReportQuery, _ zone: TimeZone = .gmt) throws
+    -> [ReportRow]
+  {
+    try SeriesReport(rows: rows, window: Window(query, zone), breaks: []).build()
+  }
+
+  @Test func strictRangesMidnightAndTies() throws {
+    for label in ["1900-02-29", "2024-2-03", "2024-02-30", "2024-01-01 ", "0000-01-01"] {
+      #expect(throws: Fault.self) { try ReportQuery(from: label) }
+      #expect(throws: Fault.self) { try ReportQuery(until: label) }
+    }
+    #expect(throws: Fault.self) { try ReportQuery(from: "2000-02-29", until: "2000-02-28") }
+    _ = try ReportQuery(until: "2000-02-29")
+    let rows = [
+      reading(1, 0, nil, 0), reading(2, 86400, 0, 100), reading(3, 86400, 100, 120),
+      reading(4, 90000, 120, 200),
+    ]
+    let first = try build(rows, ReportQuery(mode: .daily, until: "1970-01-01"))
+    #expect(first.count == 1 && first.first?.measured?.units == "100")
+    #expect(first.first?.observedGBPerDay == 0.0512)
+    let tied = try build(rows, ReportQuery(mode: .intervals, from: "1970-01-02"))
+    #expect(tied.map(\.id) == ["3", "4"])
+    #expect(tied.first?.observedGBPerDay == nil)
+    let raw = try build(rows, ReportQuery(until: "1970-01-01"))
+    #expect(raw.map(\.id) == ["1"])
+  }
+
+  @Test func localDaysAndReconciliation() throws {
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    for (label, hours) in [("2024-03-10", 23), ("2024-11-03", 25)] {
+      let query = try ReportQuery(mode: .daily, from: label, until: label)
+      let w = Window(query, zone)
+      #expect(w.end.timeIntervalSince(w.start) == Double(hours * 3600))
+      let a = w.start.timeIntervalSince1970
+      let b = w.end.timeIntervalSince1970
+      let rows = [
+        reading(1, a - 3600, nil, 1), reading(2, a + 3600, 1, 10), reading(3, b, 10, 100),
+        reading(4, b + 60, 100, 120),
+      ]
+      let groups = try build(rows, query, zone)
+      let group = try #require(groups.first)
+      #expect(group.coverage.contains("partial"))
+      #expect(group.measured?.units == "90")
+      #expect(group.observedGBPerDay == UInt128(99).gb / (Double(hours + 1) / 24))
+      #expect(group.spans.map(\.deltaUnits) == ["9", "90"])
+      #expect(group.spans.first?.allocated == false)
+      #expect(group.spans.last?.allocated == true)
+      for mode in [Resolution.daily, .weekly, .monthly, .quarterly, .yearly] {
+        let report = try build(rows, ReportQuery(mode: mode), zone)
+        let attributed = report.compactMap { $0.measured?.units }.compactMap(Int.init).reduce(0, +)
+        let crossing = report.flatMap(\.spans).filter { !$0.allocated }.compactMap {
+          Int($0.deltaUnits)
+        }.reduce(0, +)
+        #expect(attributed + crossing == 119)
+      }
+    }
+  }
+
+  @Test func quarterLegacyUnionAndBridge() throws {
+    try syntheticHome { a, _ in
+      let c = Collector(
+        access: a, probe: { _ in try decode(smart("FAKE", written: "90")) },
+        now: { Date(timeIntervalSince1970: 86400) }, zone: .gmt)
+      let records = [
+        ImportedInterval(
+          order: 1, start: "1969-12-25", end: "1969-12-28", low: "0", high: "10", cells: "FAKE",
+          results: "FAKE-OLD", provenance: "FAKE", note: nil, wear: nil),
+        ImportedInterval(
+          order: 2, start: "1969-12-28", end: "1969-12-30", low: "10", high: "30", cells: "FAKE",
+          results: "FAKE-OLD", provenance: "FAKE", note: nil, wear: nil),
+      ]
+      _ = try c.preserve(records, source: "FAKE", hash: String(repeating: "b", count: 64)) {}
+      _ = try c.capture()
+      _ = try c.capture(confirming: c.pending(), linkImport: true)
+      let report = try c.report(ReportQuery(mode: .quarterly, from: "1969-12-24"))
+      let q = try #require(report.rows.first)
+      #expect(q.label == "1969-10-01")
+      #expect(q.legacy?.days == 6 && q.legacy?.units == "30")
+      #expect(q.coverage.contains("overlap") && q.coverage.contains("partial"))
+      let bridge = try #require(report.rows.flatMap(\.spans).last)
+      #expect(bridge.kind == .bridge && !bridge.allocated && bridge.gbPerDay == nil)
+      #expect(bridge.deltaUnits == "60")
+      #expect(report.html().contains("FAKE-OLD"))
+      let boundary = try #require(bridge.baselineBoundary)
+      try c.apply(
+        c.preview(c.history(), target: boundary, field: .written, value: "32", reason: "FAKE"))
+      let linked = try c.report(ReportQuery(mode: .intervals)).selected(search: "bridge")
+      #expect(linked.revisions.map(\.target) == [boundary])
+      #expect(linked.rows.first?.deltaUnits == "58")
+    }
+  }
+
+  @Test func strictMedianMissesAndZone() throws {
+    var policy = MaintenanceSettings()
+    policy.values = [
+      "anomaly.minimumDays": "2", "anomaly.windowDays": "2", "anomaly.minimumGB": "0",
+    ]
+    func events(_ deltas: [Int], gap: Double? = nil) throws -> [ReportEvent] {
+      var rows = [reading(1, 0, nil, 0)]
+      var units = 0
+      for (index, delta) in deltas.enumerated() {
+        rows.append(reading(index + 2, Double((index + 1) * 86400), units, units + delta, wear: 3))
+        units += delta
+      }
+      let stops =
+        gap.map {
+          [
+            ReportEvent(
+              id: "FAKE-GAP", source: "FAKE", series: nil, category: .gap, evidence: "FAKE",
+              instant: $0, dateLabel: nil, ruleVersion: 1)
+          ]
+        } ?? []
+      return try SeriesInput(id: "FAKE", zone: .gmt, rows: rows, interruptions: stops).derived(
+        policy)
+    }
+    #expect(try events([10, 10, 20]).filter { $0.category == .anomaly }.isEmpty)
+    #expect(try events([10, 10, 5]).filter { $0.category == .anomaly }.isEmpty)
+    let observed = try events([10, 10, 21])
+    #expect(observed.last?.category == .anomaly && observed.last?.dateLabel == "1970-01-03")
+    #expect(observed[1].evidence.contains("skipped levels") && observed[1].deltaUnits == "10")
+    #expect(try events([10, 10, 4]).last?.category == .anomaly)
+    #expect(try events([0, 0, 1]).last?.category == .anomaly)
+    #expect(try events([0, 0, 0]).last?.category != .anomaly)
+    #expect(try events([10, 10, 21], gap: 90000).last?.category != .anomaly)
+    #expect(try events([10, 10, 21], gap: 172800).last?.category != .anomaly)
+    policy.values["anomaly.minimumGB"] = "20"
+    #expect(try events([10, 10, 21]).last?.category != .anomaly)
+    policy.values["anomaly.minimumDays"] = "3"
+    #expect(throws: Fault.self) { try policy.validate() }
+    for v in ["nan", "inf", "1", "0"] {
+      #expect(!Collector.validSetting("anomaly.high", v, hours: nil))
+    }
+  }
+
+  @Test func selectedRowsAndAtomicPublication() throws {
+    try syntheticHome { a, c in
+      let empty = try c.report(ReportQuery())
+      #expect(empty.rows.isEmpty && !FileManager.default.fileExists(atPath: a.root.path))
+      let notes = [
+        "  =FAKE", " +FAKE", "-FAKE", "@FAKE", " \t=FAKE", "FAKE \"\r\n<script>", "HIDDEN",
+        "FAKE last",
+      ]
+      for (i, note) in notes.enumerated() {
+        _ = try CaptureTests().collector(a, "FAKE-A", String(i * 10), Double(100 + i)).capture(
+          note: note)
+      }
+      let report = try c.report(ReportQuery(mode: .intervals))
+      let chosen = report.selected(search: "fake", sort: .written)
+      #expect(chosen.page(0, size: 2).map(\.id) == ["8", "6"])
+      #expect(chosen.page(2, size: 2).map(\.id) == ["3", "2"])
+      #expect(chosen.rows.first?.spans.first?.baselineID == "7")
+      #expect(chosen.rows.first?.spans.first?.deltaUnits == "10")
+      let series = try #require(chosen.rows.first?.series)
+      let chart = chosen.activity(series: series, limit: 1)
+      #expect(chart.count == 2 && chart.first?.end == 105 && chart.last?.start == 106)
+      #expect(!chosen.html().contains("HIDDEN") && !chosen.html().contains("<script>"))
+      let csv = try c.report(ReportQuery()).csv()
+      for note in notes.prefix(5) { #expect(csv.contains("\"'" + note + "\"")) }
+      #expect(csv.contains("FAKE \"\"\r\n<script>"))
+      let file = try c.export(chosen, format: .json)
+      let copy = try c.export(chosen, format: .json)
+      #expect(copy != file)
+      #expect(try Data(contentsOf: copy) == Data(contentsOf: file))
+      let object = try #require(
+        try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+      let list = try #require(object["rows"] as? [[String: Any]])
+      #expect(list.compactMap { $0["id"] as? String } == chosen.rows.map(\.id))
+      #expect(throws: Fault.self) { try c.export(chosen, format: .csv, output: file) }
+      let snapshot = try c.history()
+      try c.apply(c.preview(snapshot, target: "7", field: .written, value: "61", reason: "FAKE"))
+      #expect(throws: Fault.self) { try c.export(chosen, format: .csv) }
+      let next = try c.report(ReportQuery(mode: .intervals, last: 1))
+      #expect(next.rows.first?.spans.first?.deltaUnits == "9" && next.revisions.count == 1)
+      try c.apply(c.preview(c.history(), target: "7", field: .note, value: nil, reason: "FAKE"))
+      try c.apply(
+        c.preview(
+          c.history(), target: "7", field: .note, value: "HIDDEN-NEW", reason: "HIDDEN-REASON"))
+      try c.apply(
+        c.preview(c.history(), target: "7", field: .instant, value: "106.5", reason: "FAKE time"))
+      let only = try c.report(ReportQuery(mode: .intervals)).selected(search: "last")
+      let contents = try String(contentsOf: c.export(only, format: .json), encoding: .utf8)
+      #expect(!contents.contains("HIDDEN"))
+      #expect(only.revisions.map(\.field) == [.written, .instant])
+      let revised = try c.report(ReportQuery())
+      #expect(!revised.events.contains { $0.evidence == "HIDDEN" })
+      try a.state(write: false) {
+        let store = try Store(a.database, write: false)
+        #expect(
+          try store.scalar("SELECT count(*) FROM events WHERE supersededBy IS NOT NULL") != "0")
+      }
+    }
+  }
+
+  @Test func interleavedSeriesTiesAndHostEvidence() throws {
+    try syntheticHome { a, c in
+      _ = try c.capture()
+      let other = CaptureTests().collector(a, "FAKE-B", "10", 1000)
+      _ = try other.capture()
+      _ = try other.capture(confirming: other.pending())
+      let again = CaptureTests().collector(a, "FAKE-A", "210", 1010)
+      _ = try again.capture()
+      _ = try again.capture(confirming: again.pending())
+      let later = CaptureTests().collector(a, "FAKE-B", "70", 1020)
+      _ = try later.capture()
+      _ = try later.capture(confirming: later.pending())
+      try Evidence(access: a).failure(
+        at: Date(timeIntervalSince1970: 1021), database: a.database, cause: .invalidSMART)
+      let report = try c.report(ReportQuery(series: "all"))
+      let ids = report.rows.map(\.series)
+      #expect(ids.count == 4 && ids[0] < ids[1])
+      #expect(report.events.filter { $0.category == .failure }.count == 1)
+      #expect(report.selected().events.filter { $0.category == .failure }.count == 1)
+      #expect(report.selected().events.filter { $0.category == .device }.count == 3)
+      let single = try c.report(ReportQuery(series: ids[0]))
+      #expect(!single.events.contains { $0.category == .failure })
+      let limited = try c.report(ReportQuery(series: "all", last: 2))
+      #expect(limited.rows.map(\.id) == ["3", "4"])
+      #expect(limited.rows.map(\.deltaUnits) == ["110", "60"])
+      let grouped = try c.report(ReportQuery(mode: .yearly, series: "all")).selected()
+      #expect(grouped.rows.count == 2 && grouped.rows.allSatisfy { $0.spans.count == 1 })
+      #expect(grouped.rows.map(\.series) == Array(ids.prefix(2)))
+      #expect(grouped.rows.compactMap(\.deltaUnits).sorted() == ["110", "60"])
+      #expect(grouped.page(0, size: 1)[0].spans.count == 1)
+      #expect(grouped.selected(search: "partial").rows.count == 2)
+    }
+  }
+
+  @Test func selectionRetainsBreaksAndCoveredEvents() throws {
+    try syntheticHome { a, c in
+      for (i, t) in [100, 200, 200, 300, 400, 500].enumerated() {
+        _ = try CaptureTests().collector(a, "FAKE-A", String(100 + i), Double(t)).capture(
+          note: "FAKE row \(i)")
+      }
+      let series = try #require(try c.history().rows.first?.series)
+      for mode in [Resolution.intervals, .daily] {
+        let report = try c.report(ReportQuery(mode: mode)).selected()
+        let points = report.activity(series: series, limit: 1)
+        #expect(points.count == 2)
+        #expect(points.first?.end == 200 && points.last?.start == 200)
+      }
+      try a.state(write: true) {
+        let db = try Store(a.database, write: true)
+        try db.execute(
+          "INSERT INTO events(id,series,instant,category,evidence) VALUES('FAKE-GAP',?,350,'gap','FAKE')",
+          [series])
+        try db.advance()
+      }
+      let report = try c.report(ReportQuery(mode: .intervals))
+      #expect(report.selected().events.contains { $0.id == "FAKE-GAP" })
+      #expect(report.selected(search: "row 4").events.contains { $0.id == "FAKE-GAP" })
+      #expect(!report.selected(search: "row 5").events.contains { $0.id == "FAKE-GAP" })
+      let grouped = try c.report(ReportQuery(mode: .daily))
+      let points = grouped.activity(series: series, limit: 1)
+      #expect(points.count == 4)
+      #expect(points.filter(\.gap).map(\.start) == [300])
+    }
+  }
+
+  @Test func analysisZoneAndCorrections() throws {
+    try syntheticHome { a, _ in
+      func source(_ time: Double, _ value: String, _ zone: TimeZone = .gmt) -> Collector {
+        Collector(
+          access: a, probe: { _ in try decode(smart("FAKE", written: value)) },
+          now: { Date(timeIntervalSince1970: time) }, zone: zone)
+      }
+      let c = source(0, "0")
+      _ = try c.configure("anomaly.minimumDays", "2")
+      _ = try c.configure("anomaly.minimumGB", "0")
+      for (i, n) in ["0", "10", "20", "70"].enumerated() {
+        _ = try source(Double(i) * 86400, n).capture()
+      }
+      let travel = source(0, "0", TimeZone(secondsFromGMT: 36000)!)
+      let query = try ReportQuery(from: "1970-01-03", until: "1970-01-03")
+      let event = try #require(try travel.report(query).events.first { $0.category == .anomaly })
+      #expect(event.dateLabel == "1970-01-03" && event.evidence.contains("GMT"))
+      _ = try c.configure("anomaly.high", "5")
+      #expect(try travel.report(query).events.allSatisfy { $0.category != .anomaly })
+      _ = try c.configure("anomaly.high", "2")
+      try c.apply(c.preview(c.history(), target: "4", field: .written, value: "32", reason: "FAKE"))
+      #expect(try travel.report(query).events.allSatisfy { $0.category != .anomaly })
+      try c.apply(c.revert(c.history(), revision: 1, reason: "FAKE"))
+      #expect(try travel.report(query).events.contains { $0.category == .anomaly })
+      try a.state(write: true) {
+        let db = try Store(a.database, write: true)
+        try db.transaction {
+          try db.execute(
+            "INSERT INTO events(id,instant,category,evidence) VALUES('FAKE',170000,'gap','FAKE')")
+          try db.refreshEvents(policy: a.settings().policy)
+          try db.advance()
+        }
+      }
+      #expect(try travel.report(query).events.allSatisfy { $0.category != .anomaly })
+    }
+  }
+
+  @Test func decadeOfHourlyObservations() throws {
+    let hours = 3652 * 24
+    let rows = (0...hours).map { reading($0, Double($0) * 3600, $0 == 0 ? nil : $0 - 1, $0) }
+    let groups = try build(rows, ReportQuery(mode: .yearly))
+    #expect(groups.count == 10)
+    #expect(groups.flatMap(\.spans).count == hours)
+    #expect(groups.compactMap { $0.measured?.units }.compactMap(Int.init).reduce(0, +) == hours)
+    #expect(groups.allSatisfy { $0.coverage.isEmpty })
+  }
+}
