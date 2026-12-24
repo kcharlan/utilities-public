@@ -1,0 +1,68 @@
+import DiskWearCore
+import Foundation
+
+public enum CLI {
+  public static let usage = """
+    Usage: diskwear [status [--json]]
+           diskwear capture [--note TEXT]
+           diskwear --version | --help
+    Status probes without recording. Capture saves a manual reading.
+    """
+  public static func collector() -> Collector {
+    #if DEBUG
+      if let root = ProcessInfo.processInfo.environment["DISKWEAR_TEST_ROOT"] {
+        return Collector.harness(root)
+      }
+    #endif
+    return Collector()
+  }
+
+  public static func run(_ args: [String], quiet: Bool = false) -> Int32 {
+    func error(_ message: String, code: Int32) -> Int32 {
+      FileHandle.standardError.write(Data((message + "\n").utf8))
+      return code
+    }
+    if [["--help"], ["status", "--help"], ["capture", "--help"]].contains(args) {
+      print(usage)
+      return 0
+    }
+    if args == ["--version"] {
+      print(diskWearVersion)
+      return 0
+    }
+    do {
+      let value: Observation
+      if [[], ["status"], ["--json"], ["status", "--json"]].contains(args) {
+        value = try collector().status()
+      } else if args == ["capture"]
+        || (args.count == 3 && args.prefix(2) == ["capture", "--note"] && !args[2].hasPrefix("--"))
+      {
+        switch try collector().capture(note: args.count == 3 ? args[2] : nil) {
+        case .recorded(let observation): value = observation
+        case .pending(let decision):
+          return error(
+            "Pending \(decision.cause) decision at \(decision.instant), \(decision.written) units. Open Disk Wear to confirm.",
+            code: 1)
+        }
+      } else {
+        return error(usage, code: 2)
+      }
+      if !quiet {
+        if args.contains("--json") {
+          print(String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
+        } else {
+          print(
+            "\(value.disk) \(value.model), \(value.capacity) bytes, \(value.written) write units, \(value.percentageUsed)% used"
+          )
+          print(
+            "SMART \(value.passed ? "passed":"failed"), warning \(value.warning), media errors \(value.mediaErrors), alerts \(value.alerts)"
+          )
+        }
+      }
+      return 0
+    } catch let fault as Fault { return error(fault.message, code: 1) } catch _ {
+      return error(
+        "Disk Wear operation failed. Check private state and tool availability.", code: 1)
+    }
+  }
+}
