@@ -1,5 +1,5 @@
 # Based on tripwire/Makefile. Keep synthetic homes in private OS temporary space.
-.PHONY: build test test-suite release test-recovery recovery-suite
+.PHONY: build test test-suite release test-recovery recovery-suite test-transfer transfer-suite workbook-suite transfer-preview transfer
 CHECK = ../tools/check_no_temp_leaks.sh --names '(^|_)diskwear[-_]'
 build:
 	@$(CHECK) swift build -Xswiftc -warnings-as-errors
@@ -11,6 +11,19 @@ test-suite:
 	swift build -Xswiftc -warnings-as-errors
 	swift test -Xswiftc -warnings-as-errors
 	zsh Tests/ReleaseChecks/commands.zsh
+	$(MAKE) --no-print-directory workbook-suite
+test-transfer:
+	@umask 077; $(CHECK) $(MAKE) --no-print-directory transfer-suite
+transfer-suite:
+	swift test -Xswiftc -warnings-as-errors --filter TransferTests
+	$(MAKE) --no-print-directory workbook-suite
+workbook-suite:
+	cd Tools/LegacyTransfer && ../../$(CHECK) swift test -Xswiftc -warnings-as-errors
+	zsh Tests/ReleaseChecks/transfer.zsh
+transfer-preview:
+	@umask 077; cd Tools/LegacyTransfer && ../../$(CHECK) swift run LegacyTransfer preview
+transfer:
+	@umask 077; cd Tools/LegacyTransfer && ../../$(CHECK) swift run LegacyTransfer transfer
 test-recovery:
 	@umask 077; $(CHECK) $(MAKE) --no-print-directory recovery-suite
 recovery-suite:

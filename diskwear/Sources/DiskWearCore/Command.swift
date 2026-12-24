@@ -17,18 +17,20 @@ public struct Fault: LocalizedError, Equatable, Sendable {
   public var errorDescription: String? { message }
 }
 
-struct Output {
-  var status: Int32
-  var stdout: Data
-  var stderr = Data()
+public struct Output {
+  public var status: Int32
+  public var stdout: Data
+  public var stderr = Data()
 }
 
-struct Command {
+public struct Command {
+  public init() {}
+  init(timeout: Duration) { self.timeout = timeout }
   var timeout: Duration = .seconds(15)
   static let limit = 1 << 20
 
   // Multiplex both pipes in one bounded poll loop, including after the child exits.
-  func run(_ path: String, _ arguments: [String]) throws -> Output {
+  public func run(_ path: String, _ arguments: [String]) throws -> Output {
     let process = Process()
     let pipes = [Pipe(), Pipe()]
     process.executableURL = URL(fileURLWithPath: path)

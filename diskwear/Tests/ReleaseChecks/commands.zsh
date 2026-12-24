@@ -13,6 +13,7 @@ EOF
 "$cli" --help | grep -q capture
 "$cli" --version | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 "$cli" --json | grep -q '"written":"18446744073709551619"'
+"$cli" history --series all --json | jq -e 'length == 0' >/dev/null
 [[ ! -e "$root/state" ]] || exit 1
 for command in verify storage 'backup --list' 'compact --dry-run' 'cleanup --dry-run' 'config list' 'doctor --verbose' logs; do
   "$cli" ${=command} --json | jq -e . >/dev/null
@@ -25,6 +26,7 @@ done
 [[ ! -e "$root/state" ]] || exit 1
 "$cli" capture --note 'FAKE $(false)' >/dev/null
 "$app" --capture > "$root/output"
+"$cli" history --last 1 --raw --json | jq -e 'length == 1 and .[0].id == "2"' >/dev/null
 [[ ! -s "$root/output" ]] || exit 1
 [[ $(sqlite3 "$db" 'select count(*) from readings') == 2 ]] || exit 1
 [[ $(sqlite3 "$db" 'select note from readings where id=1') == 'FAKE $(false)' ]] || exit 1

@@ -61,7 +61,12 @@ struct CaptureView: View {
         Text(
           "Pending \(decision.cause) change at \(Date(timeIntervalSince1970:decision.instant).formatted()), \(decision.written) write units."
         )
-        Button("Confirm and capture") { capture(decision) }
+        if decision.linkableSeries != nil {
+          Button("Link to imported history and capture") { capture(decision, link: true) }
+        }
+        Button(decision.linkableSeries == nil ? "Confirm and capture" : "Start separate series") {
+          capture(decision)
+        }
         Button("Cancel") {
           pending = nil
           message = "Decision remains pending."
@@ -87,13 +92,13 @@ struct CaptureView: View {
     didRefresh()
   }
 
-  private func capture(_ decision: Decision?) {
+  private func capture(_ decision: Decision?, link: Bool = false) {
     busy = true
     Task {
       defer { busy = false }
       do {
         let result = try await Task.detached { [collector] in
-          try collector.capture(confirming: decision)
+          try collector.capture(confirming: decision, linkImport: link)
         }.value
         switch result {
         case .pending(let change):

@@ -116,7 +116,6 @@ extension Store {
       else { throw invalid }
       order = opening
       ids.append(id)
-      var last = -Double.infinity
       var counter: UInt128 = 0
       var previous: String?
       var label = ""
@@ -139,16 +138,17 @@ extension Store {
         previous = interval[3]
         counter = high
       }
+      // Appends honor corrected boundaries, so only the effective sequence can
+      // establish order between original observations and subsequent captures.
+      _ = try timeline(id)
       for reading in try rows(
         "SELECT printf('%!.17g',instant),written,read,mediaErrors,powerOnHours FROM readings WHERE series=? ORDER BY id",
         [id])
       {
-        guard row[3] != nil, let time = Double(reading[0] ?? ""), time.isFinite, time >= last,
-          let units = UInt128(reading[1] ?? ""), units >= counter,
+        guard row[3] != nil, let time = Double(reading[0] ?? ""), time.isFinite,
+          UInt128(reading[1] ?? "") != nil,
           reading.dropFirst(2).compactMap({ $0 }).allSatisfy({ UInt128($0) != nil })
         else { throw invalid }
-        last = time
-        counter = units
       }
     }
     guard

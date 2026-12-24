@@ -14,6 +14,7 @@ public struct Decision: Codable, Equatable, Sendable {
   public let written: String
   public let generation: String
   public let revision: Int
+  public let linkableSeries: String?
 }
 
 public enum CaptureResult: Sendable {
@@ -69,7 +70,9 @@ public struct Collector: Sendable {
     }
   }
 
-  public func capture(note: String? = nil, confirming decision: Decision? = nil) throws
+  public func capture(
+    note: String? = nil, confirming decision: Decision? = nil, linkImport: Bool = false
+  ) throws
     -> CaptureResult
   {
     try access.capture {
@@ -116,7 +119,8 @@ public struct Collector: Sendable {
             guard try store.stamp() == stamp else { throw Fault("History changed. Reload.") }
             try evidence.reconcile(store)
             let outcome = try store.append(
-              drive, date: date, zone: zone, note: note, confirming: decision)
+              drive, date: date, zone: zone, note: note, confirming: decision,
+              linkImport: linkImport)
             return outcome
           }
         }
@@ -163,12 +167,27 @@ extension Store {
     return Decision(
       fingerprint: fingerprint, event: event, cause: cause, instant: instant, written: written,
       generation: generation,
-      revision: revision)
+      revision: revision, linkableSeries: try linkable(instant, written))
+  }
+
+  private func linkable(_ instant: Double, _ written: String) throws -> String? {
+    guard try scalar("SELECT active FROM metadata") == nil,
+      try scalar("SELECT count(*) FROM series") == "1",
+      let row = try rows("SELECT id,zone FROM series WHERE device IS NULL").first,
+      let id = row[0], let zone = TimeZone(identifier: row[1] ?? ""),
+      let last = try timeline(id).last, let end = last.endLabel,
+      end < HistoryRow.label(instant, in: zone),
+      let units = UInt128(written), let minimum = UInt128(last.written), units >= minimum
+    else { return nil }
+    return id
   }
 
   func advance() throws { try execute("UPDATE metadata SET revision=revision+1") }
 
-  func append(_ drive: Drive, date: Date, zone: TimeZone, note: String?, confirming: Decision?)
+  func append(
+    _ drive: Drive, date: Date, zone: TimeZone, note: String?, confirming: Decision?,
+    linkImport: Bool = false
+  )
     throws -> CaptureResult
   {
     let observation = drive.observation
@@ -185,16 +204,11 @@ extension Store {
     let historyExists = try scalar("SELECT id FROM series LIMIT 1") != nil
     let rebind = try scalar("SELECT rebind FROM metadata") == "1"
     var reset = false
-    if let known,
-      let last = try rows(
-        "SELECT printf('%!.17g',instant),written FROM readings WHERE series=? ORDER BY id DESC LIMIT 1",
-        [known]
-      ).first
-    {
-      guard let instant = Double(last[0] ?? ""), time >= instant else {
+    if let known, let last = try timeline(known).last {
+      guard let instant = last.instant, time >= instant else {
         throw Fault("Clock moved backwards.")
       }
-      guard let units = UInt128(last[1] ?? ""), let current = UInt128(observation.written) else {
+      guard let units = UInt128(last.written), let current = UInt128(observation.written) else {
         throw Fault("Invalid counter.")
       }
       reset = current < units
@@ -228,7 +242,17 @@ extension Store {
     }
 
     let series: String
-    if let known, !reset {
+    if linkImport {
+      guard let id = confirming?.linkableSeries, known == nil,
+        try linkable(time, observation.written) == id
+      else { throw changed }
+      series = id
+      let device = UUID().uuidString
+      try execute(
+        "INSERT INTO devices VALUES(?,?,?,?)",
+        [device, fingerprint, observation.model, String(observation.capacity)])
+      try execute("UPDATE series SET device=? WHERE id=?", [device, series])
+    } else if let known, !reset {
       series = known
     } else {
       try execute(

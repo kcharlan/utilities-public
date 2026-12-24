@@ -15,6 +15,9 @@ builds optimized SwiftPM executables with test injection excluded.
 Use `make -C diskwear test-recovery` for the focused recovery and log suites plus
 subprocess checks. These tests use synthetic inputs, independent temporary homes,
 real SQLite databases and the system gzip and ZIP readers.
+Run `make -C diskwear test-transfer` for synthetic transfer, correction, rollback,
+and workbook checks. It also builds both optimized products from a disposable
+source tree without the one-time utility. The full suite includes these checks.
 
 ## Usage
 
@@ -23,6 +26,9 @@ Use the binaries under `diskwear/.build/debug/` after a debug build.
 - `diskwear` or `diskwear status [--json]` probes without creating or updating history.
   JSON reports counters as decimal strings. One NVMe data unit represents 512,000 bytes.
 - `diskwear capture [--note TEXT]` records one manual reading. Quote the note for your shell.
+- `diskwear history [--raw] [--series ID|all] [--last N] [--json]` reads effective
+  observations in chronological order. The default is the active series, or
+  all series when none is selected. JSON includes original interval evidence.
 - `diskwear --version`, `diskwear --help`, `diskwear status --help` and
   `diskwear capture --help` work without disk access.
 - `DiskWearApp` opens the capture window. Opening it never records a reading.
@@ -33,6 +39,47 @@ The first unambiguous capture starts a series. A changed drive or decreased coun
 collection. Review the pending fingerprint, time and counter in the window, then confirm to probe again and record the
 fresh reading. Cancel leaves the decision pending. Returning drives resume their latest
 series when time and writes allow. A reset starts a separate series.
+
+## One-time private transfer
+
+The Swift package under `Tools/LegacyTransfer` depends on DiskWearCore. The
+shipping products have no dependency on the package, spreadsheet files or
+Alfred. No installation of Excel is required. Run this procedure from the
+repository root in a private terminal. The reports contain original cells,
+notes and bindings. Keep the reports outside the checkout and out of logs.
+
+1. Run the synthetic tests above. Leave the workbook closed and unchanged.
+2. Run `umask 077`, then `report=$(mktemp -d "${TMPDIR%/}/private-transfer.XXXXXX")`.
+   Run `make -C diskwear transfer-preview >"$report/preview" 2>"$report/preview-errors"`.
+   Stop on failure. Review the mapping, saved results and evidence privately.
+3. Set `digest=$(awk '$1 == "SHA-256" { print $2 }' "$report/preview")`.
+   Run `EXPECTED_DIGEST="$digest" make -C diskwear transfer >"$report/result" 2>"$report/errors"`.
+   Only the exact current digest is accepted. Stop on any refusal. Inspect the
+   private result and remove the temporary reports when finished.
+4. Use `diskwear history --series all --json` privately to browse the unbound
+   dates. The next capture pauses. Open the app to confirm a fresh observation.
+   Link only when the observation is later in the original analysis time zone
+   and its counter reaches the final endpoint. Starting a separate series keeps
+   imported data available through `--series all`.
+
+The utility reads the active Alfred preference pointer and the single enabled
+Disk Wear workflow's home-relative Open File target. It reads known ZIP members
+in place, with a 1 MiB output limit per member. It requires the tracker header,
+Excel 1900 calendar, saved results and expected formula references. Dates stay
+date-only even when the note contains local times. Explicit wear survives note
+edits. Qualified crossings retain the TB qualifier separately.
+
+A matching receipt makes a repeat a no-op, even after adding live readings.
+Changed inputs, existing history or a different receipt stop the transfer.
+Recovery verifies each row and the source digest before and after switching.
+An initialized empty database gets a maintenance safety snapshot. See Backups
+and recovery below for interruptions. There is no background synchronization.
+
+The core correction API previews neighboring effective rows before applying a
+reasoned edit or revert. Notes, measured instants, date labels and cumulative
+write units are editable. Editing a shared boundary changes both adjacent
+deltas. A stale preview or broken date, counter or linked sequence is refused.
+Reverting appends a new revision. Original evidence remains available.
 
 ## Private state and troubleshooting
 
@@ -145,4 +192,4 @@ configured paths, serials and private device identifiers are excluded.
 
 [Implementation plan](docs/diskwear_implementation_plan.md)
 
-The plan also describes later transfer, reporting, scheduling and interface work.
+The plan also describes later reporting, scheduling and interface work.
