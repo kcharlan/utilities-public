@@ -203,7 +203,7 @@ extension Collector {
           stamp = try Store(access.database, write: false, allowPrevious: true).stamp()
         }
         guard stamp == report.stamp, try access.settings().policy == report.policy,
-          try service.evidence.latest()?.id == report.failureID
+          try service.evidence.failures().map(\.id).joined(separator: ",") == report.failureID
         else { throw changed }
         return try service.evidence.measured(.export) {
           let folder = try Folder(output ?? access.file("Exports"), privateRoot: output == nil)

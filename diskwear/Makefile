@@ -11,8 +11,16 @@ test-suite:
 	swift build -Xswiftc -warnings-as-errors
 	swift test -Xswiftc -warnings-as-errors
 	zsh Tests/ReleaseChecks/commands.zsh
+	zsh Tests/ReleaseChecks/schedule.zsh
 	$(MAKE) --no-print-directory workbook-suite
 	zsh Tests/Browser/reports.zsh
+.PHONY: test-schedule schedule-suite
+test-schedule:
+	@umask 077; $(CHECK) $(MAKE) --no-print-directory schedule-suite
+schedule-suite:
+	swift build -Xswiftc -warnings-as-errors
+	swift test -Xswiftc -warnings-as-errors --filter 'ScheduleTests|DeliveryTests|launchDoesNotCapture'
+	zsh Tests/ReleaseChecks/schedule.zsh
 .PHONY: test-reports reports-suite
 test-reports:
 	@umask 077; $(CHECK) $(MAKE) --no-print-directory reports-suite

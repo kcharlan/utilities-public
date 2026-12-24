@@ -119,49 +119,108 @@ struct Evidence {
     let count: Int
     let disposition: String
     let cause: Cause?
+    var mode: CaptureMode?
+    // Only the current store may supply fallback progress when host writes fail.
+    // Restored events remain history even when their original episode was open.
+    var generation: String?
+    var summary: FailureSummary {
+      FailureSummary(
+        instant: instant, count: count, cause: cause?.rawValue ?? "unknown", episode: episode,
+        disposition: disposition)
+    }
   }
 
-  func latest() throws -> Failure? {
-    let url = access.file("ManualFailure.json")
+  func failures() throws -> [Failure] { try CaptureMode.allCases.compactMap { try latest($0) } }
+
+  func latest(_ mode: CaptureMode = .manual) throws -> Failure? {
+    let url = access.file(mode.failureFile)
     guard try Access.validate(url) else { return nil }
     return try JSONDecoder().decode(Failure.self, from: Data(contentsOf: url))
   }
 
-  func clear() throws {
-    let url = access.file("ManualFailure.json")
-    if try Access.validate(url) { try FileManager.default.removeItem(at: url) }
+  func clear(_ mode: CaptureMode = .manual) throws {
+    try access.removeState(mode.failureFile)
   }
 
-  func failure(at date: Date, database: URL, cause: Cause) throws {
+  @discardableResult func failure(
+    at date: Date, database: URL, cause: Cause, mode: CaptureMode = .manual
+  ) throws -> Notice? {
     try access.state(write: true) {
-      let previous = try latest()
+      var previous = try? latest(mode)
+      let allowed = (try? access.settings().policy["notifications.failure"]) == "true"
+      let db: Store? = try? {
+        guard try access.load("Recovery.json", or: Manifest()).replacement == nil,
+          try Access.validate(database)
+        else { throw recoveryRequired }
+        return try Store(database, write: true)
+      }()
+      let generation = try? db?.scalar("SELECT generation FROM metadata")
+      if let db, let generation,
+        let raw = try? db.scalar(
+          "SELECT evidence FROM events WHERE category='failure' AND disposition LIKE ? ORDER BY rowid DESC LIMIT 1",
+          ["open/" + mode.rawValue + "/%"]),
+        let record = try? JSONDecoder().decode(Failure.self, from: Data(raw.utf8)),
+        record.generation == generation, record.instant >= previous?.instant ?? -.infinity
+      {
+        previous = record
+      }
+      let notify = allowed && previous == nil
       let next = Failure(
         episode: previous?.episode ?? UUID().uuidString, id: operation,
         instant: date.timeIntervalSince1970, count: (previous?.count ?? 0) + 1,
-        disposition: "unclaimed", cause: cause)
+        disposition: notify
+          ? "claimed"
+          : (previous?.disposition == "claimed" || previous?.disposition == "consumed"
+            ? "consumed" : "silent"), cause: cause, mode: mode, generation: generation)
       var persisted = false
       do {
-        guard try access.load("Recovery.json", or: Manifest()).replacement == nil else {
-          throw recoveryRequired
-        }
-        guard try Access.validate(database) else { throw Fault("Missing history.") }
-        let store = try Store(database, write: true)
+        guard let store = db else { throw recoveryRequired }
         try store.transaction {
           if let previous { try save(previous, store) }
           try save(next, store)
         }
         persisted = true
       } catch { /* The latest episode is still recoverable from host state below. */  }
-      do { try access.write(next, "ManualFailure.json") } catch {
+      do { try access.write(next, mode.failureFile) } catch {
         if !persisted {
           throw Fault("Capture failed and neither store could save failure evidence.")
         }
       }
+      return notify ? Notice(id: operation, category: .failure) : nil
+    }
+  }
+
+  // Successful capture closes the SQLite episode atomically with the reading.
+  // A process can die before removing the matching host record. Consult its
+  // exact event ID before another probe, normal startup or replacing history.
+  func reconcileClosures(_ store: Store) throws {
+    for record in try failures() {
+      let mode = record.mode ?? .manual
+      guard
+        let disposition = try store.scalar(
+          "SELECT disposition FROM events WHERE category='failure' AND id=?", [record.id]),
+        !disposition.hasPrefix("open/"), disposition != "unclaimed"
+      else { continue }
+      if mode == .operatorRun,
+        let raw = try store.scalar(
+          "SELECT instant FROM readings WHERE source='operator' ORDER BY id DESC LIMIT 1"),
+        let instant = Double(raw)
+      {
+        try access.write(
+          Date(timeIntervalSince1970: instant).ISO8601Format() + " Recorded", "OperatorResult.json")
+      }
+      try clear(mode)
     }
   }
 
   func reconcile(_ store: Store) throws {
-    if let previous = try latest() { try save(previous, store) }
+    for previous in try failures() { try save(previous, store) }
+  }
+
+  func close(_ mode: CaptureMode, _ store: Store) throws {
+    try store.execute(
+      "UPDATE events SET disposition=substr(disposition,?) WHERE category='failure' AND disposition LIKE ?",
+      [String(mode.rawValue.count + 7), "open/" + mode.rawValue + "/%"])
   }
 
   private func save(_ failure: Failure, _ store: Store) throws {
@@ -169,7 +228,10 @@ struct Evidence {
     if try store.scalar("SELECT id FROM events WHERE id=?", [failure.id]) == nil {
       try store.execute(
         "INSERT INTO events(id,instant,category,evidence,disposition) VALUES(?,?,'failure',?,?)",
-        [failure.id, String(failure.instant), evidence, failure.disposition])
+        [
+          failure.id, String(failure.instant), evidence,
+          "open/" + (failure.mode ?? .manual).rawValue + "/" + failure.disposition,
+        ])
       try store.advance()
     }
   }

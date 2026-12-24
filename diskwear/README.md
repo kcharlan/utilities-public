@@ -47,6 +47,87 @@ collection. Review the pending fingerprint, time and counter in the window, then
 fresh reading. Cancel leaves the decision pending. Returning drives resume their latest
 series when time and writes allow. A reset starts a separate series.
 
+## Automatic collection
+
+Use the signed Disk Wear.app and its sibling diskwear for capture and scheduling.
+The CLI dispatches manual and operator captures through the app without opening
+a window. The debug test harness supplies a synthetic app identity and launchd
+service. Run `make -C diskwear test-schedule` for those isolated checks.
+
+```sh
+diskwear schedule status --json
+diskwear schedule install
+diskwear schedule update --daily --at 22:10
+diskwear schedule update --at 23:55
+diskwear schedule update --every 4h
+diskwear schedule run
+diskwear schedule disable
+diskwear schedule enable
+diskwear schedule repair
+diskwear schedule remove
+```
+
+Install defaults to daily at 23:55, or accepts `--daily --at HH:mm` or
+`--every Nh` for 1, 2, 3, 4, 6, 8 or 12 hours. An hourly cadence starts at
+local midnight and repeats at multiples of N. The installation time zone
+stays fixed during travel. A skipped time moves to the first valid instant.
+A repeated time uses the first occurrence. Coincident slots count once.
+
+Install, enable and a new cadence begin with the next future slot. Repeating
+install with the same cadence preserves disablement. Use update to change
+cadence. Updating a disabled job leaves it disabled. Disable unloads the job
+and removes the startup file. Enable recreates it. Remove clears registration
+and leaves history intact. Run now records an operator reading even when
+disabled. Neither it nor manual capture satisfies a scheduled slot.
+
+The user GUI LaunchAgent `local.diskwear.capture` wakes at login and each
+quarter hour, plus the corresponding minute offsets for a daily schedule.
+Actual wake times can vary. After sleep or a shutdown only the latest due
+slot can record a reading, at the actual capture time. Older slots become
+gaps. With `config set collection.catchUp false`, a wake more than 15 minutes
+late records a gap too. The default is true. One retry is allowed on the next
+eligible wake before the following slot. A crash consumes an attempt. The app
+checks for a committed reading before retrying. Restoring older history does
+not rewind the host schedule.
+
+### Status and recovery
+
+Use `schedule status` or the app's collection indicator separately from SSD
+health. Yellow means deliberately disabled, awaiting first success or awaiting
+approval in System Settings → General → Login Items & Extensions. Green means
+collecting or healthy waiting. Red identifies a missing job, ownership or
+configuration conflict, failure, missed slot or overdue work. Operator results
+are separate. An automatic success resolves missed or failed status.
+
+The app checks the main executable's signature, bundle identity and location,
+the startup file under `~/Library/LaunchAgents/`, and a private receipt for a
+successful bootstrap and confirmed presence. A loaded label alone never
+establishes ownership. Repair reapplies the saved configuration while keeping
+due progress. A missing startup file with a loaded service requires signing
+out and back in before repair or removal. An interrupted bootstrap can leave
+an uncertain service. Retry repair to withdraw only the proven startup file,
+then sign out and back in if requested. Restore the original trusted app if
+it moved or changed. For lost or damaged evidence, restore matching
+Schedule.json, Registration.json and startup files from a trusted system
+backup and check again after login. Do not bypass a conflict with a second
+job. Manual capture remains available. A busy result means another capture,
+replacement or schedule change owns the lock.
+
+### Notifications
+
+Open the app to grant notification permission. Configure future alerts with
+`config set notifications.KEY true` or `false`. Defaults are on for
+`wear` changes after baseline, newly active `warning` bits or entry into failed
+SMART, `media` error increases and the first `failure` in each episode.
+Manual, operator and automatic failures have independent episodes ending on
+success in the same mode. Defaults are off for `note`, `spare`, `device`,
+`counter`, `anomaly` and `gap`. Multiple missed slots produce one notice per
+wake. Delivery is claimed durably before submission. Permission refusal,
+submission failure or interruption after the claim consumes the attempt.
+Reopening, corrections, restoration and historical recomputation never resend.
+If SQLite is unavailable, the latest failure in each mode stays in host
+state until it can be reconciled. If both stores fail, the command returns 1.
+
 ## History, activity and exports
 
 ```sh
@@ -264,4 +345,4 @@ configured paths, serials and private device identifiers are excluded.
 
 [Implementation plan](docs/diskwear_implementation_plan.md)
 
-The plan also describes later scheduling and interface work.
+The plan also describes the native history and settings interface.

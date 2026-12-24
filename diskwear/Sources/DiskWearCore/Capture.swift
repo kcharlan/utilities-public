@@ -1,9 +1,10 @@
 import Foundation
 
-public struct FailureSummary: Sendable {
+public struct FailureSummary: Encodable, Sendable {
   public let instant: Double
   public let count: Int
   public let cause: String
+  public let episode, disposition: String
 }
 
 public struct Decision: Codable, Equatable, Sendable {
@@ -27,19 +28,25 @@ public struct Collector: Sendable {
   let probe: @Sendable (Settings) throws -> Drive
   let now: @Sendable () -> Date
   let zone: TimeZone
+  let agent: Agent?
+  let notify: @Sendable (Notice) -> Void
 
   public init() {
-    self.init(access: .live, probe: { try Discovery().probe($0) })
+    self.init(
+      access: .live, probe: { try Discovery().probe($0) }, agent: .live, notify: { $0.submit() })
   }
 
   init(
     access: Access, probe: @escaping @Sendable (Settings) throws -> Drive,
-    now: @escaping @Sendable () -> Date = Date.init, zone: TimeZone = .current
+    now: @escaping @Sendable () -> Date = Date.init, zone: TimeZone = .current, agent: Agent? = nil,
+    notify: @escaping @Sendable (Notice) -> Void = { _ in }
   ) {
     self.access = access
     self.probe = probe
     self.now = now
     self.zone = zone
+    self.agent = agent
+    self.notify = notify
   }
 
   private var database: URL { access.file("DiskWear.sqlite") }
@@ -56,8 +63,7 @@ public struct Collector: Sendable {
   public func latestFailure() throws -> FailureSummary? {
     try access.state(write: false) {
       guard let record = try Evidence(access: access).latest() else { return nil }
-      return FailureSummary(
-        instant: record.instant, count: record.count, cause: record.cause?.rawValue ?? "unknown")
+      return record.summary
     }
   }
 
@@ -76,13 +82,24 @@ public struct Collector: Sendable {
     -> CaptureResult
   {
     try access.capture {
-      var service = recovery
-      func maintain() {
-        try? access.state(write: true) {
-          service.date = now()
-          service.afterChange()
-        }
+      try collect(.manual, note: note, decision: decision, linkImport: linkImport)
+    }
+  }
+
+  func collect(
+    _ mode: CaptureMode, slot: Slot? = nil, note: String? = nil,
+    decision: Decision? = nil, linkImport: Bool = false
+  ) throws -> CaptureResult {
+    var service = recovery
+    func maintain() {
+      try? access.state(write: true) {
+        service.date = now()
+        service.afterChange()
       }
+    }
+    let evidence = service.evidence
+    var phase = Evidence.Phase.settings
+    do {
       try access.state(write: true) {
         if decision != nil {
           try service.checkInspection()
@@ -92,52 +109,67 @@ public struct Collector: Sendable {
           try service.recoverReplacement()
         }
       }
-      let evidence = service.evidence
-      var phase = Evidence.Phase.settings
-      do {
-        let (settings, stamp) = try access.state(write: true) {
-          let settings = try access.settings(create: true)
-          phase = .database
-          try service.resume()
-          let store = try Store(database, write: true)
-          if let decision, try store.decision() != decision {
-            throw Fault("Decision changed. Reload.")
-          }
-          return (settings, try store.stamp())
-        }
-        phase = .probe
-        let drive = try probe(settings)
-        let date = now()
-        evidence.record(.probe, result: "success", tool: .smartctl, exit: drive.observation.alerts)
+      let (settings, stamp) = try access.state(write: true) {
+        if slot == nil { try access.reconcileSlot(allowDamagedSchedule: mode == .manual) }
+        let settings = try access.settings(create: true)
         phase = .database
-        let result = try access.state(write: true) {
-          guard try Access.validate(database), try access.settings() == settings else {
-            throw Fault("State changed. Reload.")
-          }
-          let store = try Store(database, write: true)
-          return try store.transaction {
-            guard try store.stamp() == stamp else { throw Fault("History changed. Reload.") }
-            try evidence.reconcile(store)
-            let outcome = try store.append(
-              drive, date: date, zone: zone, note: note, confirming: decision,
-              linkImport: linkImport)
-            try store.refreshEvents(policy: settings.policy)
-            return outcome
-          }
+        try service.resume()
+        let store = try Store(database, write: true)
+        try evidence.reconcileClosures(store)
+        if let decision, try store.decision() != decision {
+          throw Fault("Decision changed. Reload.")
         }
-        if case .recorded = result { try? access.state(write: true) { try evidence.clear() } }
-        evidence.record(.database, result: decisionResult(result))
-        maintain()
-        return result
-      } catch {
-        let cause = Evidence.Cause(phase, error)
-        let fault = error as? Fault
-        evidence.record(
-          phase, result: "failure", cause: cause, tool: fault?.tool, exit: fault?.status)
-        try evidence.failure(at: now(), database: database, cause: cause)
-        maintain()
-        throw error
+        return (settings, try store.stamp())
       }
+      phase = .probe
+      let drive = try probe(settings)
+      let date = now()
+      evidence.record(
+        .probe, result: "success", tool: .smartctl, exit: drive.observation.alerts,
+        trigger: mode.rawValue)
+      phase = .database
+      if let slot, let agent {
+        let proof = try registration(agent).inspect()
+        guard proof.job?.active == slot, proof.presence == .present else { throw changed }
+      }
+      let (result, notices) = try access.state(write: true) {
+        guard try Access.validate(database), try access.settings() == settings else {
+          throw Fault("State changed. Reload.")
+        }
+        if let slot {
+          guard let job = try access.schedule(), job.active == slot, job.eligible(now(), settings),
+            try !Access.validate(access.file("RegistrationTransition.json"))
+          else { throw changed }
+        }
+        let store = try Store(database, write: true)
+        return try store.transaction {
+          guard try store.stamp() == stamp else { throw Fault("History changed. Reload.") }
+          try evidence.reconcile(store)
+          let prior = try store.decision()
+          let outcome = try store.append(
+            drive, date: date, zone: zone, note: note, confirming: decision,
+            linkImport: linkImport, mode: mode, slot: slot)
+          if case .recorded = outcome { try evidence.close(mode, store) }
+          return (outcome, try store.liveNotices(outcome, previous: prior, policy: settings.policy))
+        }
+      }
+      agent?.checkpoint("captured")
+      if case .recorded = result { try? access.state(write: true) { try evidence.clear(mode) } }
+      notices.forEach(notify)
+      evidence.record(.database, result: decisionResult(result), trigger: mode.rawValue)
+      maintain()
+      return result
+    } catch {
+      let cause = Evidence.Cause(phase, error)
+      let fault = error as? Fault
+      evidence.record(
+        phase, result: "failure", cause: cause, tool: fault?.tool, exit: fault?.status,
+        trigger: mode.rawValue)
+      if let alert = try evidence.failure(at: now(), database: database, cause: cause, mode: mode) {
+        notify(alert)
+      }
+      maintain()
+      throw error
     }
   }
 
@@ -187,7 +219,7 @@ extension Store {
 
   func append(
     _ drive: Drive, date: Date, zone: TimeZone, note: String?, confirming: Decision?,
-    linkImport: Bool = false
+    linkImport: Bool = false, mode: CaptureMode = .manual, slot: Slot? = nil
   )
     throws -> CaptureResult
   {
@@ -271,14 +303,15 @@ extension Store {
     try execute(
       """
       INSERT INTO readings(series,instant,offset,source,written,read,percentageUsed,spare,temperature,
-          powerOnHours,mediaErrors,warning,passed,alerts,note) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+          powerOnHours,mediaErrors,warning,passed,alerts,note,registration,slot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
       """,
       [
-        series, String(time), String(zone.secondsFromGMT(for: date)), "manual", observation.written,
+        series, String(time), String(zone.secondsFromGMT(for: date)), mode.rawValue,
+        observation.written,
         observation.read, String(observation.percentageUsed), observation.spare.map(String.init),
         observation.temperature.map(String.init), observation.powerOnHours, observation.mediaErrors,
         String(observation.warning), observation.passed ? "1" : "0", String(observation.alerts),
-        note,
+        note, slot?.generation.uuidString, slot.map { String($0.due.timeIntervalSince1970) },
       ])
     try advance()
     return .recorded(observation)

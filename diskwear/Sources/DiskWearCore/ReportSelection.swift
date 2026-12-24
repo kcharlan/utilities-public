@@ -208,12 +208,13 @@ extension Collector {
       write: false
     ) {
       () throws -> (
-        [SeriesInput], [String?], [Revision], [ReportEvent], MaintenanceSettings, Evidence.Failure?,
+        [SeriesInput], [String?], [Revision], [ReportEvent], MaintenanceSettings,
+        [Evidence.Failure],
         String
       ) in
       try recovery.checkInspection()
       let policy = try access.settings().policy
-      let failure = try Evidence(access: access).latest()
+      let failure = try Evidence(access: access).failures()
       guard try Access.validate(access.database) else {
         guard query.series == nil || query.series == "all" else { throw Fault("Unknown series.") }
         return ([], [], [], [], policy, failure, "all")
@@ -232,8 +233,9 @@ extension Collector {
       if let series = event.series { return scope == "all" || scope == series }
       return query.series == nil || query.series == "all"
     }
-    if let failure, query.series == nil || query.series == "all",
-      !events.contains(where: { $0.id == failure.id })
+    for failure in failure
+    where (query.series == nil || query.series == "all")
+      && !events.contains(where: { $0.id == failure.id })
     {
       events.append(
         ReportEvent(
@@ -261,7 +263,7 @@ extension Collector {
       query: query,
       analysisZones: Dictionary(uniqueKeysWithValues: inputs.map { ($0.id, $0.zone.identifier) }),
       rows: rows, events: events, revisions: revisions, stamp: stamp, policy: policy,
-      failureID: failure?.id)
+      failureID: failure.map(\.id).joined(separator: ","))
     report.trim(selected: query.last != nil)
     return report
   }

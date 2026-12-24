@@ -9,6 +9,7 @@ public enum CLI {
            diskwear --version | --help
     Status probes without recording. Capture saves a manual reading.
     \(maintenanceUsage)
+    \(jobUsage)
     """
   public static func collector() -> Collector {
     #if DEBUG
@@ -19,7 +20,7 @@ public enum CLI {
     return Collector()
   }
 
-  public static func run(_ args: [String], quiet: Bool = false) -> Int32 {
+  public static func run(_ args: [String], quiet: Bool = false, headless: Bool = false) -> Int32 {
     func error(_ message: String, code: Int32) -> Int32 {
       FileHandle.standardError.write(Data((message + "\n").utf8))
       return code
@@ -35,9 +36,13 @@ public enum CLI {
       return 0
     }
     do {
-      if let first = args.first, ["history","events","wear","export"].contains(first) {
+      if args.first == "schedule" {
+        let code = try schedule(Array(args.dropFirst()))
+        return code == 2 ? error(jobUsage, code: 2) : code
+      }
+      if let first = args.first, ["history", "events", "wear", "export"].contains(first) {
         let code = try reports(args)
-        return code == 2 ? error(reportUsage,code:2) : code
+        return code == 2 ? error(reportUsage, code: 2) : code
       }
       if let first = args.first, maintenanceNames.contains(first) {
         let code = try maintenance(args)
@@ -49,6 +54,7 @@ public enum CLI {
       } else if args == ["capture"]
         || (args.count == 3 && args.prefix(2) == ["capture", "--note"] && !args[2].hasPrefix("--"))
       {
+        if !headless && !quiet { return try forward(["--manual"] + args.dropFirst()) }
         switch try collector().capture(note: args.count == 3 ? args[2] : nil) {
         case .recorded(let observation): value = observation
         case .pending(let decision):

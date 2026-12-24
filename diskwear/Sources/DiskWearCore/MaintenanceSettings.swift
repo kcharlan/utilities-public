@@ -22,6 +22,12 @@ enum SettingRule: Sendable {
 struct MaintenanceSettings: Codable, Equatable, Sendable {
   static let levels = ["error", "warning", "info", "debug", "trace"]
   static let registry: [String: (SettingRule, String)] = [
+    "collection.catchUp": (.boolean, "true"),
+    "notifications.wear": (.boolean, "true"), "notifications.warning": (.boolean, "true"),
+    "notifications.media": (.boolean, "true"), "notifications.failure": (.boolean, "true"),
+    "notifications.gap": (.boolean, "false"), "notifications.note": (.boolean, "false"),
+    "notifications.device": (.boolean, "false"), "notifications.counter": (.boolean, "false"),
+    "notifications.spare": (.boolean, "false"), "notifications.anomaly": (.boolean, "false"),
     "anomaly.high": (.high, "2"), "anomaly.low": (.low, "0.5"),
     "anomaly.minimumGB": (.minimum, "20"),
     "anomaly.windowDays": (.retention, "30"), "anomaly.minimumDays": (.retention, "14"),
@@ -70,7 +76,12 @@ extension Collector {
     return true
   }
   public func configuration() throws -> [String: String] {
-    try access.state(write: false) { try access.settings().policy.effective(now()) }
+    try access.state(write: false) {
+      let settings = try access.settings()
+      var values = settings.policy.effective(now())
+      values["collection.catchUp"] = String(settings.catchUp)
+      return values
+    }
   }
   public func configure(_ key: String, _ value: String, hours: Int? = nil) throws -> String {
     guard Self.validSetting(key, value, hours: hours) else { throw Fault("Invalid setting.") }
@@ -119,7 +130,11 @@ extension Collector {
           result += "\nPrevious root is unmanaged: \(old.path)"
           policy.rootToken = UUID()
         }
-        policy.values[key] = value
+        if key == "collection.catchUp" {
+          settings.catchUp = value == "true"
+        } else {
+          policy.values[key] = value
+        }
         try policy.validate()
         settings.policy = policy
         try access.write(settings, "Settings.json")

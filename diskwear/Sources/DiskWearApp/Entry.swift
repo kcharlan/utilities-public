@@ -6,8 +6,27 @@ import SwiftUI
 @main struct Entry {
   static func headless(_ arguments: [String]) -> Int32? {
     if arguments.isEmpty { return nil }
-    guard arguments == ["--capture"] else { return 2 }
-    return CLI.run(["capture"], quiet: true)
+    if arguments == ["--capture"] { return CLI.run(["capture"], quiet: true) }
+    if arguments.first == "--manual" {
+      return CLI.run(["capture"] + arguments.dropFirst(), headless: true)
+    }
+    do {
+      if arguments == ["--operator"] {
+        if case .pending = try CLI.collector().runNow() {
+          throw Fault("Continuity decision pending.")
+        }
+        print("Operator reading recorded.")
+        return 0
+      }
+      guard arguments.count == 2, arguments.first == "--scheduled",
+        let generation = UUID(uuidString: arguments[1])
+      else { return 2 }
+      try CLI.collector().wake(generation)
+      return 0
+    } catch {
+      FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8.prefix(4096)))
+      return 1
+    }
   }
 
   @MainActor static func main() {
@@ -47,7 +66,11 @@ struct CaptureView: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Disk Wear").font(.title)
+      HStack {
+        Text("Disk Wear").font(.title)
+        Spacer()
+        ScheduleIndicator(collector: collector)
+      }
       Text(message)
       if let failure {
         Text(
@@ -75,6 +98,7 @@ struct CaptureView: View {
       Button("Capture") { capture(nil) }
     }
     .padding(24).frame(minWidth: 400, minHeight: 210).disabled(busy)
+    .task { await collector.requestNotifications() }
     .task(id: scenePhase) { await refresh() }
   }
 

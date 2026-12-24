@@ -57,7 +57,13 @@ extension Data {
 
 extension Collector {
   public func doctor(verbose: Bool = false) -> [String: String] {
-    var result = ["version": diskWearVersion, "schedule": "not installed"]
+    let health = scheduleStatus()
+    // Ownership and filesystem diagnostics can carry private paths.
+    let label = health.message.contains("/") ? "Registration conflict" : health.message
+    var result = ["version": diskWearVersion, "schedule": label]
+    for (mode, failure) in health.failures {
+      result[mode + "Failure"] = "\(failure.cause) (\(failure.count))"
+    }
     let settings = try? access.state(write: false) { try access.settings() }
     result["permissions"] = settings == nil ? "check settings or access" : "ok"
     let paths =
@@ -118,9 +124,11 @@ extension Collector {
           let encoder = JSONEncoder()
           encoder.outputFormatting = [.sortedKeys]
           try archive.add("doctor.json", encoder.encode(report))
-          let settings = try access.settings().policy.effective(now()).filter {
+          let prefs = try access.settings()
+          var settings = prefs.policy.effective(now()).filter {
             $0.key != "backup.location"
           }
+          settings["collection.catchUp"] = String(prefs.catchUp)
           try archive.add("settings.json", encoder.encode(settings))
           var lines = Data()
           for record in records {

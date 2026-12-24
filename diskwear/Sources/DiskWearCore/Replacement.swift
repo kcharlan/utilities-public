@@ -123,6 +123,10 @@ extension Recovery {
     build: (Store) throws -> Void = { _ in }, validate: (Store) throws -> Void = { _ in }
   ) throws -> String {
     try checkInspection()
+    try access.reconcileSlot(includeGaps: true)
+    if try Access.validate(access.database) {
+      try evidence.reconcileClosures(Store(access.database, write: false, allowPrevious: true))
+    }
     try input?.check()
     let before = try livePreview()
     if kind == .compact, (before.summary?.freePages ?? 0) == 0 { return "No free pages." }
@@ -240,6 +244,7 @@ extension Recovery {
     let other = try folder.inspect(op.name).map(FileID.init)
     if op.committed {
       guard let candidate = op.candidate, candidate == current else { throw changed }
+      if op.kind == .restore { try access.reconcileSlot(restored: true) }
       if let other {
         guard let old = op.old, other == old.id else { throw changed }
         try checkSafety(op)
@@ -349,6 +354,12 @@ extension Collector {
       try access.state(write: true) {
         let service = recovery
         try service.resume()
+        try access.reconcileSlot(allowDamagedSchedule: true, includeGaps: true)
+        if try Access.validate(access.database) {
+          let db = try Store(access.database, write: true)
+          try service.evidence.reconcileClosures(db)
+          try db.transaction { try service.evidence.reconcile(db) }
+        }
         for group in Group.allCases {
           do { try service.settleRetirement(group) } catch {
             FileHandle.standardError.write(Data("Backup cleanup pending.\n".utf8))

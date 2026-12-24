@@ -17,13 +17,28 @@ public struct Fault: LocalizedError, Equatable, Sendable {
   public var errorDescription: String? { message }
 }
 
-public struct Output {
+public struct Output: Sendable {
   public var status: Int32
   public var stdout: Data
   public var stderr = Data()
 }
 
 public struct Command {
+  public static func captureApp(_ arguments: [String]) throws -> Output {
+    let executable: String
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["DISKWEAR_TEST_ROOT"] != nil,
+        let caller = Bundle.main.executableURL
+      {
+        executable = caller.deletingLastPathComponent().appending(path: "DiskWearApp").path
+      } else {
+        executable = try AppIdentity.current().path
+      }
+    #else
+      executable = try AppIdentity.current().path
+    #endif
+    return try Command(timeout: .seconds(180)).run(executable, arguments)
+  }
   public init() {}
   init(timeout: Duration) { self.timeout = timeout }
   var timeout: Duration = .seconds(15)
