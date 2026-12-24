@@ -1,11 +1,12 @@
 import Darwin
 import Foundation
+import Synchronization
 
 struct Access: Sendable {
   let root: URL
   static let live = Access(root: URL.applicationSupportDirectory.appending(path: "DiskWear"))
   static let stateGate = DispatchSemaphore(value: 1)
-  static let captureGate = DispatchSemaphore(value: 1)
+  static let capturing = Mutex(Set<URL>())
 
   func file(_ name: String) -> URL { root.appendingPathComponent(name) }
 
@@ -47,6 +48,7 @@ struct Access: Sendable {
     guard rename(temporary.path, target.path) == 0 else {
       throw Fault("Cannot save private state.")
     }
+    try syncDirectory(root)
   }
 
   func locked<T>(_ name: String, wait: Bool = true, _ body: () throws -> T) throws -> T {
@@ -97,10 +99,10 @@ struct Access: Sendable {
   }
 
   func capture<T>(_ body: () throws -> T) throws -> T {
-    guard Self.captureGate.wait(timeout: .now()) == .success else {
+    guard Self.capturing.withLock({ $0.insert(root).inserted }) else {
       throw Fault("Disk Wear is busy.")
     }
-    defer { Self.captureGate.signal() }
+    defer { _ = Self.capturing.withLock { $0.remove(root) } }
     try state(write: true) {}
     return try locked("capture.lock", wait: false, body)
   }

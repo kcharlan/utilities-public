@@ -6,9 +6,15 @@ public struct Settings: Codable, Equatable, Sendable {
   public var device = "auto"
   public var smartctl = "auto"
   public var catchUp = true
+  var maintenance: MaintenanceSettings?
+  var policy: MaintenanceSettings {
+    get { maintenance ?? MaintenanceSettings() }
+    set { maintenance = newValue }
+  }
   public init() {}
 
   func validate() throws {
+    try policy.validate()
     guard version == 1, device == "auto" || Discovery.whole(device),
       smartctl == "auto" || (smartctl.hasPrefix("/") && !smartctl.utf8.contains(0))
     else { throw Fault("Unsupported or invalid Settings.json. Repair settings before retrying.") }

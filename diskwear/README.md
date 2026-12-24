@@ -12,6 +12,9 @@ The suite uses synthetic disk metadata and SMART responses, temporary private ho
 real SQLite, bounded child processes and debug CLI and app subprocesses.
 The shared temporary-file checker wraps each target. `make -C diskwear release`
 builds optimized SwiftPM executables with test injection excluded.
+Use `make -C diskwear test-recovery` for the focused recovery and log suites plus
+subprocess checks. These tests use synthetic inputs, independent temporary homes,
+real SQLite databases and the system gzip and ZIP readers.
 
 ## Usage
 
@@ -35,8 +38,9 @@ series when time and writes allow. A reset starts a separate series.
 
 The runtime root is `~/Library/Application Support/DiskWear/`. It contains
 `DiskWear.sqlite`, `Settings.json`, advisory locks, `Logs/events.jsonl`, and
-`ManualFailure.json` during a failure episode. Backups, Exports and staging are reserved
-for later operations. Directories are mode 0700 and files 0600. Keep these files outside
+`ManualFailure.json` during a failure episode. `Recovery.json` tracks active publications,
+verified copies and replacement operations. `Logs.json` tracks rotation and error counts.
+Directories are mode 0700 and files 0600. Keep these files outside
 the repository and avoid changing them while Disk Wear is running. The window shows the
 last manual failure time, cause and episode count even when SQLite is unavailable.
 Reopening or focusing the window refreshes the evidence. The private device
@@ -51,6 +55,94 @@ If busy, wait for the current capture to finish. Never delete lock files to clea
 The process releases its lock on exit. A missing state lock, unsafe permissions, an
 unsupported schema, incomplete probe evidence or a backwards clock stops collection.
 
+## Backups and recovery
+
+Run `diskwear backup` for a timestamped manual copy under `Backups/Manual`. Use
+`--output DIRECTORY` for another existing destination. Each snapshot is built with
+SQLite VACUUM INTO in memory, then written into a private reserved file on the
+destination volume. Plan for memory proportional to the database and at least
+twice its size in available storage. A collision gets a suffix. No output is overwritten.
+The measurement database includes notes, device fingerprints and readings. Keep
+backups private. Machine settings, operational state and scheduling stay on the host.
+
+- `diskwear backup --list` and `diskwear backup --verify-all` check the current
+  automatic and safety inventory plus completed default manual backups. Both
+  continue after failures and return 1 when the inventory is incomplete.
+- `diskwear verify` checks live history. `diskwear verify FILE` independently checks
+  a standalone owner-only backup, including one from an earlier location.
+  SQLite integrity, foreign keys, schema, series and counter order are checked.
+  A new snapshot also has to match its source revision and counts. The default
+  verification setting adds a canonical content comparison.
+- `diskwear restore FILE --dry-run` compares the selected backup with local history.
+  Review the series, revision, last observations and SHA-256. Repeat without
+  `--dry-run` and type `yes` at the fresh terminal prompt to replace live history.
+  A changed source or stale approval requires a fresh preview. An absent live
+  database needs no safety copy. A restored series can retain the prior binding
+  only when both series and device match. Otherwise confirm the next observation.
+- `diskwear compact --dry-run` reports free pages. A confirmed compact verifies
+  logical equality and reports both file sizes. With no free pages it does nothing.
+
+The app supports schema 2 and upgrades schema 1 on normal startup or mutation.
+Newer schemas are refused. Restore first saves existing history under
+`Backups/Restore`. Compact, schema changes and transfer use `Backups/Maintenance`.
+An existing database stays in place if the required safety copy fails.
+Disk Wear records replacement intent before staging, switches atomically, reopens
+and validates, and marks the operation committed before dropping rollback bytes.
+Reopen the app normally after an interruption. An uncommitted switch rolls back
+and committed cleanup resumes. If identities are uncertain, preserve both paths
+named by the error. Reconnect the original volume or restore its original directory
+before retrying. Avoid deleting partial files, recovery records or locks by name.
+Queries, dry runs and declined confirmations leave pending work untouched.
+
+## Maintenance and space
+
+Use `diskwear config list`, `diskwear config get KEY` and
+`diskwear config set KEY VALUE`. Query commands accept `--json`.
+
+| Setting | Default and accepted values |
+| --- | --- |
+| `backup.enabled`, `backup.changedOnly`, `backup.verify` | Each defaults to `true`. Set to `false` to turn off. |
+| `backup.frequency` | `daily` or `weekly` with Monday as the first day |
+| `backup.location` | `Backups` or an existing absolute directory. A private DiskWear subdirectory is created there. |
+| `backup.retention.daily`, `.weekly`, `.monthly`, `.restore`, `.maintenance` | 7, 4, 12, 3 and 2 respectively. Each accepts 1 through 365. |
+| `storage.warningMiB`, `storage.temporaryHours` | 250 and 24. Use positive integers or `off` for the warning. |
+| `logging.level` | `info`, `warning`, `error`, `debug` or `trace`. Verbose levels revert after 24 hours. Use `--duration 2h` for example, from 1 through 168 hours. |
+| `logging.days`, `logging.fileMiB`, `logging.totalMiB` | 30, 2 and 20. Positive integers with total at least twice the file size. |
+
+On startup and after database changes Disk Wear saves at most one automatic copy
+per local period in Automatic. It skips unchanged history by default. Failed attempts
+wait at least an hour before an eligible retry. A disconnected automatic destination
+leaves local collection and safety copies available. Resolve an outstanding publication
+before changing locations. A previous root stays unmanaged.
+
+Retention keeps the union of the newest verified automatic copy in each retained
+day, week and month. Safety copies rotate separately. Shortening a limit applies
+on successful rotation or explicit cleanup. `diskwear backup --prune --dry-run`
+shows backup paths, exclusions, sizes and reasons. `diskwear cleanup --dry-run`
+also considers expired logs and abandoned registered output staging. Repeat
+without `--dry-run` for a fresh preview and terminal confirmation. Manual backups,
+completed exports and diagnostic archives are never pruned. At most 32 user output
+partials can be outstanding. Resolve blocked cleanup before resuming rotation.
+
+`diskwear storage` reports unique allocated bytes for history, operational files,
+logs, staging and active managed backups, including relocated storage. Unavailable
+volumes make the total a lower bound. Warnings at 90% and 100% cause no deletions.
+
+## Diagnostics
+
+`diskwear doctor [--verbose]` reports discovery, SMART access, identity, database,
+space, permissions, backups and schedule separately. `diskwear logs` accepts
+`--last N`, `--level LEVEL`, `--component NAME`, inclusive local date bounds
+`--from YYYY-MM-DD` and `--until YYYY-MM-DD`, and `--follow` until Control-C.
+Logs use UTC JSON Lines and rotate to gzip. Repeated errors are counted for five
+minutes and summarized on the next eligible write. Failure evidence is separate
+from the rotating logs.
+
+`diskwear diagnostics export [--output DIRECTORY]` writes a verified ZIP under
+Exports by default. It includes recent allowlisted logs, safe maintenance settings,
+version, database statistics and doctor results. Raw child output, user notes,
+configured paths, serials and private device identifiers are excluded.
+
 [Implementation plan](docs/diskwear_implementation_plan.md)
 
-The plan also describes later recovery, transfer, reporting, scheduling and interface work.
+The plan also describes later transfer, reporting, scheduling and interface work.

@@ -7,6 +7,7 @@ public enum CLI {
            diskwear capture [--note TEXT]
            diskwear --version | --help
     Status probes without recording. Capture saves a manual reading.
+    \(maintenanceUsage)
     """
   public static func collector() -> Collector {
     #if DEBUG
@@ -31,6 +32,10 @@ public enum CLI {
       return 0
     }
     do {
+      if let first = args.first, maintenanceNames.contains(first) {
+        let code = try maintenance(args)
+        return code == 2 ? error(maintenanceUsage, code: 2) : code
+      }
       let value: Observation
       if [[], ["status"], ["--json"], ["status", "--json"]].contains(args) {
         value = try collector().status()

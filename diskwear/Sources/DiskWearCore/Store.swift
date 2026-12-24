@@ -7,7 +7,7 @@ final class Store {
   let db: OpaquePointer
   deinit { sqlite3_close_v2(db) }
 
-  convenience init(_ url: URL, write: Bool) throws {
+  convenience init(_ url: URL, write: Bool, allowPrevious: Bool = false) throws {
     let existed = try Access.validate(url)
     for suffix in ["-journal", "-wal", "-shm"] {
       if try Access.validate(URL(fileURLWithPath: url.path + suffix)), !existed {
@@ -15,7 +15,7 @@ final class Store {
       }
     }
     if write && !existed { try Self.initialize(url) }
-    try self.init(url, write: write, creating: false)
+    try self.init(url, write: write, creating: false, allowPrevious: allowPrevious)
   }
 
   // Close the private connection before publishing so SQLite always reopens under the final name.
@@ -36,9 +36,11 @@ final class Store {
     published = true
   }
 
-  private init(_ url: URL, write: Bool, creating: Bool) throws {
+  init(_ url: URL, write: Bool, creating: Bool, allowPrevious: Bool = false) throws {
     var handle: OpaquePointer?
-    let flags = (write ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY) | SQLITE_OPEN_NOFOLLOW
+    let flags =
+      (write ? SQLITE_OPEN_READWRITE : SQLITE_OPEN_READONLY) | SQLITE_OPEN_NOFOLLOW
+      | SQLITE_OPEN_URI
     // Darwin's /var is a symlink. Resolve only the parent, retaining NOFOLLOW on the database.
     guard let directory = realpath(url.deletingLastPathComponent().path, nil) else {
       throw Fault("Cannot resolve private directory.")
@@ -51,17 +53,19 @@ final class Store {
     }
     db = handle
     sqlite3_busy_timeout(db, 10000)
+    try execute("PRAGMA trusted_schema=OFF")
     try execute("PRAGMA foreign_keys=ON")
     if creating {
       try transaction {
         guard sqlite3_exec(db, Self.schema, nil, nil, nil) == SQLITE_OK else {
           throw Fault("Cannot initialize schema.")
         }
-        try execute("INSERT INTO metadata VALUES(1,?,0,NULL)", [UUID().uuidString])
+        try execute("INSERT INTO metadata VALUES(1,?,0,NULL,0)", [UUID().uuidString])
       }
     }
     guard try scalar("PRAGMA application_id") == "1146570066",
-      try scalar("PRAGMA user_version") == "1", try scalar("PRAGMA journal_mode") == "delete"
+      try (allowPrevious ? ["1", "2"] : ["2"]).contains(scalar("PRAGMA user_version") ?? ""),
+      try scalar("PRAGMA journal_mode") == "delete"
     else { throw Fault("Unsupported or damaged Disk Wear database.") }
   }
 
@@ -119,12 +123,12 @@ final class Store {
 
   static let schema = """
     PRAGMA application_id=1146570066;
-    PRAGMA user_version=1;
+    PRAGMA user_version=2;
     CREATE TABLE devices(id TEXT PRIMARY KEY, fingerprint TEXT UNIQUE NOT NULL, model TEXT NOT NULL, capacity TEXT NOT NULL) STRICT;
     CREATE TABLE series(id TEXT PRIMARY KEY, device TEXT REFERENCES devices, opening INTEGER UNIQUE NOT NULL,
         zone TEXT NOT NULL, reason TEXT NOT NULL) STRICT;
     CREATE TABLE metadata(id INTEGER PRIMARY KEY CHECK(id=1),generation TEXT NOT NULL,revision INTEGER NOT NULL,
-        active TEXT REFERENCES series) STRICT;
+        active TEXT REFERENCES series, rebind INTEGER NOT NULL DEFAULT 0) STRICT;
     CREATE TABLE readings(id INTEGER PRIMARY KEY AUTOINCREMENT,series TEXT NOT NULL REFERENCES series,
         instant REAL NOT NULL, offset INTEGER NOT NULL, source TEXT NOT NULL, written TEXT NOT NULL, read TEXT,
         percentageUsed INTEGER NOT NULL, spare INTEGER, temperature INTEGER, powerOnHours TEXT, mediaErrors TEXT NOT NULL,

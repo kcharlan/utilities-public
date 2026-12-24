@@ -4,17 +4,56 @@ import Foundation
 
 struct Evidence {
   let access: Access
-  let operation = UUID().uuidString
-  let started = Date()
+  let operation: String
+  let started: Date
 
-  enum Phase: String { case settings, database, probe }
+  init(access: Access, operation: UUID = UUID(), started: Date = Date()) {
+    self.access = access
+    self.operation = operation.uuidString
+    self.started = started
+  }
+
+  enum Phase: String {
+    case settings, database, probe, startup, shutdown, backup, restore, maintenance, pruning,
+      export, schedule, verification
+  }
   enum Cause: String, Codable, Sendable {
     case invalidSettings, databaseUnavailable, invalidDiskMetadata, invalidSMART, probeUnavailable
     case timeout, oversizedOutput, staleDecision, backwardClock
+    case capacity, permission, destinationUnavailable, invalidSnapshot, backupFailed,
+      replacementFailed, exportFailed, cleanupFailed
 
     init(_ phase: Phase, _ error: any Error) {
       let fault = error as? Fault
+      if let posix = error as? POSIXError {
+        switch posix.code {
+        case .ENOSPC, .EDQUOT:
+          self = .capacity
+          return
+        case .EACCES, .EPERM, .EROFS:
+          self = .permission
+          return
+        default: break
+        }
+      }
+      if fault?.message == "Not enough free space." {
+        self = .capacity
+        return
+      }
+      if fault?.message.hasPrefix("Unavailable") == true {
+        self = .destinationUnavailable
+        return
+      }
+      if fault == changed {
+        self = .staleDecision
+        return
+      }
       switch (phase, fault?.tool, fault?.message) {
+      case (.verification, _, _): self = .invalidSnapshot
+      case (.backup, _, _): self = .backupFailed
+      case (.export, _, _): self = .exportFailed
+      case (.pruning, _, _): self = .cleanupFailed
+      case (.maintenance, _, _), (.restore, _, _): self = .replacementFailed
       case (.settings, _, _): self = .invalidSettings
       case (.database, _, "Clock moved backwards."): self = .backwardClock
       case (.database, _, "Drive or continuity changed. Reload and capture again."),
@@ -31,36 +70,46 @@ struct Evidence {
     }
   }
 
+  func measured<T>(_ phase: Phase, trigger: String = "manual", _ body: () throws -> T) rethrows -> T
+  {
+    do {
+      let result = try body()
+      record(phase, result: "success", trigger: trigger)
+      return result
+    } catch {
+      record(phase, result: "failure", cause: Cause(phase, error), trigger: trigger)
+      throw error
+    }
+  }
+
   func record(
-    _ phase: Phase, result: String, cause: Cause? = nil, tool: Fault.Tool? = nil, exit: Int32? = nil
+    _ phase: Phase, result: String, cause: Cause? = nil, tool: Fault.Tool? = nil,
+    exit: Int32? = nil,
+    key: String? = nil, recovery: String = "none", trigger: String = "manual"
   ) {
     do {
-      try access.locked("log.lock") {
-        try Access.ensureDirectory(access.file("Logs"))
-        let url = access.file("Logs/events.jsonl")
-        try Access.create(url)
+      let date = Date()
+      let book = LogBook(access: access)
+      try book.locked {
         var fields = [
           "timestamp": Date().ISO8601Format(), "level": result == "failure" ? "error" : "info",
-          "component": "collection", "operation": operation, "trigger": "manual",
+          "component": [.database, .probe].contains(phase) ? "collection" : phase.rawValue,
+          "operation": operation, "trigger": trigger,
           "version": diskWearVersion,
           "phase": phase.rawValue, "duration": String(Date().timeIntervalSince(started)),
           "result": result,
-          "recovery": "none",
+          "recovery": recovery,
         ]
         fields["cause"] = cause?.rawValue
+        fields["key"] = key
         if let exit { fields["exit"] = String(exit) }
         if let tool {
           fields["executable"] = tool.rawValue
           fields["arguments"] = tool == .smartctl ? "-j -i -H -A <disk>" : "info -plist <disk>"
         }
-        var line = try JSONEncoder().encode(fields)
-        line.append(10)
-        let handle = try FileHandle(forWritingTo: url)
-        defer { try? handle.close() }
-        try handle.seekToEnd()
-        try handle.write(contentsOf: line)
+        try book.append(fields, at: date)
       }
-    } catch { FileHandle.standardError.write(Data("Disk Wear logging unavailable.\n".utf8)) }
+    } catch { LogBook.unavailable() }
   }
 
   struct Failure: Codable {
@@ -92,6 +141,9 @@ struct Evidence {
         disposition: "unclaimed", cause: cause)
       var persisted = false
       do {
+        guard try access.load("Recovery.json", or: Manifest()).replacement == nil else {
+          throw recoveryRequired
+        }
         guard try Access.validate(database) else { throw Fault("Missing history.") }
         let store = try Store(database, write: true)
         try store.transaction {

@@ -62,8 +62,10 @@ public struct Collector: Sendable {
 
   public func pending() throws -> Decision? {
     try access.state(write: false) {
+      try recovery.checkInspection()
       guard try Access.validate(database) else { return nil }
-      return try Store(database, write: false).decision()
+      try Store.standalone(database)
+      return try Store(database, write: false, allowPrevious: true).decision()
     }
   }
 
@@ -71,12 +73,29 @@ public struct Collector: Sendable {
     -> CaptureResult
   {
     try access.capture {
-      let evidence = Evidence(access: access)
+      var service = recovery
+      func maintain() {
+        try? access.state(write: true) {
+          service.date = now()
+          service.afterChange()
+        }
+      }
+      try access.state(write: true) {
+        if decision != nil {
+          try service.checkInspection()
+        } else if try Access.validate(access.file("Recovery.json"))
+          && service.manifest().replacement != nil
+        {
+          try service.recoverReplacement()
+        }
+      }
+      let evidence = service.evidence
       var phase = Evidence.Phase.settings
       do {
         let (settings, stamp) = try access.state(write: true) {
           let settings = try access.settings(create: true)
           phase = .database
+          try service.resume()
           let store = try Store(database, write: true)
           if let decision, try store.decision() != decision {
             throw Fault("Decision changed. Reload.")
@@ -103,6 +122,7 @@ public struct Collector: Sendable {
         }
         if case .recorded = result { try? access.state(write: true) { try evidence.clear() } }
         evidence.record(.database, result: decisionResult(result))
+        maintain()
         return result
       } catch {
         let cause = Evidence.Cause(phase, error)
@@ -110,6 +130,7 @@ public struct Collector: Sendable {
         evidence.record(
           phase, result: "failure", cause: cause, tool: fault?.tool, exit: fault?.status)
         try evidence.failure(at: now(), database: database, cause: cause)
+        maintain()
         throw error
       }
     }
@@ -162,6 +183,7 @@ extension Store {
     let pending = try decision()
     let pendingFingerprint = pending?.fingerprint
     let historyExists = try scalar("SELECT id FROM series LIMIT 1") != nil
+    let rebind = try scalar("SELECT rebind FROM metadata") == "1"
     var reset = false
     if let known,
       let last = try rows(
@@ -183,7 +205,9 @@ extension Store {
         time >= confirming.instant, let baseline = UInt128(confirming.written),
         let current = UInt128(observation.written), current >= baseline
       else { throw Fault("Drive or continuity changed. Reload and capture again.") }
-    } else if reset || active != known || (active == nil && historyExists) || pending != nil {
+    } else if rebind || reset || active != known || (active == nil && historyExists)
+      || pending != nil
+    {
       if let pending, pendingFingerprint == fingerprint, pending.cause == cause,
         let baseline = UInt128(pending.written), let current = UInt128(observation.written),
         current >= baseline
@@ -217,7 +241,7 @@ extension Store {
         FROM devices WHERE fingerprint=?
         """, [series, zone.identifier, historyExists ? cause : "initial", fingerprint])
     }
-    try execute("UPDATE metadata SET active=?", [series])
+    try execute("UPDATE metadata SET active=?,rebind=0", [series])
     try execute("DELETE FROM pending")
     try execute(
       """

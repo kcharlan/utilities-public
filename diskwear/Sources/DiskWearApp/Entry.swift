@@ -12,6 +12,14 @@ import SwiftUI
 
   @MainActor static func main() {
     if let status = headless(Array(CommandLine.arguments.dropFirst())) { exit(status) }
+    let collector = CLI.collector()
+    do { try collector.startup() } catch {
+      FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
+    }
+    let observer = NotificationCenter.default.addObserver(
+      forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+    ) { _ in collector.shutdown() }
+    defer { NotificationCenter.default.removeObserver(observer) }
     DiskWearWindow.main()
   }
 }
