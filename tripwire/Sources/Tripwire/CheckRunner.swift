@@ -85,8 +85,9 @@ enum CheckDeferral { case obscured, internalError }
 
   func check(_ page: PageRecord) async -> CheckDeferral? {
     defer { activity?.checkEnded(page: page) }
-    guard page.mode != .newLinks, page.options.linkRule == nil else {
-      reportFailure("Unsupported link watch")
+    guard (page.mode == .newLinks) == (page.options.linkRule != nil),
+          page.mode != .newLinks || page.phrase == nil else {
+      reportFailure("Choose links before running a link check.")
       return .internalError
     }
     let result = await attempt(page)
@@ -107,7 +108,7 @@ enum CheckDeferral { case obscured, internalError }
 
   private func attempt(_ page: PageRecord) async -> CheckDeferral? {
     do {
-      let rows = try store.noise(pageID: page.id)
+      let rows = page.mode == .newLinks ? [] : try store.noise(pageID: page.id)
       var snapshot = page.snapshot(
         noise: Noise(rows: rows), userNoise: Noise(rows: rows, userOnly: true))
       let beganAt = now()
@@ -127,6 +128,10 @@ enum CheckDeferral { case obscured, internalError }
         snapshot.cookieLoss = !prior.isSubset(of: before.union(post))
       }
       activity?.checkStage(.comparing, page: page)
+      if page.mode == .newLinks, case .loaded(let sample) = second,
+         let keys = sample.linkKeys, page.options.linkRule?.validInventory(keys) == true {
+        snapshot.seenLinks = try store.seenLinks(pageID: page.id, among: keys)
+      }
       let threshold = try store.value(.failuresBeforeAlert)
       let decision = CheckEvaluator.evaluate(
         snapshot, first: first, second: second, beganAt: beganAt, failuresBeforeAlert: threshold)

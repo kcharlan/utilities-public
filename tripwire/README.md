@@ -158,7 +158,9 @@ Rules are optional data in the existing observation record. The older `Store.Obs
 
 The database and lock live in `~/Library/Application Support/Tripwire/`; the directory is mode 0700 and regular database files are mode 0600. WebKit manages cookies and website data under the user's Library. Runtime state belongs outside this public checkout.
 
-When upgrading to schema 3, Tripwire writes one verified pre-upgrade copy beside the database. Schema 1 uses `tripwire-schema1-backup.sqlite` and schema 2 uses `tripwire-schema2-backup.sqlite`. Unconfirmed checks from older versions restart because their saved timestamps cannot identify what changed. To restore the source version, first verify that the matching copy has the expected schema version and passes SQLite `PRAGMA quick_check`. Quit Tripwire, then move the schema-3 database and any existing `-wal`, `-shm`, and `-journal` sidecars together into a private recovery directory. Copy the verified backup to the original `tripwire.sqlite` path and set its mode to 0600. Keep both recovery copies: the restored database reflects the state before the upgrade.
+Opening Tripwire automatically upgrades the database to schema 4, even if you never choose a link watch. Older builds refuse the upgraded database. Tripwire writes one verified pre-upgrade copy beside the database, named `tripwire-schema1-backup.sqlite`, `tripwire-schema2-backup.sqlite` or `tripwire-schema3-backup.sqlite` according to the source version. Schema 3 keeps pending evidence and open changes. Pending checks from schemas 1 and 2 restart because their timestamps cannot identify what changed.
+
+To restore the source version, quit Tripwire and verify that the matching copy has the expected schema version and passes SQLite `PRAGMA quick_check`. Move the schema-4 database and any existing `-wal`, `-shm`, and `-journal` sidecars together into a private recovery directory. Copy the verified backup to the original `tripwire.sqlite` path and set its mode to 0600. Use the older app to open it. Keep both recovery copies. **Restoring the backup loses every change since the upgrade**, including new watches and accepted links.
 
 ## Installation
 

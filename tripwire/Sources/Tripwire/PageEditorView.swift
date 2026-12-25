@@ -64,6 +64,7 @@ struct PageEditorView: View {
   @State private var repair = false
   @State private var active = true
   @State private var validating = false
+  @State private var resetting: PageDraft?
   @State private var custom: Bool
   @State private var count: String
   @State private var unit: IntervalUnit
@@ -170,6 +171,18 @@ struct PageEditorView: View {
       }
     }.disabled(validating || request != nil).padding(20).frame(width: 520, height: 510)
       .onDisappear { active = false; request?.cancel() }
+      .confirmationDialog("Reset this watch?", isPresented: Binding(get: { resetting != nil },
+        set: { if !$0 { resetting = nil } }), titleVisibility: .visible, presenting: resetting) { draft in
+        Button("Reset and save changes", role: .destructive) {
+          if commit(draft, confirmLinkReset: true) { dismiss() } else { error = model.error }
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { draft in
+        Text("Saving closes any open change and clears the baseline, pending evidence, automatic learning, similar-line rules and learning preferences. " +
+          (page?.mode == .newLinks ? "All seen link history will be lost. " : "") +
+          (page?.url != PageAddress.validate(draft.address) ? "Changing address also clears exact ignores and failures. " : "") +
+          "The next successful check starts a new baseline silently.")
+      }
       .onChange(of: mode) { old, new in
         if old == .newLinks || new == .newLinks { proof = nil }
       }
@@ -202,7 +215,11 @@ struct PageEditorView: View {
         guard active else { return }
         if edit { await open(draft) }
         else if preview { await model.openBrowser?(try draft.preview(at: Date())) }
-        else if commit(draft) { dismiss() }
+        else if let page, page.mode == .newLinks || draft.mode == .newLinks,
+                let proposed = try? draft.preview(at: Date()),
+                page.resetsDefinition(url: proposed.url, mode: proposed.mode, phrase: proposed.phrase, options: proposed.options) {
+          resetting = draft
+        } else if commit(draft) { dismiss() }
         else {
           error = model.error
           if error == RegionValidationError.stale.localizedDescription { await open(draft) }
@@ -228,9 +245,9 @@ struct PageEditorView: View {
     request = pending
     await edit(pending)
   }
-  func commit(_ draft: PageDraft) -> Bool {
+  func commit(_ draft: PageDraft, confirmLinkReset: Bool = false) -> Bool {
     model.perform(pageIDs: page.map { [$0.id] } ?? []) {
-      let id = try draft.save(store: model.store, pageID: page?.id, original: page, owner: owner,
+      let id = try draft.save(store: model.store, pageID: page?.id, original: page, confirmLinkReset: confirmLinkReset, owner: owner,
         generation: model.idleGeneration(), proof: proof, at: Date())
       if page == nil { model.selection = id }
     }

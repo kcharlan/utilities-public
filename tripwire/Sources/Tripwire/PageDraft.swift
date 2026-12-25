@@ -97,7 +97,7 @@ struct PageDraft {
     else { throw PageDraftError.queryNames }
     return (name, url, mode.isPhrase ? phrase : nil, options)
   }
-  func save(store: Store, pageID: Int64?, original: PageRecord? = nil,
+  func save(store: Store, pageID: Int64?, original: PageRecord? = nil, confirmLinkReset: Bool = false,
             owner: UUID? = nil, generation: Int? = nil, proof: RegionProof? = nil, at now: Date) throws -> Int64 {
     let (name, url, phrase, options) = try validate()
     func verify(_ current: PageRecord?) throws {
@@ -120,7 +120,8 @@ struct PageDraft {
         draft: try preview(at: now), saved: current, store: store) else { throw RegionValidationError.stale }
     }
     if let pageID {
-      try store.updatePage(pageID: pageID, name: name, url: url, mode: mode, phrase: phrase, intervalSeconds: interval, options: options, original: original, validate: verify, at: now)
+      try store.updatePage(pageID: pageID, name: name, url: url, mode: mode, phrase: phrase, intervalSeconds: interval,
+        options: options, original: original, confirmLinkReset: confirmLinkReset, validate: verify, at: now)
       return pageID
     }
     try verify(nil)

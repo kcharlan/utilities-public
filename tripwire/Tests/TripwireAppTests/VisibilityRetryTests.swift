@@ -5,6 +5,43 @@ import TripwireCore
 
 @testable import Tripwire
 
+@MainActor @Test func linkRepairReleasesOnlyObscurationForActiveChanges() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-link-repair-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let model = try PagesModel(store: store, kick: {}, openURL: { _ in })
+  let now = Date(), until = now.addingTimeInterval(300)
+  let url = try #require(URL(string: "https://fixture.invalid"))
+  func options(_ scope: String, dormant: Bool = false) throws -> WatchOptions {
+    let rule = try JSONDecoder().decode(LinkRule.self, from: Data("""
+      {"version":1,"scope":["\(scope)"],"rows":"article","role":"first","origin":"https://fixture.invalid",
+       "path":[""],"index":0,"kind":"digits","ignoreQuery":false}
+      """.utf8))
+    return try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: dormant ? ["example"] : [],
+      requiredText: nil, regions: dormant ? .init(watch: "#inactive") : .init(), linkRule: rule))
+  }
+  for reason in [CheckDeferral.internalError, .obscured] {
+    let page = try store.addPage(name: "Synthetic", url: url, mode: .newLinks, phrase: nil,
+      intervalSeconds: nil, options: options("main"), at: now)
+    try model.reload()
+    model.activity.backoff.deferCheck(page.id, reason: reason, until: until)
+    func edit(_ changed: WatchOptions, confirm: Bool = false) -> Bool {
+      model.perform(pageIDs: [page.id]) {
+        try store.updatePage(pageID: page.id, name: "Renamed", url: url, mode: .newLinks, phrase: nil,
+          intervalSeconds: 120, options: changed, confirmLinkReset: confirm, at: now)
+      }
+    }
+    #expect(edit(page.options))
+    #expect(try edit(options("main", dormant: true)))
+    #expect(try !edit(options("body")))
+    #expect(try store.page(page.id)?.revision == page.revision)
+    #expect(model.activity.backoff.delay(for: page.id, at: now)?.reason == reason)
+    #expect(try edit(options("body"), confirm: true))
+    #expect(model.activity.backoff.delay(for: page.id, at: now)?.reason == (reason == .obscured ? nil : reason))
+  }
+}
+
 @MainActor private final class VisibilityLoader: PageLoading {
   var calls: [URL: Int] = [:]
   var hidden = true

@@ -1,5 +1,13 @@
 # Lessons learned
 
+## Check Tripwire link candidates before stamping them
+
+Checking each candidate against a sample misses a dropped destination.
+At commit, subtract accepted links and the resulting open card from the
+sample and require exactly the remaining candidates. Check continuing
+timestamps against the prior record while new candidates still lack a
+timestamp. After stamping, a caller-supplied date can look legitimate.
+
 ## Preserve Tripwire sign-in evidence when a link list disappears
 
 A login redirect can remove the selected list or leave it empty. Link watches

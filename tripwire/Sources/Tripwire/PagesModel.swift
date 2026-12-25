@@ -151,9 +151,9 @@ import TripwireCore
       for page in pages where !page.paused { activity.backoff.retryIfObscured(page.id) }
     }
   }
-  func startFresh(_ id: Int64) {
+  func startFresh(_ id: Int64, confirmedLinkRevision: Int? = nil) {
     perform(pageIDs: [id]) {
-      try store.resetBaseline(pageID: id, at: now())
+      try store.resetBaseline(pageID: id, confirmedLinkRevision: confirmedLinkRevision, at: now())
       activity.backoff.retryIfObscured(id)
     }
   }

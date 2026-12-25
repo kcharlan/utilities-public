@@ -3,6 +3,11 @@ import Foundation
 /// One landing and ordered region definition per observation. Dates are assigned only at commit.
 public struct ConfirmationState: Codable, Equatable, Sendable {
   enum Unit: Hashable, Codable, Sendable {
+    case link(String)
+    var linkKey: String? {
+      if case .link(let key) = self { return key }
+      return nil
+    }
     case text(String, Int, adding: Bool)
     case image(String, Int, adding: Bool)
     case regional(Int, String, Int, images: Bool, adding: Bool)

@@ -76,6 +76,48 @@ import TripwireTestSupport
   #expect(!rule.validInventory([maximum + "1"]))
   #expect(rule.validInventory((0..<500).map { one + String($0) }.sorted()))
   #expect(!rule.validInventory((0...500).map { one + String($0) }.sorted()))
+
+  // The automated path alone seeds history. A failed notice write rolls
+  // back promotion and does not publish effects.
+  let stored = try store.addPage(name: page.name, url: page.url, mode: .newLinks, phrase: nil,
+    intervalSeconds: nil, options: page.options, at: Date())
+  var now = Date(timeIntervalSince1970: 1000)
+  var errors: [String] = []
+  let checks = CheckRunner(store: store, loader: loader, effects: effects, now: { now }, reportFailure: { errors.append($0) })
+  let navigation = try draft.transport(at: now)
+  let invalid = await checks.check(navigation)
+  #expect(invalid == .internalError && loader.calls == 2)
+  #expect(errors.count == 1)
+  errors.removeAll()
+  func read() throws -> PageRecord { try #require(try store.page(stored.id)) }
+  func visit(_ capture: Capture, expecting deferral: CheckDeferral? = nil) async throws {
+    now.addTimeInterval(61)
+    loader.results = [.loaded(capture), .loaded(capture)]
+    let before = try read()
+    let result = await checks.check(before)
+    #expect(result == deferral)
+  }
+  try await visit(shallow)
+  try await visit(deep)
+  let pending = try read()
+  loader.results = Array(repeating: .obscured, count: 4)
+  let interrupted = await checks.check(pending)
+  #expect(interrupted == .obscured)
+  #expect(try read() == pending)
+  try store.exec("CREATE TRIGGER reject_notice BEFORE INSERT ON delivery BEGIN SELECT RAISE(ABORT,'synthetic notice'); END")
+  try await visit(deep, expecting: .internalError)
+  #expect(try read() == pending)
+  #expect(errors.count == 1 && errors[0].contains("synthetic notice"))
+  #expect(effects.decisions.count == 2)
+  try store.exec("DROP TRIGGER reject_notice")
+  try await visit(deep)
+  let card = try #require(try read().openChange)
+  try store.markSeen(pageID: stored.id, changeID: card.id, revision: card.revision, at: now)
+  try await visit(shallow)
+  try await visit(deep)
+  #expect(effects.decisions.last?.outcome == .unchanged(rebaseline: nil))
+  #expect(try read().pendingLinks.isEmpty)
+  #expect(try store.noticeHeads().isEmpty)
 }
 
 @MainActor final class ScriptedLoader: PageLoading {

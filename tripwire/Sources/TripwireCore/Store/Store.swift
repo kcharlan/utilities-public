@@ -204,6 +204,7 @@ public final class Store {
             if version < 1 { for statement in Schema.version1 { try exec(statement) } }
             if version < 2 { for statement in Schema.version2 { try exec(statement) } }
             if version < 3 { for statement in Schema.version3 { try exec(statement) } }
+            if version < 4 { for statement in Schema.version4 { try exec(statement) } }
             try exec("PRAGMA user_version = \(Schema.currentVersion)")
         }
     }

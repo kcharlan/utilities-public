@@ -16,6 +16,7 @@ public struct Noise: Equatable, Sendable {
 }
 public enum PhraseFlip: String, Codable, Sendable { case disappeared, appeared }
 public struct Difference: Codable, Equatable, Sendable {
+  public var addedLinks: [String]?
   public var addedLines: [String] = []
   public var removedLines: [String] = []
   public var addedImages: [String] = []
@@ -53,7 +54,7 @@ public struct Difference: Codable, Equatable, Sendable {
   public init() {}
   public var isEmpty: Bool {
     addedLines.isEmpty && removedLines.isEmpty && addedImages.isEmpty && removedImages.isEmpty
-      && statusBefore == nil && statusAfter == nil && phrase == nil
+      && statusBefore == nil && statusAfter == nil && phrase == nil && (addedLinks?.isEmpty ?? true)
   }
   public var summary: String {
     func content(_ added: Int, _ removed: Int, _ noun: String) -> String? {
@@ -63,6 +64,7 @@ public struct Difference: Codable, Equatable, Sendable {
       return added > 0 ? "\(label(added)) added" : "\(label(removed)) removed"
     }
     var parts = [
+      content(addedLinks?.count ?? 0, 0, "link"),
       content(addedLines.count, removedLines.count, "line"),
       content(addedImages.count, removedImages.count, "image"),
     ].compactMap { $0 }

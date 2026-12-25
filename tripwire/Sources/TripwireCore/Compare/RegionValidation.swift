@@ -15,7 +15,7 @@ extension PageSnapshot {
   /// A production pair always compares complete sets. Only the interactive
   /// browser may have mounted a different number of rows.
   func validateLinkPair(_ a: Capture, _ b: Capture, interactiveExamples: Set<String>? = nil) throws -> Bool {
-    guard mode == .newLinks, let rule = options.linkRule else {
+    guard mode == .newLinks, phrase == nil, let rule = options.linkRule else {
       throw RegionValidationError.invalid("Choose links before verification.")
     }
     if let issue = a.incompleteReason ?? b.incompleteReason { throw RegionValidationError.invalid(issue) }
@@ -54,7 +54,7 @@ extension PageRecord {
   func keepsAccess(url: URL, mode: WatchMode, phrase: String?, options: WatchOptions) -> Bool {
     self.url == url && self.mode == mode && self.phrase == phrase &&
       self.options.ignoredPageQueryNames == options.ignoredPageQueryNames &&
-      self.options.retainedImageQueryNames == options.retainedImageQueryNames &&
+      (mode == .newLinks || self.options.retainedImageQueryNames == options.retainedImageQueryNames) &&
       self.options.requiredText == options.requiredText
   }
 

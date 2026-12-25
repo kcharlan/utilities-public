@@ -54,6 +54,25 @@ import TripwireCore
   draft.mode = .any
   #expect(throws: PageDraftError.links) { try draft.validate() }
   #expect(try store.pages().isEmpty)
+
+  let old = try store.addPage(name: draft.name, url: verified.url, mode: .any, phrase: nil,
+    intervalSeconds: nil, at: Date())
+  draft.mode = .newLinks
+  draft.phrase = ""
+  let conversion = RegionProof(owner: owner, generation: 3, draft: try draft.preview(at: Date()),
+    saved: old, store: store, reviewed: review)
+  func convert(_ confirm: Bool, _ proof: RegionProof?) throws -> Int64 {
+    try draft.save(store: store, pageID: old.id, original: old, confirmLinkReset: confirm,
+      owner: owner, generation: 3, proof: proof, at: Date())
+  }
+  #expect(throws: RegionValidationError.stale) { try convert(true, nil) }
+  #expect(throws: StoreError.self) { try convert(false, conversion) }
+  #expect(try store.page(old.id) == old)
+  #expect(try convert(true, conversion) == old.id)
+  let converted = try #require(try store.page(old.id))
+  #expect(converted.options.linkRule == draft.linkRule && converted.linkInventory == nil)
+  #expect(converted.baseline == nil && converted.pendingLinks.isEmpty)
+  #expect(throws: RegionValidationError.conflict) { try convert(true, conversion) }
 }
 
 @MainActor @Test func saveButtonPersistsStayAtTopWithoutOpeningTheRegionEditor() async throws {

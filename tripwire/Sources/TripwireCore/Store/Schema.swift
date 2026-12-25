@@ -1,5 +1,8 @@
 enum Schema {
-    static let currentVersion = 3
+    static let currentVersion = 4
+    static let version4 = [
+        "CREATE TABLE seen_links (page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE, destination TEXT NOT NULL, PRIMARY KEY(page_id,destination)) WITHOUT ROWID"
+    ]
     static let version3 = [
         "ALTER TABLE pages ADD COLUMN explicit_request INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE changes ADD COLUMN revision INTEGER NOT NULL DEFAULT 0",

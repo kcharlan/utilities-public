@@ -50,6 +50,7 @@ struct PageDetailView: View {
       screenPaused: model.checksPaused, retryAt: model.activity.backoff.delay(for: page.id, at: now)?.until)
   }
   @State private var deleting: PageDeletion?
+  @State private var restarting: PageRecord?
   @State var showIgnored = false
   @State private var draft: SimilarLinesDraft?
   @State private var undoMessage: String?
@@ -86,7 +87,18 @@ struct PageDetailView: View {
         GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(nextCheck) }
       }
       Button("Open in Tripwire's browser") { Task { await model.openBrowser?(page) } }.disabled(model.clearing || model.sessionBusy)
-      Button("Start fresh from the page as it is now") { model.startFresh(page.id) }
+      Button("Start fresh from the page as it is now") {
+        if page.mode == .newLinks { restarting = page } else { model.startFresh(page.id) }
+      }
+      .confirmationDialog("Clear all seen link history?", isPresented: Binding(get: { restarting != nil },
+        set: { if !$0 { restarting = nil } }), titleVisibility: .visible, presenting: restarting) { target in
+        Button("Start fresh", role: .destructive) {
+          model.startFresh(target.id, confirmedLinkRevision: target.revision)
+        }
+        Button("Cancel", role: .cancel) {}
+      } message: { _ in
+        Text("This closes any open change and clears the baseline, pending links, last inventory and sign-in history. The next successful check accepts visible links silently. Older links can alert if they appear later.")
+      }
       DisclosureGroup("Ignored lines (\(noise.count + page.lineRules.manual.count + (page.lineRules.delivery?.filtering == true ? 1 : 0)))", isExpanded: $showIgnored) {
         if page.mode == .any { DeliveryControls(model: model, page: page) }
         if let undoMessage { Text(undoMessage).foregroundStyle(.secondary) }

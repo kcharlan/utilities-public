@@ -21,7 +21,7 @@ public struct WatchOptions: Codable, Equatable, Sendable {
 
   public func sameEffectiveDefinition(as other: WatchOptions) -> Bool {
     ignoredPageQueryNames == other.ignoredPageQueryNames &&
-      retainedImageQueryNames == other.retainedImageQueryNames && requiredText == other.requiredText &&
+      (linkRule != nil || retainedImageQueryNames == other.retainedImageQueryNames) && requiredText == other.requiredText &&
       sameCaptureScope(as: other)
   }
 

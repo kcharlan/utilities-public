@@ -1,5 +1,9 @@
 import Foundation
 
+public struct LinkInventory: Codable, Equatable, Sendable {
+  public let keys: [String]
+  public let capturedAt: Date
+}
 public struct OpenChange: Equatable, Sendable {
   public var id: Int64
   public var revision = 0
@@ -42,8 +46,13 @@ public struct PageRecord: Equatable, Sendable, Identifiable {
   public var options = WatchOptions()
   public var observedURL: String?
   public var confirmation = ConfirmationState()
+  public var linkInventory: LinkInventory?
+  public var pendingLinks: [String] { confirmation.candidates.compactMap { $0.unit.linkKey } }
   public var lineRules = LineRuleState()
   public static let previewID: Int64 = -1
+  public func resetsDefinition(url: URL, mode: WatchMode, phrase: String?, options: WatchOptions) -> Bool {
+    self.url != url || self.mode != mode || self.phrase != phrase || !self.options.sameEffectiveDefinition(as: options)
+  }
   public static func preview(name: String, url: URL, mode: WatchMode, phrase: String?,
                              interval: Int?, options: WatchOptions, at now: Date) -> PageRecord {
     PageRecord(id: previewID, name: name, url: url, mode: mode, phrase: phrase, intervalSeconds: interval,
