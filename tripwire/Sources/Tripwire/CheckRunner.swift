@@ -11,6 +11,9 @@ import TripwireCore
     for member in members { member.checkFinished(before: before, after: after, decision: decision) }
   }
 }
+/// Only an interrupted capture can be retried early by a user action.
+enum CheckDeferral { case obscured, internalError }
+
 @MainActor final class CheckRunner {
   typealias CookieReader = @MainActor (URL, @escaping @MainActor (Set<CookieIdentity>?) -> Void) -> Void
   var readCookies: CookieReader?
@@ -80,7 +83,7 @@ import TripwireCore
     return await iterator.next()
   }
 
-  func check(_ page: PageRecord) async -> Bool {
+  func check(_ page: PageRecord) async -> CheckDeferral? {
     defer { activity?.checkEnded(page: page) }
     do {
       let rows = try store.noise(pageID: page.id)
@@ -89,13 +92,16 @@ import TripwireCore
       let beganAt = now()
       activity?.checkStage(.loading, page: page)
       let before = await sample(page.url)
-      guard !Task.isCancelled else { return true }
+      guard !Task.isCancelled else { return nil }
       let (first, second) = await loadTwice(page.url, policy: CapturePolicy(snapshot))
-      guard !Task.isCancelled else { return true }
+      guard !Task.isCancelled else { return nil }
       // Leave the page due for the scheduler's backoff, including any pending evidence.
-      guard first != .obscured, second != .obscured else { return false }
+      if first == .obscured || second == .obscured {
+        // As with Store.apply, never act on a result from an obsolete watch definition.
+        return try store.page(page.id)?.revision == page.revision ? .obscured : nil
+      }
       let post = await sample(page.url)
-      guard !Task.isCancelled else { return true }
+      guard !Task.isCancelled else { return nil }
       if let before, let post, let prior = store.cookieCandidates[page.id] {
         snapshot.cookieLoss = !prior.isSubset(of: before.union(post))
       }
@@ -103,16 +109,16 @@ import TripwireCore
       let threshold = try store.value(.failuresBeforeAlert)
       let decision = CheckEvaluator.evaluate(
         snapshot, first: first, second: second, beganAt: beganAt, failuresBeforeAlert: threshold)
-      guard !Task.isCancelled else { return true }
+      guard !Task.isCancelled else { return nil }
       if let after = try store.apply(
         decision, to: page.id, expectedRevision: page.revision, at: now(), memberCookies: before == nil ? nil : post)
       {
         effects.checkFinished(before: page, after: after, decision: decision)
       }
-      return true
+      return nil
     } catch {
       reportFailure(error.localizedDescription)
-      return false
+      return .internalError
     }
   }
 }

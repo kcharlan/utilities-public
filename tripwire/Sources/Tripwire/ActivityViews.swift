@@ -27,7 +27,7 @@ struct CheckStatusLine: View {
   let model: PagesModel
   let now: Date
   var text: String {
-    if model.sessionPaused { return "Paused for sign-in" }
+    if model.sessionPaused { return ActivityCopy.signInPause }
     return ActivityCopy.statusLine(
       checks: model.activity.checks, queued: model.activity.queued, nextWake: model.nextWake,
       hasScheduledPages: model.pages.contains { !$0.paused }, now: now, paused: model.checksPaused)
@@ -110,6 +110,11 @@ struct PageStatusText: View {
           Text(ActivityCopy.checkingSentence(stage))
         }.accessibilityElement(children: .combine)
         Text(ActivityCopy.lastResult(status)).font(.caption).foregroundStyle(Theme.dim)
+      } else if let interruption = model.activity.interruption(for: page, now: now) {
+        Text(interruption).foregroundStyle(Theme.warning)
+        if page.lastCheckAt != nil {
+          Text(ActivityCopy.lastResult(status)).font(.caption).foregroundStyle(Theme.dim)
+        }
       } else if let confirming = ActivityCopy.confirming(page, now: now) {
         Text(confirming).foregroundStyle(Theme.warning)
       } else {

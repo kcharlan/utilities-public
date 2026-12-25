@@ -180,7 +180,7 @@ private func accuracyScript(_ scenario: Scenario) async throws {
             ? DeliveryHint(line: lines[1], index: 1, path: ["nav:1:nav", moved ? "button:2:" : "button:1:"]) : nil,
           reason: scenario.description == "incompleteInventory" && symbols == "a" ? "image did not load" : nil))
       }
-      try #require(await runner.check(page))
+      try #require(await runner.check(page) == nil)
       await notifier.drain()
     }
     page = try #require(try store.page(page.id))

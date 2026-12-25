@@ -66,7 +66,7 @@ import TripwireTestSupport
   for _ in 0..<2000 where !loader.finished.contains(2) { await Task.yield() }
   #expect(loader.finished == [2])
   loader.waiting[0].resume()
-  #expect(await task.value)
+  #expect(await task.value == nil)
   // Completion order must not change sample order. Neither disputed line is accepted.
   #expect(effects.decisions.last?.diagnosticSample?.textLines == ["synthetic 2"])
   #expect(try store.page(page.id)?.baseline?.textLines == [])
@@ -85,7 +85,7 @@ import TripwireTestSupport
   let runner = CheckRunner(
     store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
-  #expect(await runner.check(page))
+  #expect(await runner.check(page) == nil)
   #expect(loader.calls == 2)
   #expect(try store.page(page.id)?.consecutiveFailures == 1)
   #expect(try store.page(page.id)?.failureKind == .network)
@@ -108,7 +108,7 @@ import TripwireTestSupport
   let runner = CheckRunner(
     store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
-  #expect(await runner.check(page))
+  #expect(await runner.check(page) == nil)
   #expect(try store.page(page.id)?.baseline == nil)
   #expect(effects.decisions.isEmpty)
 }
@@ -159,7 +159,7 @@ import TripwireTestSupport
     try await Task.sleep(for: .milliseconds(10))
   }
   #expect(loader.cancelled == 2)
-  _ = await task.value
+  #expect(await task.value == nil)
   #expect(try store.page(page.id)?.lastCheckAt == nil)
   #expect(effects.decisions.isEmpty)
   #expect(try store.noticeHeads().isEmpty)
@@ -207,7 +207,7 @@ import TripwireTestSupport
     let runner = CheckRunner(
       store: store, loader: loader, effects: effects, now: { time },
       reportFailure: { _ in Issue.record("Unexpected store error") })
-    #expect(await runner.check(page))
+    #expect(await runner.check(page) == nil)
     #expect(try store.page(page.id)?.baseline == page.baseline)
     #expect(effects.decisions.isEmpty)
   }
@@ -233,7 +233,7 @@ import TripwireTestSupport
   let effects = Effects()
   let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { time },
                            reportFailure: { Issue.record("\($0)") })
-  #expect(await runner.check(page))
+  #expect(await runner.check(page) == nil)
   let saved = try #require(try store.page(page.id))
   #expect(saved.lineRules.deliveryStopped == true && saved.lineRules.delivery == nil && saved.baseline == nil)
   #expect(effects.decisions.isEmpty)
@@ -256,7 +256,7 @@ import TripwireTestSupport
   let runner = CheckRunner(
     store: reader, loader: loader, effects: effects, now: { time },
     reportFailure: { failures.append($0) })
-  #expect(await !runner.check(page))
+  #expect(await runner.check(page) == .internalError)
   #expect(failures.count == 1)
   #expect(effects.decisions.isEmpty)
 }
@@ -282,24 +282,24 @@ import TripwireTestSupport
   let runner = CheckRunner(
     store: store, loader: loader, effects: effects, now: { time },
     reportFailure: { _ in Issue.record("Unexpected store error") })
-  #expect(await runner.check(page))
+  #expect(await runner.check(page) == nil)
   try store.requestCheckAfterSignIn(pageID: page.id, at: time)
-  #expect(await runner.check(try #require(try store.page(page.id))))
+  #expect(await runner.check(try #require(try store.page(page.id))) == nil)
   #expect(effects.decisions.last?.outcome == .pending)
   time.addTimeInterval(60)
-  #expect(await runner.check(try #require(try store.page(page.id))))
+  #expect(await runner.check(try #require(try store.page(page.id))) == nil)
   guard case .changed = effects.decisions.last?.outcome else {
     Issue.record("Expected confirmed change")
     return
   }
   try store.requestCheckAfterSignIn(pageID: page.id, at: time)
-  #expect(await runner.check(try #require(try store.page(page.id))))
+  #expect(await runner.check(try #require(try store.page(page.id))) == nil)
   #expect(effects.decisions.last?.outcome == .pending)
   var projected = changed
   projected.singleDocument = nil
   #expect(try store.page(page.id)?.openChange?.capture == projected)
   time.addTimeInterval(60)
-  #expect(await runner.check(try #require(try store.page(page.id))))
+  #expect(await runner.check(try #require(try store.page(page.id))) == nil)
   guard case .changeUpdated = effects.decisions.last?.outcome else {
     Issue.record("Expected existing change update")
     return
@@ -341,7 +341,7 @@ import TripwireTestSupport
       loader.second += 3
     })
   #expect(CheckRunner.defaultSecondLoadDelay == .seconds(3))
-  #expect(await runner.check(page))
+  #expect(await runner.check(page) == nil)
   #expect(pauses == [.seconds(3)])
   #expect(startedBeforePause == [1])
   #expect(loader.started == 2)
@@ -401,7 +401,7 @@ import TripwireTestSupport
       now: { now }, reportFailure: { Issue.record("\($0)") })
     let deferred = first == .obscured || second == .obscured
     let completed = await runner.check(before)
-    #expect(completed == !deferred)
+    #expect(completed == (deferred ? .obscured : nil))
     let after = try #require(try store.page(page.id))
     if deferred { #expect(after == before) }
     now.addTimeInterval(300)
@@ -448,7 +448,7 @@ func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
     }
     let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { now },
       reportFailure: { Issue.record("\($0)") })
-    #expect(await runner.check(page))
+    #expect(await runner.check(page) == nil)
     return try #require(try store.page(id))
   }
   let accepted = mode == .textDisappears ? "Target" : "Home"
@@ -489,7 +489,7 @@ func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
     })
     let runner = CheckRunner(store: reopened, loader: loader, effects: effects,
       now: { now }, reportFailure: { Issue.record("\($0)") })
-    #expect(await runner.check(current))
+    #expect(await runner.check(current) == nil)
     return try #require(try reopened.page(page.id))
   }
   _ = try await visit("Home", "Home")
@@ -551,7 +551,7 @@ func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
     })
     let runner = CheckRunner(store: writer, loader: loader, effects: Effects(), now: { now },
       reportFailure: { Issue.record("\($0)") })
-    #expect(await runner.check(page))
+    #expect(await runner.check(page) == nil)
     return try #require(try Store.open(db, mode: .readWriteExisting).page(page.id))
   }
   _ = try await visit(redirected, disagree: false)
@@ -594,7 +594,7 @@ func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
     let loader = ScriptedLoader([load, load])
     let runner = CheckRunner(store: reopened, loader: loader, effects: effects,
       now: { now }, reportFailure: { Issue.record("\($0)") })
-    #expect(await runner.check(current))
+    #expect(await runner.check(current) == nil)
     #expect(loader.policies == [policy, policy])
     return try #require(try reopened.page(page.id))
   }
@@ -656,7 +656,7 @@ func dismissedChangeRequiresFreshChecks(mode: WatchMode) async throws {
     loader.results = [pair, pair]
     let page = try #require(try store.page(watch.id))
     let completed = await runner.check(page)
-    #expect(completed && samples.isEmpty)
+    #expect(completed == nil && samples.isEmpty)
     return try #require(try store.page(watch.id))
   }
   _ = try await check(.member, before: [other], after: [original])

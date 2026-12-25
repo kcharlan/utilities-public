@@ -1,5 +1,30 @@
 import Foundation
+import Observation
 import TripwireCore
+
+/// Shared by the scheduler and check activity. A persisted request is not a new user action.
+@MainActor @Observable final class CheckBackoff {
+  struct Delay: Equatable {
+    let reason: CheckDeferral
+    let until: Date
+  }
+  fileprivate var delays: [Int64: Delay] = [:]
+  fileprivate var earliest: Date? { delays.values.map(\.until).min() }
+
+  func excluding(at date: Date) -> Set<Int64> {
+    Set(delays.compactMap { $0.value.until > date ? $0.key : nil })
+  }
+  func delay(for id: Int64, at date: Date) -> Delay? {
+    guard let delay = delays[id], delay.until > date else { return nil }
+    return delay
+  }
+  func retryIfObscured(_ id: Int64) {
+    if delays[id]?.reason == .obscured { delays[id] = nil }
+  }
+  func deferCheck(_ id: Int64, reason: CheckDeferral, until date: Date) {
+    delays[id] = Delay(reason: reason, until: date)
+  }
+}
 
 @MainActor final class CheckScheduler {
   /// How long the screen must stay available before checks resume, so windows are visible again
@@ -9,7 +34,7 @@ import TripwireCore
   typealias NextQuery = (Set<Int64>) throws -> Date?
   private let due: DueQuery
   private let next: NextQuery
-  private let check: (PageRecord) async -> Bool
+  private let check: (PageRecord) async -> CheckDeferral?
   private let now: () -> Date
   private let reportFailure: (String) -> Void
   private let waitOverride: ((Date?) async -> Void)?
@@ -19,11 +44,8 @@ import TripwireCore
   private var waiterID: UUID?
   private var timer: Task<Void, Never>?
   private var signal = false
-  private var backedOff: [Int64: Date] = [:]
-  func effectiveBackoff(at date: Date) -> Set<Int64> {
-    Set(backedOff.compactMap { $0.value > date ? $0.key : nil })
-  }
-  private let backoff: TimeInterval = 300
+  let backoff = CheckBackoff()
+  private let retryInterval: TimeInterval = 300
   private var suspended = false
   private var running = false
   private var resumeTask: Task<Void, Never>?
@@ -43,7 +65,7 @@ import TripwireCore
     store: Store, runner: CheckRunner, now: @escaping () -> Date = Date.init,
     reportFailure: @escaping (String) -> Void,
     due: DueQuery? = nil, next: NextQuery? = nil, wait: ((Date?) async -> Void)? = nil,
-    check: ((PageRecord) async -> Bool)? = nil, resumeDelay: Duration = CheckScheduler.defaultResumeDelay,
+    check: ((PageRecord) async -> CheckDeferral?)? = nil, resumeDelay: Duration = CheckScheduler.defaultResumeDelay,
     limit: (() -> Int)? = nil, memoryLevel: @escaping () -> MemoryLevel = { .normal },
     memoryRecheck: TimeInterval = CheckScheduler.defaultMemoryRecheck
   ) {
@@ -145,11 +167,13 @@ import TripwireCore
     let soon = now().addingTimeInterval(memoryRecheck)
     return min(date ?? soon, soon)
   }
-  private var unavailable: Set<Int64> { Set(backedOff.keys).union(checking.map(\.id)) }
-  private func finished(_ page: PageRecord, success: Bool) {
+  private var unavailable: Set<Int64> { Set(backoff.delays.keys).union(checking.map(\.id)) }
+  private func finished(_ page: PageRecord, deferral: CheckDeferral?) {
     tasks.removeValue(forKey: page.id)
     checking.removeAll { $0.id == page.id }
-    if !success, !Task.isCancelled { backedOff[page.id] = now().addingTimeInterval(backoff) }
+    if let deferral, !Task.isCancelled {
+      backoff.deferCheck(page.id, reason: deferral, until: now().addingTimeInterval(retryInterval))
+    }
     publish()
     kick()
   }
@@ -161,7 +185,7 @@ import TripwireCore
         await waitUntil(nil, idle: true)
         continue
       }
-      backedOff = backedOff.filter { $0.value > now() }
+      backoff.delays = backoff.delays.filter { $0.value.until > now() }
       do {
         while !Task.isCancelled, !suspended {
           let availableSlots = slots
@@ -170,17 +194,17 @@ import TripwireCore
           checking.append(page); nextWake = nil
           tasks[page.id] = Task { [weak self] in
             guard let self else { return }
-            guard !Task.isCancelled else { self.finished(page, success: true); return }
-            let success = await self.check(page)
-            self.finished(page, success: success)
+            guard !Task.isCancelled else { self.finished(page, deferral: nil); return }
+            let deferral = await self.check(page)
+            self.finished(page, deferral: deferral)
           }
           publish()
         }
         guard !Task.isCancelled else { break }
         if suspended { continue }
         if checking.isEmpty {
-          let date = try next(Set(backedOff.keys))
-          nextWake = [date, backedOff.values.min()].compactMap { $0 }.min()
+          let date = try next(Set(backoff.delays.keys))
+          nextWake = [date, backoff.earliest].compactMap { $0 }.min()
           publish()
           await waitUntil(recheck(nextWake), idle: true)
         } else {
@@ -189,13 +213,13 @@ import TripwireCore
           guard !Task.isCancelled else { break }
           if suspended { continue }
           if checking.count < availableSlots {
-            wake = [try next(unavailable), backedOff.values.min()].compactMap { $0 }.min()
+            wake = [try next(unavailable), backoff.earliest].compactMap { $0 }.min()
           }
           await waitUntil(recheck(wake), idle: false)
         }
       } catch {
         reportFailure(error.localizedDescription)
-        let retry = now().addingTimeInterval(backoff)
+        let retry = now().addingTimeInterval(retryInterval)
         if checking.isEmpty { nextWake = retry; publish() }
         await waitUntil(recheck(retry), idle: checking.isEmpty)
       }
