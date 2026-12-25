@@ -271,6 +271,13 @@ new_fixture() {
   cp -p -- "$REPO_UNDER_TEST/tools/deploy_telltale.mjs" "$REPO_UNDER_TEST/tools/deploy_tripwire.mjs" "$REPO_UNDER_TEST/tools/check_no_temp_leaks.sh" "$FIXTURE_REPO/tools/"
   cp -p -- "$REPO_UNDER_TEST/tools/transaction.mjs" "$REPO_UNDER_TEST/tools/macos_app_deployment.mjs" "$FIXTURE_REPO/tools/"
   local native_input
+  cp -p -- "$REPO_UNDER_TEST/tools/deploy_diskwear.mjs" "$FIXTURE_REPO/tools/"
+  for native_input in Package.swift Makefile Sources/synthetic.swift Packaging/{resolve_signing_identity.sh,icon.swift,inventory.zsh,package.zsh} Tests/{CoreTests,AppTests,CLITests}/synthetic.swift; do
+    write_synthetic_file "$FIXTURE_REPO/diskwear/$native_input" "invented Disk Wear $native_input"
+    chmod 644 "$FIXTURE_REPO/diskwear/$native_input"
+  done
+  mkdir -p "$FIXTURE_REPO/diskwear/Resources"
+  cp -p "$REPO_UNDER_TEST/diskwear/Resources/Info.plist" "$FIXTURE_REPO/diskwear/Resources/Info.plist"
   for native_input in Makefile src/main.c assets/MANIFEST tools/embed.pl vendor/yyjson/yyjson.c vendor/yyjson/yyjson.h vendor/zstd/zstd.h vendor/zstd/decompress/zstd_decompress.c; do
     write_synthetic_file "$FIXTURE_REPO/colophon/$native_input" "native $native_input"
     chmod 644 "$FIXTURE_REPO/colophon/$native_input"
@@ -391,6 +398,7 @@ new_fixture() {
   "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/anker-charge-monitor-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
   "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/telltale-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
   "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/tripwire-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
+  "$FIXTURE_NODE" "$REPO_UNDER_TEST/tools/tests/diskwear-deployment-fixture.mjs" "$FIXTURE_REPO" "$FIXTURE_HOME"
 
   local tracked_file
   for project in "${HOME_PROJECTS[@]}"; do
@@ -1819,6 +1827,7 @@ test_native_required_installers() {
     'tools/deploy_colophon.mjs|colophon native' \
     'tools/deploy_storage_monitor.mjs|storage_monitor' \
     'tools/deploy_brew_version.mjs|brew-version native' \
+    'tools/deploy_diskwear.mjs|diskwear native' \
     'tools/deploy_anker_charge_monitor.mjs|anker-charge-monitor native' \
     'tools/deploy_telltale.mjs|telltale native' \
     'tools/deploy_tripwire.mjs|tripwire native'; do
@@ -1843,6 +1852,7 @@ test_telltale_leak_checker_required() {
   assert_not_contains "$AUDIT_STDOUT" 'OK: telltale native deployment'
   assert_contains "$AUDIT_STDERR" 'tripwire native source inventory unverified'
   assert_not_contains "$AUDIT_STDOUT" 'OK: tripwire native deployment'
+  assert_contains "$AUDIT_STDERR" 'diskwear native source inventory unverified'
 }
 queue_case test_telltale_leak_checker_required
 
@@ -1852,7 +1862,7 @@ test_native_transaction_helper_required() {
   git -C "$FIXTURE_REPO" rm -q --cached tools/transaction.mjs
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'transaction helper removed from index'
-  for label in 'colophon native' 'storage_monitor' 'brew-version native' 'anker-charge-monitor native' 'telltale native' 'tripwire native'; do
+  for label in 'colophon native' 'storage_monitor' 'brew-version native' 'anker-charge-monitor native' 'telltale native' 'tripwire native' 'diskwear native'; do
     assert_contains "$AUDIT_STDERR" "$label source inventory unverified"
     assert_not_contains "$AUDIT_STDOUT" "OK: $label deployment"
   done
@@ -1976,6 +1986,25 @@ test_native_telltale_deployment() {
   done
 }
 queue_case test_native_telltale_deployment
+
+test_native_diskwear_deployment() {
+  new_fixture
+  snapshot_fixture "$FIXTURE_ROOT/before"
+  run_audit
+  snapshot_fixture "$FIXTURE_ROOT/after"
+  assert_status 0 "$AUDIT_STATUS" 'synthetic Disk Wear baseline'
+  assert_contains "$AUDIT_STDOUT" 'OK: diskwear native deployment'
+  cmp "$FIXTURE_ROOT/before" "$FIXTURE_ROOT/after" || fail 'Disk Wear audit wrote state'
+  rm "$FIXTURE_SCRIPTS/diskwear"
+  ln -s 'synthetic-foreign' "$FIXTURE_SCRIPTS/diskwear"
+  run_audit
+  assert_status 1 "$AUDIT_STATUS" 'Disk Wear link drift'
+  assert_contains "$AUDIT_STDERR" 'diskwear native deployment unverified'
+  git -C "$FIXTURE_REPO" rm -q --cached diskwear/Packaging/package.zsh
+  run_audit
+  assert_contains "$AUDIT_STDERR" 'diskwear native source inventory unverified'
+}
+queue_case test_native_diskwear_deployment
 
 test_native_tripwire_deployment() {
   local source response

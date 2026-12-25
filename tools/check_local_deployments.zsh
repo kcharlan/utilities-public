@@ -290,6 +290,8 @@ audited_scopes=(
   tools/deploy_telltale.mjs
   tripwire
   tools/deploy_tripwire.mjs
+  diskwear
+  tools/deploy_diskwear.mjs
   tools/macos_app_deployment.mjs
   tools/check_no_temp_leaks.sh
   colophon
@@ -702,6 +704,14 @@ audit_native_deployment telltale tools/deploy_telltale.mjs \
   telltale/Resources/Fonts/BarlowSemiCondensed-Regular.ttf telltale/Resources/Fonts/OFL.txt \
   telltale/tools/install.sh telltale/tools/resolve_signing_identity.sh \
   tools/deploy_telltale.mjs tools/deploy_brew_version.mjs tools/deployment_files.mjs tools/transaction.mjs tools/check_no_temp_leaks.sh tools/macos_app_deployment.mjs
+
+audit_native_deployment diskwear tools/deploy_diskwear.mjs \
+  diskwear-source-inventory diskwear 'diskwear native' \
+  'diskwear native deployment unverified (source, pair, link or receipt drift)' \
+  diskwear/Package.swift diskwear/Makefile diskwear/Resources/Info.plist \
+  diskwear/Packaging/icon.swift diskwear/Packaging/package.zsh diskwear/Packaging/inventory.zsh \
+  diskwear/Packaging/resolve_signing_identity.sh tools/check_no_temp_leaks.sh \
+  tools/deploy_diskwear.mjs tools/deploy_brew_version.mjs tools/deployment_files.mjs tools/transaction.mjs
 
 audit_native_deployment tripwire tools/deploy_tripwire.mjs \
   tripwire-source-inventory tripwire 'tripwire native' \

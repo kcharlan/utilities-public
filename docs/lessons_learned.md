@@ -1,5 +1,25 @@
 # Lessons learned
 
+## Validate Disk Wear backups with the readers that will use them
+
+SQLite integrity checks cannot tell whether the next capture can decode
+active event evidence. Exercise the same event readers before accepting
+a backup. Rebuild wear descriptions from immutable interval evidence,
+including qualifiers, and preserve superseded descriptions on refresh.
+Snapshot the local time zone for each operation and use calendar interval
+ends when a daylight saving change skips midnight. For chart controls,
+exercise the rendered button and check the evidence it reveals. A model
+selection alone can pass when the chart renders an inert annotation.
+
+## Reconcile both sides of a native exchange
+
+Disk Wear's rename helper can exit unsuccessfully after moving the pair.
+Compare both paths with the recorded identities even on a failed exit.
+Before reversing a move or removing staging, verify the identities and
+contents of both the live and displaced objects. A changed receipt or an
+extra file inside either directory must survive recovery. Report the paths
+and retain the backup when ownership becomes uncertain.
+
 ## Clip Tripwire’s document scroller only at the viewport
 
 In standards mode the root scrolling element can report a viewport-sized
@@ -309,6 +329,13 @@ moved slots and pages drifted apart; due-time ordering then dictated the run
 order. Anchor each effective interval to a shared cadence, choose the first
 boundary after completion, and order eligible due pages by sidebar position
 while placing already-checked pages behind waiting work.
+
+## 2026-12-24: Compare signed sibling paths after canonicalization
+
+Disk Wear's signed CLI reported a temporary executable under `/var` while
+Node returned `/private/var` for the same file. Validate the help response
+and absolute path, then compare both canonical paths. Exercise both spellings
+in the synthetic installer and check the signed products in private scratch.
 
 ## 2026-12-04: Receipts hash what the build uses, not the deployer
 
@@ -3428,3 +3455,12 @@ synthetic test, a buffered read larger than its prompt waited for more bytes
 while the shell waited for input. Blocking Swift workers also delayed other
 tests. Use the existing blocking executor, poll with a deadline and read the
 available bytes before checking that the shell is still running.
+
+## Keep Disk Wear's health, history and job results in context
+
+A passing SMART verdict can accompany a nonzero warning mask or higher-bit
+smartctl alerts. Check all three for both live and recorded values. Keep
+Overview activity on the active series when browsing older drives. Include
+every searchable value on collapsed rows so a match explains itself before
+export. Refresh the whole window after an operator attempt, including failed
+and pending attempts, because those outcomes can also change durable state.
