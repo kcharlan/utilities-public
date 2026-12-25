@@ -51,4 +51,5 @@ INSERT INTO events(id,series,instant,category,evidence) SELECT 'FAKE-GAP',active
 SQL
 csv=$("$cli" export csv --series all)
 breaks=$("$cli" export html --daily)
-PYTHONPATH=.. .venv/bin/python Tests/Browser/check.py "$csv" "$default" "$filtered" "$breaks"
+linked=$("$cli" export html --series all --intervals)
+PYTHONPATH=.. .venv/bin/python Tests/Browser/check.py "$csv" "$default" "$filtered" "$breaks" "$linked"

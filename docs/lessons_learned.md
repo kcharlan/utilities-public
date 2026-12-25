@@ -1,5 +1,13 @@
 # Lessons learned
 
+## Reconcile the link between date-only imports and timed readings
+
+Check totals across the transition as well as within each data source.
+The final imported day already owns its writes. Start the estimate at the
+next day boundary and stop at the first live timestamp. Test clipped weeks,
+mixed periods, a partial day, daylight saving time and corrected counters.
+Keep estimated rates out of measured totals and anomaly detection.
+
 ## Format chart ranges from their outer endpoints
 
 Combining already formatted intervals repeated interior timestamps and

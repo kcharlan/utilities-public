@@ -125,12 +125,14 @@ public struct Report: Encodable, Sendable {
 public struct ActivityPoint: Sendable {
   public let start, end, rate: Double
   public let legacy, gap: Bool
+  public internal(set) var estimated = false
   public let label: String
   let seconds: Double
   let baselineID, closingID: String?
 
   func continues(_ preceding: Self) -> Bool {
-    !legacy && !preceding.legacy && !gap && !preceding.gap && preceding.end == start
+    !legacy && !preceding.legacy && !estimated && !preceding.estimated
+      && !gap && !preceding.gap && preceding.end == start
       && baselineID == preceding.closingID
   }
 }
@@ -166,7 +168,13 @@ extension Report {
           if span.gap { flush() }
         } else {
           flush()
-          if span.kind == .legacy, let value = span.gbPerDay {
+          if let value = span.estimatedGBPerDay {
+            points.append(
+              ActivityPoint(
+                start: span.start, end: span.end, rate: value, legacy: false,
+                gap: span.gap, estimated: true, label: endpoints(span.start, span.end),
+                seconds: 0, baselineID: nil, closingID: nil))
+          } else if span.kind == .legacy, let value = span.gbPerDay {
             points.append(
               ActivityPoint(
                 start: span.start, end: span.end, rate: value, legacy: true,

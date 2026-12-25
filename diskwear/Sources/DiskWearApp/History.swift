@@ -114,7 +114,7 @@ struct Browser: View {
               VStack(alignment: .leading, spacing: 4) {
                 HStack {
                   Text(row.label)
-                  if row.estimatedImport != nil {
+                  if row.estimatedDelta || row.estimatedRate {
                     Text("Estimated").font(.callout.weight(.medium)).foregroundStyle(Color.copper)
                   } else if row.legacy != nil {
                     Text("Imported").font(.callout).foregroundStyle(.secondary)
@@ -124,15 +124,26 @@ struct Browser: View {
                   Text(row.displayRate.map { amount($0) } ?? "—")
                     .frame(width: 125, alignment: .trailing).foregroundStyle(Color.ocean)
                 }.monospacedDigit()
-                if let total = row.estimatedImport {
-                  Text("Writes spread across \(Int(total.days)) covered days")
+                if let linked = row.estimatedBridge {
+                  Group {
+                    if row.importedTotal != nil || row.measured != nil {
+                      Text("Since last import · \(linked.units) units at \(amount(linked.gbPerDay)) GB/day")
+                    } else {
+                      Text("From last import to first capture")
+                    }
+                    if let observed = row.observedGBPerDay {
+                      Text("Measured after first capture · \(amount(observed)) GB/day")
+                    }
+                  }.font(.callout).foregroundStyle(.secondary)
+                } else if let total = row.estimatedImport {
+                  Text(total.days == 1 ? "Writes spread across 1 covered day" : "Writes spread across \(Int(total.days)) covered days")
                     .font(.callout).foregroundStyle(.secondary)
                 }
-                if row.observedGBPerDay != nil, let imported = row.importedTotal {
+                if row.estimatedBridge == nil, row.observedGBPerDay != nil, let imported = row.importedTotal {
                   Text("Rate above is measured. Imports account for \(imported.units) units at \(amount(imported.gbPerDay)) GB/day.")
                     .font(.callout).foregroundStyle(.secondary)
                 }
-                if row.estimatedImport == nil && (!row.coverage.isEmpty || !row.note.isEmpty) {
+                if !row.estimatedDelta && (!row.coverage.isEmpty || !row.note.isEmpty) {
                   Text(([row.coverage.joined(separator: ", "), row.note]).filter { !$0.isEmpty }.joined(separator: " · "))
                     .font(.callout).foregroundStyle(.secondary)
                 }
@@ -171,6 +182,11 @@ struct RowDetails: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(row.collapsedIdentity).font(.caption).textSelection(.enabled)
+      if let linked = row.estimatedBridge {
+        Text("Estimated from the end of the final imported day to the first live reading.")
+        Text("This period’s share · \(linked.units) units · \(amount(linked.gbPerDay)) GB/day")
+        if row.estimatedImport == nil { Text(row.coverage.joined(separator: ", ")).foregroundStyle(.secondary) }
+      }
       if let estimate = row.estimatedImport {
         Text("Estimated import · \(estimate.units) units · \(amount(estimate.gbPerDay)) GB/day")
         Text("Includes whole imports plus the share of each crossing interval. Exact coverage follows.")
