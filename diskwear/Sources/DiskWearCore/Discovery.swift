@@ -72,7 +72,9 @@ struct Discovery {
     var DeviceIdentifier: String?
     var DeviceNode: String?
     var ParentWholeDisk: String?
+    var WholeDisk: Bool?
     var Whole: Bool?
+    var isWhole: Bool? { WholeDisk ?? Whole }
     var VirtualOrPhysical: String?
     var Virtual: Bool?
     var TotalSize: UInt64?
@@ -84,6 +86,7 @@ struct Discovery {
     let output = try run("/usr/sbin/diskutil", ["info", "-plist", id])
     guard output.status == 0, output.stderr.isEmpty,
       let record = try? PropertyListDecoder().decode(Info.self, from: output.stdout),
+      record.WholeDisk == nil || record.Whole == nil || record.WholeDisk == record.Whole,
       id == "/"
         || (record.DeviceIdentifier == id && (record.DeviceNode ?? "/dev/" + id) == "/dev/" + id)
     else { throw Fault("Invalid diskutil evidence.", tool: .diskutil, status: output.status) }
@@ -93,27 +96,27 @@ struct Discovery {
   func candidates() throws -> [String: UInt64] {
     let root = try info("/")
     guard root.Internal == true, let stores = root.APFSPhysicalStores, !stores.isEmpty else {
-      throw Fault("Cannot identify an internal APFS root.")
+      throw Fault("Cannot identify an internal APFS root.", tool: .diskutil, status: nil)
     }
     var result = [String: UInt64]()
     for reference in stores {
       let id = reference.identifier
       guard id.wholeMatch(of: /disk[0-9]+s[0-9]+/) != nil else {
-        throw Fault("Invalid store identifier.")
+        throw Fault("Invalid store identifier.", tool: .diskutil, status: nil)
       }
       let store = try info(id)
-      guard store.Internal != false, store.Whole != true,
+      guard store.Internal != false, store.isWhole != true,
         let parent = store.ParentWholeDisk, Self.whole(parent), id.hasPrefix(parent + "s")
-      else { throw Fault("Conflicting APFS store.") }
+      else { throw Fault("Conflicting APFS store.", tool: .diskutil, status: nil) }
       let disk = try info(parent)
-      guard disk.Internal == true, disk.Whole == true, disk.Virtual != true,
+      guard disk.Internal == true, disk.isWhole == true, disk.Virtual != true,
         ["physical", "unknown", "indeterminate", nil].contains(
           disk.VirtualOrPhysical?.lowercased()),
         let capacity = disk.TotalSize ?? disk.Size ?? disk.WholeDiskSize, capacity > 0,
         disk.WholeDiskSize == nil || disk.WholeDiskSize == capacity,
         disk.Size == nil || disk.Size == capacity,
         result[parent] == nil || result[parent] == capacity
-      else { throw Fault("Invalid physical parent disk.") }
+      else { throw Fault("Invalid physical parent disk.", tool: .diskutil, status: nil) }
       result[parent] = capacity
     }
     return result

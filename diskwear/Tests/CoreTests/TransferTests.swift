@@ -147,6 +147,30 @@ import Testing
     }
   }
 
+  @Test func pendingImportCanBecomeCompatible() throws {
+    try syntheticHome { a, _ in
+      let early = CaptureTests().collector(a, "FAKE", "5")
+      _ = try early.preserve(records, source: "FAKE", hash: hash) {}
+      _ = try early.capture()
+      let original = try #require(try early.pending())
+      #expect(original.linkableSeries == nil)
+      let later = CaptureTests().collector(a, "FAKE", "100")
+      _ = try later.capture()
+      let updated = try #require(try later.pending())
+      #expect(updated.linkableSeries != nil)
+      #expect(updated.event == original.event)
+      #expect(updated.linkToken != original.linkToken)
+      let store = try Store(a.database, write: false)
+      #expect(try store.scalar("SELECT count(*) FROM events WHERE category='device'") == "1")
+      #expect(throws: Fault.self) { try later.capture(confirming: original) }
+      // Rejecting the stale decision records a failure and advances the revision.
+      let refreshed = try #require(try later.pending())
+      #expect(refreshed.event == updated.event)
+      _ = try later.capture(confirming: refreshed, linkImport: true)
+      #expect(try later.history().rows.count == 3)
+    }
+  }
+
   @Test func liveHistoryAndIncompatibleJoin() throws {
     try syntheticHome { _, c in
       _ = try c.capture()

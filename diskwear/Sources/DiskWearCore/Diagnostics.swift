@@ -84,6 +84,10 @@ extension Collector {
         result["identity"] =
           active == nil ? "unbound" : active == observed.fingerprint ? "confirmed" : "changed"
       } catch { result["identity"] = "unconfirmed" }
+    } catch let fault as Fault where fault.tool == .diskutil {
+      result["SMART"] = "not checked"
+      result["startupDisk"] = "invalid disk metadata"
+      result["identity"] = "unconfirmed"
     } catch {
       result["SMART"] = "unavailable"
       result["identity"] = "unconfirmed"

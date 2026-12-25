@@ -22,7 +22,7 @@ public struct ReportEvent: Codable, Sendable, Identifiable, Equatable {
       let failure = try? JSONDecoder().decode(Evidence.Failure.self, from: Data(evidence.utf8))
     else { return evidence }
     return
-      "\(failure.mode?.rawValue.capitalized ?? "Collection") · \(failure.summary.cause) · Attempts \(failure.count)"
+      "\(failure.mode?.rawValue.capitalized ?? "Collection") · \(failure.summary.explanation) · Attempts \(failure.count)"
   }
 
   package var position: Date? {

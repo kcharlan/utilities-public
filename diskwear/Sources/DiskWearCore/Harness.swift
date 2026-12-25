@@ -7,10 +7,28 @@
       let url = URL(fileURLWithPath: directory)
       return Collector(
         access: Access(root: url.appending(path: "state")),
-        probe: { _ in
-          let data = try Data(contentsOf: url.appending(path: "synthetic.json"))
-          return try Discovery.decode(
-            Output(status: 0, stdout: data), id: "disk999", capacity: 12345)
+        probe: { settings in
+          try Discovery(
+            run: { path, arguments in
+              if path != "/usr/sbin/diskutil" {
+                return Output(status: 0, stdout: try Data(contentsOf: url.appending(path: "synthetic.json")))
+              }
+              let record: [String: Any]
+              switch arguments.last {
+              case "/":
+                record = ["Internal": true, "APFSPhysicalStores": [["APFSPhysicalStore": "disk999s1"]]]
+              case "disk999s1":
+                record = ["DeviceIdentifier": "disk999s1", "WholeDisk": false,
+                          "Internal": true, "ParentWholeDisk": "disk999"]
+              case "disk999":
+                record = ["DeviceIdentifier": "disk999", "WholeDisk": true,
+                          "Internal": true, "VirtualOrPhysical": "Unknown", "TotalSize": 12345]
+              default: throw Fault("Unexpected synthetic disk.")
+              }
+              return Output(status: 0, stdout: try PropertyListSerialization.data(
+                fromPropertyList: record, format: .binary, options: 0))
+            }, executable: { _ in true }
+          ).probe(settings)
         },
         now: {
           ProcessInfo.processInfo.environment["DISKWEAR_TEST_NOW"].flatMap(Double.init).map(

@@ -199,6 +199,20 @@ public struct ScheduleStatus: Encodable, Sendable {
   public var lastAttempt, lastSuccess, nextDue: Date?
   public var result, operatorResult: String?
   public var failures = [String: FailureSummary]()
+  package var displayClock: DateFormatter {
+    let clock = DateFormatter()
+    clock.locale = Locale(identifier: "en_US_POSIX")
+    clock.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+    clock.dateFormat = "yyyy-MM-dd HH:mm:ss z"
+    return clock
+  }
+  package var operatorSummary: String? {
+    guard let operatorResult else { return nil }
+    let fields = operatorResult.split(separator: " ", maxSplits: 1)
+    guard fields.count == 2, let date = try? Date(String(fields[0]), strategy: .iso8601)
+    else { return operatorResult }
+    return displayClock.string(from: date) + " " + fields[1]
+  }
   public var symbol: String {
     switch color {
     case .green: "checkmark.circle.fill"
@@ -210,6 +224,27 @@ public struct ScheduleStatus: Encodable, Sendable {
 }
 
 extension Collector {
+  private func confirmationMessage(for job: Schedule) throws -> String? {
+    try access.state(write: false) {
+      guard try access.schedule() == job else { throw changed }
+      try recovery.checkInspection()
+      guard try Access.validate(access.database) else { return nil }
+      try Store.standalone(access.database)
+      let db = try Store(access.database, write: false, allowPrevious: true)
+      if try db.scalar("SELECT id FROM pending") != nil {
+        return "Confirm the drive in Disk Wear"
+      }
+      let rebind = try db.scalar("PRAGMA user_version") == "2"
+        && db.scalar("SELECT rebind FROM metadata") == "1"
+      if try rebind || db.scalar("SELECT active FROM metadata") == nil
+        && db.scalar("SELECT id FROM series LIMIT 1") != nil
+      {
+        return "Capture and confirm the drive in Disk Wear"
+      }
+      return nil
+    }
+  }
+
   public func scheduleStatus() -> ScheduleStatus {
     var status = ScheduleStatus()
     do {
@@ -247,14 +282,19 @@ extension Collector {
       } else if job.active != nil && access.captureInProgress() {
         status.color = .green
         status.message = "Collecting"
+      } else if job.result == "Pending" && job.active == nil {
+        status.message = try confirmationMessage(for: job)
+          ?? "Last automatic collection needed confirmation"
       } else if job.active != nil || job.attempts > 0 || job.result == "Failed"
-        || job.result == "Pending" || job.result == "Interrupted"
+        || job.result == "Interrupted"
       {
         status.message = "Automatic collection failed"
       } else if job.missed {
         status.message = "Missed collection"
       } else if now().timeIntervalSince(job.next) > 900 {
         status.message = "Overdue"
+      } else if let message = try confirmationMessage(for: job) {
+        status.message = message
       } else if job.lastSuccess == nil {
         status.color = .yellow
         status.message = "Awaiting first success"

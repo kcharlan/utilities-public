@@ -19,6 +19,21 @@ import Testing
       now: { Date(timeIntervalSince1970: time) })
   }
 
+  @Test func startupMetadataFailureIsActionable() throws {
+    try temporary { access in
+      let c = Collector(access: access, probe: { _ in
+        throw Fault("Synthetic metadata error", tool: .diskutil, status: nil)
+      })
+      #expect(throws: Fault.self) { try c.capture() }
+      let failure = try #require(try c.latestFailure())
+      #expect(failure.cause == "invalidDiskMetadata")
+      #expect(failure.explanation == "Could not verify the startup disk")
+      let diagnosis = c.doctor()
+      #expect(diagnosis["SMART"] == "not checked")
+      #expect(diagnosis["startupDisk"] == "invalid disk metadata")
+    }
+  }
+
   @Test func replacementReturnReset() throws {
     try temporary { access in
       let first = collector(access)

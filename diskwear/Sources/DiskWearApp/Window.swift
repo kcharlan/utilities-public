@@ -190,7 +190,7 @@ struct Overview: View {
     VStack(alignment: .leading, spacing: 10) {
       Text(
         value.map { "\($0.model) · \(amount(Double($0.capacity)/1e9)) GB" }
-          ?? active.flatMap { model.history?.devices[$0] } ?? "No selected drive"
+          ?? active.flatMap { model.history?.devices[$0] } ?? "Startup disk"
       ).font(.title.weight(.medium))
       if let age, let health {
         HStack {
@@ -223,7 +223,7 @@ struct Overview: View {
       }
       if let failure = model.failure {
         Text(
-          "Manual capture failed \(Date(timeIntervalSince1970:failure.instant).formatted()) · \(failure.cause) · Attempts \(failure.count)"
+          "Manual capture failed \(Date(timeIntervalSince1970:failure.instant).formatted()) · \(failure.explanation) · Attempts \(failure.count)"
         )
       }
       if model.pending != nil {
