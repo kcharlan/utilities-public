@@ -85,6 +85,23 @@ enum CheckDeferral { case obscured, internalError }
 
   func check(_ page: PageRecord) async -> CheckDeferral? {
     defer { activity?.checkEnded(page: page) }
+    let result = await attempt(page)
+    guard result == .obscured, !Task.isCancelled else { return result }
+    // Give a window transition one normal load interval to finish. Restart
+    // the whole pair, including its timestamps and cookie evidence.
+    do {
+      if secondLoadDelay > .zero { try await pause(secondLoadDelay) }
+      guard !Task.isCancelled, try store.page(page.id)?.revision == page.revision else { return nil }
+    } catch is CancellationError {
+      return nil
+    } catch {
+      reportFailure(error.localizedDescription)
+      return .internalError
+    }
+    return await attempt(page)
+  }
+
+  private func attempt(_ page: PageRecord) async -> CheckDeferral? {
     do {
       let rows = try store.noise(pageID: page.id)
       var snapshot = page.snapshot(

@@ -1248,6 +1248,89 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   }
 }
 
+/// Exercise the real window server. Hiding the app must leave WebKit rendering
+/// while ordering out the capture window itself must still fail checkVisibility.
+@MainActor private func checkBackground(_ route: (String) -> URL, _ dataStore: WKWebsiteDataStore) async throws {
+  let url = route("/concurrent")
+  // AppKit normally moves a titled window back onto a display.
+  final class TestConsole: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+  }
+  let console = TestConsole(contentRect: NSRect(x: 70, y: 70, width: 160, height: 80),
+    styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+  console.isReleasedWhenClosed = false
+  console.alphaValue = 0
+  console.ignoresMouseEvents = true
+  console.orderFrontRegardless()
+  defer {
+    if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+    console.close()
+  }
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-background-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let timing = LoaderTiming(navigationTimeout: .seconds(5), tick: .milliseconds(300),
+    stableTicks: 3, settleLimit: .seconds(8))
+  enum Scenario: CaseIterable { case inactive, offscreen, minimizing, minimized, hiding, hidden, interrupted }
+  for scenario in Scenario.allCases {
+    if scenario == .offscreen {
+      let left = NSScreen.screens.map(\.frame.minX).min() ?? 0
+      console.setFrameOrigin(NSPoint(x: left - console.frame.width - 100, y: 70))
+    }
+    if scenario == .minimizing { console.center() }
+    var started = false
+    var safeWindows = true
+    var extractions = 0
+    let loader = PageLoader(dataStore: dataStore, timing: timing, evaluate: { view, script, callback in
+      guard let surface = view.window else { preconditionFailure("Detached WebKit view") }
+      safeWindows = safeWindows && !NSApp.isActive && !surface.isKeyWindow && surface.alphaValue == 0
+        && surface.ignoresMouseEvents && surface.level.rawValue > NSWindow.Level.normal.rawValue
+      if !started {
+        started = true
+        if scenario == .minimizing { console.miniaturize(nil) }
+        if scenario == .hiding { NSApp.hide(nil) }
+        if scenario == .interrupted { surface.orderOut(nil) }
+      }
+      if extraction(script) { extractions += 1 }
+      PageLoader.evaluateScript(view, script, callback)
+    })
+    let page = try store.addPage(name: "Synthetic \(scenario)", url: url, mode: .any,
+      phrase: nil, intervalSeconds: nil, at: Date())
+    let runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
+      reportFailure: { _ in preconditionFailure("Unexpected background check error") })
+    let deferral = await runner.check(page)
+    let state: Bool
+    switch scenario {
+    case .inactive: state = console.isVisible && !NSApp.isActive
+    case .offscreen: state = console.isVisible && !NSScreen.screens.contains { $0.frame.intersects(console.frame) }
+    case .minimizing, .minimized: state = console.isMiniaturized
+    case .hiding, .hidden, .interrupted: state = NSApp.isHidden && !console.isVisible
+    }
+    // One intact companion from the discarded pair, then both fresh loads.
+    guard state, safeWindows, deferral == nil, extractions >= (scenario == .interrupted ? 3 : 2),
+      let capture = try store.page(page.id)?.baseline,
+      capture.textLines.sorted() == ["io:fired", "raf:active", "visibility:visible"],
+      Set(capture.imageURLs) == Set([route("/fade.svg").absoluteString, route("/lazy.svg").absoluteString])
+    else {
+      throw NSError(domain: "Background \(scenario): state=\(state), safeWindows=\(safeWindows), extractions=\(extractions), deferred=\(String(describing: deferral))", code: 1)
+    }
+    print("Background \(scenario) passed: visible, animation, intersection and both images")
+  }
+  // Use the app's sampling cadence while hidden. A changing page must
+  // still time out, while a feed that grows only on scroll must settle.
+  let hidden = PageLoader(dataStore: dataStore, timing: LoaderTiming(settleLimit: .seconds(9)))
+  let top = scrollPolicy(.stayAtTop, .init(watch: "main"))
+  guard NSApp.isHidden,
+    case .loaded(let feed) = await hidden.load(route("/scroll-feed"), policy: top),
+    feed.quality == .complete, feed.textLines == ["Initial row"],
+    case .loaded(let ticker) = await hidden.load(route("/ticker"), policy: scrollPolicy(.stayAtTop, .init())),
+    ticker.quality == .incomplete, ticker.incompleteReason == "page did not settle",
+    NSApp.isHidden, !NSApp.isActive
+  else { throw NSError(domain: "Hidden Stay at top settling", code: 1) }
+  print("Background Stay at top passed: initial feed row captured, changing page rejected")
+}
+
 @MainActor func run() async throws {
   umask(0o077)
   let server = try FixtureServer()
@@ -1521,6 +1604,7 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   guard tokens.count == 2 else { throw NSError(domain: "paired loads shared a response", code: 1) }
   // Opening and closing a key window affects AppKit activation and WebKit timer throttling.
   // Exercise it after the capture-window-only timing cases.
+  try await checkBackground(url, dataStore)
   try await regionDone(server, port: port)
   try await reverseScrolling(url("/scroll-feed"), finite: false)
   try await reverseScrolling(url("/scroll-finite"), finite: true)

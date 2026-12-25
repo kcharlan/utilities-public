@@ -63,7 +63,9 @@ import TripwireCore
   try store.requestCheck(pageID: page.id, at: now)
   let capture = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString,
                                         rawText: "Synthetic", rawImages: []))
-  let loader = ScriptedLoader([.obscured, .obscured, .obscured, capture, capture, capture])
+  // The obsolete first pair stops immediately. The current watch gets one
+  // fresh pair before the five-minute delay and succeeds after it expires.
+  let loader = ScriptedLoader([.obscured, .obscured, .obscured, capture, capture, .obscured, capture, capture])
   loader.onLoad = {
     if loader.calls == 1 {
       do { try store.resetBaseline(pageID: page.id, at: now) }
@@ -80,7 +82,7 @@ import TripwireCore
     reportFailure: { Issue.record("\($0)") }, wait: { date in
       waits += 1
       if waits == 1 {
-        #expect(loader.calls == 4)
+        #expect(loader.calls == 6)
         #expect(effects.decisions.isEmpty)
         #expect(date == start.addingTimeInterval(300))
         now = start.addingTimeInterval(300)
@@ -91,7 +93,7 @@ import TripwireCore
   await scheduler.stopAndDrain()
   scheduler = nil
   #expect(waits == 2)
-  #expect(loader.calls == 6)
+  #expect(loader.calls == 8)
   #expect(effects.decisions.count == 1)
   #expect(try store.page(page.id)?.lastCheckAt == now)
 }
@@ -133,7 +135,8 @@ import TripwireCore
     #expect(loader.calls[second.url] == secondLoads)
     #expect(loader.calls[paused.url] == nil)
   }
-  await run(scheduler.kick, firstLoads: 2, secondLoads: 2)
+  // Each hidden check exhausts two pairs. A visible check needs just one.
+  await run(scheduler.kick, firstLoads: 4, secondLoads: 4)
   let interrupted = try #require(model.activity.interruption(for: first, now: Date()))
   #expect(interrupted.contains("Check interrupted"))
   #expect(interrupted.contains("capture window was hidden"))
@@ -141,23 +144,23 @@ import TripwireCore
   #expect(overview.warningPages.map(\.id) == [first.id, second.id])
   #expect(overview.noChangeHeadline == "No confirmed changes")
   #expect(overview.quietPages.map(\.id) == [paused.id])
-  await run({ model.check(first.id) }, firstLoads: 4, secondLoads: 2)
-  await run(scheduler.kick, firstLoads: 4, secondLoads: 2)
-  await run(model.checkAll, firstLoads: 6, secondLoads: 4)
+  await run({ model.check(first.id) }, firstLoads: 8, secondLoads: 4)
+  await run(scheduler.kick, firstLoads: 8, secondLoads: 4)
+  await run(model.checkAll, firstLoads: 12, secondLoads: 8)
   let editor = PageEditorView(model: model, page: first)
   var draft = PageDraft(name: "Renamed", address: first.url.absoluteString, mode: .any,
                         phrase: "", interval: nil, regions: rules)
-  await run({ #expect(editor.commit(draft)) }, firstLoads: 6, secondLoads: 4)
+  await run({ #expect(editor.commit(draft)) }, firstLoads: 12, secondLoads: 8)
   draft.regions = .init()
   // A stale editor cannot release the delay.
   #expect(!editor.commit(draft))
-  await run(scheduler.kick, firstLoads: 6, secondLoads: 4)
+  await run(scheduler.kick, firstLoads: 12, secondLoads: 8)
   let renamed = try #require(try model.store.page(first.id))
   await run({ #expect(PageEditorView(model: model, page: renamed).commit(draft)) },
-            firstLoads: 8, secondLoads: 4)
-  await run({ model.startFresh(second.id) }, firstLoads: 8, secondLoads: 6)
+            firstLoads: 16, secondLoads: 8)
+  await run({ model.startFresh(second.id) }, firstLoads: 16, secondLoads: 12)
   loader.hidden = false
-  await run(model.checkAll, firstLoads: 10, secondLoads: 8)
+  await run(model.checkAll, firstLoads: 18, secondLoads: 14)
   #expect(model.activity.interruption(for: first, now: Date()) == nil)
   #expect(OverviewView(model: model, now: Date()).warningPages.isEmpty)
   #expect(try model.store.page(first.id)?.baseline != nil)
@@ -166,17 +169,17 @@ import TripwireCore
   // The remaining active watch is due at the next hourly boundary.
   let later = try #require(try model.store.page(second.id)?.nextCheckAt)
   loader.hidden = true
-  await run({ model.check(first.id) }, firstLoads: 12, secondLoads: 8)
+  await run({ model.check(first.id) }, firstLoads: 22, secondLoads: 14)
   let retry = try #require(model.activity.visibilityRetry(for: first, now: Date()))
   #expect(retry < later)
   #expect(model.nextWake == retry)
-  await run({ model.pause(first) }, firstLoads: 12, secondLoads: 8)
+  await run({ model.pause(first) }, firstLoads: 22, secondLoads: 14)
   #expect(model.nextWake == later)
   let now = Date()
   #expect(CheckStatusLine(model: model, now: now).text == "Next check \(ActivityCopy.relative(later, now: now))")
   loader.hidden = false
   let suspended = try #require(try model.store.page(first.id))
-  await run({ model.pause(suspended) }, firstLoads: 14, secondLoads: 8)
+  await run({ model.pause(suspended) }, firstLoads: 24, secondLoads: 14)
   #expect(try model.store.page(first.id)?.paused == false)
   await scheduler.stopAndDrain()
 }

@@ -1,5 +1,14 @@
 # Lessons learned
 
+## Test background rendering separately from hiding the WebKit view
+
+Tripwire's console can be hidden while its transparent WebKit windows still
+need to render. Test both states with the window server and verify the saved
+text and images. Assert the actual console frame against every display since
+AppKit can move a titled test window back on screen. Keep a separate test
+that hides the capture window itself. Discard the entire interrupted pair
+and retry with fresh evidence so missing images cannot enter the baseline.
+
 ## Distinguish Finder folder preferences from Disk Wear release files
 
 Opening the installed folder in Finder can add a top-level `.DS_Store`
