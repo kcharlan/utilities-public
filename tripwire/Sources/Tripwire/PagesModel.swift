@@ -132,7 +132,13 @@ import TripwireCore
   func delete(_ id: Int64) {
     perform(pageIDs: [id]) { try store.deletePage(pageID: id); if selection == id { selection = nil } }
   }
-  func pause(_ page: PageRecord) { perform { try store.setPaused(!page.paused, pageID: page.id, at: now()) } }
+  func pause(_ page: PageRecord) {
+    perform {
+      try store.setPaused(!page.paused, pageID: page.id, at: now())
+      // A paused watch has no next check. Resuming requests a fresh one.
+      if !page.paused { activity.backoff.retryIfObscured(page.id) }
+    }
+  }
   func check(_ id: Int64) {
     perform {
       try store.requestCheck(pageID: id, at: now())

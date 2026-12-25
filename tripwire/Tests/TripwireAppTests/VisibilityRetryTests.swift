@@ -127,5 +127,21 @@ import TripwireCore
   #expect(OverviewView(model: model, now: Date()).warningPages.isEmpty)
   #expect(try model.store.page(first.id)?.baseline != nil)
   #expect(try model.store.page(second.id)?.baseline != nil)
+
+  // The remaining active watch is due at the next hourly boundary.
+  let later = try #require(try model.store.page(second.id)?.nextCheckAt)
+  loader.hidden = true
+  await run({ model.check(first.id) }, firstLoads: 12, secondLoads: 8)
+  let retry = try #require(model.activity.visibilityRetry(for: first, now: Date()))
+  #expect(retry < later)
+  #expect(model.nextWake == retry)
+  await run({ model.pause(first) }, firstLoads: 12, secondLoads: 8)
+  #expect(model.nextWake == later)
+  let now = Date()
+  #expect(CheckStatusLine(model: model, now: now).text == "Next check \(ActivityCopy.relative(later, now: now))")
+  loader.hidden = false
+  let suspended = try #require(try model.store.page(first.id))
+  await run({ model.pause(suspended) }, firstLoads: 14, secondLoads: 8)
+  #expect(try model.store.page(first.id)?.paused == false)
   await scheduler.stopAndDrain()
 }
