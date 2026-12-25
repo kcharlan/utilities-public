@@ -228,6 +228,34 @@ private final class WindowFixture {
       == ["Nov 3, 2024", "01:50:00 -04:00", "→ 01:10:00 -05:00"])
   }
 
+  @Test func renderWindowsLinkedEstimate() async throws {
+    let f = try WindowFixture()
+    let c = f.collector()
+    _ = try c.configure("general.period", "all")
+    let row = ImportedInterval(order: 1, start: "1999-12-01", end: "1999-12-05",
+      low: "96000000", high: "97000000", cells: "FAKE", results: "FAKE",
+      provenance: "FAKE", note: nil, wear: nil)
+    _ = try c.preserve([row], source: "FAKE", hash: String(repeating: "b", count: 64)) {}
+    _ = try c.capture()
+    _ = try c.capture(confirming: c.pending(), linkImport: true)
+    _ = try f.collector(seconds: 120).capture()
+    let model = Workspace(c)
+    await model.refresh()
+    model.navigate(.history)
+    model.filters.resolution = .weekly
+    await model.refresh()
+    let report = try #require(model.selected)
+    let points = try #require(model.historyPlot.points[report.scope])
+    try #require(points.count == 3)
+    let estimate = points[1]
+    #expect(estimate.estimated)
+    #expect(points[0].end == estimate.start && estimate.end == points[2].start)
+    #expect(PlotData.index(at: (estimate.start + estimate.end) / 2, in: points) == 1)
+    #expect(report.rows.filter { $0.estimatedBridge != nil }.count == 4)
+    #expect(report.rows.allSatisfy { $0.displayDelta != nil && $0.displayRate != nil })
+    try await render(model, "linked", width: 780, dark: true)
+  }
+
   @Test func renderWindowsGroupedReadout() async throws {
     let f = try WindowFixture()
     let c = f.collector()
@@ -400,7 +428,7 @@ private final class WindowFixture {
       host.layoutSubtreeIfNeeded()
     }
     var inspectedX: CGFloat?
-    if ["estimates", "weekly", "monthly"].contains(name) {
+    if ["estimates", "weekly", "monthly", "linked"].contains(name) {
       func findSurface(_ view: NSView) -> Scrubber.Surface? {
         if let surface = view as? Scrubber.Surface { return surface }
         for child in view.subviews {

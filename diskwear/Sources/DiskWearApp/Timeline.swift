@@ -197,7 +197,11 @@ struct Timeline: View {
           VStack(alignment: .trailing, spacing: 8) {
             let index = selected ?? (activity.count - 1)
             let point = activity[index]
-            Text(point.legacy ? "Imported span" : selected == nil ? "Latest rate" : "Selected rate")
+            if point.estimated {
+              Text("Estimated rate")
+            } else {
+              Text(point.legacy ? "Imported span" : selected == nil ? "Latest rate" : "Selected rate")
+            }
             Text(rate(point)).font(.title2.weight(.semibold))
               .foregroundStyle(selected == nil ? Color.ocean : Color.copper)
             let lines = point.readout(in: reportingCalendar.timeZone)
@@ -207,7 +211,7 @@ struct Timeline: View {
               }
             }
             .font(.callout).textSelection(.enabled).help(point.label)
-            if point.gap { Text("Gap in coverage").foregroundStyle(.orange) }
+            if point.gap && !point.estimated { Text("Gap in coverage").foregroundStyle(.orange) }
             if index > 0 {
               Text("Previous  " + rate(activity[index - 1])).font(.callout).foregroundStyle(.secondary)
             }
@@ -215,7 +219,7 @@ struct Timeline: View {
             .trailing)
         }
         Text(
-          "Dashed lines show imported intervals. Move over a line to inspect its full date range."
+          "Dashed lines show imports and estimates. Move over a line to inspect its date range."
         )
         .foregroundStyle(.secondary).font(.caption)
       }
@@ -331,8 +335,9 @@ struct Timeline: View {
           y: .value("Rate", point.rate / (unit == "TB" ? 1000 : 1))
         )
         .foregroundStyle(point.gap ? Color.orange : Color.ocean)
-        .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round, dash: point.legacy ? [5, 3] : []))
-        .accessibilityLabel((point.legacy ? "Imported " : "Measured ") + point.label)
+        .lineStyle(StrokeStyle(lineWidth: 3, lineCap: .round,
+          dash: point.legacy || point.estimated ? [5, 3] : []))
+        .accessibilityLabel((point.estimated ? "Estimated " : point.legacy ? "Imported " : "Measured ") + point.label)
         .accessibilityValue(rate(point) + " " + unit + " per day")
       }
       ForEach(events) { event in

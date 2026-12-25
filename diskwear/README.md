@@ -10,7 +10,7 @@ Probes run as the current user. No network or administrator prompt is involved.
 From the repository root run `make -C diskwear build` and `make -C diskwear test`.
 The suite uses synthetic disk metadata and SMART responses, temporary private homes,
 real SQLite, bounded child processes and debug CLI and app subprocesses.
-The shared temporary-file checker wraps each target. For the signed 0.1.4 pair,
+The shared temporary-file checker wraps each target. For the signed 0.1.5 pair,
 run `make -C diskwear signing-preflight release`. The default signing identity is
 `CodexBar Local`. Set `SIGN_IDENTITY` to the exact existing identity name or full
 40-hex fingerprint if the default is missing or ambiguous. Ad-hoc signing is
@@ -20,7 +20,7 @@ bundle version, CLI help and version, allowed inventory and lookup through a
 symlink. Run `zsh diskwear/Packaging/inventory.zsh diskwear/build/release`
 to repeat these checks without opening the app.
 
-Run `make -C diskwear snapshots` to inspect the twelve synthetic native window
+Run `make -C diskwear snapshots` to inspect the thirteen synthetic native window
 renders. Remove only the printed temporary directory after review. The full
 suite runs the same window checks without keeping screenshots.
 Use `make -C diskwear test-recovery` for the focused recovery and log suites plus
@@ -282,11 +282,10 @@ failures once when the series option is omitted or set to all.
 
 Each NVMe unit is 512,000 bytes. GB and TB use decimal powers. Measured GB/day
 uses the exact write delta over elapsed seconds scaled to 86,400 seconds.
-Calendar totals count only whole spans inside the query and period. A midnight
+Exact calendar totals count only whole spans inside the query and period. A midnight
 close can finish the previous period. **Unallocated** lists a crossing span
 once at its closing period or last intersecting period, with its full delta.
-A bridge from a date-only import has unknown duration. Equal instants also
-have no rate. **Partial**, **gap** and **unmeasured boundary** identify missing
+Equal instants have no rate. **Partial**, **gap** and **unmeasured boundary** identify missing
 coverage. **Unknown** means no eligible total. Legacy rates use inclusive days
 and retain the saved results. **Overlap** means days shared by legacy spans
 count once in the rate denominator.
@@ -298,15 +297,26 @@ between rounded cumulative shares at its boundaries. This preserves the
 original total even when the units do not divide evenly. The rate divides
 the imported units by the number of distinct covered days, including
 whole intervals in the same period. Days without coverage stay unknown.
-A row with live activity shows the measured rate first and lists the import
-rate separately. The delta combines the import estimate with complete
-measured spans. Live readings and the bridge are never prorated.
+A row with live activity and imports normally shows the measured rate first
+and lists the import rate separately. Live measurements are never prorated.
+
+When a drive is linked, the bridge to its first capture has an exact counter
+difference but no recorded start time. Disk Wear estimates it from the end
+of the last imported day through the first capture. Each full local day gets
+equal weight. The last day counts only up to the recorded time. The chart
+shows this estimate as a separate dashed line. A calendar row containing
+this estimate combines its share with any imported writes and complete live
+intervals, dividing by their combined covered days. The measured rate remains
+visible separately. With no positive time between those boundaries, the
+interval retains the counter difference without inventing a rate.
 
 The original interval and exact totals stay intact. JSON exposes the
 estimated import subtotal as `estimatedImport`. CSV keeps the exact columns
 and adds estimated import units, GB/day and covered days. The estimate
 already includes any whole imported intervals in the period, so do not add
-it to the legacy subtotal. The chart keeps the original dashed spans.
+it to the legacy subtotal. JSON reports the separate linked share as
+`estimatedBridge`. CSV includes estimated bridge units, GB/day and days.
+In raw and interval reports the bridge units refer to the original delta.
 
 Observed activity groups measured spans by closing time and weights by elapsed
 duration. Midnight belongs to the preceding day, so overnight activity can have

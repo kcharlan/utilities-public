@@ -16,6 +16,9 @@ with Path(sys.argv[1]).open(newline="", encoding="utf-8") as stream:
         ("0.614", "unknown"),
         ("1.229", "unknown"),
     ], rates
+    assert rows[1]["Estimated bridge units"] == "100"
+    assert rows[1]["Estimated bridge GB/day"] == "0.055"
+    assert rows[1]["Observed GB/day"] == "unknown"
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch()
@@ -51,6 +54,9 @@ with sync_playwright() as playwright:
                     assert page.locator("svg .legacy").is_visible()
                     assert "1968-01-01 → 1969-12-31" in body
                     assert "FAKE-SAVED" in body
+                elif index == 3:
+                    assert page.locator("svg .estimated").is_visible()
+                    assert "Estimated bridge" in body and "Estimated 0.055" in body
                 elif index == 2:
                     marks = page.locator("svg .measured")
                     assert marks.count() == 3

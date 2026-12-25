@@ -19,6 +19,16 @@ import Testing
       written: "100", instant: nil, wear: nil, original: nil)
     let span = try #require(try build([row], query, zone).first?.spans.first)
     #expect(span.allocated && span.end == w.end.timeIntervalSince1970)
+    #expect(try build([row], query, zone).first?.legacy?.days == 1)
+    let preceding = HistoryRow(
+      id: "FAKE", series: "FAKE", startBoundary: "A", endBoundary: "B",
+      startLabel: "2018-11-03", endLabel: "2018-11-03", low: "0", note: nil,
+      written: "100", instant: nil, wear: nil, original: nil)
+    let next = reading(1, w.end.timeIntervalSince1970 + 12 * 3600, 100, 250)
+    let linked = try build([preceding, next], query, zone)
+    #expect(linked.first?.displayDelta == "100")
+    #expect(linked.first?.estimatedBridge?.days == 1)
+    #expect(linked.first?.displayRate == UInt128(100).gb)
   }
 
   @Test func anomalyBoundsIdentifyBothSettings() throws {
@@ -151,6 +161,55 @@ import Testing
     }
   }
 
+  @Test func linkedImportFillsWeeksThroughFirstReadingOnly() throws {
+    let imported = HistoryRow(
+      id: "FAKE", series: "FAKE", startBoundary: "A", endBoundary: "B",
+      startLabel: "1999-12-27", endLabel: "2000-01-02", low: "0", note: nil,
+      written: "7", instant: nil, wear: nil, original: nil)
+    let first = try Date("2000-01-19T12:00:00Z", strategy: .iso8601).timeIntervalSince1970
+    let rows = [imported, reading(1, first, 7, 16508), reading(2, first + 3600, 16508, 16608)]
+    let weeks = try build(rows, ReportQuery(mode: .weekly))
+    #expect(weeks.map(\.displayDelta) == ["7", "7000", "7001", "2600"])
+    #expect(weeks.allSatisfy { $0.displayRate != nil && !$0.coverage.contains("unknown") })
+    #expect(weeks[1].observedGBPerDay == nil && weeks[1].displayRate == 0.512)
+    #expect(weeks[2].measured == nil && weeks[2].legacy == nil)
+    #expect(weeks.last?.measured?.units == "100")
+    #expect(weeks.last?.observedGBPerDay == UInt128(100).gb * 24)
+    #expect(weeks.last?.displayRate == UInt128(2600).gb / (2.5 + 1.0 / 24))
+    #expect(weeks.flatMap(\.spans).filter { $0.kind == .bridge }.count == 1)
+    let middle = try build(rows, ReportQuery(mode: .weekly, from: "2000-01-10", until: "2000-01-16"))
+    #expect(middle.map(\.displayDelta) == [weeks[2].displayDelta])
+    for mode in [Resolution.daily, .weekly, .monthly, .quarterly, .yearly] {
+      let result = try build(rows, ReportQuery(mode: mode))
+      #expect(result.compactMap { Int($0.displayDelta ?? "") }.reduce(0, +) == 16608)
+    }
+    let firstOnly = try build([imported, reading(1, first, 7, 16508)], ReportQuery(mode: .intervals))
+    #expect(firstOnly.last?.displayRate == UInt128(16501).gb / 16.5)
+    #expect(firstOnly.last?.observedGBPerDay == nil)
+    #expect(firstOnly.last?.displayDelta == "16501")
+  }
+
+  @Test func linkedImportUsesLocalDaysAndPreservesWideCounters() throws {
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    let imported = HistoryRow(
+      id: "FAKE", series: "FAKE", startBoundary: "A", endBoundary: "B",
+      startLabel: "2024-03-09", endLabel: "2024-03-09", low: "0", note: nil,
+      written: "0", instant: nil, wear: nil, original: nil)
+    let first = try Date("2024-03-11T16:00:00Z", strategy: .iso8601).timeIntervalSince1970
+    let live = HistoryRow(id: "1", series: "FAKE", startBoundary: nil, endBoundary: nil,
+      startLabel: nil, endLabel: nil, low: "0", note: nil, written: String(UInt128.max),
+      instant: first, wear: nil, original: nil)
+    let result = try build([imported, live], ReportQuery(mode: .daily), zone)
+    #expect(result.compactMap { $0.estimatedBridge?.days } == [1, 0.5])
+    #expect(result.compactMap { $0.estimatedBridge?.units } ==
+      [String(UInt128.max / 3 * 2), String(UInt128.max / 3)])
+    let midnight = try Date("2024-03-10T05:00:00Z", strategy: .iso8601).timeIntervalSince1970
+    let tied = try build([imported, reading(1, midnight, 0, 20)], ReportQuery(mode: .intervals), zone)
+    #expect(tied.last?.displayDelta == "20" && tied.last?.displayRate == nil)
+    let noLink = try build([reading(1, first, nil, 20)], ReportQuery(mode: .daily), zone)
+    #expect(noLink.first?.displayDelta == nil && noLink.first?.displayRate == nil)
+  }
+
   @Test func quarterLegacyUnionAndBridge() throws {
     try syntheticHome { a, _ in
       let c = Collector(
@@ -175,6 +234,15 @@ import Testing
       let bridge = try #require(report.rows.flatMap(\.spans).last)
       #expect(bridge.kind == .bridge && !bridge.allocated && bridge.gbPerDay == nil)
       #expect(bridge.deltaUnits == "60")
+      #expect(bridge.estimatedGBPerDay == UInt128(60).gb / 2)
+      #expect(report.rows.map(\.displayDelta) == ["60", "30"])
+      #expect(report.rows.map { $0.estimatedBridge?.units } == ["30", "30"])
+      let points = report.activity(series: q.series, limit: 1)
+      try #require(points.count == 3)
+      #expect(points[1].end == points[2].start && points[2].estimated)
+      #expect(points[2].end == 86400 && points[2].rate == UInt128(60).gb / 2)
+      #expect(report.html().contains("class=\"estimated\""))
+      #expect(report.csv().contains("Estimated bridge units"))
       #expect(report.html().contains("FAKE-OLD"))
       let boundary = try #require(bridge.baselineBoundary)
       try c.apply(
@@ -182,6 +250,8 @@ import Testing
       let linked = try c.report(ReportQuery(mode: .intervals)).selected(search: "bridge")
       #expect(linked.revisions.map(\.target) == [boundary])
       #expect(linked.rows.first?.deltaUnits == "58")
+      #expect(linked.rows.first?.estimatedBridge?.units == "58")
+      #expect(linked.rows.first?.description.contains("Estimated bridge") == true)
     }
   }
 

@@ -109,6 +109,7 @@ public struct Span: Encodable, Sendable {
   public let deltaUnits: String
   public let gb: Double
   public let gbPerDay: Double?
+  public internal(set) var estimatedGBPerDay: Double? = nil
   public let allocated, activity, gap: Bool
   public var seconds: Double? { kind == .measured ? end - start : nil }
 }
@@ -144,11 +145,25 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
   public let measured, legacy: Total?
   // Includes whole imports in this bin. Never add this to legacy a second time.
   public internal(set) var estimatedImport: Total? = nil
+  public internal(set) var estimatedBridge: Total? = nil
   public var importedTotal: Total? { estimatedImport ?? legacy }
-  public var displayRate: Double? { observedGBPerDay ?? importedTotal?.gbPerDay }
+  public var estimatedDelta: Bool {
+    reading == nil && (estimatedImport != nil || estimatedBridge != nil)
+  }
+  public var estimatedRate: Bool {
+    estimatedBridge != nil || (estimatedImport != nil && observedGBPerDay == nil)
+  }
+  public var displayRate: Double? {
+    if let bridge = estimatedBridge, let units = displayDelta.flatMap(UInt128.init) {
+      let days = bridge.days + (importedTotal?.days ?? 0) + (measured?.days ?? 0)
+      return days > 0 ? units.gb / days : nil
+    }
+    return observedGBPerDay ?? importedTotal?.gbPerDay
+  }
   public var displayDelta: String? {
-    guard let estimate = estimatedImport else { return deltaUnits }
-    return String((UInt128(measured?.units ?? "") ?? 0) + (UInt128(estimate.units) ?? 0))
+    guard estimatedDelta else { return deltaUnits }
+    let totals = [measured, importedTotal, estimatedBridge].compactMap { $0 }
+    return String(totals.compactMap { UInt128($0.units) }.reduce(0, +))
   }
   public let observedGBPerDay: Double?
   public let coverage: [String]
@@ -177,6 +192,10 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
       fields.append(importedTotal.units)
       if let rate = importedTotal.gbPerDay { fields.append(String(format: "%.3f", rate)) }
     }
+    if let bridge = estimatedBridge {
+      fields.append("Estimated bridge \(bridge.units) units")
+      if let rate = bridge.gbPerDay { fields.append(String(format: "%.3f", rate)) }
+    }
     return fields.joined(separator: " · ")
   }
   static func tie(_ a: Self, _ b: Self) -> Bool {
@@ -186,21 +205,43 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
   }
 }
 
+// Count dates rather than completed 24-hour clock cycles. On a day that
+// starts at 01:00, the following midnight is still one whole date later.
+private extension Calendar {
+  func dayDistance(from start: Date, to end: Date) -> Int {
+    ordinality(of: .day, in: .era, for: end)! - ordinality(of: .day, in: .era, for: start)!
+  }
+}
+
+// The last imported date is inclusive. Count the next days equally, then only
+// the fraction of the final local day before the first timed observation.
+private func calendarDays(from start: Date, to end: Date, in calendar: Calendar) -> Double {
+  guard end > start else { return 0 }
+  let day = calendar.dateInterval(of: .day, for: end)!
+  let whole = calendar.dayDistance(from: start, to: day.start)
+  return Double(whole) + end.timeIntervalSince(day.start) / day.duration
+}
+
 // Cumulative rounded shares telescope across adjacent bins, including clipped queries.
 // Divide first so the multiplier cannot overflow even for a UInt128.max counter.
 private struct ImportShare {
   let start, end: Date
   let units: UInt128
 
-  init(_ span: Span, interval: DateInterval, window: Window, days: Int) {
+  init(_ span: Span, interval: DateInterval, window: Window, days: Double) {
     let origin = Date(timeIntervalSince1970: span.start)
+    let finish = Date(timeIntervalSince1970: span.end)
     start = max(origin, interval.start, window.start)
-    end = min(Date(timeIntervalSince1970: span.end), interval.end, window.end)
-    let divisor = UInt128(days)
+    end = min(finish, interval.end, window.end)
+    // A bridge can end partway through a day. Microsecond ticks still leave
+    // room for the product of two remainders across the full calendar range.
+    let scale: UInt128 = span.kind == .bridge ? 86_400_000_000 : 1
+    let divisor = max(1, UInt128((days * Double(scale)).rounded()))
     let delta = span.reading.delta
     func cumulative(_ date: Date) -> UInt128 {
-      let count = window.calendar.dateComponents([.day], from: origin, to: date).day!
-      let n = UInt128(min(days, max(0, count)))
+      if date >= finish { return delta }
+      let count = window.calendar.dayDistance(from: origin, to: date)
+      let n = min(divisor, UInt128(max(0, count)) * scale)
       return delta / divisor * n + (delta % divisor * n + divisor / 2) / divisor
     }
     units = cumulative(end) - cumulative(start)
@@ -212,6 +253,7 @@ private struct Bin {
   var spans = [Span]()
   var crossing = false
   var shares = [ImportShare]()
+  var bridge: ImportShare?
   func row(_ w: Window, _ series: String) throws -> ReportRow {
     let measured = spans.filter { $0.allocated && $0.kind == .measured }
     let legacy = spans.filter { $0.allocated && $0.kind == .legacy }
@@ -221,7 +263,7 @@ private struct Bin {
     }
     var flags = [String]()
     if crossing { flags.append("unallocated") }
-    if spans.contains(where: { $0.gap || $0.seconds == 0 || $0.kind == .bridge }) {
+    if spans.contains(where: { $0.gap || $0.seconds == 0 }) {
       flags.append("gap")
     }
     func coveredDays(_ ranges: [(Date, Date)]) -> Double {
@@ -231,7 +273,7 @@ private struct Bin {
         let lower = max(last ?? start, start)
         if lower > start && !flags.contains("overlap") { flags.append("overlap") }
         if lower < end {
-          days += w.calendar.dateComponents([.day], from: lower, to: end).day!
+          days += w.calendar.dayDistance(from: lower, to: end)
         }
         last = max(last ?? end, end)
       }
@@ -249,6 +291,13 @@ private struct Bin {
     var edge = interval.start.timeIntervalSince1970
     var contained = spans.filter(\.allocated).map { ($0.start, $0.end) }
     contained += shares.map { ($0.start.timeIntervalSince1970, $0.end.timeIntervalSince1970) }
+    var linked: Total?
+    if let bridge {
+      linked = try Total(deltas: [bridge.units],
+        days: calendarDays(from: bridge.start, to: bridge.end, in: w.calendar))
+      contained.append((bridge.start.timeIntervalSince1970, bridge.end.timeIntervalSince1970))
+      flags.append("estimated bridge")
+    }
     contained.sort { $0.0 < $1.0 }
     var gap = false
     for (start, end) in contained {
@@ -273,7 +322,7 @@ private struct Bin {
       precision: w.query.mode.rawValue, time: interval.start.timeIntervalSince1970, reading: nil,
       spans: spans,
       measured: sum(measured), legacy: legacy.isEmpty ? nil : Total(legacy, days: days),
-      estimatedImport: estimate,
+      estimatedImport: estimate, estimatedBridge: linked,
       observedGBPerDay: sum(observed)?.gbPerDay, coverage: flags)
   }
 }
@@ -297,14 +346,14 @@ struct SeriesReport {
     formatter.timeZone = c.timeZone
     for r in rows {
       let date = w.date(r)
-      defer {
-        prior = r
-        previous = date
-      }
       let legacy = r.instant == nil
       let close = legacy ? date : w.close(date)
       let end = legacy ? c.dateInterval(of: .day, for: date)!.end : date
-      let start = r.startLabel.map { Window.day($0, c) } ?? previous ?? date
+      defer {
+        prior = r
+        previous = end
+      }
+      let start = r.startLabel.map { Window.day($0, c) } ?? min(previous ?? date, date)
       let kind: Span.Kind = legacy ? .legacy : prior?.endLabel != nil ? .bridge : .measured
       let duration = end.timeIntervalSince(start)
       let overlaps = duration > 0 ? start < w.end && end > w.start : w.contains(date)
@@ -316,13 +365,21 @@ struct SeriesReport {
         bins[bin.start] = bins[bin.start] ?? Bin(interval: bin)
       }
       var spans = [Span]()
+      var linked: Total?
       if r.low != nil {
-        let days = legacy ? Double(r.inclusiveDays!) : duration / 86400
+        let days: Double
+        switch kind {
+        case .legacy: days = Double(r.inclusiveDays!)
+        case .measured: days = duration / 86400
+        case .bridge:
+          days = calendarDays(from: start, to: end, in: c)
+          if days > 0 { linked = try Total(deltas: [r.delta], days: days) }
+        }
         let allocated =
           kind != .bridge && start >= w.start && end <= w.end
           && (!grouped || (start >= bin.start && end <= bin.end))
         let i = breaks.partitioningAfter(start)
-        let gap = kind == .bridge || (i < breaks.count && breaks[i] <= end)
+        let gap = (kind == .bridge && linked == nil) || (i < breaks.count && breaks[i] <= end)
         let span = Span(
           kind: kind, baselineID: legacy ? r.startBoundary : prior?.id,
           baselineBoundary: kind == .bridge ? prior?.endBoundary : nil, reading: r,
@@ -330,6 +387,7 @@ struct SeriesReport {
           startLabel: r.startLabel ?? prior?.endLabel, endLabel: r.endLabel,
           deltaUnits: String(r.delta), gb: r.delta.gb,
           gbPerDay: kind != .bridge && days > 0 ? r.delta.gb / days : nil,
+          estimatedGBPerDay: linked?.gbPerDay,
           allocated: allocated, activity: kind == .measured && date > w.start && date <= w.end,
           gap: gap)
         spans.append(span)
@@ -338,10 +396,15 @@ struct SeriesReport {
           if !allocated {
             var cursor = mode.bin(max(start, w.start), c)
             while cursor.start <= bin.start {
-              bins[cursor.start, default: Bin(interval: cursor)].crossing = true
-              if legacy {
-                bins[cursor.start]?.shares.append(
-                  ImportShare(span, interval: cursor, window: w, days: Int(days)))
+              if linked != nil {
+                bins[cursor.start, default: Bin(interval: cursor)].bridge =
+                  ImportShare(span, interval: cursor, window: w, days: days)
+              } else {
+                bins[cursor.start, default: Bin(interval: cursor)].crossing = true
+                if legacy {
+                  bins[cursor.start]?.shares.append(
+                    ImportShare(span, interval: cursor, window: w, days: days))
+                }
               }
               cursor = mode.bin(cursor.end, c)
             }
@@ -352,14 +415,16 @@ struct SeriesReport {
       let span = spans.first
       let label = r.endLabel ?? formatter.string(from: date)
       var flags = [span?.kind.rawValue ?? "baseline"]
-      if span?.allocated == false { flags.append("unallocated") }
+      if linked != nil { flags.append("estimated") }
+      else if span?.allocated == false { flags.append("unallocated") }
       if span?.gap == true || span?.seconds == 0 { flags.append("gap") }
       result.append(
         ReportRow(
           id: r.id, series: series, label: label, zone: c.timeZone.identifier,
           precision: legacy ? "date" : "instant", time: date.timeIntervalSince1970, reading: r,
           spans: spans,
-          measured: nil, legacy: nil, observedGBPerDay: span?.gbPerDay, coverage: flags))
+          measured: nil, legacy: nil, estimatedBridge: linked,
+          observedGBPerDay: span?.gbPerDay, coverage: flags))
     }
     if let first = bins.keys.min(), let last = bins.keys.max() {
       var at = first
