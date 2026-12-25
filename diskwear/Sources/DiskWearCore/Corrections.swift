@@ -49,7 +49,7 @@ public struct HistoryRow: Codable, Equatable, Sendable {
     return days + 1
   }
 
-  static func label(_ time: Double, in zone: TimeZone) -> String {
+  package static func label(_ time: Double, in zone: TimeZone) -> String {
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = zone
     let parts = calendar.dateComponents(
@@ -59,6 +59,7 @@ public struct HistoryRow: Codable, Equatable, Sendable {
 }
 
 public struct HistorySnapshot: Codable, Sendable {
+  package var devices = [String: String]()
   public let stamp: [String?]
   public let rows: [HistoryRow]
   public let revisions: [Revision]
@@ -237,9 +238,22 @@ extension Collector {
       }
       let targets = Set(
         rows.flatMap { [$0.id, $0.startBoundary, $0.endBoundary].compactMap { $0 } })
-      return HistorySnapshot(
+      var result = HistorySnapshot(
         stamp: stamp, rows: rows,
         revisions: try db.revisions().filter { targets.contains($0.target) })
+      for row in try db.rows(
+        "SELECT s.id,d.model,d.capacity FROM series s LEFT JOIN devices d ON d.id=s.device")
+      {
+        if let id = row[0], requested == "all" || requested == id {
+          if let name = row[1], let size = row[2].flatMap(UInt64.init) {
+            result.devices[id] =
+              "\(name) · \((Double(size)/1e9).formatted(.number.precision(.fractionLength(0...2)))) GB"
+          } else {
+            result.devices[id] = "Unbound import"
+          }
+        }
+      }
+      return result
     }
   }
 

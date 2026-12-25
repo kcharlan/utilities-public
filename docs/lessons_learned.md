@@ -3428,3 +3428,12 @@ synthetic test, a buffered read larger than its prompt waited for more bytes
 while the shell waited for input. Blocking Swift workers also delayed other
 tests. Use the existing blocking executor, poll with a deadline and read the
 available bytes before checking that the shell is still running.
+
+## Keep Disk Wear's health, history and job results in context
+
+A passing SMART verdict can accompany a nonzero warning mask or higher-bit
+smartctl alerts. Check all three for both live and recorded values. Keep
+Overview activity on the active series when browsing older drives. Include
+every searchable value on collapsed rows so a match explains itself before
+export. Refresh the whole window after an operator attempt, including failed
+and pending attempts, because those outcomes can also change durable state.

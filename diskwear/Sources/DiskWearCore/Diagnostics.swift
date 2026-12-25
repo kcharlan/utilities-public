@@ -126,7 +126,7 @@ extension Collector {
           try archive.add("doctor.json", encoder.encode(report))
           let prefs = try access.settings()
           var settings = prefs.policy.effective(now()).filter {
-            $0.key != "backup.location"
+            !["backup.location", "collection.device", "collection.smartctl"].contains($0.key)
           }
           settings["collection.catchUp"] = String(prefs.catchUp)
           try archive.add("settings.json", encoder.encode(settings))

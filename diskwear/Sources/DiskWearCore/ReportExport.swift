@@ -24,7 +24,7 @@ extension Span {
     let b = endLabel ?? format.string(from: Date(timeIntervalSince1970: end))
     return a + " → " + b
   }
-  func detail(_ format: ISO8601DateFormatter) -> String {
+  package func detail(_ format: ISO8601DateFormatter) -> String {
     let saved = reading.original.map { " · saved \($0.results)" } ?? ""
     return
       "\(kind.rawValue) \(endpoints(format)) · \(deltaUnits) units · \(rate(gb)) GB · \(rate(gbPerDay)) GB/day"
@@ -52,7 +52,7 @@ extension ReportRow {
 }
 
 extension Report {
-  var formatter: ISO8601DateFormatter {
+  package var formatter: ISO8601DateFormatter {
     let formatter = ISO8601DateFormatter()
     formatter.timeZone = TimeZone(identifier: zone)
     return formatter

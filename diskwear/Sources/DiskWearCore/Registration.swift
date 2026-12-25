@@ -25,6 +25,8 @@ struct AppIdentity: Codable, Equatable, Sendable {
       isApp
       ? Bundle.main.bundleURL : caller.deletingLastPathComponent().appending(path: "Disk Wear.app")
     guard let bundle = Bundle(url: url), bundle.bundleIdentifier == "local.diskwear.app",
+      bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+        == diskWearVersion,
       let exe = bundle.executableURL, exe.path == exe.resolvingSymlinksInPath().path,
       exe.deletingLastPathComponent().path == url.appending(path: "Contents/MacOS").path,
       !isApp || caller == exe, FileManager.default.isExecutableFile(atPath: exe.path)

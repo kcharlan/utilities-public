@@ -47,7 +47,7 @@ This applies the global test rule (full suite, every category) to a monorepo:
 - Don't commit or open a PR with known test failures.
 
 ## Repo Shape (High-Level)
-- Native macOS: `brew_version` (Swift CLI and menu bar app; deliberate exception to UI Shapes), `anker_charge_monitor` and `telltale` (Swift menu bar apps), `tripwire` (Swift Dock app), and `colophon` (C command-line tool that writes a built page).
+- Native macOS: `brew_version` (Swift CLI and menu bar app; deliberate exception to UI Shapes), `anker_charge_monitor` and `telltale` (Swift menu bar apps), `tripwire` (Swift Dock app), `diskwear` (Swift Dock app and CLI), and `colophon` (C command-line tool that writes a built page).
 - Python/CLI/local web tools: `tax2`, `data_format_converter`, `transcription`, `mls-tracker`, `apple-health-extract`, `md-json`, `doc_linearizer`, `div_conv`, etc.
 - Browser-first single-file apps: `web_games/gorilla`, `web_games/multibody_sim`, `web_games/rps_screen`, plus HTML calculators under `Calculation tools`.
 - Multi-file offline game: `web_games/the_last_legionary` (committed bundle and local assets).
@@ -93,6 +93,10 @@ Project-specific validation commands, applied with the Testing Scope above. A co
 - `anker_charge_monitor` (native app; see its README):
   - `make -C anker_charge_monitor test` (all Swift tests, scanner regressions, release/install checks, the maintained snapshot/runtime gate and the shared temp-leak checker's self-test), under `tools/check_no_temp_leaks.sh` as for Brew Version. `make -C anker_charge_monitor snapshots` runs its builder under `--sweep-only`; the printed home is the only entry it may leave.
   - Deployment changes, including to `tools/macos_app_deployment.mjs` or the app build inputs, require all Static deployment/fleet audit tooling commands below, including the app installer lifecycle suite and complete Market Atlas suites when the fleet child runner changes. Real vault/cloud, GUI and launch-at-login acceptance remain separately authorized live checks.
+- `diskwear` (native app and CLI, see [Disk Wear](diskwear/README.md#build-and-test)):
+  - `make -C diskwear test` runs the Swift, CLI, schedule, recovery, isolated transfer and offline Chromium suites including native window checks. Prepare its own browser venv as documented. Keep test data synthetic.
+  - `make -C diskwear snapshots` renders nine private light, dark, narrow, empty, failure and populated scenes. Inspect each PNG and remove the printed directory.
+  - `make -C diskwear signing-preflight release` verifies both signed products, their versions, inventory, help and sibling lookup. The transfer utility is separate. Do not access live drives, workbooks, history, schedules or notifications for tests.
 - `tripwire` (native app; see its README):
   - `make -C tripwire test` runs the complete Swift and synthetic release-check suite under the shared temp-leak checker.
   - `make -C tripwire release` builds and strictly verifies the signed bundle. `make -C tripwire snapshots` renders the maintained synthetic scenes in private temporary space; inspect each image and remove the printed directory.

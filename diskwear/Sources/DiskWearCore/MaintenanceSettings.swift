@@ -1,12 +1,21 @@
 import Foundation
 
 enum SettingRule: Sendable {
+  case choice([String])
+  case device, executable
   case boolean, positive, retention, frequency, location, warning, level, high, low, minimum
   func accepts(_ value: String) -> Bool {
     switch self {
+    case .choice(let options): return options.contains(value)
+    case .device: return value == "auto" || Discovery.whole(value)
+    case .executable: return value == "auto" || (value.hasPrefix("/") && !value.utf8.contains(0))
     case .high, .low, .minimum:
       guard let n = Double(value), n.isFinite else { return false }
-      return self == .high ? n > 1 : self == .low ? n > 0 && n < 1 : n >= 0
+      switch self {
+      case .high: return n > 1
+      case .low: return n > 0 && n < 1
+      default: return n >= 0
+      }
     case .boolean: return ["true", "false"].contains(value)
     case .positive:
       return Int(value).map { $0 > 0 && $0 <= Int.max / 1_048_576 && String($0) == value } ?? false
@@ -22,6 +31,11 @@ enum SettingRule: Sendable {
 struct MaintenanceSettings: Codable, Equatable, Sendable {
   static let levels = ["error", "warning", "info", "debug", "trace"]
   static let registry: [String: (SettingRule, String)] = [
+    "general.start": (.choice(["overview", "history"]), "overview"),
+    "general.appearance": (.choice(["system", "light", "dark"]), "system"),
+    "general.period": (.choice(["7d", "30d", "90d", "1y", "5y", "all"]), "1y"),
+    "general.units": (.choice(["GB", "TB"]), "GB"),
+    "collection.device": (.device, "auto"), "collection.smartctl": (.executable, "auto"),
     "collection.catchUp": (.boolean, "true"),
     "notifications.wear": (.boolean, "true"), "notifications.warning": (.boolean, "true"),
     "notifications.media": (.boolean, "true"), "notifications.failure": (.boolean, "true"),
@@ -66,6 +80,16 @@ struct MaintenanceSettings: Codable, Equatable, Sendable {
 }
 
 extension Collector {
+  public var stateDirectory: URL { access.root }
+  public static func options(_ key: String) -> [String] {
+    switch MaintenanceSettings.registry[key]?.0 {
+    case .choice(let choices): return choices
+    case .frequency: return ["daily", "weekly"]
+    case .boolean: return ["true", "false"]
+    case .level: return MaintenanceSettings.levels
+    default: return []
+    }
+  }
   public static var maintenanceKeys: [String] { MaintenanceSettings.registry.keys.sorted() }
   public static func validSetting(_ key: String, _ value: String, hours: Int?) -> Bool {
     guard MaintenanceSettings.registry[key]?.0.accepts(value) == true else { return false }
@@ -80,11 +104,29 @@ extension Collector {
       let settings = try access.settings()
       var values = settings.policy.effective(now())
       values["collection.catchUp"] = String(settings.catchUp)
+      values["collection.smartctl"] = settings.smartctl
+      values["collection.device"] = settings.device
       return values
     }
   }
   public func configure(_ key: String, _ value: String, hours: Int? = nil) throws -> String {
     guard Self.validSetting(key, value, hours: hours) else { throw Fault("Invalid setting.") }
+    let checked: Settings?
+    if key == "collection.device" && value != "auto" {
+      var candidate = try access.state(write: false) { try access.settings() }
+      checked = candidate
+      candidate.device = value
+      guard try probe(candidate).observation.disk == value else {
+        throw Fault("Unknown root disk.")
+      }
+    } else {
+      checked = nil
+    }
+    if key == "collection.smartctl", value != "auto",
+      !FileManager.default.isExecutableFile(atPath: value)
+    {
+      throw Fault("Choose an executable smartctl path.")
+    }
     if key == "logging.totalMiB" || key == "logging.fileMiB" || key.hasPrefix("anomaly.") {
       try access.state(write: false) {
         var policy = try access.settings().policy
@@ -97,6 +139,7 @@ extension Collector {
         let service = recovery
         try service.resume()
         var settings = try access.settings()
+        if let checked, checked != settings { throw changed }
         var policy = settings.policy
         var result = "\(key) = \(value)"
         if key == "logging.level" {
@@ -130,7 +173,11 @@ extension Collector {
           result += "\nPrevious root is unmanaged: \(old.path)"
           policy.rootToken = UUID()
         }
-        if key == "collection.catchUp" {
+        if key == "collection.smartctl" {
+          settings.smartctl = value
+        } else if key == "collection.device" {
+          settings.device = value
+        } else if key == "collection.catchUp" {
           settings.catchUp = value == "true"
         } else {
           policy.values[key] = value

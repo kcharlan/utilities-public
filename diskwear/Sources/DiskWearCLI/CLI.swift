@@ -4,6 +4,7 @@ import Foundation
 public enum CLI {
   public static let usage = """
     Usage: diskwear [status [--json]]
+           diskwear open
            diskwear capture [--note TEXT]
     \(reportUsage)
            diskwear --version | --help
@@ -25,10 +26,16 @@ public enum CLI {
       FileHandle.standardError.write(Data((message + "\n").utf8))
       return code
     }
-    if [["--help"], ["status", "--help"], ["capture", "--help"], ["history", "--help"]].contains(
+    if [
+      ["--help"], ["open", "--help"], ["status", "--help"], ["capture", "--help"],
+      ["history", "--help"],
+    ].contains(
       args)
     {
       print(usage)
+      if args == ["open", "--help"], let path = try? Command.pairedExecutable() {
+        print("Signed application executable: \(path)")
+      }
       return 0
     }
     if args == ["--version"] {
@@ -36,6 +43,10 @@ public enum CLI {
       return 0
     }
     do {
+      if args == ["open"] {
+        try Command.openApp()
+        return 0
+      }
       if args.first == "schedule" {
         let code = try schedule(Array(args.dropFirst()))
         return code == 2 ? error(jobUsage, code: 2) : code

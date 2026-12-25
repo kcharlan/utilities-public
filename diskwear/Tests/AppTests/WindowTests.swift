@@ -1,0 +1,313 @@
+import AppKit
+import SwiftUI
+import Testing
+
+@testable import DiskWearApp
+@testable import DiskWearCore
+
+private final class WindowFixture {
+  let root = FileManager.default.temporaryDirectory.appending(path: "diskwear-window-\(UUID())")
+  var access: Access { Access(root: root.appending(path: "state")) }
+  init() throws { try Access.ensureDirectory(root) }
+  deinit { try? FileManager.default.removeItem(at: root) }
+
+  func collector(_ day: Int = 0, failed: Bool = false, alerts: Int32 = 0, device: String = "a")
+    -> Collector
+  {
+    let base = Date(timeIntervalSince1970: 946_684_800 + Double(day) * 86400 + 86100)
+    return Collector(
+      access: access,
+      probe: { _ in
+        if failed { throw Fault("Synthetic disk unavailable. Check the configured device.") }
+        let units = 100_000_000 + day * 60000 + (day % 3) * 10000 + (day % 5) * 2000
+        let value = Observation(
+          disk: "disk999", model: "Synthetic NVMe", capacity: 1_000_000_000_000,
+          written: String(units), read: nil, percentageUsed: UInt8(2 + day / 6), spare: 99,
+          temperature: 32, powerOnHours: nil, mediaErrors: "0", warning: 0, passed: true,
+          alerts: alerts)
+        return Drive(fingerprint: String(repeating: device, count: 64), observation: value)
+      }, now: { base }, zone: .gmt, agent: Collector.harness(root.path).agent)
+  }
+
+  func populate() throws {
+    let c = collector()
+    _ = try c.configure("general.period", "all")
+    try c.changeSchedule(.install)
+    let generation = try #require(try access.schedule()?.generation)
+    for day in 1...16 { try collector(day).wake(generation) }
+  }
+}
+
+@MainActor @Suite(.serialized) struct WindowTests {
+  @Test func liveAndSavedSmartAlerts() async throws {
+    let f = try WindowFixture()
+    let model = Workspace(f.collector(alerts: 64))
+    await model.refresh()
+    await model.observe(capture: true)
+    let live = try #require(Overview(model: model).health)
+    #expect(!live.ok && live.text.contains("64"))
+    model.live = nil
+    let saved = try #require(Overview(model: model).health)
+    #expect(!saved.ok && saved.text == live.text)
+  }
+
+  @Test func searchMatchesCollapsedFieldsAndExport() async throws {
+    let f = try WindowFixture()
+    let c = f.collector()
+    _ = try c.configure("general.period", "all")
+    _ = try c.capture(note: "Synthetic note")
+    let model = Workspace(c)
+    await model.refresh()
+    let row = try #require(model.report?.rows.first)
+    let written = try #require(row.written)
+    for value in [row.series, row.id, written] {
+      model.filters.search = value
+      model.select()
+      let selected = try #require(model.selected)
+      #expect(selected.rows.count == 1)
+      let match = try #require(selected.rows.first)
+      #expect(match.collapsedIdentity.contains(value))
+      let output = try c.export(selected, format: .csv)
+      #expect(try String(contentsOf: output, encoding: .utf8).contains(value))
+    }
+  }
+
+  @Test func operatorAttemptsRefreshWorkspace() async throws {
+    let f = try WindowFixture()
+    let c = f.collector()
+    _ = try c.configure("general.period", "all")
+    try c.changeSchedule(.install)
+    _ = try c.capture()
+    let model = Workspace(f.collector(1, device: "b"))
+    await model.refresh()
+    #expect(model.pending == nil)
+    let pending = ScheduleIndicator(collector: model.collector, changed: model.scheduleChanged)
+    let pendingError = await pending.attempt(nil)
+    #expect(model.pending?.cause == "device")
+    #expect(pendingError != nil && pendingError == model.message)
+    let failure = Workspace(f.collector(2, failed: true))
+    await failure.refresh()
+    let indicator = ScheduleIndicator(
+      collector: failure.collector, changed: failure.scheduleChanged)
+    let failureError = await indicator.attempt(nil)
+    #expect(failureError != nil && failureError == failure.message)
+    #expect(failure.report?.events.contains { $0.category == .failure } == true)
+  }
+
+  @Test func overviewUsesActiveSeriesAcrossHistoryChanges() async throws {
+    let f = try WindowFixture()
+    let c = f.collector()
+    _ = try c.configure("general.period", "all")
+    _ = try c.capture(note: "Synthetic first")
+    let first = try #require(try c.history().rows.first?.series)
+    let other = f.collector(1, device: "b")
+    _ = try other.capture()
+    _ = try other.capture(note: "Synthetic second", confirming: other.pending())
+    let second = try #require(try other.history().rows.first?.series)
+    #expect(first != second)
+    let model = Workspace(other)
+    for selection in [first, "all"] {
+      model.filters.series = selection
+      await model.refresh()
+      #expect(model.report?.scope == selection)
+      let overview = try #require(model.overviewReport)
+      #expect(overview.scope == second)
+      #expect(overview.rows.map(\.series) == [second])
+      #expect(overview.events.contains { $0.evidence == "Synthetic second" })
+      #expect(!overview.events.contains { $0.evidence == "Synthetic first" })
+    }
+  }
+
+  @Test func controlsAndDismissal() async throws {
+    let f = try WindowFixture()
+    let c = f.collector()
+    let model = Workspace(c)
+    await model.refresh()
+    #expect(!model.canExport && !model.busy)
+    #expect(c.scheduleStatus().color == .red)
+    #expect(!FileManager.default.fileExists(atPath: f.access.root.path))
+    model.busy = true
+    model.navigate(.settings)
+    #expect(model.destination == .overview)
+    #expect(model.perform { _ in "Unexpected" } == nil)
+    model.busy = false
+    for (index, section) in Destination.allCases.enumerated() {
+      #expect(section.key.character == Character(String(index + 1)))
+      model.navigate(section)
+      #expect(model.destination == section)
+    }
+    try c.changeSchedule(.install)
+    #expect(c.scheduleStatus().color == .yellow)
+    _ = try c.configure("general.period", "all")
+    await model.observe(capture: true)
+    #expect(model.canExport)
+    let state = try #require(model.history)
+    let row = try #require(state.rows.first)
+    let correction = try c.preview(
+      state, target: row.id, field: .note, value: "Synthetic correction", reason: "Fixture")
+    model.approval = Approval(title: "Save?", details: "Synthetic") {
+      try $0.apply(correction)
+      return "Saved"
+    }
+    let action = try #require(model.approval)
+    model.approval = nil
+    model.approve(action)
+    while model.busy { try await Task.sleep(for: .milliseconds(10)) }
+    #expect(model.history?.rows.first?.note == "Synthetic correction")
+    #expect(model.message == "Saved")
+    let task = model.perform {
+      try $0.apply(correction)
+      return "Unexpected"
+    }
+    await task?.value
+    #expect(model.message != "Unexpected" && !model.message.isEmpty)
+    #expect(!model.busy)
+    try c.changeSchedule(.disable)
+    #expect(c.scheduleStatus().message == "Disabled")
+    let failed = Workspace(f.collector(failed: true))
+    await failed.observe(capture: true)
+    #expect(failed.failure != nil && failed.live == nil && !failed.busy)
+  }
+
+  @Test func presetsAndSettings() async throws {
+    let f = try WindowFixture()
+    let c = f.collector()
+    let empty = try c.history()
+    var filters = Filters()
+    for (period, mode) in [
+      ("7d", Resolution.raw), ("30d", .daily), ("90d", .daily), ("1y", .weekly), ("5y", .monthly),
+    ] {
+      filters.preset(period, now: Date(timeIntervalSince1970: 978_307_199), zone: .gmt)
+      #expect(try filters.query(empty).mode == mode)
+    }
+    filters.from = "1900-01-01"
+    #expect(try filters.query(empty).mode == .quarterly)
+    filters.until = ""
+    filters.resolution = .yearly
+    #expect(try filters.query(empty).until == nil)
+    #expect(try filters.query(empty).mode == .yearly)
+    #expect(throws: Fault.self) { try c.configure("general.units", "PB") }
+    #expect(throws: Fault.self) { try c.configure("collection.device", "disk998") }
+    _ = try c.configure("collection.device", "disk999")
+    _ = try c.configure("general.appearance", "dark")
+    _ = try c.configure("general.start", "history")
+    _ = try c.configure("general.units", "TB")
+    let model = Workspace(c)
+    await model.refresh()
+    #expect(model.destination == .history && model.appearance == .dark && model.unit == "TB")
+    #expect(model.settings["collection.device"] == "disk999")
+    #expect(Set(model.settings.keys) == Set(Collector.maintenanceKeys))
+  }
+
+  @Test func renderWindows() async throws {
+    let f = try WindowFixture()
+    let model = Workspace(f.collector(16))
+    await model.refresh()
+    try await render(model, "empty")
+    try f.populate()
+    await model.refresh()
+    let report = try #require(model.report)
+    let series = try #require(report.rows.first?.series)
+    #expect(report.activity(series: series).count == 15)
+    #expect(report.events.filter { $0.category == .wear && $0.position != nil }.count == 3)
+    var selection = MarkerSelection()
+    let marker = try #require(selection.visible(report.events).first)
+    selection.select(marker)
+    #expect(selection.selected?.evidence.contains("4% rise") == true)
+    #expect(model.collector.scheduleStatus().color == .green)
+    try await render(model, "populated")
+    try await render(model, "dark", dark: true)
+    model.navigate(.history)
+    try await render(model, "narrow", width: 780)
+    model.navigate(.events)
+    try await render(model, "events", dark: true)
+    model.navigate(.wear)
+    try await render(model, "wear")
+    model.navigate(.settings)
+    model.pane = "Collection"
+    try await render(model, "settings", width: 780)
+    let failure = Workspace(f.collector(17, failed: true))
+    await failure.observe(capture: true)
+    try await render(failure, "failed", width: 780, dark: true)
+    let other = try WindowFixture()
+    let c = other.collector()
+    _ = try c.configure("general.period", "all")
+    let interval = ImportedInterval(
+      order: 1, start: "1980-01-01", end: "1999-12-30", low: "0", high: "50000000",
+      cells: "FAKE", results: "Synthetic result", provenance: "Synthetic",
+      note: "Synthetic interval", wear: nil)
+    _ = try c.preserve([interval], source: "FAKE", hash: String(repeating: "b", count: 64)) {}
+    let imported = Workspace(c)
+    await imported.refresh()
+    let legacy = try #require(imported.report)
+    let legacyID = try #require(legacy.rows.first?.series)
+    #expect(legacy.activity(series: legacyID).first?.legacy == true)
+    try await render(imported, "imported", width: 780)
+  }
+
+  func render(_ model: Workspace, _ name: String, width: CGFloat = 1024, dark: Bool = false)
+    async throws
+  {
+    let size = NSSize(width: width, height: 720)
+    let window = NSWindow(
+      contentRect: NSRect(origin: .zero, size: size), styleMask: [.titled, .resizable, .closable],
+      backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    let host = NSHostingView(
+      rootView: CaptureView(collector: model.collector, model: model)
+        .environment(\.colorScheme, dark ? .dark : .light))
+    window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    window.contentView = host
+    defer {
+      window.contentView = nil
+      window.close()
+    }
+    window.setContentSize(size)
+    host.layoutSubtreeIfNeeded()
+    try await Task.sleep(for: .milliseconds(160))
+    host.layoutSubtreeIfNeeded()
+    #expect(host.bounds.size == size)
+    if name == "narrow" {
+      let shortcut = try #require(
+        NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 1,
+          windowNumber: window.windowNumber, context: nil, characters: "2",
+          charactersIgnoringModifiers: "2", isARepeat: false, keyCode: 19))
+      model.navigate(.overview)
+      #expect(window.performKeyEquivalent(with: shortcut))
+      #expect(model.destination == .history)
+      host.layoutSubtreeIfNeeded()
+    }
+    let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+    host.cacheDisplay(in: host.bounds, to: bitmap)
+    let png = try #require(bitmap.representation(using: .png, properties: [:]))
+    #expect(png.count > 12000)
+    if ["populated", "dark", "narrow", "imported"].contains(name) {
+      var blue = IndexSet()
+      var iris = IndexSet()
+      let scale = CGFloat(bitmap.pixelsWide) / width
+      for y in 0..<bitmap.pixelsHigh {
+        for x in stride(from: Int(182 * scale), to: bitmap.pixelsWide - Int(177 * scale), by: 2) {
+          guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+          if color.blueComponent - color.redComponent > 0.20
+            && color.greenComponent > color.redComponent + 0.1
+          {
+            blue.insert(x)
+          }
+          if color.blueComponent - color.greenComponent > 0.18
+            && color.redComponent > color.greenComponent + 0.06
+          {
+            iris.insert(x)
+          }
+        }
+      }
+      #expect(blue.count > Int(80 * scale), "Missing timeline spans in \(name)")
+      #expect(!iris.isEmpty, "Missing event markers in \(name)")
+    }
+    if let folder = ProcessInfo.processInfo.environment["DISKWEAR_PREVIEWS"] {
+      try png.write(
+        to: URL(fileURLWithPath: folder).appending(path: name + ".png"),
+        options: .withoutOverwriting)
+    }
+  }
+}

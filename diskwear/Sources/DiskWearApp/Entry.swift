@@ -30,9 +30,25 @@ import SwiftUI
   }
 
   @MainActor static func main() {
+    #if DEBUG
+      if CommandLine.arguments.dropFirst() == ["--inspect-window"],
+        ProcessInfo.processInfo.environment["DISKWEAR_TEST_ROOT"] != nil
+      {
+        do {
+          let collector = CLI.collector()
+          _ = try collector.report(ReportQuery())
+          _ = NSApplication.shared
+          let host = NSHostingView(rootView: CaptureView(collector: collector))
+          host.frame.size = NSSize(width: 960, height: 680)
+          host.layoutSubtreeIfNeeded()
+          exit(0)
+        } catch { exit(1) }
+      }
+    #endif
     if let status = headless(Array(CommandLine.arguments.dropFirst())) { exit(status) }
     let collector = CLI.collector()
     do { try collector.startup() } catch {
+      DiskWearWindow.startupError = error.localizedDescription
       FileHandle.standardError.write(Data((error.localizedDescription + "\n").utf8))
     }
     let observer = NotificationCenter.default.addObserver(
@@ -44,96 +60,9 @@ import SwiftUI
 }
 
 struct DiskWearWindow: App {
+  static var startupError: String?
   var body: some Scene {
     Window("Disk Wear", id: "main") { CaptureView() }
-  }
-}
-
-struct CaptureView: View {
-  @State private var message = "Use Capture to record a reading."
-  @State private var pending: Decision?
-  @State private var busy = false
-  @Environment(\.scenePhase) private var scenePhase
-  @State private var failure: FailureSummary?
-  @State private var refreshID = UUID()
-  let collector: Collector
-  let didRefresh: @MainActor () -> Void
-
-  init(collector: Collector = CLI.collector(), didRefresh: @escaping @MainActor () -> Void = {}) {
-    self.collector = collector
-    self.didRefresh = didRefresh
-  }
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 16) {
-      HStack {
-        Text("Disk Wear").font(.title)
-        Spacer()
-        ScheduleIndicator(collector: collector)
-      }
-      Text(message)
-      if let failure {
-        Text(
-          "Last manual failure at \(Date(timeIntervalSince1970:failure.instant).formatted()) · \(failure.cause) · \(failure.count) attempts"
-        )
-      }
-      if let decision = pending {
-        Text("Drive fingerprint \(decision.fingerprint)").font(
-          .system(.caption, design: .monospaced)
-        ).textSelection(.enabled)
-        Text(
-          "Pending \(decision.cause) change at \(Date(timeIntervalSince1970:decision.instant).formatted()), \(decision.written) write units."
-        )
-        if decision.linkableSeries != nil {
-          Button("Link to imported history and capture") { capture(decision, link: true) }
-        }
-        Button(decision.linkableSeries == nil ? "Confirm and capture" : "Start separate series") {
-          capture(decision)
-        }
-        Button("Cancel") {
-          pending = nil
-          message = "Decision remains pending."
-        }
-      }
-      Button("Capture") { capture(nil) }
-    }
-    .padding(24).frame(minWidth: 400, minHeight: 210).disabled(busy)
-    .task { await collector.requestNotifications() }
-    .task(id: scenePhase) { await refresh() }
-  }
-
-  private func refresh() async {
-    let id = UUID()
-    refreshID = id
-    let (last, decision) = await Task.detached { [collector] in
-      (Result { try collector.latestFailure() }, Result { try collector.pending() })
-    }.value
-    guard !Task.isCancelled, refreshID == id else { return }
-    failure = try? last.get()
-    pending = try? decision.get()
-    if case .failure(let error) = last { message = error.localizedDescription }
-    if case .failure(let error) = decision { message = error.localizedDescription }
-    didRefresh()
-  }
-
-  private func capture(_ decision: Decision?, link: Bool = false) {
-    busy = true
-    Task {
-      defer { busy = false }
-      do {
-        let result = try await Task.detached { [collector] in
-          try collector.capture(confirming: decision, linkImport: link)
-        }.value
-        switch result {
-        case .pending(let change):
-          pending = change
-          message = "No reading recorded."
-        case .recorded(let observation):
-          pending = nil
-          message = "Recorded \(observation.written) write units."
-        }
-      } catch { message = error.localizedDescription }
-      await refresh()
-    }
+      .defaultSize(width: 1080, height: 760)
   }
 }

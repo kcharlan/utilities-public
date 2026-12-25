@@ -3,8 +3,21 @@
 CHECK = ../tools/check_no_temp_leaks.sh --names '(^|_)diskwear[-_]'
 build:
 	@$(CHECK) swift build -Xswiftc -warnings-as-errors
-release:
-	@$(CHECK) swift build -c release -Xswiftc -warnings-as-errors
+.PHONY: signing-preflight release-bundle snapshots
+export SIGN_IDENTITY ?= CodexBar Local
+signing-preflight:
+	@bash Packaging/resolve_signing_identity.sh "$$SIGN_IDENTITY" >/dev/null
+release: signing-preflight
+	@$(CHECK) $(MAKE) --no-print-directory release-bundle
+release-bundle:
+	@set -e; identity=$$(bash Packaging/resolve_signing_identity.sh "$$SIGN_IDENTITY"); \
+		swift build -c release -Xswiftc -warnings-as-errors; \
+		zsh Packaging/package.zsh build/release "$$identity"
+snapshots:
+	@set -e; umask 077; home=$$(mktemp -d "$${TMPDIR%/}/diskwear-previews.XXXXXX"); \
+		trap 'rm -rf -- "$$home"' EXIT; \
+		DISKWEAR_PREVIEWS="$$home" $(CHECK) swift test -Xswiftc -warnings-as-errors --filter renderWindows; \
+		echo "$$home"; trap - EXIT
 test:
 	@umask 077; $(CHECK) $(MAKE) --no-print-directory test-suite
 test-suite:

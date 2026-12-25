@@ -11,6 +11,9 @@ cat > "$root/synthetic.json" <<'EOF'
 {"smartctl":{"exit_status":0},"device":{"name":"/dev/disk999","protocol":"NVMe"},"model_name":"FAKE","serial_number":"SYNTHETIC-SECRET","smart_status":{"passed":true},"nvme_smart_health_information_log":{"data_units_written":18446744073709551619,"percentage_used":1,"critical_warning":0,"media_errors":0}}
 EOF
 "$cli" --help | grep -q capture
+"$cli" open
+ln -s "$PWD/$cli" "$root/linked-command"
+"$root/linked-command" open
 "$cli" --version | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 "$cli" --json | grep -q '"written":"18446744073709551619"'
 "$cli" history --series all --json | jq -e 'length == 0' >/dev/null

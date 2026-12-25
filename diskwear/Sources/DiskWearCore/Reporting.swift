@@ -96,7 +96,7 @@ struct Window {
 }
 
 extension UInt128 {
-  var gb: Double { Double(self) * 512 / 1_000_000 }
+  package var gb: Double { Double(self) * 512 / 1_000_000 }
 }
 
 public struct Span: Encodable, Sendable {

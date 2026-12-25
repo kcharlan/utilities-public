@@ -10,8 +10,19 @@ Probes run as the current user. No network or administrator prompt is involved.
 From the repository root run `make -C diskwear build` and `make -C diskwear test`.
 The suite uses synthetic disk metadata and SMART responses, temporary private homes,
 real SQLite, bounded child processes and debug CLI and app subprocesses.
-The shared temporary-file checker wraps each target. `make -C diskwear release`
-builds optimized SwiftPM executables with test injection excluded.
+The shared temporary-file checker wraps each target. For the signed 0.1.0 pair,
+run `make -C diskwear signing-preflight release`. The default signing identity is
+`CodexBar Local`. Set `SIGN_IDENTITY` to the exact existing identity name or full
+40-hex fingerprint if the default is missing or ambiguous. Ad-hoc signing is
+refused for releases. Keep `diskwear/build/release/Disk Wear.app` and
+`diskwear/build/release/diskwear` together. The build checks strict signatures,
+bundle version, CLI help and version, allowed inventory and lookup through a
+symlink. Run `zsh diskwear/Packaging/inventory.zsh diskwear/build/release`
+to repeat these checks without opening the app.
+
+Run `make -C diskwear snapshots` to inspect the nine synthetic native window
+renders. Remove only the printed temporary directory after review. The full
+suite runs the same window checks without keeping screenshots.
 Use `make -C diskwear test-recovery` for the focused recovery and log suites plus
 subprocess checks. These tests use synthetic inputs, independent temporary homes,
 real SQLite databases and the system gzip and ZIP readers.
@@ -28,7 +39,62 @@ directory, then test generated files offline and remove the browser with the fix
 
 ## Usage
 
-Use the binaries under `diskwear/.build/debug/` after a debug build.
+Use the signed command beside the app. Run `diskwear open` to open or focus
+the window. `diskwear open --help` shows the validated sibling path when
+available. If opening fails, restore the matching pair together. A symbolic
+link to the command may live elsewhere.
+
+Use Command-1 through Command-5 for Overview, History, Events, Wear and
+Settings. Command-R reloads private records. Opening the window reads saved
+observations. **Refresh drive** checks live SMART health without recording.
+**Capture** records a reading with an optional note. A clock warning identifies
+a reading older than a day. The schedule indicator in every view opens job
+details and controls. Its color describes automatic collection separately
+from the SMART verdict. A nonzero NVMe warning mask or smartctl alert
+is shown even when SMART reports a passing verdict. After Run now, a pending
+decision appears under Collection and a failure remains visible in the window.
+
+In History, choose a period or type one or both date bounds, then **Apply
+range**. Choose All to include unbound imports or select a specific series.
+Automatic grouping uses observations through seven days, days through 90
+days, weeks through a year, months through five years and quarters after
+that. Override Group for a different resolution. Select an event marker
+or use the marker menu for its evidence. The adjacent rates compare the
+latest observed span with the previous one. Select a chart position to inspect
+earlier activity. The History range also scopes Events and Wear. Overview
+keeps its activity and recent events on the active series even when you
+browse another series or all series in History. With no active binding,
+Overview can show the unbound history.
+
+Each collapsed row includes its series and ID plus lifetime write units
+when available. Search matches whole result rows. Sorting, chart and export use the matching
+rows, including all pages. Review the range, grouping and count before
+confirming export. Expand a row to inspect its intervals and edit an observation.
+For imported writes, choose the opening or closing boundary. For a measured
+instant enter Unix seconds. Supply a reason, preview neighbors and confirm.
+Choose an earlier revision in the same editor to revert it with a new reason.
+If history changes, reload and repeat the action.
+
+Settings uses the CLI configuration keys. General controls `general.start`
+(`overview` or `history`), `general.appearance` (`system`, `light`, `dark`),
+`general.period` (`7d`, `30d`, `90d`, `1y`, `5y`, `all`) and `general.units`
+(`GB` or `TB`). Defaults are overview, system, 1y and GB. Collection accepts
+`collection.device` (auto or a validated root candidate) and
+`collection.smartctl` (auto or an absolute executable path). Select Save for
+each changed key. Use Backups or Storage to review a fresh restore, compact,
+prune or cleanup preview before confirming. Cancel leaves the data untouched.
+For malformed settings, reveal the file and recover a valid private copy.
+Keep a newer version intact and open it with a compatible app.
+
+### Optional Alfred shortcut
+
+Keep the existing workflow unchanged. In a separate workflow add an Alfred
+Run Script action using the absolute path to the paired command, for example
+`"/absolute/path/to/diskwear" open`. Use the private transfer preview's keyword
+and hotkey bindings as a reference. Choose unused alternatives while the
+original bindings remain active. No workbook is needed to open the app.
+
+### Command examples
 
 - `diskwear` or `diskwear status [--json]` probes without creating or updating history.
   JSON reports counters as decimal strings. One NVMe data unit represents 512,000 bytes.
@@ -344,5 +410,3 @@ version, database statistics and doctor results. Raw child output, user notes,
 configured paths, serials and private device identifiers are excluded.
 
 [Implementation plan](docs/diskwear_implementation_plan.md)
-
-The plan also describes the native history and settings interface.

@@ -15,8 +15,7 @@ public struct Settings: Codable, Equatable, Sendable {
 
   func validate() throws {
     try policy.validate()
-    guard version == 1, device == "auto" || Discovery.whole(device),
-      smartctl == "auto" || (smartctl.hasPrefix("/") && !smartctl.utf8.contains(0))
+    guard version == 1, SettingRule.device.accepts(device), SettingRule.executable.accepts(smartctl)
     else { throw Fault("Unsupported or invalid Settings.json. Repair settings before retrying.") }
   }
 }

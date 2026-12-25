@@ -24,13 +24,33 @@ public struct Output: Sendable {
 }
 
 public struct Command {
+  public static func pairedExecutable() throws -> String { try AppIdentity.current().path }
+  public static func openApp() throws {
+    #if DEBUG
+      if ProcessInfo.processInfo.environment["DISKWEAR_TEST_ROOT"] != nil {
+        guard try captureApp(["--inspect-window"]).status == 0 else {
+          throw Fault("Window inspection failed.")
+        }
+        return
+      }
+    #endif
+    let executable = URL(fileURLWithPath: try AppIdentity.current().path)
+    let bundle = executable.deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent()
+    guard try Command().run("/usr/bin/open", [bundle.path]).status == 0 else {
+      throw Fault("Cannot open Disk Wear. Check the signed app beside diskwear.")
+    }
+  }
   public static func captureApp(_ arguments: [String]) throws -> Output {
     let executable: String
     #if DEBUG
       if ProcessInfo.processInfo.environment["DISKWEAR_TEST_ROOT"] != nil,
         let caller = Bundle.main.executableURL
       {
-        executable = caller.deletingLastPathComponent().appending(path: "DiskWearApp").path
+        executable =
+          caller.resolvingSymlinksInPath().deletingLastPathComponent().appending(
+            path: "DiskWearApp"
+          ).path
       } else {
         executable = try AppIdentity.current().path
       }

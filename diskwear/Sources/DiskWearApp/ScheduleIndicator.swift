@@ -9,13 +9,17 @@ struct ScheduleIndicator: View {
   @State private var error: String?
   @Environment(\.scenePhase) private var phase
   var settings: (() -> Void)?
+  var changed: ((String?) async -> Void)?
   var body: some View {
     Button {
       shown.toggle()
     } label: {
-      Label(status.message, systemImage: status.symbol)
-        .foregroundStyle(
-          status.color == .green ? Color.green : status.color == .yellow ? .yellow : .red)
+      Label {
+        Text(status.message).lineLimit(1)
+      } icon: {
+        Image(systemName: status.symbol).foregroundStyle(
+          status.color == .green ? Color.green : status.color == .yellow ? .orange : .red)
+      }
     }
     .accessibilityLabel("Automatic collection, \(status.message)")
     .task(id: phase) {
@@ -49,7 +53,7 @@ struct ScheduleIndicator: View {
             }
           }
         }.disabled(busy)
-      }.padding().task { await refresh() }
+      }.padding().frame(maxWidth: 510).task { await refresh() }
     }
   }
   func refresh() async {
@@ -61,16 +65,24 @@ struct ScheduleIndicator: View {
     error = nil
     Task {
       defer { busy = false }
-      do {
-        try await Task.detached { [collector] in
-          if let action {
-            try collector.changeSchedule(action)
-          } else if case .pending = try collector.runNow() {
-            throw Fault("Continuity decision pending.")
-          }
-        }.value
-      } catch { self.error = error.localizedDescription }
+      error = await attempt(action)
       await refresh()
     }
+  }
+
+  func attempt(_ action: JobAction?) async -> String? {
+    let problem: String?
+    do {
+      try await Task.detached { [collector] in
+        if let action {
+          try collector.changeSchedule(action)
+        } else if case .pending = try collector.runNow() {
+          throw Fault("Continuity decision pending. Review Collection in Settings.")
+        }
+      }.value
+      problem = nil
+    } catch { problem = error.localizedDescription }
+    await changed?(problem)
+    return problem
   }
 }

@@ -15,7 +15,7 @@ public struct Report: Encodable, Sendable {
   public private(set) var search = ""
   public private(set) var sort = HistoryColumn.date
   public private(set) var descending = false
-  let stamp: [String?]
+  package let stamp: [String?]
   let policy: MaintenanceSettings
   let failureID: String?
   enum CodingKeys: String, CodingKey {

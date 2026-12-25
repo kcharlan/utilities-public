@@ -16,6 +16,22 @@ public struct ReportEvent: Codable, Sendable, Identifiable, Equatable {
   public var liveChange = false
   public var zone: String?
 
+  package var explanation: String {
+    guard category == .failure,
+      let failure = try? JSONDecoder().decode(Evidence.Failure.self, from: Data(evidence.utf8))
+    else { return evidence }
+    return
+      "\(failure.mode?.rawValue.capitalized ?? "Collection") · \(failure.summary.cause) · Attempts \(failure.count)"
+  }
+
+  package var position: Date? {
+    if let instant { return Date(timeIntervalSince1970: instant) }
+    guard let dateLabel else { return nil }
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+    return Window.day(dateLabel, calendar)
+  }
+
   func date(_ window: Window) -> Date {
     instant.map(Date.init(timeIntervalSince1970:)) ?? Window.day(dateLabel!, window.calendar)
   }
