@@ -64,6 +64,15 @@ contents of both the live and displaced objects. A changed receipt or an
 extra file inside either directory must survive recovery. Report the paths
 and retain the backup when ownership becomes uncertain.
 
+## Test the switch to Stay at top from a saved watch
+
+Creating a watch already set to Stay at top missed a failure in Save changes.
+The editor opened region verification even for an unchanged selection, so
+a feed that could not settle blocked the change meant to help it. Exercise
+the default Save button on a hosted sheet, reopen the database, then test
+both automated loads and the reverse edit. Keep verification for changed
+addresses and selections and keep incomplete captures out of the baseline.
+
 ## Let Tripwire watch a growing feed without following the bottom
 
 Each visit to the bottom of a feed can request another batch of older rows.
