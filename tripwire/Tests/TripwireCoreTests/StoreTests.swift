@@ -6,6 +6,66 @@ import TripwireTestSupport
 
 @testable import TripwireCore
 
+@Test func scrollingPayloadsReopenWithoutRewritingWatchState() throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    var store = try Store.open(db, mode: .readWrite)
+    let url = try #require(URL(string: "https://example.invalid"))
+    let legacy = RegionRules(watch: "main")
+    let extended = RegionRules(scope: .selectedRegions, watches: [.init(selector: "main")],
+      exclusions: [.init(selector: ".promo")])
+    var now = Date(timeIntervalSince1970: 1000)
+    func payload(_ id: Int64) throws -> String? {
+      try store.query("SELECT payload FROM watch_options WHERE page_id=?", [.int(id)]) { $0.text(0) }.first
+    }
+    let old: [(RegionRules, Scrolling?)] = [(.init(), nil), (legacy, nil), (extended, nil)]
+    let current = Scrolling.allCases.map { (extended, Optional($0)) }
+    for (rules, storedMode) in old + current {
+      let mode = storedMode ?? .fullPage
+      let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+        requiredText: nil, regions: rules, scrolling: mode))
+      var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil,
+        intervalSeconds: nil, options: options, at: now)
+      for text in ["Accepted", "Changed", "Changed", "Pending"] {
+        now.addTimeInterval(61)
+        let load = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString, rawText: text, rawImages: []))
+        let check = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+          first: load, second: load, beganAt: now, failuresBeforeAlert: 3)
+        page = try #require(try store.apply(check, to: page.id, expectedRevision: page.revision, at: now))
+      }
+      #expect(page.baseline != nil && page.pendingSince != nil && page.openChange != nil && page.nextCheckAt != nil)
+      if rules == .init() {
+        #expect(try payload(page.id) == nil)
+      } else if storedMode == nil {
+        let json = try StoreJSON.encode(rules)
+        try store.run("UPDATE watch_options SET payload=? WHERE page_id=?",
+          [.text("{\"regions\":\(json)}"), .int(page.id)])
+      } else {
+        #expect(try payload(page.id)?.contains("\"scrolling\":\"\(mode.rawValue)\"") == true)
+      }
+      let before = try payload(page.id)
+      store = try Store.open(db, mode: .readWriteExisting)
+      #expect(try store.page(page.id) == page)
+      #expect(try payload(page.id) == before)
+    }
+  }
+}
+
+@Test func malformedScrollingNeverDefaults() throws {
+  #expect(Scrolling.allCases.map(\.rawValue) == ["fullPage", "stayAtTop", "selectedRegion"])
+  for value in ["null", "false", "7", "[]", "{}", "\"other\""] {
+    let data = Data("{\"scrolling\":\(value)}".utf8)
+    #expect(throws: DecodingError.self) { try JSONDecoder().decode(WatchOptions.self, from: data) }
+  }
+  let dormant = RegionRules(scope: .entirePage, watches: [.init(selector: "main")])
+  for rules in [RegionRules(), dormant, .init(exclude: [".promo"])] {
+    #expect(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil,
+      regions: rules, scrolling: .selectedRegion) == nil)
+    let data = Data("{\"regions\":\(try StoreJSON.encode(rules)),\"scrolling\":\"selectedRegion\"}".utf8)
+    #expect(throws: DecodingError.self) { try JSONDecoder().decode(WatchOptions.self, from: data) }
+  }
+}
+
 @Test func storePersistsDefaultsAndRejectsUnsafeFiles() throws {
   try withScratchDirectory { home in
     let paths = TripwirePaths(home: home)

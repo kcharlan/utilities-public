@@ -64,6 +64,16 @@ contents of both the live and displaced objects. A changed receipt or an
 extra file inside either directory must survive recovery. Report the paths
 and retain the backup when ownership becomes uncertain.
 
+## Let Tripwire watch a growing feed without following the bottom
+
+Each visit to the bottom of a feed can request another batch of older rows.
+A stable initial selection can then fail every settling check. Separate the
+positioning choice from the region being read. In the WebKit loader harness,
+append a distinct row inside the watched feed on every bottom arrival. Compare
+the rising row counts and incomplete Full page capture with the unchanged
+initial rows under Stay at top. Record scroll calls outside the DOM so the
+test itself cannot keep the selection changing.
+
 ## Distinguish interrupted Tripwire captures from internal errors
 
 A hidden capture and a failed database write both delayed the next check.

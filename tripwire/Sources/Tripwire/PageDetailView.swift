@@ -80,6 +80,7 @@ struct PageDetailView: View {
         }
         if let coverage { GridRow { Text("Coverage").foregroundStyle(Theme.dim); Text(coverage) } }
         GridRow { Text("Alert me when").foregroundStyle(Theme.dim); Text(modeDescription) }
+        GridRow { Text("Scrolling").foregroundStyle(Theme.dim); Text(page.options.scrolling.label) }
         if let regionDescription { GridRow { Text("Region").foregroundStyle(Theme.dim); Text(regionDescription).textSelection(.enabled) } }
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
         GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(nextCheck) }

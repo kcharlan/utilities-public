@@ -38,6 +38,42 @@ import TripwireTestSupport
       Capture.make(status: 200, finalURL: url.absoluteString, rawText: "synthetic \(index)", rawImages: []))
   }
 }
+@MainActor @Test func editedScrollAndRegionPoliciesDiscardBothObsoleteOutcomes() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-policy-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(), url = try #require(URL(string: "https://fixture.invalid"))
+  let load = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString, rawText: "Synthetic", rawImages: []))
+  for mode in Scrolling.allCases {
+    for result in [load, .obscured] {
+      let rules = RegionRules(watch: "main")
+      let initial = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+        requiredText: nil, regions: rules, scrolling: mode))
+      let updated = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+        requiredText: nil, regions: mode == .fullPage ? .init(watch: "article") : rules, scrolling: .fullPage))
+      let page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil,
+        intervalSeconds: nil, options: initial, at: now)
+      let loader = ScriptedLoader([result, load])
+      loader.onLoad = { [weak loader] in
+        guard loader?.calls == 1 else { return }
+        do {
+          try store.updatePage(pageID: page.id, name: page.name, url: url, mode: .any,
+            phrase: nil, intervalSeconds: nil, options: updated, at: now)
+        } catch { Issue.record("\(error)") }
+      }
+      let effects = Effects()
+      let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { now },
+        reportFailure: { Issue.record("\($0)") })
+      #expect(await runner.check(page) == nil)
+      #expect(loader.policies == Array(repeating: CapturePolicy(options: initial), count: 2))
+      #expect(effects.decisions.isEmpty)
+      let saved = try #require(try store.page(page.id))
+      #expect(saved.options == updated && saved.lastCheckAt == nil && saved.baseline == nil)
+    }
+  }
+}
+
 @MainActor @Test func runnerStartsBothLoadsBeforeEitherFinishes() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

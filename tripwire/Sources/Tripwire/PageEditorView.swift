@@ -10,7 +10,39 @@ struct RegionDrafts {
   }
 }
 
+extension Scrolling {
+  var label: String {
+    switch self {
+    case .fullPage: "Full page"
+    case .stayAtTop: "Stay at top"
+    case .selectedRegion: "Scroll to selected region"
+    }
+  }
+
+  // The temporary row retains the intent's tag so choosing Full page is an edit.
+  func choices(for rules: RegionRules) -> [Self] {
+    Self.allCases.filter { $0 == self || $0.effective(for: rules) == $0 }
+  }
+
+  func pickerLabel(for rules: RegionRules) -> String {
+    let mode = effective(for: rules)
+    return mode == self ? label : mode.label + " (temporary)"
+  }
+
+  var explanation: String {
+    switch self {
+    case .fullPage: "Checks sweep from top to bottom to load more content."
+    case .stayAtTop: "Checks leave the initial position alone. The site may still scroll."
+    case .selectedRegion: "Checks scroll once to the first watched region and compare all regions."
+    }
+  }
+}
+
 struct PageEditorView: View {
+  struct Presentation {
+    var scrolling: Scrolling?
+    var advanced = false
+  }
   let model: PagesModel
   let page: PageRecord?
   @Environment(\.dismiss) private var dismiss
@@ -22,6 +54,8 @@ struct PageEditorView: View {
   @State private var retainedNames: String
   @State private var requiredText: String
   @State private var drafts: RegionDrafts
+  @State private var scrolling: Scrolling
+  @State private var advanced: Bool
   @State private var owner = UUID()
   @State private var request: RegionRequest?
   @State private var proof: RegionProof?
@@ -33,7 +67,7 @@ struct PageEditorView: View {
   @State private var unit: IntervalUnit
   @State private var error: String?
   @State private var errorField: PageDraftError?
-  init(model: PagesModel, page: PageRecord?, initialError: String? = nil) {
+  init(model: PagesModel, page: PageRecord?, initialError: String? = nil, presentation: Presentation = .init()) {
     self.model = model; self.page = page
     _name = State(initialValue: page?.name ?? ""); _address = State(initialValue: page?.url.absoluteString ?? "")
     _mode = State(initialValue: page?.mode ?? .any); _phrase = State(initialValue: page?.phrase ?? "")
@@ -41,6 +75,8 @@ struct PageEditorView: View {
     _retainedNames = State(initialValue: page?.options.retainedImageQueryNames.sorted().joined(separator: ", ") ?? "")
     _requiredText = State(initialValue: page?.options.requiredText ?? "")
     _drafts = State(initialValue: RegionDrafts(page))
+    _scrolling = State(initialValue: presentation.scrolling ?? page?.options.scrolling ?? .fullPage)
+    _advanced = State(initialValue: presentation.advanced)
     _custom = State(initialValue: page?.intervalSeconds != nil)
     let parts = Interval(seconds: page?.intervalSeconds ?? model.defaultInterval)?.parts
     _count = State(initialValue: parts.map { String($0.count) } ?? "1"); _unit = State(initialValue: parts?.unit ?? .hours)
@@ -53,6 +89,8 @@ struct PageEditorView: View {
       repair = false
     }
   }
+  private var effectiveScrolling: Scrolling { scrolling.effective(for: rules) }
+
   var body: some View {
     VStack(alignment: .leading, spacing: 14) {
       Text(page == nil ? "Add page" : "Edit page").font(.title2.weight(.semibold))
@@ -75,7 +113,16 @@ struct PageEditorView: View {
         if mode != .any { TextField("Text to look for", text: $phrase).onChange(of: phrase) { clear(.phrase) } }
         Picker("Check", selection: $custom) { Text("Default (\(Interval(seconds: model.defaultInterval)?.phrase ?? ""))").tag(false); Text("Custom").tag(true) }.onChange(of: custom) { clearIrrelevantError() }
         if custom { IntervalFields(count: $count, unit: $unit).onChange(of: count) { clear(.interval) }.onChange(of: unit) { clear(.interval) } }
-        DisclosureGroup("Advanced") {
+        DisclosureGroup("Advanced", isExpanded: $advanced) {
+          Picker("Scrolling", selection: $scrolling) {
+            ForEach(scrolling.choices(for: rules), id: \.self) {
+              Text($0.pickerLabel(for: rules)).tag($0)
+            }
+          }
+          Text(effectiveScrolling.explanation + " Fresh verification uses this setting. Preview stays where you scroll. Without a sweep, lazy content may be missed.")
+            .font(.callout)
+          Text("Even without a sweep, transparent or zero-size images get one stability window after the third sample or their first appearance, whichever comes later.")
+            .font(.callout)
           if rules.scope == .selectedRegions {
             AdvancedRegions(rules: Binding(get: { rules }, set: { rules = $0 })) {
               error = RegionRules.deletion
@@ -88,9 +135,13 @@ struct PageEditorView: View {
           if let destination = page?.observedURL { Text("Last destination: \(destination)") }
         }
       }.formStyle(.grouped)
+      if scrolling != effectiveScrolling {
+        Text("There’s no watched region to scroll to. Saving now uses Full page. Restore a watched region to scroll to it.")
+          .font(.callout).foregroundStyle(Theme.warning)
+      }
       Text("Preview and Edit regions pause all checks. Opening the first browser clears pending evidence and automatic ignores for every page, even if you cancel.").font(.callout)
       if page != nil {
-        Text("Changing the active scope, address, alert or other watch options restarts the baseline and automatic learning, closes open changes and clears pending evidence, similar-line rules, stop-ignoring protections and the delivery-learning opt-out.").font(.callout)
+        Text("Changing scrolling, active scope, address, alert or other watch options restarts the baseline and automatic learning, closes open changes and clears pending evidence, similar-line rules, stop-ignoring protections and the delivery-learning opt-out.").font(.callout)
       }
       if let error { Text(error).foregroundStyle(Theme.warning) }
       HStack {
@@ -108,7 +159,7 @@ struct PageEditorView: View {
   func submit(preview: Bool = false, edit: Bool = false) {
     let draft = PageDraft(name: name, address: address, mode: mode, phrase: phrase, interval: custom ? (parseInterval(count, unit) ?? -1) : nil,
       ignoredNames: ignoredNames, retainedNames: retainedNames, requiredText: requiredText,
-      regions: rules)
+      regions: rules, scrolling: scrolling)
     do { _ = try edit ? draft.transport(at: Date()) : draft.preview(at: Date()) }
     catch let issue as PageDraftError { repair = issue == .regions && rules.scope == .entirePage; error = issue.message; errorField = issue; return }
     catch { self.error = error.localizedDescription; return }

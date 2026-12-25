@@ -6,7 +6,7 @@ import TripwireCore
 @main struct Snapshots {
   static let deliveryScenes = ["preview", "learned", "suspended", "stopped"]
   static let narrowScenes = ["overview-narrow", "changed-narrow", "auth-narrow", "auth-warning"]
-  static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "region-editor", "region-preview", "region-toolbar", "settings", "interrupted", "interrupted-detail", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
+  static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "scroll-editor", "fallback-editor", "scroll-detail", "region-editor", "region-preview", "region-toolbar", "settings", "interrupted", "interrupted-detail", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
   @MainActor static func main() throws {
     umask(0o077)
     _ = NSApplication.shared
@@ -91,6 +91,21 @@ import TripwireCore
         }
         let root: AnyView
         if scene == "editor" { root = AnyView(PageEditorView(model: model, page: nil, initialError: "Enter a full HTTP or HTTPS address without a username or password.")) }
+        else if scene == "scroll-editor" {
+          root = AnyView(PageEditorView(model: model, page: nil, presentation: .init(scrolling: .stayAtTop, advanced: true)))
+        }
+        else if scene == "fallback-editor" {
+          guard changedPage.options.regions == .init() else { fatalError("Expected an entire page") }
+          root = AnyView(PageEditorView(model: model, page: changedPage, presentation: .init(scrolling: .selectedRegion)))
+        }
+        else if scene == "scroll-detail" {
+          let page = try model.store.addPage(name: "Synthetic feed", url: URL(string: "https://fixture.invalid/updates")!,
+            mode: .any, phrase: nil, intervalSeconds: nil, options: WatchOptions(ignoredPageQueryNames: [],
+              retainedImageQueryNames: [], requiredText: nil, regions: .init(watch: "#feed"), scrolling: .selectedRegion)!, at: Date())
+          try model.reload()
+          model.selection = page.id
+          root = AnyView(MainView(model: model))
+        }
         else if scene.hasPrefix("region-") {
           let rules = RegionRules(scope: .selectedRegions, watches: [.init(selector: "#catalog"), .init(selector: "#updates")],
             exclusions: [.init(selector: ".promotion")])
