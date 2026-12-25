@@ -22,8 +22,14 @@ public struct Report: Encodable, Sendable {
     case version, generated, zone, scope, query, analysisZones, rows, events, revisions, search,
       sort, descending
   }
-  public var summary: String {
-    "\(scope) · \(query.from ?? "beginning") through \(query.until ?? "latest") · \(zone) · \(query.mode.rawValue) · \(rows.count) rows"
+  public var summary: String { summary(scope: scope) }
+
+  package var chartSummary: String {
+    summary(scope: scope == "all" ? "All series" : "Series \(scope.prefix(8))")
+  }
+
+  private func summary(scope: String) -> String {
+    "\(scope) · \(query.from ?? "beginning") through \(query.until ?? "latest") · \(zone) · \(query.mode.rawValue) · \(rows.count) \(rows.count == 1 ? "row" : "rows")"
       + (search.isEmpty ? "" : " matching “\(search)”")
       + " · \(sort.rawValue) \(descending ? "descending" : "ascending")"
   }
@@ -134,6 +140,10 @@ extension Report {
   // a gap or a legacy span. The table and exports retain all original rows.
   public func activity(series: String, limit: Int = 800) -> [ActivityPoint] {
     let dates = formatter
+    func endpoints(_ start: Double, _ end: Double) -> String {
+      dates.string(from: Date(timeIntervalSince1970: start)) + " → "
+        + dates.string(from: Date(timeIntervalSince1970: end))
+    }
     var points = [ActivityPoint]()
     for row in rows where row.series == series {
       var run = [Span]()
@@ -145,8 +155,7 @@ extension Report {
           ActivityPoint(
             start: first.start, end: last.end, rate: writes.gb / (duration / 86400),
             legacy: false, gap: first.gap,
-            label: first.endpoints(dates)
-              + (first.end == last.end ? "" : " … " + last.endpoints(dates)), seconds: duration,
+            label: endpoints(first.start, last.end), seconds: duration,
             baselineID: first.baselineID, closingID: last.reading.id))
         run.removeAll(keepingCapacity: true)
       }
@@ -194,7 +203,7 @@ extension Report {
         result.append(
           ActivityPoint(
             start: first.start, end: last.end, rate: weighted / seconds,
-            legacy: false, gap: false, label: first.label + " … " + last.label, seconds: seconds,
+            legacy: false, gap: false, label: endpoints(first.start, last.end), seconds: seconds,
             baselineID: first.baselineID, closingID: last.closingID))
       }
     }

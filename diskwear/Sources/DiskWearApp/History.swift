@@ -92,7 +92,7 @@ struct Browser: View {
     }.onAppear { draft = model.filters }
       .onChange(of: model.started) { draft = model.filters }
     if let report = model.selected {
-      Text(report.summary).font(.callout).textSelection(.enabled)
+      Text(report.chartSummary).font(.callout).textSelection(.enabled).help(report.summary)
       if report.rows.isEmpty {
         Text("No matching observations. Clear the search or apply a wider period.")
       } else {

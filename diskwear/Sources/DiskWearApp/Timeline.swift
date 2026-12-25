@@ -106,6 +106,41 @@ struct PlotData: Sendable {
   }
 }
 
+private func clockStyle(in calendar: Calendar) -> Date.VerbatimFormatStyle {
+  Date.VerbatimFormatStyle(
+    format: "\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased)):\(minute: .twoDigits):\(second: .twoDigits)",
+    timeZone: calendar.timeZone, calendar: calendar)
+}
+
+extension ActivityPoint {
+  func readout(in zone: TimeZone, locale: Locale = .current) -> [String] {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = zone
+    let date = Date.FormatStyle(date: .abbreviated, time: .omitted, locale: locale,
+      calendar: calendar, timeZone: zone)
+    let first = Date(timeIntervalSince1970: start)
+    // The chart extends an imported span through the end of its final calendar day.
+    let last = Date(timeIntervalSince1970: legacy ? end - 1 : end)
+    let sameDay = calendar.isDate(first, inSameDayAs: last)
+    let a = first.formatted(date)
+    let b = last.formatted(date)
+    if legacy { return sameDay ? [a] : [a, "→ " + b] }
+
+    let clock = clockStyle(in: calendar)
+    let from = first.formatted(clock)
+    let to = last.formatted(clock)
+    if sameDay {
+      if zone.secondsFromGMT(for: first) != zone.secondsFromGMT(for: last) {
+        let offset = Date.VerbatimFormatStyle(
+          format: "\(timeZone: .iso8601(.long))", timeZone: zone, calendar: calendar)
+        return [a, from + " " + first.formatted(offset), "→ " + to + " " + last.formatted(offset)]
+      }
+      return [a, from + " – " + to]
+    }
+    return [a + "  " + from, "→ " + b + "  " + to]
+  }
+}
+
 struct Timeline: View {
   let report: Report
   let plot: PlotData
@@ -113,6 +148,23 @@ struct Timeline: View {
   @State private var series = ""
   @State private var selection = MarkerSelection()
   @State private var cursor: Int?
+
+  private var reportingCalendar: Calendar {
+    var calendar = Calendar(identifier: .gregorian)
+    calendar.timeZone = TimeZone(identifier: report.zone) ?? .current
+    return calendar
+  }
+
+  func axisText(_ date: Date, duration: TimeInterval) -> String {
+    let calendar = reportingCalendar
+    if duration < 86400 { return date.formatted(clockStyle(in: calendar)) }
+    let style = Date.FormatStyle(calendar: calendar, timeZone: calendar.timeZone)
+    if duration < 4 * 86400 {
+      return date.formatted(style.month().day().hour().minute())
+    }
+    if duration < 120 * 86400 { return date.formatted(style.month().day()) }
+    return date.formatted(style.year().month())
+  }
 
   var body: some View {
     let ids = plot.series
@@ -148,10 +200,16 @@ struct Timeline: View {
             Text(point.legacy ? "Imported span" : selected == nil ? "Latest rate" : "Selected rate")
             Text(rate(point)).font(.title2.weight(.semibold))
               .foregroundStyle(selected == nil ? Color.ocean : Color.copper)
-            Text(point.label).font(.callout).textSelection(.enabled)
+            let lines = point.readout(in: reportingCalendar.timeZone)
+            VStack(alignment: .trailing, spacing: 3) {
+              ForEach(lines.indices, id: \.self) { line in
+                Text(lines[line]).lineLimit(1).minimumScaleFactor(0.8)
+              }
+            }
+            .font(.callout).textSelection(.enabled).help(point.label)
             if point.gap { Text("Gap in coverage").foregroundStyle(.orange) }
             if index > 0 {
-              Text("Previous  " + rate(activity[index - 1])).font(.callout)
+              Text("Previous  " + rate(activity[index - 1])).font(.callout).foregroundStyle(.secondary)
             }
           }.frame(width: 155, alignment: .trailing).monospacedDigit().multilineTextAlignment(
             .trailing)
@@ -190,6 +248,7 @@ struct Timeline: View {
 
   func chart(_ points: [ActivityPoint], _ events: [ReportEvent], _ selected: Int?) -> some View {
     let point = selected.map { points[$0] }
+    let duration = (points.map(\.end).max() ?? 0) - (points.first?.start ?? 0)
     return chartMarks(points, events)
       .focusable()
       .onKeyPress(.leftArrow) {
@@ -222,10 +281,19 @@ struct Timeline: View {
           }
         }
       }
-      .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+      .chartXAxis {
+        AxisMarks(values: .automatic(desiredCount: 4)) { tick in
+          AxisGridLine()
+          AxisTick()
+          if let date = tick.as(Date.self) {
+            AxisValueLabel { Text(axisText(date, duration: duration)) }
+          }
+        }
+      }
       .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
       .chartXScale(range: .plotDimension(padding: 10))
-      .environment(\.timeZone, TimeZone(identifier: report.zone) ?? .current)
+      .environment(\.calendar, reportingCalendar)
+      .environment(\.timeZone, reportingCalendar.timeZone)
   }
 
   private func scrub(_ date: Date, _ points: [ActivityPoint]) {

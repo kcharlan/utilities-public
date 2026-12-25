@@ -332,6 +332,7 @@ import Testing
         let points = report.activity(series: series, limit: 1)
         #expect(points.count == 2)
         #expect(points.first?.end == 200 && points.last?.start == 200)
+        #expect(points.allSatisfy { $0.label.components(separatedBy: " → ").count == 2 })
       }
       try a.state(write: true) {
         let db = try Store(a.database, write: true)
