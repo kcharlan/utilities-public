@@ -38,6 +38,16 @@ public struct Capture: Codable, Equatable, Sendable {
     case status, finalURL, textLines, imageURLs, incompleteReason, matches, singleDocument, digests, timerKeys, recordedQuality
   }
   public internal(set) var linkKeys: [String]?
+
+  public static func links(status: Int, finalURL: String, keys: [String], listText: String?,
+                           policy: CapturePolicy, reason: String? = nil) -> Capture? {
+    guard let rule = policy.options.linkRule, rule.validInventory(keys),
+      PageAddress.validate(finalURL) != nil, !policy.needsSearch || listText != nil else { return nil }
+    var result = make(status: status, finalURL: finalURL, documents: [], rawImages: [],
+      policy: policy, searchSegments: listText.map { [$0] }, reason: reason)
+    result.linkKeys = keys
+    return result
+  }
   public internal(set) var lineRegions: [Int]?
   public internal(set) var imageRegions: [Int]?
   public internal(set) var regionCount: Int?

@@ -28,6 +28,27 @@ import TripwireCore
     """.utf8))
   #expect(try draft.preview(at: Date()).options.linkRule == draft.linkRule)
   #expect(try draft.transport(at: Date()).options.linkRule == nil)
+  let owner = UUID()
+  let verified = try draft.preview(at: Date())
+  let key = "https://fixture.invalid/example"
+  let review = RegionProof.ReviewedLinks(examples: [key], preview: [key], production: [key])
+  let proof = RegionProof(owner: owner, generation: 3, draft: verified, saved: nil, store: store, reviewed: review)
+  func save(_ evidence: RegionProof?, _ generation: Int = 3, _ sheet: UUID? = nil) throws -> Int64 {
+    try draft.save(store: store, pageID: nil, owner: sheet ?? owner, generation: generation, proof: evidence, at: Date())
+  }
+  #expect(throws: RegionValidationError.stale) { try save(nil) }
+  #expect(throws: RegionValidationError.stale) { try save(proof, 4) }
+  #expect(throws: RegionValidationError.stale) { try save(proof, 3, UUID()) }
+  draft.scrolling = .selectedRegion
+  #expect(throws: PageDraftError.linkScrolling) { try draft.transport(at: Date()) }
+  draft.scrolling = .fullPage
+  #expect(throws: RegionValidationError.stale) { try save(proof) }
+  draft.scrolling = .stayAtTop
+  draft.requiredText = "Synthetic"
+  #expect(throws: RegionValidationError.stale) { try save(proof) }
+  draft.requiredText = ""
+  draft.regions = .init()
+  #expect(throws: RegionValidationError.stale) { try save(nil) }
   draft.phrase = "dormant"
   #expect(throws: PageDraftError.links) { try draft.preview(at: Date()) }
   draft.mode = .any

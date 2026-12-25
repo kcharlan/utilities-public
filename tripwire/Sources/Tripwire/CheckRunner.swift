@@ -47,7 +47,7 @@ enum CheckDeferral { case obscured, internalError }
   /// Loads the address twice, overlapping, the second load starting `secondLoadDelay` after the
   /// first. The first result is the load that started first. A check cancelled during the delay
   /// starts no second load.
-  private func loadTwice(_ url: URL, policy: CapturePolicy) async -> (LoadResult, LoadResult) {
+  func loadTwice(_ url: URL, policy: CapturePolicy) async -> (LoadResult, LoadResult) {
     let loader = loader
     let first = Task { await loader.load(url, policy: policy) }
     let delay = secondLoadDelay

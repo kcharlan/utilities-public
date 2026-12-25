@@ -23,6 +23,7 @@ struct LinkPreview: Decodable, Equatable {
   var hover = [Double]()
   var rule, queryRule: LinkRule?
   var matches = [String]()
+  var primary = [LinkSelection.Example]()
   var skipped = [String]()
   var queryKeys = [String]()
   var collisionKeys = [String]()
@@ -40,14 +41,31 @@ struct LinkToolbar: View {
         Picker("Action", selection: $editor.mode) {
           Text("Navigate").tag(RegionEditor.Mode.navigate)
           Text("Pick a link").tag(RegionEditor.Mode.link)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 175)
-        Button("Undo") { editor.undo() }.disabled(editor.linkHistory.isEmpty || editor.selecting)
-        Button("Start over") { editor.startLinksOver() }
-        Button("Retry") { editor.retry() }
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 175).disabled(editor.locked)
+        Button("Undo") { editor.undo() }.disabled(editor.locked || editor.linkHistory.isEmpty || editor.selecting)
+        Button("Start over") { editor.startLinksOver() }.disabled(editor.locked)
+        Button("Retry") { editor.retry() }.disabled(editor.locked)
+        Button("Verify") { editor.verifyLinks() }.disabled(!editor.canVerify)
+        Button("Done") { editor.done() }.disabled(!editor.canFinish)
         Button("Cancel") { editor.cancel() }.keyboardShortcut(.cancelAction)
       }
       Text(verbatim: editor.message).lineLimit(2)
-      if editor.mode == .link {
+      if let review = editor.linkReview {
+        HStack {
+          Button("Edit selection") { editor.interrupt(LinkPreview.prompt) }
+          if review.inputs.preview != review.inputs.production {
+            Toggle("I reviewed the differences", isOn: $editor.reviewedDifferences)
+          }
+        }
+        ScrollView {
+          LazyVStack(alignment: .leading) {
+            ForEach(review.previewOnly, id: \.self) { Text(verbatim: "Preview only · " + $0) }
+            ForEach(review.productionOnly, id: \.self) { Text(verbatim: "Checks only · " + $0) }
+            Text("Both fresh loads (\(review.inputs.production.count))").bold()
+            ForEach(review.inputs.production, id: \.self) { Text(verbatim: $0) }
+          }.frame(maxWidth: .infinity, alignment: .leading)
+        }
+      } else if editor.mode == .link {
         HStack {
           Menu("Pick another example") {
             ForEach(preview.candidates) { item in
@@ -57,10 +75,17 @@ struct LinkToolbar: View {
             }
           }.disabled(editor.selecting || preview.candidates.isEmpty).frame(width: 175)
           Button("Change list") { editor.startLinksOver() }
+          if preview.rule != nil && preview.rule == editor.request.savedLinkRule {
+            Menu("Use current match") {
+              ForEach(preview.matches, id: \.self) { key in
+                Button { editor.chooseCurrentMatch(key) } label: { Text(verbatim: key) }
+              }
+            }.frame(width: 160)
+          }
           if !preview.queryKeys.isEmpty {
             Button("Ignore query parameters") { editor.ignoreLinkQueries(preview) }.disabled(editor.selecting)
           }
-        }
+        }.disabled(editor.locked)
         if let rule = preview.rule ?? preview.queryRule {
           Text(verbatim: rule.summary).lineLimit(2)
           ScrollView {

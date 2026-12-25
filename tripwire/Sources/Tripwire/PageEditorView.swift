@@ -55,6 +55,7 @@ struct PageEditorView: View {
   @State private var requiredText: String
   @State private var drafts: RegionDrafts
   @State private var scrolling: Scrolling
+  @State private var linkScrolling: Scrolling
   @State private var advanced: Bool
   @State private var owner = UUID()
   @State private var request: RegionRequest?
@@ -78,6 +79,7 @@ struct PageEditorView: View {
     _drafts = State(initialValue: RegionDrafts(page))
     _linkRule = State(initialValue: page?.options.linkRule)
     _scrolling = State(initialValue: presentation.scrolling ?? page?.options.scrolling ?? .fullPage)
+    _linkScrolling = State(initialValue: presentation.scrolling ?? page?.options.scrolling ?? .stayAtTop)
     _advanced = State(initialValue: presentation.advanced)
     _custom = State(initialValue: page?.intervalSeconds != nil)
     let parts = Interval(seconds: page?.intervalSeconds ?? model.defaultInterval)?.parts
@@ -99,45 +101,57 @@ struct PageEditorView: View {
       Form {
         TextField("Name", text: $name).onChange(of: name) { clear(.name) }
         TextField("Page address", text: $address).onChange(of: address) { clear(.address) }
-        Picker("Monitor", selection: Binding(get: { rules.scope }, set: { rules.scope = $0 })) {
-          Text("Entire page").tag(RegionRules.Scope.entirePage)
-          Text("Selected regions").tag(RegionRules.Scope.selectedRegions)
-        }.disabled(PageAddress.validate(address) == nil)
-        if rules.scope == .selectedRegions {
-          HStack {
-            Button("Edit regions…") { submit(edit: true) }
-            Text(rules.summary)
+        if mode == .newLinks {
+          Picker("Scrolling", selection: $linkScrolling) {
+            if linkScrolling == .selectedRegion { Text("Choose scrolling…").tag(Scrolling.selectedRegion) }
+            Text("Stay at top").tag(Scrolling.stayAtTop)
+            Text("Full page").tag(Scrolling.fullPage)
           }
-        } else if repair {
-          Button("Repair saved selectors…") { rules.scope = .selectedRegions }
+        } else {
+          Picker("Monitor", selection: Binding(get: { rules.scope }, set: { rules.scope = $0 })) {
+            Text("Entire page").tag(RegionRules.Scope.entirePage)
+            Text("Selected regions").tag(RegionRules.Scope.selectedRegions)
+          }.disabled(PageAddress.validate(address) == nil)
+          if rules.scope == .selectedRegions {
+            HStack {
+              Button("Edit regions…") { submit(edit: true) }
+              Text(rules.summary)
+            }
+          } else if repair {
+            Button("Repair saved selectors…") { rules.scope = .selectedRegions }
+          }
         }
         Picker("Alert me when", selection: $mode) { Text("Anything changes").tag(WatchMode.any); Text("Text appears").tag(WatchMode.textAppears); Text("Text disappears").tag(WatchMode.textDisappears) }.onChange(of: mode) { clearIrrelevantError() }
         if mode.isPhrase { TextField("Text to look for", text: $phrase).onChange(of: phrase) { clear(.phrase) } }
         Picker("Check", selection: $custom) { Text("Default (\(Interval(seconds: model.defaultInterval)?.phrase ?? ""))").tag(false); Text("Custom").tag(true) }.onChange(of: custom) { clearIrrelevantError() }
         if custom { IntervalFields(count: $count, unit: $unit).onChange(of: count) { clear(.interval) }.onChange(of: unit) { clear(.interval) } }
         DisclosureGroup("Advanced", isExpanded: $advanced) {
-          Picker("Scrolling", selection: $scrolling) {
-            ForEach(scrolling.choices(for: rules), id: \.self) {
-              Text($0.pickerLabel(for: rules)).tag($0)
+          if mode != .newLinks {
+            Picker("Scrolling", selection: $scrolling) {
+              ForEach(scrolling.choices(for: rules), id: \.self) {
+                Text($0.pickerLabel(for: rules)).tag($0)
+              }
             }
-          }
-          Text(effectiveScrolling.explanation + " Fresh verification uses this setting. Preview stays where you scroll. Without a sweep, lazy content may be missed.")
-            .font(.callout)
-          Text("Even without a sweep, transparent or zero-size images get one stability window after the third sample or their first appearance, whichever comes later.")
-            .font(.callout)
-          if rules.scope == .selectedRegions {
-            AdvancedRegions(rules: Binding(get: { rules }, set: { rules = $0 })) {
-              error = RegionRules.deletion
+            Text(effectiveScrolling.explanation + " Fresh verification uses this setting. Preview stays where you scroll. Without a sweep, lazy content may be missed.")
+              .font(.callout)
+            Text("Even without a sweep, transparent or zero-size images get one stability window after the third sample or their first appearance, whichever comes later.")
+              .font(.callout)
+            if rules.scope == .selectedRegions {
+              AdvancedRegions(rules: Binding(get: { rules }, set: { rules = $0 })) {
+                error = RegionRules.deletion
+              }
             }
           }
           TextField("Required text", text: $requiredText)
           TextField("Ignore page query names", text: $ignoredNames).onChange(of: ignoredNames) { clear(.queryNames) }
-          TextField("Keep image query names", text: $retainedNames).onChange(of: retainedNames) { clear(.queryNames) }
+          if mode != .newLinks {
+            TextField("Keep image query names", text: $retainedNames).onChange(of: retainedNames) { clear(.queryNames) }
+          }
           Text("Separate exact, case-sensitive names with commas. Requests still use the full address.")
           if let destination = page?.observedURL { Text("Last destination: \(destination)") }
         }
       }.formStyle(.grouped)
-      if scrolling != effectiveScrolling {
+      if mode != .newLinks && scrolling != effectiveScrolling {
         Text("There’s no watched region to scroll to. Saving now uses Full page. Restore a watched region to scroll to it.")
           .font(.callout).foregroundStyle(Theme.warning)
       }
@@ -147,13 +161,21 @@ struct PageEditorView: View {
       }
       if let error { Text(error).foregroundStyle(Theme.warning) }
       HStack {
-        Button("Preview…") { submit(preview: true) }.disabled(model.sessionBusy || model.clearing)
+        if mode != .newLinks {
+          Button("Preview…") { submit(preview: true) }.disabled(model.sessionBusy || model.clearing)
+        }
         Spacer()
         Button("Cancel") { dismiss() }
         Button(page == nil ? "Add page" : "Save changes") { submit(preview: false) }.keyboardShortcut(.defaultAction)
       }
     }.disabled(validating || request != nil).padding(20).frame(width: 520, height: 510)
       .onDisappear { active = false; request?.cancel() }
+      .onChange(of: mode) { old, new in
+        if old == .newLinks || new == .newLinks { proof = nil }
+      }
+      .onChange(of: linkScrolling) { proof = nil; clear(.linkScrolling) }
+      .onChange(of: requiredText) { if mode == .newLinks { proof = nil } }
+      .onChange(of: ignoredNames) { if mode == .newLinks { proof = nil } }
       .onChange(of: address) {
         request?.cancel()
         linkRule = nil
@@ -167,7 +189,7 @@ struct PageEditorView: View {
   func submit(preview: Bool = false, edit: Bool = false) {
     let draft = PageDraft(name: name, address: address, mode: mode, phrase: mode.isPhrase ? phrase : "", interval: custom ? (parseInterval(count, unit) ?? -1) : nil,
       ignoredNames: ignoredNames, retainedNames: retainedNames, requiredText: requiredText,
-      regions: rules, scrolling: scrolling, linkRule: mode == .newLinks ? linkRule : nil)
+      regions: rules, scrolling: mode == .newLinks ? linkScrolling : scrolling, linkRule: mode == .newLinks ? linkRule : nil)
     do { _ = try edit ? draft.transport(at: Date()) : draft.preview(at: Date()) }
     catch let issue as PageDraftError { repair = issue == .regions && rules.scope == .entirePage; error = issue.message; errorField = issue; return }
     catch { self.error = error.localizedDescription; return }
@@ -189,6 +211,7 @@ struct PageEditorView: View {
     }
   }
   private func open(_ draft: PageDraft) async {
+    if draft.mode == .newLinks { proof = nil }
     guard request == nil, let edit = model.editRegions, !model.clearing, !model.sessionBusy else {
       error = "Browser unavailable. Wait for the current operation to finish and retry."
       return

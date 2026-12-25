@@ -3,9 +3,10 @@ import WebKit
 import TripwireCore
 
 enum PageDraftError: Error, Equatable {
-  case regions, name, address, phrase, interval, queryNames, links
+  case regions, name, address, phrase, interval, queryNames, links, linkScrolling
   var message: String {
     switch self {
+    case .linkScrolling: "Choose Stay at top or Full page for link checks."
     case .links: "Choose links for this address before continuing."
     case .regions: "Select a region or exclusion and complete every CSS or frame field."
     case .queryNames: "Separate query names with commas. No name can be empty."
@@ -18,7 +19,7 @@ enum PageDraftError: Error, Equatable {
   func isRelevant(mode: WatchMode, custom: Bool) -> Bool {
     switch self {
     case .phrase: mode.isPhrase
-    case .links: mode == .newLinks
+    case .links, .linkScrolling: mode == .newLinks
     case .interval: custom
     case .regions, .name, .address, .queryNames: true
     }
@@ -80,6 +81,7 @@ struct PageDraft {
     guard let url = PageAddress.validate(address) else { throw PageDraftError.address }
     guard !mode.isPhrase || !phrase.isEmpty else { throw PageDraftError.phrase }
     if mode == .newLinks {
+      guard scrolling != .selectedRegion else { throw PageDraftError.linkScrolling }
       guard navigationOnly || (linkRule != nil && phrase.isEmpty) else { throw PageDraftError.links }
     } else if linkRule != nil { throw PageDraftError.links }
     guard interval == nil || Interval(seconds: interval!) != nil else { throw PageDraftError.interval }
@@ -99,6 +101,16 @@ struct PageDraft {
             owner: UUID? = nil, generation: Int? = nil, proof: RegionProof? = nil, at now: Date) throws -> Int64 {
     let (name, url, phrase, options) = try validate()
     func verify(_ current: PageRecord?) throws {
+      if mode == .newLinks {
+        if let current, current.mode == mode, current.url == url,
+          current.options.sameEffectiveDefinition(as: options) { return }
+        guard let owner, let generation, let reviewed = proof?.reviewed, let rule = options.linkRule,
+          rule.validInventory(reviewed.preview), rule.validInventory(reviewed.production),
+          !reviewed.examples.intersection(reviewed.preview).isDisjoint(with: reviewed.production),
+          proof == RegionProof(owner: owner, generation: generation, draft: try preview(at: now),
+            saved: current, store: store, reviewed: reviewed) else { throw RegionValidationError.stale }
+        return
+      }
       guard regions.scope == .selectedRegions else { return }
       // A growing feed may never settle. Stopping the sweep can reuse the
       // saved selection, but must not authorize a new address or new rules.

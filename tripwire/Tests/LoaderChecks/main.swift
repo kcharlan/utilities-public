@@ -82,6 +82,40 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case let route where route.hasPrefix("/link-feed"):
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><style>a{display:block;width:30px;height:20px}</style>
+          <body>Outside label<main>Required label<span id="counter"></span></main>
+          <script>
+          const mode=location.search.slice(1), list=document.querySelector('main');
+          const row=n=>'<article><a href="https://fixture.invalid/item/'+n+'">Go</a></article>';
+          const append=n=>list.insertAdjacentHTML('beforeend',row(n));
+          if (mode==='missing') list.remove();
+          else if (mode==='ambiguous') list.insertAdjacentHTML('afterend','<main>Other</main>');
+          else if (mode==='empty') append('bad?x');
+          else if (mode==='delay') setTimeout(()=>append(1),300);
+          else if (mode==='large') for(let i=0;i<501;++i) append(i);
+          else if (mode==='long') append('1'.repeat(4096));
+          else if (mode==='captionless') list.innerHTML='<article><a href="https://fixture.invalid/item/1"></a></article>';
+          else {
+            append(1); append(2);
+            if (mode==='changing') {
+              list.insertAdjacentHTML('beforeend','<img width=80 height=80 src="data:image/png,broken"><div style="height:2400px"></div>');
+              append(3); append(3);
+              setInterval(()=>document.getElementById('counter').textContent=String(performance.now()),15);
+            }
+            if (mode==='endless') {
+              list.style.paddingTop='1800px';
+              let n=2;
+              window.addEventListener('scroll',()=>{
+                if (scrollY+innerHeight>=document.documentElement.scrollHeight-1) append(++n);
+              });
+            }
+          }
+          </script>
+          """
       case "/auth-one", "/auth-two":
         status = "302 Found"
         type = "text/html"
@@ -656,6 +690,144 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
     }
     guard reasons.count == 1 else { throw NSError(domain: "Inconsistent \(route) \(reasons)", code: 1) }
   }
+}
+
+@MainActor func linkCaptureChecks(_ url: (String) -> URL) async throws {
+  let data = WKWebsiteDataStore.nonPersistent()
+  let timing = LoaderTiming(navigationTimeout: .seconds(4), tick: .milliseconds(65),
+    stableTicks: 2, settleLimit: .milliseconds(1100))
+  let rule = try JSONDecoder().decode(LinkRule.self, from: Data("""
+    {"version":1,"scope":["main"],"rows":"article","role":"first","origin":"https://fixture.invalid",
+     "path":["item",""],"index":1,"kind":"digits","ignoreQuery":false}
+    """.utf8))
+  let base = "https://fixture.invalid/item/"
+  let keys = [base+"1",base+"2"]
+  func check(_ pass: Bool, _ label: String) throws {
+    if !pass { throw NSError(domain: "Link capture: " + label, code: 1) }
+  }
+  func read(_ name: String, _ mode: Scrolling = .stayAtTop, required: String? = nil,
+            evaluate: @escaping PageLoader.Evaluate = PageLoader.evaluateScript) async throws -> Capture {
+    let loader = PageLoader(dataStore: data, timing: timing, evaluate: evaluate)
+    let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: required,
+      regions: .init(watch: "#dormant"), scrolling: mode, linkRule: rule)!
+    let result = await loader.load(url("/link-feed?"+name), policy: .init(options: options))
+    guard case .loaded(let capture) = result else { throw NSError(domain: "Link load \(name): \(result)", code: 1) }
+    return capture
+  }
+  let changing = try await read("changing", required: "Required label")
+  try check(changing.quality == .complete && changing.linkKeys == keys + [base+"3"] &&
+    changing.textLines.isEmpty && changing.imageURLs.isEmpty && Comparison.contains(changing, phrase: "Required label"),
+    "volatile text, broken image and mounted offscreen link")
+  let outside = try await read("delay", required: "Outside label")
+  try check(outside.linkKeys == [base+"1"] && !Comparison.contains(outside, phrase: "Outside label"), "list-only search")
+  let bare = try await read("captionless")
+  try check(bare.auth.readable && bare.linkKeys == [base+"1"], "captionless")
+  // Both redirected loads have a sign-in form. Only a stable missing list
+  // or an empty inventory may preserve it as incomplete access evidence.
+  let authPolicy = CapturePolicy(options: WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: nil, scrolling: .stayAtTop, linkRule: rule)!)
+  func signIn(_ mutation: String) async throws -> Capture {
+    let loader = PageLoader(dataStore: data, timing: .init(navigationTimeout: .seconds(4),
+      tick: .milliseconds(100), stableTicks: 2, settleLimit: .milliseconds(950)), evaluate: { view, script, callback in
+        PageLoader.evaluateScript(view, mutation + "\n" + script, callback)
+      })
+    let result = await loader.load(url("/auth-one"), policy: authPolicy)
+    guard case .loaded(let page) = result, page.finalURL == url("/auth?mode=auth-one").absoluteString,
+      page.quality == .incomplete, page.auth.control == nil, page.linkKeys == nil else {
+      throw NSError(domain: "Missing list after sign-in redirect: \(result)", code: 1)
+    }
+    return page
+  }
+  let missingList = "document.querySelector('main')?.remove();"
+  for mutation in [missingList, ""] {
+    for _ in 0..<2 {
+      let page = try await signIn(mutation)
+      try check(page.auth.form == true && page.auth.missingTarget,
+        "sign-in evidence after redirect: \(page.incompleteReason ?? "no reason")")
+    }
+  }
+  for mutation in [
+    "document.body.insertAdjacentHTML('beforeend','<main>Another list</main>');",
+    "document.querySelector('main').innerHTML='<article><a href=\"\(base)'+'1'.repeat(4096)+'\">Go</a></article>';",
+    "if (document.querySelector('main')) { \(missingList) } else { document.body.insertAdjacentHTML('beforeend','<main>Empty</main>'); }"
+  ] {
+    let page = try await signIn(mutation)
+    try check(page.auth.form == nil && !page.auth.missingTarget, "ambiguous, oversized or changing list")
+  }
+  for (name, reason) in [("missing","Repair selection"), ("ambiguous","Repair selection"),
+                         ("empty","No matching"), ("large","500"), ("long","4096")] {
+    let value = try await read(name)
+    try check(value.quality == .incomplete && value.incompleteReason?.contains(reason) == true, name)
+  }
+  let top = try await read("endless"), sweep = try await read("endless", .fullPage)
+  try check(top.linkKeys == keys && top.quality == .complete && sweep.quality == .incomplete, "scroll choice")
+  var calls = 0
+  let swapped = try await read("swap") { view, script, callback in
+    calls += 1
+    let swap = calls == 6 ? "document.querySelector('a').href='\(base)3';" : ""
+    PageLoader.evaluateScript(view, swap + script, callback)
+  }
+  try check(calls >= 10 && swapped.linkKeys == [base+"2",base+"3"], "final extraction must restart settling")
+
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!)
+    .appending(path: "tripwire-link-verification-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var returned: RegionRequest.Edit?
+  let draft = PageDraft(name: "Synthetic", address: url("/link-feed").absoluteString, mode: .newLinks,
+    phrase: "", interval: nil, scrolling: .stayAtTop)
+  let request = RegionRequest(draft: draft, owner: UUID(), original: nil) { result, _ in returned = result }
+  let loader = PageLoader(dataStore: data, timing: timing)
+  let editor = RegionEditor(request: request, loader: loader)
+  editor.store = store
+  editor.runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
+    reportFailure: { _ in preconditionFailure("Unexpected runner failure") })
+  editor.exclusiveGeneration = { 3 }
+  let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
+    appearance: .system, editor: editor, closed: { _ in })
+  defer { browser.window.close() }
+  browser.show()
+  browser.window.orderFrontRegardless()
+  for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
+  editor.mode = .link
+  _ = try await editor.evaluate("""
+    document.querySelector('main').insertAdjacentHTML('beforeend','<article><a href="\(base)3">Go</a></article>'); ({})
+    """)
+  await editor.refresh()
+  guard let item = editor.linkPreview.candidates.first else { throw NSError(domain: "No link candidate", code: 1) }
+  editor.chooseLink(item)
+  await editor.operation?.value
+  try check(editor.canVerify && !editor.canFinish, "before verification: \(editor.message)")
+  editor.verifyLinks()
+  editor.interrupt("Synthetic cancellation")
+  try check(!editor.canFinish && !editor.locked && returned == nil, "cancelled verification")
+  editor.verifyLinks()
+  await editor.operation?.value
+  try check(editor.linkReview?.previewOnly == [base+"3"] && !editor.canFinish && returned == nil,
+    "review required: \(editor.message)")
+  editor.reviewedDifferences = true
+  try check(editor.canFinish, "reviewed")
+  editor.exclusiveGeneration = { 4 }
+  try check(!editor.canFinish, "changed session")
+  editor.interrupt("Synthetic session change")
+  editor.verifyLinks()
+  await editor.operation?.value
+  try check(!editor.canFinish && editor.linkReview != nil, "session change needs new review")
+  editor.reviewedDifferences = true
+  _ = try await editor.evaluate("document.querySelector('a').href='\(base)4'; ({})")
+  editor.done()
+  await editor.operation?.value
+  try check(returned == nil && !editor.canFinish && !editor.locked, "stale positive")
+  _ = try await editor.evaluate("document.querySelector('a').href='\(base)1'; ({})")
+  await editor.refresh()
+  editor.verifyLinks()
+  await editor.operation?.value
+  editor.reviewedDifferences = true
+  editor.done()
+  await editor.operation?.value
+  try check(returned?.proof?.reviewed?.production == keys && returned?.linkRule == rule, "proof: \(editor.message)")
+  try check(try store.pages().isEmpty, "verification changed storage")
 }
 
 @MainActor func linkPickerChecks(_ url: URL) async throws {
@@ -1508,7 +1680,10 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   let port = try await server.start()
   server.setCrossOriginPort(try await crossServer.start())
   func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
-  if CommandLine.arguments.dropFirst().first == "links" { return try await linkPickerChecks(url("/final")) }
+  if CommandLine.arguments.dropFirst().first == "links" {
+    try await linkCaptureChecks(url)
+    return try await linkPickerChecks(url("/final"))
+  }
   if let argument = CommandLine.arguments.dropFirst().first, let checks = Int(argument), [1, 4].contains(checks) {
     return try await benchmark(url("/near-limit"), checks: checks)
   }
@@ -1763,6 +1938,7 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   // Exercise it after the capture-window-only timing cases.
   try await checkBackground(url, dataStore)
   try await regionDone(server, port: port)
+  try await linkCaptureChecks(url)
   try await linkPickerChecks(url("/final"))
   try await reverseScrolling(url("/scroll-feed"), finite: false)
   try await reverseScrolling(url("/scroll-finite"), finite: true)

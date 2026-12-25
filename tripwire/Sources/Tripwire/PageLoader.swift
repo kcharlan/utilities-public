@@ -115,6 +115,7 @@ struct RegionEvidence: Decodable, Equatable {
   private var status: Int?
   private var responseURL: URL?
   private var previous: Int?
+  private var previousLinks: Capture?
   private var step = 0
   private var waitingOnImage = false
   private var settleExpired = false
@@ -260,6 +261,7 @@ struct RegionEvidence: Decodable, Equatable {
     waitingOnImage = false
     settleExpired = false
     previous = nil
+    previousLinks = nil
     stable = 0
     missingFormTicks = 0
     let token = generation
@@ -366,7 +368,8 @@ struct RegionEvidence: Decodable, Equatable {
       prefix = ""
       positioning = Self.positionRegion
     }
-    let script = policy.options.effectiveRegions.script(sample + "return [hash, Number(pending)];",
+    let script = policy.options.linkRule != nil ? policy.linkScript() :
+      policy.options.effectiveRegions.script(sample + "return [hash, Number(pending)];",
       search: policy.needsSearch, checking: true, beforeFiltering: positioning)
     evaluate(view, prefix + script) { [weak self] value, error in
       guard let self, token == self.generation else { return }
@@ -382,17 +385,27 @@ struct RegionEvidence: Decodable, Equatable {
       self.step += 1
       if flags["regionError"] is String {
         self.previous = nil
+        self.previousLinks = nil
         self.stable = 0
         self.scheduleTick(token)
         return
       }
-      guard error == nil, let values = value as? [Int], values.count == 2 else {
+      if self.policy.options.linkRule != nil {
+        guard error == nil, let links = Self.decode(flags, status: self.status ?? 0, policy: self.policy) else {
+          if flags["overflow"] as? Bool == true { self.captureFailure(RegionValidationError.invalid("Capture exceeds 16 MiB.")) }
+          else { self.captureFailure(error) }
+          return
+        }
+        self.stable = sampling && self.sameLinks(links) ? self.stable + 1 : 0
+        self.previousLinks = links
+      } else if error == nil, let values = value as? [Int], values.count == 2 {
+        self.waitingOnImage = values[1] != 0
+        self.stable = sampling && values[0] == self.previous ? self.stable + 1 : 0
+        self.previous = values[0]
+      } else {
         self.captureFailure(error)
         return
       }
-      self.waitingOnImage = values[1] != 0
-      self.stable = sampling && values[0] == self.previous ? self.stable + 1 : 0
-      self.previous = values[0]
       if !self.waitingOnImage && self.stable >= self.timing.stableTicks {
         self.capture(token)
       } else {
@@ -400,13 +413,16 @@ struct RegionEvidence: Decodable, Equatable {
       }
     }
   }
+  private func sameLinks(_ sample: Capture) -> Bool {
+    previousLinks == sample && previousLinks?.auth == sample.auth
+  }
   private func capture(_ token: Int, timedOut: Bool = false) {
     guard token == generation, !capturing, let view else { return }
     capturing = true
     tickTask?.cancel()
     evaluate(
       view,
-      policy.options.effectiveRegions.script(sample + """
+      policy.options.linkRule != nil ? policy.linkScript() : policy.options.effectiveRegions.script(sample + """
         if (!\(timedOut) && (pending || hash !== \(previous ?? 0))) return {retry:true, pending};
         \(live ? "return {...capture(),evidence};" : "return capture();")
         """, search: policy.needsSearch, checking: true, live: live,
@@ -415,11 +431,16 @@ struct RegionEvidence: Decodable, Equatable {
       guard let self, token == self.generation else { return }
       let flags = value as? [String: Any] ?? [:]
       if flags["obscured"] as? Bool == true { self.finish(.obscured); return }
-      if flags["retry"] as? Bool == true {
+      let links = self.policy.options.linkRule == nil ? nil :
+        Self.decode(flags, status: self.status ?? 0, policy: self.policy,
+          reason: self.settleExpired ? self.settleReason : nil)
+      let changedLinks = !self.settleExpired && links.map { !self.sameLinks($0) } == true
+      if flags["retry"] as? Bool == true || changedLinks {
         self.waitingOnImage = flags["pending"] as? Bool == true
         self.capturing = false
         self.stable = 0
         self.previous = nil
+        self.previousLinks = nil
         if self.settleExpired { self.capture(token, timedOut: true) }
         else { self.scheduleTick(token) }
         return
@@ -436,7 +457,7 @@ struct RegionEvidence: Decodable, Equatable {
         self.finish(.loaded(capture))
         return
       }
-      guard error == nil, let capture = Self.decode(flags, status: self.status ?? 0,
+      guard error == nil, let capture = links ?? Self.decode(flags, status: self.status ?? 0,
         policy: self.policy, reason: self.settleExpired ? self.settleReason : nil) else {
         self.captureFailure(error)
         return
@@ -446,12 +467,20 @@ struct RegionEvidence: Decodable, Equatable {
     }
   }
   static func decode(_ object: [String: Any], status: Int, policy: CapturePolicy, reason: String? = nil) -> Capture? {
-    guard let documents = object["documents"] as? [String], let url = object["url"] as? String,
-      let images = object["images"] as? [String] else { return nil }
-    var capture = Capture.make(status: status, finalURL: url, documents: documents,
-      rawImages: images, policy: policy, documentRegions: object["documentRegions"] as? [Int],
-      imageRegions: object["imageRegions"] as? [Int], searchSegments: object["segments"] as? [String],
-      deliveryHint: DeliveryHint(object["delivery"]), reason: reason)
+    guard let url = object["url"] as? String else { return nil }
+    var capture: Capture
+    if policy.options.linkRule != nil {
+      guard let keys = object["keys"] as? [String],
+        let links = Capture.links(status: status, finalURL: url, keys: keys,
+          listText: object["listText"] as? String, policy: policy, reason: reason) else { return nil }
+      capture = links
+    } else {
+      guard let documents = object["documents"] as? [String], let images = object["images"] as? [String] else { return nil }
+      capture = Capture.make(status: status, finalURL: url, documents: documents,
+        rawImages: images, policy: policy, documentRegions: object["documentRegions"] as? [Int],
+        imageRegions: object["imageRegions"] as? [Int], searchSegments: object["segments"] as? [String],
+        deliveryHint: DeliveryHint(object["delivery"]), reason: reason)
+    }
     if capture.quality == .complete {
       capture.auth.readable = flag(object["readable"]) == true
       capture.auth.form = flag(object["form"])
@@ -466,7 +495,15 @@ struct RegionEvidence: Decodable, Equatable {
     return value.boolValue
   }
   private func missingForm(_ flags: [String: Any]) -> [Int]? {
-    guard Self.flag(flags["missingTarget"]) == true, Self.flag(flags["form"]) == true,
+    guard Self.flag(flags["form"]) == true else { return nil }
+    if let rule = policy.options.linkRule {
+      // Keep each missing step distinct through the deadline. Alternating
+      // between an absent list and zero matches is not a stable signal.
+      let steps = rule.scope.map(\.rawValue) + (rule.container == nil ? [] : ["list container"]) + ["matches"]
+      guard let step = flags["missingLink"] as? String, let index = steps.firstIndex(of: step) else { return nil }
+      return [index]
+    }
+    guard Self.flag(flags["missingTarget"]) == true,
           let indices = flags["missingIndices"] as? [Int], !indices.isEmpty,
           indices.allSatisfy(policy.options.effectiveRegions.watches.indices.contains)
     else { return nil }

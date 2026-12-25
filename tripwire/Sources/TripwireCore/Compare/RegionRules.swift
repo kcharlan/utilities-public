@@ -130,7 +130,7 @@ public struct RegionRules: Codable, Equatable, Sendable {
   /// Resolve all selectors against the original tree. The caller samples layout,
   /// text and images synchronously while the excluded subtrees are hidden.
   public func script(_ action: String, preview: Bool = false, search: Bool = false, checking: Bool = false,
-                     live: Bool = false, beforeFiltering: String = "") -> String {
+                     live: Bool = false, beforeFiltering: String = "", linkRule: LinkRule? = nil) -> String {
     """
     (rules => {
       const shown = (e, minimum) => {
@@ -154,7 +154,9 @@ public struct RegionRules: Codable, Equatable, Sendable {
       };
       const auth = {};
       if (checking) {
-        try { auth.readable = readable(document); } catch { auth.readable = false; }
+        if (\(linkRule == nil)) {
+          try { auth.readable = readable(document); } catch { auth.readable = false; }
+        }
         try {
           const enabled = e => !e.matches(':disabled') && shown(e, 0);
           const token = (e, name) => e.getAttribute('autocomplete')?.toLowerCase().split(/\\s+/).includes(name);
@@ -247,6 +249,7 @@ public struct RegionRules: Codable, Equatable, Sendable {
         const invalid = (() => { \(syntax) })();
         if (invalid) throw Error(invalid);
         if (!document.body) throw Error('No readable body.');
+        \(linkRule.map { linkCapture($0, search: search, validate: beforeFiltering) } ?? "")
         globals(document);
         for (const [i, row] of rules.exclusions.entries()) {
           if (row.global) continue;
@@ -277,7 +280,7 @@ public struct RegionRules: Codable, Equatable, Sendable {
         for (const {root, i} of watchNodes) visit(root, i);
         if (missing.length) return {regionError:'Missing region ' + missing.map(i => i + 1).join(', ') + '.',
           ...(checking ? {...auth, missingTarget:true, missingIndices:missing} : {})};
-        \(beforeFiltering)
+        \(linkRule == nil ? beforeFiltering : "")
         const gaps = [...excluded].filter(e => !blocked(e.parentElement) && roots.some(r => r.contains(e)));
         for (const e of gaps) {
           styles.push([e, e.getAttribute('style')]);
@@ -395,6 +398,8 @@ public struct RegionRules: Codable, Equatable, Sendable {
         };
         result = (() => { \(action) })();
       } catch (error) {
+        if (checking && error.missingLink)
+          return {regionError:error.message, ...auth, missingLink:error.missingLink};
         return checking ? {regionError:error.message, ...auth} : {regionError:error.message};
       } finally {
         for (const marker of markers) marker.remove();

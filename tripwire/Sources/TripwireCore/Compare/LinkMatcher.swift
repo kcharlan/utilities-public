@@ -1,5 +1,28 @@
 import Foundation
 
+extension RegionRules {
+  func linkCapture(_ rule: LinkRule, search: Bool, validate: String) -> String {
+    """
+    {
+      \(LinkRule.matcher)
+      const rule = \(rule.argument);
+      const {keys,container,entries} = linkInventory(rule);
+      if (!keys.length) return {...auth, missingLink:'matches',
+        regionError:'No matching links. Check sign-in or repair selection.'};
+      if (keys.length > \(LinkRule.maximumKeys)) throw Error('More than 500 matching links. Choose a narrower list.');
+      const encoder = new TextEncoder();
+      if (keys.some(key => encoder.encode(key).length > \(LinkRule.maximumBytes)))
+        throw Error('Matching link exceeds 4096 bytes. Choose another list.');
+      \(validate)
+      const value = {...auth, readable:true, keys, url:location.href};
+      if (\(search)) value.listText = container.innerText;
+      if (encoder.encode(JSON.stringify(value)).length > 16 * 1024 * 1024) return {overflow:true};
+      return value;
+    }
+    """
+  }
+}
+
 extension LinkRule {
   public var argument: String { String(decoding: try! JSONEncoder().encode(self), as: UTF8.self) }
 
@@ -15,11 +38,15 @@ extension LinkRule {
     const linkKind = e => e.matches('article,[role="article" i]') ? 'article' : 'listitem';
     const linkVisible = e => e?.isConnected && e.ownerDocument===document && shown(e,0);
     const linkFind = (root, selector) => [...root.querySelectorAll(selector)].filter(linkVisible);
+    const requiredLinkScope = (matches,step) => {
+      const label='Repair selection: '+step;
+      if (!matches.length) throw Object.assign(Error(label+' is missing.'),{missingLink:step});
+      return unique(matches,label);
+    };
     const linkScope = scope => {
       let root=document;
       for (const kind of scope) {
-        root=unique(kind==='body' ? [document.body] : linkFind(root,linkLandmarks[kind]),
-          'Repair selection: '+kind);
+        root=requiredLinkScope(kind==='body' ? [document.body] : linkFind(root,linkLandmarks[kind]),kind);
       }
       return root;
     };
@@ -27,7 +54,7 @@ extension LinkRule {
       const scope=linkScope(rule.scope);
       if (!rule.container) return scope;
       const label='Repair selection: list container';
-      const container=unique(document.querySelectorAll(rule.container.selector),label);
+      const container=requiredLinkScope(document.querySelectorAll(rule.container.selector),'list container');
       verify(container,rule.container,0,label);
       if (scope===container || !scope.contains(container)) throw Error(label+' moved.');
       return container;

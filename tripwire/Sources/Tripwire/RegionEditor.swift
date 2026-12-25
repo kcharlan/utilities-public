@@ -79,6 +79,21 @@ struct RegionSelection {
   var linkPreview = LinkPreview()
   private var rejectedLink: Int?
   private var linkSession = UUID()
+  struct LinkReview {
+    let preview: Capture
+    let inputs: RegionProof.ReviewedLinks
+    let access: RegionProof.Access?
+    let warning: Bool
+    var previewOnly: [String] { Set(inputs.preview).subtracting(inputs.production).sorted() }
+    var productionOnly: [String] { Set(inputs.production).subtracting(inputs.preview).sorted() }
+  }
+  private(set) var linkReview: LinkReview?
+  var reviewedDifferences = false
+  var canVerify: Bool {
+    pickingLinks && mode == .link && !locked && !selecting && ready && request.active &&
+      links.rule != nil && links.rule == linkPreview.rule && !links.examples.isEmpty &&
+      !linkPreview.matches.isEmpty && rejectedLink == nil
+  }
   weak var browser: BrowserWindowController?
   let request: RegionRequest
   let overlay = RegionOverlay()
@@ -110,7 +125,12 @@ struct RegionSelection {
   private var document = 0
   private var recordedGeneration: Int?
   private(set) var selecting = false
-  var canFinish: Bool { !pickingLinks && !locked && !selecting && state.canFinish && request.active }
+  var canFinish: Bool {
+    guard request.active, !selecting else { return false }
+    if !pickingLinks { return !locked && state.canFinish }
+    guard let linkReview, locked, recordedGeneration == exclusiveGeneration() else { return false }
+    return reviewedDifferences || linkReview.inputs.preview == linkReview.inputs.production
+  }
   var optionDown: () -> Bool = { NSEvent.modifierFlags.contains(.option) }
   private var targetingFrame: Bool { mode == .ignore && optionDown() }
 
@@ -171,6 +191,8 @@ struct RegionSelection {
     message = "Choose Watch or Ignore. Option-click to ignore a frame itself."
   }
   func interrupt(_ reason: String) {
+    linkReview = nil
+    reviewedDifferences = false
     sequence += 1
     operation?.cancel()
     operation = nil
@@ -382,6 +404,12 @@ extension RegionEditor {
     pickLink("{anchor:node(\(candidate.id)),key:\(key)}")
   }
 
+  func chooseCurrentMatch(_ key: String) {
+    guard links.rule != nil, links.rule == request.savedLinkRule, linkPreview.matches.contains(key),
+      let item = linkPreview.primary.first(where: { $0.key == key }) else { return }
+    updateLinks(.init(rule: links.rule, examples: [item]))
+  }
+
   private func pickLink(_ expression: String) {
     guard mode == .link, !selecting, !locked, ready, request.active else { return }
     var next = links
@@ -507,8 +535,100 @@ extension RegionEditor {
     }
   }
 
+  private func interactiveLinks(_ policy: CapturePolicy) async throws -> Capture {
+    let examples = String(decoding: try JSONEncoder().encode(links.examples), as: UTF8.self)
+    let script = policy.linkScript(validate: RegionRules.picker + """
+      for (const pick of \(examples)) {
+        const anchor = node(pick.id);
+        if (!entries.some(e => e.a === anchor && e.d?.key === pick.key &&
+            linkRole(e.row,anchor) === rule.role && !linkReason(rule,e.d)))
+          throw Error('Example changed. Reselect it.');
+      }
+      """)
+    let value = try await evaluate(script)
+    guard browser?.window.occlusionState.contains(.visible) == true,
+      let capture = PageLoad.decode(value, status: status, policy: policy) else {
+      throw RegionValidationError.invalid("Window hidden or capture exceeds 16 MiB. Choose Retry.")
+    }
+    return capture
+  }
+
+  func verifyLinks() {
+    guard canVerify else { return }
+    guard let generation = exclusiveGeneration(), let store, let runner else {
+      message = "Close other Tripwire browsers and wait for sign-in operations to finish."
+      return
+    }
+    recordedGeneration = generation
+    reviewedDifferences = false
+    sequence += 1
+    locked = true
+    message = "Checking the selection against two fresh loads…"
+    operation = Task {
+      do {
+        let page = try draft()
+        let policy = CapturePolicy(options: page.options)
+        let saved = try request.original.flatMap { try store.page($0.id) }
+        let access = RegionProof(owner: request.owner, generation: generation, draft: page, saved: saved, store: store).access
+        let before = await runner.sample(page.url)
+        try Task.checkCancellation()
+        let preview = try await interactiveLinks(policy)
+        guard preview.linkKeys == linkPreview.matches else {
+          throw RegionValidationError.invalid("The preview changed. Review it and verify again.")
+        }
+        let pair = await runner.loadTwice(page.url, policy: policy)
+        try Task.checkCancellation()
+        guard case let .loaded(first) = pair.0, case let .loaded(second) = pair.1 else {
+          throw RegionValidationError.invalid("Fresh load failed or was obscured. Choose Retry.")
+        }
+        let after = await runner.sample(page.url)
+        try Task.checkCancellation()
+        let lost = before.flatMap { a in after.map { b in access?.cookies?.isSubset(of: a.union(b)) == false } } ?? false
+        let examples = Set(links.examples.map(\.key))
+        let possible = try page.validateRegions(preview, first, saved: saved, cookieLoss: lost, interactiveExamples: examples)
+        let warning = try page.validateRegions(first, second, saved: saved, cookieLoss: lost)
+        let inputs = RegionProof.ReviewedLinks(examples: examples, preview: preview.linkKeys ?? [],
+          production: first.linkKeys ?? [])
+        let review = LinkReview(preview: preview, inputs: inputs, access: access, warning: possible || warning)
+        try await recheck(review, page: page, generation: generation, store: store)
+        linkReview = review
+        message = "Both fresh loads agree. Review the matches, then choose Done." +
+          (review.warning ? " Possible sign-in required." : "")
+      } catch { if !Task.isCancelled { interrupt(error.localizedDescription) } }
+    }
+  }
+
+  private func recheck(_ review: LinkReview, page: PageRecord, generation: Int, store: Store) async throws {
+    let current = try await interactiveLinks(CapturePolicy(options: page.options))
+    let saved = try request.original.flatMap { try store.page($0.id) }
+    guard exclusiveGeneration() == generation, request.active, current == review.preview,
+      current.auth == review.preview.auth, review.access == RegionProof(owner: request.owner,
+        generation: generation, draft: page, saved: saved, store: store).access else {
+      throw RegionValidationError.invalid("Page or browser session changed. Verify again.")
+    }
+  }
+
+  private func finishLinks() {
+    guard let review = linkReview, let generation = recordedGeneration, let store else { return }
+    linkReview = nil
+    operation = Task {
+      do {
+        let page = try draft()
+        try await recheck(review, page: page, generation: generation, store: store)
+        let saved = try request.original.flatMap { try store.page($0.id) }
+        let proof = RegionProof(owner: request.owner, generation: generation, draft: page, saved: saved,
+          store: store, reviewed: review.inputs)
+        request.finish(.init(rules: request.draft.regions, proof: proof,
+          message: "Verified. Save to apply." + (review.warning ? " Possible sign-in required." : ""),
+          linkRule: page.options.linkRule))
+        browser?.window.close()
+      } catch { if !Task.isCancelled { interrupt(error.localizedDescription) } }
+    }
+  }
+
   func done() {
     guard canFinish else { return }
+    if pickingLinks { finishLinks(); return }
     if state.empty {
       request.finish(.init(rules: .init(), proof: nil, message: RegionRules.deletion))
       browser?.window.close()

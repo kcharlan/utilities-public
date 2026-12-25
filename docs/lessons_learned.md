@@ -1,5 +1,14 @@
 # Lessons learned
 
+## Preserve Tripwire sign-in evidence when a link list disappears
+
+A login redirect can remove the selected list or leave it empty. Link watches
+have no active ordinary region indices. Track the exact missing landmark,
+container or empty inventory through the same consecutive samples and final
+extraction as ordinary watches. An ambiguous list, an inventory over the
+limit or a change in which target is missing breaks that evidence. Test both
+redirected loads and keep their incomplete captures out of comparisons.
+
 ## Test background rendering separately from hiding the WebKit view
 
 Tripwire's console can be hidden while its transparent WebKit windows still

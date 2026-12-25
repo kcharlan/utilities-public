@@ -3,6 +3,15 @@ import Foundation
 /// A WebKit-serialized origin and encoded path. The empty slot at index is
 /// variable. All other components (even empty ones) are literal.
 public struct LinkRule: Codable, Equatable, Sendable {
+  public static let maximumKeys = 500
+  public static let maximumBytes = 4096
+
+  public func validInventory(_ keys: [String]) -> Bool {
+    !keys.isEmpty && keys.count <= Self.maximumKeys &&
+      zip(keys, keys.dropFirst()).allSatisfy(<) &&
+      keys.allSatisfy { $0.utf8.count <= Self.maximumBytes && matches($0) }
+  }
+
   public enum Landmark: String, Codable, Sendable { case body, main, feed, list }
   public enum Rows: String, Codable, Sendable { case article, listitem, children }
   public enum Role: String, Codable, Sendable { case timestamp, first }

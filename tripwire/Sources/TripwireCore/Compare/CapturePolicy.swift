@@ -15,6 +15,12 @@ public struct CapturePolicy: Equatable, Sendable {
 
   public var needsSearch: Bool { phrase != nil || options.requiredText != nil }
 
+  public func linkScript(validate: String = "") -> String {
+    precondition(options.linkRule != nil)
+    return options.effectiveRegions.script("", search: needsSearch, checking: true,
+      beforeFiltering: validate, linkRule: options.linkRule)
+  }
+
   func matches(in documents: [String]) -> [String: Bool] {
     let needles = Set([phrase, options.requiredText].compactMap { $0 })
     guard !needles.isEmpty else { return [:] }

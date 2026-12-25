@@ -187,7 +187,10 @@ extension RegionRules {
       result.watched=[];
       result.skipped=[];
       for (const {row,a,d,reason} of entries) {
-        if (!reason) result.watched.push(rectangle(row));
+        if (!reason) {
+          result.watched.push(rectangle(row));
+          result.primary.push({id:handle(a),key:d.key});
+        }
         else result.skipped.push([reason,d?.key,shortLabel(row)].filter(Boolean).join(' · '));
       }
       if (!keys.length) result.message='No matches. Repair selection or choose another example.';
@@ -201,7 +204,7 @@ extension RegionRules {
       }
     };
     const inspectLinks = (state,pick,hover,session) => {
-      const result={examples:state.examples,rule:state.rule,matches:[],watched:[],skipped:[],hover:[],candidates:[],
+      const result={examples:state.examples,rule:state.rule,matches:[],primary:[],watched:[],skipped:[],hover:[],candidates:[],
         queryKeys:[], collisionKeys:[], message:'Click the date or time on a post you want to follow.'};
       if (selectableLink(hover)) result.hover=rectangle(hover);
       for (const a of document.querySelectorAll('a[href]')) {
