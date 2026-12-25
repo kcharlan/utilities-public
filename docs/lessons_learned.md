@@ -1,5 +1,15 @@
 # Lessons learned
 
+## Test Disk Wear from startup disk discovery through the timer
+
+The diskutil info plist uses WholeDisk. A fixture using only Whole let
+discovery fail on an internal APFS startup disk while the subprocess harness
+skipped straight to SMART decoding. Exercise the complete metadata chain
+with synthetic plists and distinguish discovery errors from SMART failures.
+Check whether imported history needs confirmation before the first slot.
+An operator capture cannot prove that launchd claimed a due slot. Verify a
+new automatic reading and the scheduler’s success timestamp together.
+
 ## Validate Disk Wear backups with the readers that will use them
 
 SQLite integrity checks cannot tell whether the next capture can decode

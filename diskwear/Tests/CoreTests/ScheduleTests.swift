@@ -34,6 +34,49 @@ private final class JobFixture: Sendable {
 }
 
 struct ScheduleTests {
+  @Test func nightlyCollectionNeedsConfirmationAfterImport() throws {
+    let f = try JobFixture()
+    let c = f.collector()
+    let row = ImportedInterval(
+      order: 2, start: "1969-12-26", end: "1969-12-28", low: "1", high: "10",
+      cells: "FAKE", results: "FAKE", provenance: "FAKE", note: nil, wear: nil)
+    _ = try c.preserve([row], source: "FAKE", hash: String(repeating: "a", count: 64)) {}
+    try c.changeSchedule(.install)
+    let job = try f.job()
+    #expect(c.scheduleStatus().message == "Capture and confirm the drive in Disk Wear")
+    #expect(c.scheduleStatus().color == .red)
+    #expect(try c.pending() == nil)
+    f.set(job.next.timeIntervalSince1970)
+    #expect(throws: Fault("Continuity decision pending.")) { try c.wake(job.generation) }
+    #expect(c.scheduleStatus().message == "Confirm the drive in Disk Wear")
+    #expect(c.scheduleStatus().result == "Pending")
+    let decision = try #require(try c.pending())
+    _ = try c.capture(confirming: decision, linkImport: true)
+    #expect(c.scheduleStatus().message == "Last automatic collection needed confirmation")
+    #expect(c.scheduleStatus().color == .red)
+    try c.wake(job.generation)
+    #expect(c.scheduleStatus().message == "Waiting")
+    #expect(c.scheduleStatus().color == .green)
+  }
+
+  @Test func driveDecisionAndSchedulePriority() throws {
+    let f = try JobFixture()
+    let c = f.collector()
+    try c.changeSchedule(.install, cadence: .every(1))
+    #expect(c.scheduleStatus().message == "Awaiting first success")
+    _ = try c.capture()
+    f.output.withLock { $0 = smart("FAKE-B") }
+    _ = try c.runNow()
+    #expect(c.scheduleStatus().message == "Confirm the drive in Disk Wear")
+    f.set(4501)
+    #expect(c.scheduleStatus().message == "Overdue")
+    f.output.withLock { $0 = nil }
+    #expect(throws: Fault.self) { try c.wake(f.job().generation) }
+    #expect(c.scheduleStatus().message == "Automatic collection failed")
+    try c.changeSchedule(.disable)
+    #expect(c.scheduleStatus().message == "Disabled")
+  }
+
   @Test func oneCollectorTracksTravelAcrossOperations() throws {
     let f = try JobFixture()
     let zone = Mutex(TimeZone.gmt)

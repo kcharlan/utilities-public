@@ -32,11 +32,12 @@ struct ScheduleIndicator: View {
       VStack(alignment: .leading, spacing: 10) {
         Label(status.message, systemImage: status.symbol).font(.headline)
         if let cadence = status.cadence { Text("\(cadence.description) · \(status.zone ?? "")") }
-        Text("Last attempt · \(status.lastAttempt?.formatted() ?? "None")")
-        Text("Last success · \(status.lastSuccess?.formatted() ?? "None")")
+        let clock = status.displayClock
+        Text("Last attempt · \(status.lastAttempt.map(clock.string(from:)) ?? "None")")
+        Text("Last success · \(status.lastSuccess.map(clock.string(from:)) ?? "None")")
         Text("Result · \(status.result ?? "None")")
-        Text("Next due · \(status.nextDue?.formatted() ?? "None")")
-        Text("Operator · \(status.operatorResult ?? "None")")
+        Text("Next due · \(status.nextDue.map(clock.string(from:)) ?? "None")")
+        Text("Operator · \(status.operatorSummary ?? "None")")
         if let error { Text(error).foregroundStyle(.red) }
         HStack {
           if let enabled = status.enabled {

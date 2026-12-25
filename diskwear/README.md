@@ -10,7 +10,7 @@ Probes run as the current user. No network or administrator prompt is involved.
 From the repository root run `make -C diskwear build` and `make -C diskwear test`.
 The suite uses synthetic disk metadata and SMART responses, temporary private homes,
 real SQLite, bounded child processes and debug CLI and app subprocesses.
-The shared temporary-file checker wraps each target. For the signed 0.1.1 pair,
+The shared temporary-file checker wraps each target. For the signed 0.1.2 pair,
 run `make -C diskwear signing-preflight release`. The default signing identity is
 `CodexBar Local`. Set `SIGN_IDENTITY` to the exact existing identity name or full
 40-hex fingerprint if the default is missing or ambiguous. Ad-hoc signing is
@@ -133,6 +133,13 @@ in the schedule's time zone. The JSON output keeps UTC timestamps.
 - `diskwear` or `diskwear status [--json]` probes without creating or updating history.
   JSON reports counters as decimal strings. One NVMe data unit represents 512,000 bytes.
 - `diskwear capture [--note TEXT]` records one manual reading. Quote the note for your shell.
+- `diskwear capture --link-import ID` confirms a compatible pending import.
+  Run `diskwear capture` first and use the command it prints. The token
+  expires when the decision or database revision changes.
+  Only link if the workbook describes this startup SSD.
+  The command probes again and requires the same drive, a later calendar date
+  than the last imported interval and a counter that has not gone backwards.
+  To keep the histories separate, use the app’s drive review instead.
 - `diskwear history [--raw] [--series ID|all] [--last N] [--json]` reads effective
   observations in chronological order. The default is the active series, or
   all series when none is selected. JSON includes original interval evidence.
@@ -180,6 +187,15 @@ and removes the startup file. Enable recreates it. Remove clears registration
 and leaves history intact. Run now records an operator reading even when
 disabled. Neither it nor manual capture satisfies a scheduled slot.
 
+To test the timer itself on an enabled daily job, first check the schedule
+zone and original time. Resolve any drive confirmation shown by status.
+Use `schedule update --at HH:mm` to select a time a few minutes ahead in
+that zone. After the due time, check for a new automatic reading in history,
+a Recorded result and a last success at or after the due time. Restore the
+original time with the same command and check the next due time. Each time
+change starts a fresh schedule, so the test reading stays in history while
+the restored schedule awaits its first success.
+
 The user GUI LaunchAgent `local.diskwear.capture` wakes at login and each
 quarter hour, plus the corresponding minute offsets for a daily schedule.
 Actual wake times can vary. After sleep or a shutdown only the latest due
@@ -196,7 +212,7 @@ Use `schedule status` or the app's collection indicator separately from SSD
 health. Yellow means deliberately disabled, awaiting first success or awaiting
 approval in System Settings → General → Login Items & Extensions. Green means
 collecting or healthy waiting. Red identifies a missing job, ownership or
-configuration conflict, failure, missed slot or overdue work. Operator results
+configuration conflict, required drive confirmation, failure, missed slot or overdue work. Operator results
 are separate. An automatic success resolves missed or failed status.
 
 The app checks the main executable's signature, bundle identity and location,

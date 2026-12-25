@@ -5,6 +5,15 @@ public struct FailureSummary: Encodable, Sendable {
   public let count: Int
   public let cause: String
   public let episode, disposition: String
+
+  public var explanation: String {
+    switch cause {
+    case "invalidDiskMetadata": "Could not verify the startup disk"
+    case "invalidSMART": "Invalid SMART response"
+    case "probeUnavailable": "Drive check unavailable"
+    default: cause.replacing(/([a-z])([A-Z])/) { "\($0.1) \($0.2.lowercased())" }.capitalized
+    }
+  }
 }
 
 public struct Decision: Codable, Equatable, Sendable {
@@ -16,6 +25,7 @@ public struct Decision: Codable, Equatable, Sendable {
   public let generation: String
   public let revision: Int
   public let linkableSeries: String?
+  public var linkToken: String { "\(event).\(generation).\(revision)" }
 }
 
 public enum CaptureResult: Sendable {
@@ -262,16 +272,21 @@ extension Store {
         let baseline = UInt128(pending.written), let current = UInt128(observation.written),
         current >= baseline
       {
-        return .pending(pending)
+        if try pending.linkableSeries == linkable(time, observation.written) {
+          return .pending(pending)
+        }
+        // Keep the original event and notification while refreshing the approval.
+        try execute("UPDATE pending SET instant=?,written=?", [String(time), observation.written])
+      } else {
+        let id = UUID().uuidString
+        let evidence = [fingerprint, observation.written].joined(separator: ":")
+        try execute(
+          "INSERT INTO events(id,series,instant,category,evidence) VALUES(?,?,?,?,?)",
+          [id, active, String(time), cause, evidence])
+        try execute(
+          "INSERT OR REPLACE INTO pending VALUES(1,?,?,?,?,?)",
+          [id, cause, fingerprint, String(time), observation.written])
       }
-      let id = UUID().uuidString
-      let evidence = [fingerprint, observation.written].joined(separator: ":")
-      try execute(
-        "INSERT INTO events(id,series,instant,category,evidence) VALUES(?,?,?,?,?)",
-        [id, active, String(time), cause, evidence])
-      try execute(
-        "INSERT OR REPLACE INTO pending VALUES(1,?,?,?,?,?)",
-        [id, cause, fingerprint, String(time), observation.written])
       try advance()
       guard let decision = try decision() else { throw Fault("Missing pending evidence.") }
       return .pending(decision)

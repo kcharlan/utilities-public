@@ -26,10 +26,7 @@ extension CLI {
     """
 
   static func scheduleSummary(_ health: ScheduleStatus) -> String {
-    let clock = DateFormatter()
-    clock.locale = Locale(identifier: "en_US_POSIX")
-    clock.timeZone = health.zone.flatMap(TimeZone.init(identifier:)) ?? .current
-    clock.dateFormat = "yyyy-MM-dd HH:mm:ss z"
+    let clock = health.displayClock
     var lines = ["Automatic collection"]
     func row(_ label: String, _ value: String?) {
       if let value { lines.append("  " + label.padding(toLength: 16, withPad: " ", startingAt: 0) + value) }
@@ -41,10 +38,10 @@ extension CLI {
     row("Last attempt", health.lastAttempt.map(clock.string(from:)))
     row("Last success", health.lastSuccess.map(clock.string(from:)))
     row("Last result", health.result)
-    row("Operator run", health.operatorResult)
+    row("Operator run", health.operatorSummary)
     for key in health.failures.keys.sorted() {
       if let failure = health.failures[key] {
-        row(key.capitalized + " error", "\(failure.cause) (count: \(failure.count))")
+        row(key.capitalized + " error", "\(failure.explanation) (count: \(failure.count))")
       }
     }
     if health.message == "Not installed" {

@@ -11,6 +11,7 @@ public enum CLI {
       status [--json]           Check health without recording (default)
       open                      Open or focus the app
       capture [--note TEXT]     Record a reading
+      capture --link-import ID  Confirm a pending import with a fresh reading
       schedule ACTION           Manage automatic collection
 
     History and reports
@@ -90,14 +91,31 @@ public enum CLI {
       if [[], ["status"], ["--json"], ["status", "--json"]].contains(args) {
         value = try collector().status()
       } else if args == ["capture"]
-        || (args.count == 3 && args.prefix(2) == ["capture", "--note"] && !args[2].hasPrefix("--"))
+        || (args.count == 3 && args[0] == "capture" && ["--note", "--link-import"].contains(args[1])
+          && !args[2].hasPrefix("--") && (args[1] == "--note" || !args[2].isEmpty))
       {
         if !headless && !quiet { return try forward(["--manual"] + args.dropFirst()) }
-        switch try collector().capture(note: args.count == 3 ? args[2] : nil) {
+        let device = collector()
+        let result: CaptureResult
+        if args.count == 3 && args[1] == "--link-import" {
+          guard let pending = try device.pending(), pending.linkableSeries != nil else {
+            return error("No compatible import is pending. Review Collection in Disk Wear.", code: 1)
+          }
+          guard pending.linkToken == args[2] else {
+            return error("Pending decision changed. Run diskwear capture and review again.", code: 1)
+          }
+          result = try device.capture(confirming: pending, linkImport: true)
+        } else {
+          result = try device.capture(note: args.count == 3 ? args[2] : nil)
+        }
+        switch result {
         case .recorded(let observation): value = observation
         case .pending(let decision):
+          let tip = decision.linkableSeries == nil
+            ? "Open Disk Wear to confirm."
+            : "Open Disk Wear to review. To link, run\ndiskwear capture --link-import \(decision.linkToken)"
           return error(
-            "Pending \(decision.cause) decision at \(decision.instant), \(decision.written) units. Open Disk Wear to confirm.",
+            "Pending \(decision.cause) decision at \(decision.instant), \(decision.written) units. \(tip)",
             code: 1)
         }
       } else {

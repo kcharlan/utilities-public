@@ -61,6 +61,32 @@ struct DiscoveryTests {
     #expect(throws: Fault.self) { try missing.probe(Settings()) }
   }
 
+  @Test func startupStoreAndWholeDiskMetadata() throws {
+    let startup = fixture { id, info in
+      if id == "/" {
+        info["APFSPhysicalStores"] = [["APFSPhysicalStore": "disk999s1"]]
+      } else {
+        info["Whole"] = nil
+        info["WholeDisk"] = id == "disk999"
+        info["VirtualOrPhysical"] = "Unknown"
+      }
+    }
+    #expect(try startup.probe(Settings()).observation.disk == "disk999")
+    for (id, flag) in [("disk999", false), ("disk999s1", true), ("disk999", nil)] {
+      let invalid = fixture { name, info in
+        guard name == id else { return }
+        info["WholeDisk"] = flag
+        if flag == nil { info["Whole"] = nil }
+      }
+      do {
+        _ = try invalid.probe(Settings())
+        Issue.record("Accepted invalid whole disk metadata")
+      } catch {
+        #expect(Evidence.Cause(.probe, error) == .invalidDiskMetadata)
+      }
+    }
+  }
+
   @Test func conflicts() {
     let inconsistent = fixture { id, info in
       if id == "/" {
