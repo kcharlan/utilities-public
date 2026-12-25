@@ -35,6 +35,7 @@ struct PageDraft {
   var retainedNames = ""
   var requiredText = ""
   var regions = RegionRules()
+  var savedRegions = RegionDrafts(nil)
   var scrolling = Scrolling.fullPage
   var linkRule: LinkRule?
 
@@ -88,7 +89,9 @@ struct PageDraft {
     func names(_ text: String) -> [String] {
       text.isEmpty ? [] : text.components(separatedBy: ",")
     }
-    let regions = mode == .newLinks && !self.regions.isValid ? RegionRules() : self.regions
+    // Inactive edits have not been checked by WebKit. Keep only the saved
+    // selection for this address, even if the unfinished fields look valid.
+    let regions = mode == .newLinks ? savedRegions[address] : self.regions
     guard regions.isValid else { throw PageDraftError.regions }
     guard let options = WatchOptions(ignoredPageQueryNames: names(ignoredNames),
       retainedImageQueryNames: names(retainedNames), requiredText: requiredText, regions: regions,

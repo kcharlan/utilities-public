@@ -51,12 +51,24 @@ extension Difference {
 struct DifferenceList: View {
   let difference: Difference
   var limit: Int? = nil
+  var openLink: ((String) -> Void)?
   var ignore: ((DifferenceRow) -> Void)? = nil
   var similarPage: PageRecord?
   var similar: ((LineRuleSource) -> Void)?
   var body: some View {
     let rows = difference.rows
     VStack(alignment: .leading, spacing: 5) {
+      if let links = difference.addedLinks, let openLink {
+        ForEach(Array(links.prefix(limit ?? links.count)), id: \.self) { key in
+          HStack(alignment: .firstTextBaseline) {
+            Text(verbatim: key).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+            Button("Open link") { openLink(key) }
+              .accessibilityLabel(PagePresentation.openLinkLabel(key))
+              .accessibilityHint("Opens in your external browser")
+          }
+        }
+        if let limit, links.count > limit { Text("and \(links.count - limit) more in Details").foregroundStyle(Theme.dim) }
+      }
       ForEach(Array(rows.prefix(limit ?? rows.count))) { row in
         HStack(alignment: .top) {
           let removed = row.label.localizedCaseInsensitiveContains("removed")
@@ -159,7 +171,7 @@ struct OverviewView: View {
           Text(page.url.host() ?? "").foregroundStyle(Theme.dim)
           if model.activity.isChecking(page.id) || interrupted(page) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
           AuthWarning(model: model, page: page)
-          if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
+          if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8, openLink: { model.openLink($0, on: page) }) }
           if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
           PageReviewActions(model: model, page: page, seen: { model.seen(page) }) {
             if page.consecutiveFailures > 0 && !page.failureAcknowledged { Button("Acknowledge") { model.acknowledge(page.id) } }

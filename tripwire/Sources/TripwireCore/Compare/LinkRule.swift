@@ -47,6 +47,14 @@ public struct LinkRule: Codable, Equatable, Sendable {
       path.allSatisfy(Self.validComponent) else {
       throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid link rule"))
     }
+    // The variable slot is always URL-safe ASCII. Check the fixed bytes
+    // with the same parser that will hand a confirmed link to the browser.
+    var sample = path
+    sample[index] = "0"
+    guard Self.exactURL(origin + "/" + sample.joined(separator: "/")) != nil else {
+      throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath,
+        debugDescription: "Unsupported link destination"))
+    }
   }
 
   private static func validOrigin(_ value: String) -> Bool {
@@ -71,15 +79,25 @@ public struct LinkRule: Codable, Equatable, Sendable {
     }
   }
 
-  /// Only accept a stored identity, never a URL requiring cleanup or query removal.
+  private static func exactURL(_ key: String) -> URL? {
+    guard let url = URL(string: key, encodingInvalidCharacters: false), url.absoluteString == key else { return nil }
+    return url
+  }
+
   public func matches(_ key: String) -> Bool {
-    guard key.utf8.allSatisfy({ $0 < 128 }), key.hasPrefix(origin + "/") else { return false }
+    destination(key) != nil
+  }
+
+  /// Only accept a stored identity, never a URL requiring cleanup or query removal.
+  public func destination(_ key: String) -> URL? {
+    guard key.utf8.allSatisfy({ $0 < 128 }), key.hasPrefix(origin + "/") else { return nil }
     let parts = key.dropFirst(origin.count + 1).split(separator: "/", omittingEmptySubsequences: false)
     guard parts.count == path.count, !parts[index].isEmpty,
-      parts.indices.allSatisfy({ $0 == index || parts[$0] == path[$0] }) else { return false }
-    return parts[index].utf8.allSatisfy {
+      parts.indices.allSatisfy({ $0 == index || parts[$0] == path[$0] }) else { return nil }
+    guard parts[index].utf8.allSatisfy({
       (48...57).contains($0) || (kind == .slug && ((65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95))
-    }
+    }) else { return nil }
+    return Self.exactURL(key)
   }
 
   public var summary: String {

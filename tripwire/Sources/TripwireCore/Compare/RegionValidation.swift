@@ -5,7 +5,7 @@ public enum RegionValidationError: LocalizedError, Equatable {
   public var errorDescription: String? {
     switch self {
     case .conflict: "This page changed or was deleted. Reopen it before saving."
-    case .stale: "Verify the selection in Edit regions, then save again."
+    case .stale: "Verify your selection again using Choose links or Edit regions, then save."
     case .invalid(let message): message
     }
   }

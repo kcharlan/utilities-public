@@ -3,6 +3,7 @@ import Foundation
 @preconcurrency import Network
 import TripwireCore
 import WebKit
+import UserNotifications
 
 final class FixtureServer: @unchecked Sendable {
   let listener: NWListener
@@ -11,6 +12,8 @@ final class FixtureServer: @unchecked Sendable {
   private var connections: [NWConnection] = []
   private var unexpected: [String] = []
   private var served: [String] = []
+  private var videoStage = 0
+  func advanceVideoFeed() { lock.withLock { videoStage += 1 } }
   /// Port of a second loopback listener; a different port is a different origin.
   private var crossOriginPort: UInt16 = 0
   func setCrossOriginPort(_ port: UInt16) {
@@ -82,6 +85,29 @@ final class FixtureServer: @unchecked Sendable {
       let serial = self.served.count
       self.lock.unlock()
       switch path {
+      case "/plain-feed":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><base href="https://FIXTURE.invalid:443/A%2Fb/">
+          <div role="feed">
+            <div><a href="/author">作者</a><a href="001/#abc"><time>hier</time><span id="hit">昨日</span></a></div>
+            <div><a href="/author">作者</a><a href="002/"><time>hoy</time></a></div>
+          </div>
+          """
+      case "/video-feed":
+        status = "200 OK"
+        type = "text/html"
+        let stage = self.lock.withLock { self.videoStage }
+        let rows = stage == 0 ? [1, 2] : stage == 1 ? [3, 1, 2] : [2, 3, 1]
+        body = "<!doctype html><main><ol>" + rows.map { id in
+          """
+          <li><a href="/post/\(id)"><time>Now</time></a>
+          <video width="150" height="80" preload="none" src="data:video/mp4;base64,AAAA#\(serial)"></video>
+          <span>\(stage < 2 ? 0 : serial)</span>
+          <blockquote><a href="/post/9\(serial)"><time>Now</time></a></blockquote></li>
+          """
+        }.joined() + "</ol></main>"
       case let route where route.hasPrefix("/link-feed"):
         status = "200 OK"
         type = "text/html"
@@ -692,14 +718,18 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   }
 }
 
+private func articleRule() throws -> LinkRule {
+  try JSONDecoder().decode(LinkRule.self, from: Data("""
+    {"version":1,"scope":["main"],"rows":"article","role":"first","origin":"https://fixture.invalid",
+     "path":["item",""],"index":1,"kind":"digits","ignoreQuery":false}
+    """.utf8))
+}
+
 @MainActor func linkCaptureChecks(_ url: (String) -> URL) async throws {
   let data = WKWebsiteDataStore.nonPersistent()
   let timing = LoaderTiming(navigationTimeout: .seconds(4), tick: .milliseconds(65),
     stableTicks: 2, settleLimit: .milliseconds(1100))
-  let rule = try JSONDecoder().decode(LinkRule.self, from: Data("""
-    {"version":1,"scope":["main"],"rows":"article","role":"first","origin":"https://fixture.invalid",
-     "path":["item",""],"index":1,"kind":"digits","ignoreQuery":false}
-    """.utf8))
+  let rule = try articleRule()
   let base = "https://fixture.invalid/item/"
   let keys = [base+"1",base+"2"]
   func check(_ pass: Bool, _ label: String) throws {
@@ -813,7 +843,7 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   editor.interrupt("Synthetic session change")
   editor.verifyLinks()
   await editor.operation?.value
-  try check(!editor.canFinish && editor.linkReview != nil, "session change needs new review")
+  try check(!editor.canFinish && editor.linkReview != nil, "session change needs new review: \(editor.message)")
   editor.reviewedDifferences = true
   _ = try await editor.evaluate("document.querySelector('a').href='\(base)4'; ({})")
   editor.done()
@@ -831,16 +861,18 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
 }
 
 @MainActor func linkPickerChecks(_ url: URL) async throws {
-  let draft = PageDraft(name: "Synthetic", address: url.absoluteString, mode: .newLinks, phrase: "",
+  var draft = PageDraft(name: "Synthetic", address: url.absoluteString, mode: .newLinks, phrase: "",
     interval: nil, regions: .init(watch: "["))
-  let request = RegionRequest(draft: draft, owner: UUID(), original: nil) { edit, _ in
-    precondition(edit == nil)
-  }
+  var returned: RegionRequest.Edit?
+  let request = RegionRequest(draft: draft, owner: UUID(), original: nil) { edit, _ in returned = edit }
   let data = WKWebsiteDataStore.nonPersistent()
-  let editor = RegionEditor(request: request, loader: PageLoader(dataStore: data))
+  let loader = PageLoader(dataStore: data, timing: .init(navigationTimeout: .seconds(4),
+    tick: .milliseconds(100), stableTicks: 3, settleLimit: .seconds(4)))
+  let editor = RegionEditor(request: request, loader: loader)
   let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
     appearance: .system, editor: editor, closed: { _ in })
   defer { browser.window.close() }
+  browser.window.level = .floating
   browser.show()
   browser.window.orderFrontRegardless()
   for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
@@ -938,6 +970,13 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   try await keyboard("002/")
   try check(editor.links.rule?.rows == .children && editor.links.rule?.container == nil &&
     editor.links.rule?.scope == [.body,.feed] && editor.links.rule?.role == .timestamp, "plain feed")
+  let plainRule = editor.links.rule
+  for part in ["[foo]", "a|b", "100%"] {
+    try await show("<ul><li><a href='\(part)/1'>one</a></li><li><a href='\(part)/2'>two</a></li></ul>")
+    try await keyboard("/1")
+    try check(!editor.canVerify && editor.links.rule == nil && editor.message.contains("open this destination exactly"),
+      "unrepresentable destination \(part)")
+  }
   try await show("<main><section id=posts><div><a href='a-1'>un</a></div><div><a href='b_2'>deux</a></div></section></main>")
   try await keyboard("a-1")
   try await keyboard("b_2")
@@ -983,6 +1022,48 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   try check(editor.links.rule?.ignoreQuery == true && editor.linkPreview.matches == [prefix+"1",prefix+"2"], "query opt-in")
   editor.navigated()
   try check(editor.links.examples.isEmpty && editor.linkHistory.isEmpty && editor.links.rule == nil, "navigation reset")
+  try check(returned == nil, "selection completed without verification")
+
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!)
+    .appending(path: "tripwire-plain-feed-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  editor.store = store
+  editor.runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
+    reportFailure: { preconditionFailure($0) })
+  editor.exclusiveGeneration = { 1 }
+  browser.window.orderFrontRegardless()
+  editor.retry()
+  for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
+  try check(editor.ready, "plain feed reload")
+  editor.mode = .link
+  await editor.refresh()
+  try await keyboard("001/")
+  try await keyboard("002/")
+  try check(editor.links.rule == plainRule, "keyboard plain feed parity")
+  editor.startLinksOver()
+  try await click("#hit")
+  try await keyboard("002/")
+  let expected = Array(keys.prefix(2))
+  try check(editor.links.rule == plainRule && editor.linkPreview.matches == expected && editor.canVerify,
+    "plain feed sibling span")
+  let visibility = try await editor.evaluate("({state:document.visibilityState,hidden:window.__tripwireWasHidden})")
+  try check(visibility["hidden"] as? Bool == false, "plain feed visibility \(visibility)")
+  editor.verifyLinks()
+  await editor.operation?.value
+  try check(editor.canFinish, "plain feed verification")
+  editor.done()
+  await editor.operation?.value
+  try check(returned?.proof?.reviewed?.production == expected && returned?.linkRule == plainRule, "plain feed proof")
+  draft.linkRule = returned?.linkRule
+  let id = try draft.save(store: store, pageID: nil, owner: request.owner, generation: 1, proof: returned?.proof, at: Date())
+  guard let saved = try Store.open(db, mode: .readWriteExisting).page(id), saved.options.linkRule == plainRule,
+        case .loaded(let capture) = await loader.load(saved.url, policy: .init(options: saved.options)) else {
+    throw NSError(domain: "Plain feed reopen or capture failed", code: 1)
+  }
+  try check(capture.quality == .complete && capture.linkKeys == expected, "plain feed production inventory")
 }
 
 @MainActor func regionDone(_ server: FixtureServer, port: UInt16) async throws {
@@ -1575,10 +1656,134 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   }
 }
 
+@MainActor private final class FixtureNotifications: NotificationService {
+  var requests = [UNNotificationRequest]()
+  func install(delegate: any UNUserNotificationCenterDelegate) {}
+  func authorizationStatus() async -> UNAuthorizationStatus { .authorized }
+  func requestAuthorization() async throws -> Bool { true }
+  func post(_ request: UNNotificationRequest) async throws { requests.append(request) }
+  func remove(identifiers: [String]) {}
+  func requestIDs() async -> Set<String> { [] }
+  func registerCategories() {}
+}
+
+@MainActor private func videoOnlyLinkWhileMinimized(_ route: (String) -> URL, _ server: FixtureServer) async throws {
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-video-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let data = WKWebsiteDataStore.nonPersistent()
+  let timing = LoaderTiming(navigationTimeout: .seconds(5), tick: .milliseconds(100), stableTicks: 3, settleLimit: .seconds(5))
+  let seed = [route("/post/1").absoluteString, route("/post/2").absoluteString]
+  let arrival = route("/post/3").absoluteString
+  var now = Date(timeIntervalSince1970: 10000)
+  func fail(_ reason: String) -> NSError { NSError(domain: "Video-only link: " + reason, code: 1) }
+  func configure() async throws -> Int64 {
+    let store = try Store.open(db, mode: .readWrite)
+    var draft = PageDraft(name: "Synthetic video", address: route("/video-feed").absoluteString,
+      mode: .newLinks, phrase: "", interval: 600, scrolling: .stayAtTop)
+    var edit: RegionRequest.Edit?
+    let request = RegionRequest(draft: draft, owner: UUID(), original: nil) { value, _ in edit = value }
+    let loader = PageLoader(dataStore: data, timing: timing)
+    let editor = RegionEditor(request: request, loader: loader)
+    editor.store = store
+    editor.runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(),
+      now: Date.init, reportFailure: { preconditionFailure($0) })
+    editor.exclusiveGeneration = { 1 }
+    let browser = BrowserWindowController(page: try draft.transport(at: now), dataStore: data,
+      appearance: .system, editor: editor, closed: { _ in })
+    defer { browser.window.close() }
+    browser.show()
+    browser.window.orderFrontRegardless()
+    for _ in 0..<250 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
+    editor.mode = .link
+    await editor.refresh()
+    guard let example = editor.linkPreview.candidates.first(where: { $0.key == seed[0] }) else { throw fail(editor.message) }
+    editor.chooseLink(example)
+    await editor.operation?.value
+    guard editor.linkPreview.matches == seed && editor.canVerify else { throw fail("Preview: \(editor.message)") }
+    editor.verifyLinks()
+    await editor.operation?.value
+    guard editor.canFinish else { throw fail("Verify: \(editor.message)") }
+    editor.done()
+    await editor.operation?.value
+    guard let edit, let rule = edit.linkRule, rule.role == .timestamp, rule.rows == .listitem,
+          edit.proof?.reviewed?.production == seed else { throw fail("Done: \(editor.message)") }
+    draft.linkRule = rule
+    return try draft.save(store: store, pageID: nil, owner: request.owner, generation: 1, proof: edit.proof, at: now)
+  }
+  let id = try await configure()
+  let console = NSWindow(contentRect: NSRect(x: 70, y: 70, width: 160, height: 80),
+    styleMask: [.titled, .miniaturizable], backing: .buffered, defer: false)
+  console.isReleasedWhenClosed = false
+  console.alphaValue = 0
+  console.ignoresMouseEvents = true
+  console.orderFrontRegardless()
+  defer { console.close() }
+  console.miniaturize(nil)
+  for _ in 0..<100 where !console.isMiniaturized { try await Task.sleep(for: .milliseconds(20)) }
+  let service = FixtureNotifications()
+  func scheduled() async throws -> PageRecord {
+    let store = try Store.open(db, mode: .readWriteExisting)
+    guard let before = try store.page(id), let due = before.nextCheckAt, console.isMiniaturized, !NSApp.isActive
+    else { throw fail("No due check, active app or restored console") }
+    now = due
+    var safe = true, views = Set<ObjectIdentifier>()
+    let loader = PageLoader(dataStore: data, timing: timing, evaluate: { view, script, callback in
+      views.insert(ObjectIdentifier(view))
+      safe = safe && console.isMiniaturized && !NSApp.isActive && view.window?.isKeyWindow == false
+        && view.window?.alphaValue == 0 && view.window?.ignoresMouseEvents == true
+      PageLoader.evaluateScript(view, script, callback)
+    })
+    let notifier = UserNotifier(service: service)
+    let effects = NotificationEffects(store: store, notifier: notifier)
+    let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { now },
+      reportFailure: { preconditionFailure($0) })
+    let scheduler = CheckScheduler(store: store, runner: runner, now: { now }, reportFailure: { preconditionFailure($0) })
+    scheduler.start()
+    for _ in 0..<700 where scheduler.nextWake == nil {
+      safe = safe && console.isMiniaturized && !NSApp.isActive && NSApp.keyWindow == nil
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    await scheduler.stopAndDrain()
+    await notifier.drain()
+    guard safe, views.count == 2, let page = try store.page(id), page.lastCheckAt == now,
+          page.consecutiveFailures == 0, page.revision > before.revision
+    else { throw fail("Check at \(now): safe=\(safe), views=\(views.count)") }
+    return page
+  }
+  let first = try await scheduled()
+  guard first.baseline?.linkKeys == seed, first.linkInventory?.keys == seed, first.openChange == nil,
+        first.pendingLinks.isEmpty, service.requests.isEmpty else { throw fail("Seed") }
+  server.advanceVideoFeed()
+  let pending = try await scheduled()
+  guard pending.pendingLinks == [arrival], pending.openChange == nil, pending.linkInventory?.keys == seed + [arrival],
+        pending.nextCheckAt == now.addingTimeInterval(60), service.requests.isEmpty else { throw fail("Pending") }
+  let confirmed = try await scheduled()
+  let store = try Store.open(db, mode: .readWriteExisting)
+  guard let card = confirmed.openChange, card.difference.addedLinks == [arrival], card.capture?.linkKeys == [arrival],
+        confirmed.pendingLinks.isEmpty, let head = try store.noticeHead(id, channel: "change"), head.accepted,
+        head.episode == card.episode, service.requests.count == 1, let request = service.requests.first,
+        request.identifier == head.id, request.content.categoryIdentifier == "tripwire.links",
+        request.content.title == "Synthetic video changed", request.content.body == "1 link added. Click to review in Tripwire.",
+        request.content.userInfo["pageID"] as? Int64 == id, request.content.userInfo["episode"] as? String == card.episode
+  else { throw fail("Card or notice") }
+  try store.markSeen(pageID: id, changeID: card.id, revision: card.revision, at: now)
+  server.advanceVideoFeed()
+  for _ in 0..<2 {
+    let quiet = try await scheduled()
+    guard quiet.linkInventory?.keys == seed + [arrival], quiet.pendingLinks.isEmpty, quiet.openChange == nil,
+          try store.noticeHeads().isEmpty, service.requests.count == 1 else { throw fail("Reordered feed") }
+  }
+  print("Video-only arrival passed: verified picker, minimized scheduler, confirmation, notice and quiet restart")
+}
+
 /// Exercise the real window server. Hiding the app must leave WebKit rendering
 /// while ordering out the capture window itself must still fail checkVisibility.
-@MainActor private func checkBackground(_ route: (String) -> URL, _ dataStore: WKWebsiteDataStore) async throws {
-  let url = route("/concurrent")
+@MainActor private func checkBackground(_ route: (String) -> URL, _ dataStore: WKWebsiteDataStore, links: Bool = false) async throws {
+  let url = route(links ? "/link-feed" : "/concurrent")
+  let options = links ? try WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: nil, scrolling: .stayAtTop, linkRule: articleRule())! : WatchOptions()
   // AppKit normally moves a titled window back onto a display.
   final class TestConsole: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -1609,7 +1814,9 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
     var started = false
     var safeWindows = true
     var extractions = 0
+    var views: [WKWebView] = []
     let loader = PageLoader(dataStore: dataStore, timing: timing, evaluate: { view, script, callback in
+      if !views.contains(view) { views.append(view) }
       guard let surface = view.window else { preconditionFailure("Detached WebKit view") }
       safeWindows = safeWindows && !NSApp.isActive && !surface.isKeyWindow && surface.alphaValue == 0
         && surface.ignoresMouseEvents && surface.level.rawValue > NSWindow.Level.normal.rawValue
@@ -1620,10 +1827,13 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
         if scenario == .interrupted { surface.orderOut(nil) }
       }
       if extraction(script) { extractions += 1 }
-      PageLoader.evaluateScript(view, script, callback)
+      // The interrupted pair contains a destination that must never enter history.
+      let poison = links && scenario == .interrupted && views.count <= 2
+        ? "document.querySelector('a').href='https://fixture.invalid/item/99';" : ""
+      PageLoader.evaluateScript(view, poison + script, callback)
     })
-    let page = try store.addPage(name: "Synthetic \(scenario)", url: url, mode: .any,
-      phrase: nil, intervalSeconds: nil, at: Date())
+    let page = try store.addPage(name: "Synthetic \(scenario)", url: url, mode: links ? .newLinks : .any,
+      phrase: nil, intervalSeconds: nil, options: options, at: Date())
     let runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
       reportFailure: { _ in preconditionFailure("Unexpected background check error") })
     let deferral = await runner.check(page)
@@ -1633,6 +1843,16 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
     case .offscreen: state = console.isVisible && !NSScreen.screens.contains { $0.frame.intersects(console.frame) }
     case .minimizing, .minimized: state = console.isMiniaturized
     case .hiding, .hidden, .interrupted: state = NSApp.isHidden && !console.isVisible
+    }
+    if links {
+      let keys = ["https://fixture.invalid/item/1", "https://fixture.invalid/item/2"]
+      guard state, safeWindows, deferral == nil, views.count == (scenario == .interrupted ? 4 : 2),
+            let saved = try store.page(page.id), saved.linkInventory?.keys == keys,
+            saved.baseline?.linkKeys == keys, saved.pendingLinks.isEmpty, saved.openChange == nil,
+            try store.seenLinks(pageID: page.id, among: keys + ["https://fixture.invalid/item/99"]) == Set(keys)
+      else { throw NSError(domain: "Background links \(scenario): \(views.count) views", code: 1) }
+      print("Background links \(scenario) passed")
+      continue
     }
     // One intact companion from the discarded pair, then both fresh loads.
     guard state, safeWindows, deferral == nil, extractions >= (scenario == .interrupted ? 3 : 2),
@@ -1644,6 +1864,7 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
     }
     print("Background \(scenario) passed: visible, animation, intersection and both images")
   }
+  if links { return }
   // Use the app's sampling cadence while hidden. A changing page must
   // still time out, while a feed that grows only on scroll must settle.
   let hidden = PageLoader(dataStore: dataStore, timing: LoaderTiming(settleLimit: .seconds(9)))
@@ -1680,9 +1901,13 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   let port = try await server.start()
   server.setCrossOriginPort(try await crossServer.start())
   func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
+  if CommandLine.arguments.dropFirst().first == "video" {
+    try await videoOnlyLinkWhileMinimized(url, server)
+    return try await checkBackground(url, .nonPersistent(), links: true)
+  }
   if CommandLine.arguments.dropFirst().first == "links" {
     try await linkCaptureChecks(url)
-    return try await linkPickerChecks(url("/final"))
+    return try await linkPickerChecks(url("/plain-feed"))
   }
   if let argument = CommandLine.arguments.dropFirst().first, let checks = Int(argument), [1, 4].contains(checks) {
     return try await benchmark(url("/near-limit"), checks: checks)
@@ -1937,9 +2162,11 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   // Opening and closing a key window affects AppKit activation and WebKit timer throttling.
   // Exercise it after the capture-window-only timing cases.
   try await checkBackground(url, dataStore)
+  try await videoOnlyLinkWhileMinimized(url, server)
+  try await checkBackground(url, dataStore, links: true)
   try await regionDone(server, port: port)
   try await linkCaptureChecks(url)
-  try await linkPickerChecks(url("/final"))
+  try await linkPickerChecks(url("/plain-feed"))
   try await reverseScrolling(url("/scroll-feed"), finite: false)
   try await reverseScrolling(url("/scroll-finite"), finite: true)
   print("Synthetic loader checks passed")

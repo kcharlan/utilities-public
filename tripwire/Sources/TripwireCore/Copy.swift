@@ -1,4 +1,5 @@
 public enum Copy {
+  public static let browserEffects = "Opening Tripwire’s browser shares sign-in and pauses all checks until the last window closes. The first window clears pending evidence and automatic ignores for every page and schedules active pages immediately, even if you cancel."
   public static func failureSentence(kind: FailureKind, detail: String) -> String {
     switch kind {
     case .network: detail
@@ -41,7 +42,11 @@ extension Copy {
     }
     switch page.status {
     case .paused: return "Paused"
-    case .changed: return "Changed \(relativeTime)"
+    case .changed:
+      if let count = page.openChange?.difference.addedLinks?.count {
+        return "\(count) new \(count == 1 ? "link" : "links") · \(relativeTime)"
+      }
+      return "Changed \(relativeTime)"
     case .couldntCheck: return failureDetail(for: page) ?? "Couldn't check"
     case .starting: return "First check pending"
     case .refused:
@@ -62,6 +67,9 @@ extension Copy {
       }
       return "\(note) \(phraseSentence(page, baseline, relativeTime)). \(reset)"
     case .watching:
+      if page.mode == .newLinks {
+        return page.pendingLinks.isEmpty ? "No new links. Checked \(relativeTime)" : "Confirming new links."
+      }
       guard page.mode.isPhrase, let baseline = page.baseline else {
         return "No change. Checked \(relativeTime)"
       }

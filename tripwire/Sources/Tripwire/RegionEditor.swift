@@ -457,7 +457,11 @@ extension RegionEditor {
       let data = try await inspect(state, action)
       guard sequence == number, request.active else { return }
       func decode(_ value: Any) throws -> LinkPreview {
-        try JSONDecoder().decode(LinkPreview.self, from: JSONSerialization.data(withJSONObject: value))
+        do { return try JSONDecoder().decode(LinkPreview.self, from: JSONSerialization.data(withJSONObject: value)) }
+        catch DecodingError.dataCorrupted(let context) where context.codingPath.last?.stringValue == "rule"
+            || context.codingPath.last?.stringValue == "queryRule" {
+          throw RegionValidationError.invalid("Tripwire can’t open this destination exactly. Choose another link.")
+        }
       }
       var answer = try decode(data)
       if let reviewed {

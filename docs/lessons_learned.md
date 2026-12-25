@@ -1,5 +1,30 @@
 # Lessons learned
 
+## Preserve Tripwire link identities and inactive region selections
+
+WebKit can serialize a path that Foundation cannot open unchanged. Check a
+concrete example when decoding a rule and use the same strict URL parser
+for inventory keys and card actions. Exercise raw and escaped punctuation.
+
+Link mode skips CSS validation, so even a nonempty ordinary selector may
+still be unfinished. Keep the editor draft separate from saved regions
+and carry forward only the latter at the same address.
+
+## Report Tripwire detail reload failures from notification actions
+
+A banner can identify a valid page and change while the full console
+refresh fails reading settings. Share the error-reporting reload path for
+current and stale change banners. Test with a readable card and an
+unavailable settings table, then restore it and verify recovery.
+
+## Keep hidden Tripwire image settings out of link verification
+
+An unfinished comma-separated image query list can fail validation after
+its field disappears. Leave that text in the editor for switching back.
+Build both picker transport and saved link options with the previously
+saved image settings, or empty defaults for a new watch. Verify both Add
+and conversion with malformed text in the dormant field.
+
 ## Check Tripwire link candidates before stamping them
 
 Checking each candidate against a sample misses a dropped destination.

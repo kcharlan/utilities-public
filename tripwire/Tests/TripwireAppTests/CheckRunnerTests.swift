@@ -14,9 +14,11 @@ import TripwireTestSupport
     {"version":1,"scope":["main"],"rows":"article","role":"first","origin":"https://fixture.invalid",
      "path":[""],"index":0,"kind":"digits","ignoreQuery":false}
     """.utf8))
-  let draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid/feed", mode: .newLinks,
+  var draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid/feed", mode: .newLinks,
     phrase: "", interval: nil, requiredText: "Required label", regions: .init(watch: "#dormant"),
     scrolling: .stayAtTop, linkRule: rule)
+  // This fixture verifies a previously saved selection, not a pending edit.
+  draft.savedRegions[draft.address] = draft.regions
   let page = try draft.preview(at: Date())
   let policy = CapturePolicy(page.snapshot(noise: .init(), userNoise: .init()))
   var redirected = Capture.make(status: 200, finalURL: "https://fixture.invalid/sign-in", documents: [],

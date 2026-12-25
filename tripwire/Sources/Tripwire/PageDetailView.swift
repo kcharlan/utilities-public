@@ -55,7 +55,7 @@ struct PageDetailView: View {
   @State private var draft: SimilarLinesDraft?
   @State private var undoMessage: String?
   var body: some View {
-    let noise = (try? model.store.noise(pageID: page.id)) ?? []
+    let noise = page.mode == .newLinks ? [] : (try? model.store.noise(pageID: page.id)) ?? []
     let preview: (LineRuleSource) -> Void = { draft = SimilarLinesDraft(page: page, noise: noise, source: $0) }
     VStack(alignment: .leading, spacing: 15) {
       HStack { Text(page.name).font(.title2.weight(.semibold)); StatusMark(page: page) }
@@ -71,7 +71,7 @@ struct PageDetailView: View {
       }
       if let change = page.openChange {
         Text("What changed since you last looked").font(.headline)
-        DifferenceList(difference: change.difference, ignore: { model.ignore($0, on: page) },
+        DifferenceList(difference: change.difference, openLink: { model.openLink($0, on: page) }, ignore: { model.ignore($0, on: page) },
                        similarPage: page, similar: preview)
       }
       Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 8) {
@@ -86,6 +86,23 @@ struct PageDetailView: View {
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
         GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(nextCheck) }
       }
+      if let rule = page.options.linkRule {
+        VStack(alignment: .leading, spacing: 7) {
+          Text("Selected links").font(.headline)
+          Text(verbatim: rule.summary).textSelection(.enabled)
+          if let pending = PagePresentation(page).pendingDescription {
+            Text(pending).foregroundStyle(Theme.warning)
+            ForEach(page.pendingLinks, id: \.self) { Text(verbatim: $0).textSelection(.enabled) }
+          }
+          if let inventory = page.linkInventory {
+            Text("Last matching links (\(inventory.keys.count)) · \(inventory.capturedAt.formatted(date: .abbreviated, time: .standard))")
+              .font(.headline)
+            ForEach(inventory.keys, id: \.self) { Text(verbatim: $0).textSelection(.enabled) }
+          } else { Text("Waiting for the first successful check.") }
+          Text(Copy.browserEffects).font(.callout)
+          Button("Repair selection") { model.repairingLinks = page }.disabled(model.clearing || model.sessionBusy)
+        }
+      }
       Button("Open in Tripwire's browser") { Task { await model.openBrowser?(page) } }.disabled(model.clearing || model.sessionBusy)
       Button("Start fresh from the page as it is now") {
         if page.mode == .newLinks { restarting = page } else { model.startFresh(page.id) }
@@ -99,6 +116,7 @@ struct PageDetailView: View {
       } message: { _ in
         Text("This closes any open change and clears the baseline, pending links, last inventory and sign-in history. The next successful check accepts visible links silently. Older links can alert if they appear later.")
       }
+      if page.mode != .newLinks {
       DisclosureGroup("Ignored lines (\(noise.count + page.lineRules.manual.count + (page.lineRules.delivery?.filtering == true ? 1 : 0)))", isExpanded: $showIgnored) {
         if page.mode == .any { DeliveryControls(model: model, page: page) }
         if let undoMessage { Text(undoMessage).foregroundStyle(.secondary) }
@@ -145,6 +163,7 @@ struct PageDetailView: View {
           }
         }
       }
+      }
       Text("History").font(.headline)
       ForEach((try? model.store.events(pageID: page.id)) ?? []) { event in HStack { Text(event.at, style: .relative).foregroundStyle(Theme.dim); Text(event.text) } }
     }.onChange(of: page.id) { undoMessage = nil }
@@ -165,6 +184,7 @@ struct PageDetailView: View {
   func seen() { model.seen(page) }
   func acknowledge() { model.acknowledge(page.id) }
   var regionDescription: String? {
+    guard page.mode != .newLinks else { return nil }
     let rules = page.options.effectiveRegions
     guard rules.scope == .selectedRegions else { return "Entire page" }
     func path(_ entry: RegionRules.Entry) -> String {

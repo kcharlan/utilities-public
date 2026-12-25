@@ -22,6 +22,7 @@ struct MainView: View {
     }.foregroundStyle(Theme.ink)
       .sheet(isPresented: $model.adding) { PageEditorView(model: model, page: nil) }
       .sheet(item: $model.editing) { PageEditorView(model: model, page: $0) }
+      .sheet(item: $model.repairingLinks) { PageEditorView(model: model, page: $0, presentation: .init(repairLinks: true)) }
       .sheet(isPresented: Binding(get: { model.showSettings && model.hasSnapshot }, set: { model.showSettings = $0 && model.hasSnapshot })) { SettingsView(model: model) }
       .alert("Tripwire", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) { Button("OK") { model.error = nil } } message: { Text(model.error ?? "") }
   }

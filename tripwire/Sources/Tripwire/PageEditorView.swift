@@ -42,6 +42,12 @@ struct PageEditorView: View {
   struct Presentation {
     var scrolling: Scrolling?
     var advanced = false
+    var name: String?
+    var address: String?
+    var mode: WatchMode?
+    var retainedNames: String?
+    var regions: RegionRules?
+    var repairLinks = false
   }
   let model: PagesModel
   let page: PageRecord?
@@ -63,6 +69,7 @@ struct PageEditorView: View {
   @State private var linkRule: LinkRule?
   @State private var repair = false
   @State private var active = true
+  @State private var repairingLinks: Bool
   @State private var validating = false
   @State private var resetting: PageDraft?
   @State private var custom: Bool
@@ -72,12 +79,16 @@ struct PageEditorView: View {
   @State private var errorField: PageDraftError?
   init(model: PagesModel, page: PageRecord?, initialError: String? = nil, presentation: Presentation = .init()) {
     self.model = model; self.page = page
-    _name = State(initialValue: page?.name ?? ""); _address = State(initialValue: page?.url.absoluteString ?? "")
-    _mode = State(initialValue: page?.mode ?? .any); _phrase = State(initialValue: page?.phrase ?? "")
+    _repairingLinks = State(initialValue: presentation.repairLinks)
+    _name = State(initialValue: presentation.name ?? page?.name ?? "")
+    _address = State(initialValue: presentation.address ?? page?.url.absoluteString ?? "")
+    _mode = State(initialValue: presentation.mode ?? page?.mode ?? .any); _phrase = State(initialValue: page?.phrase ?? "")
     _ignoredNames = State(initialValue: page?.options.ignoredPageQueryNames.sorted().joined(separator: ", ") ?? "")
-    _retainedNames = State(initialValue: page?.options.retainedImageQueryNames.sorted().joined(separator: ", ") ?? "")
+    _retainedNames = State(initialValue: presentation.retainedNames ?? page?.options.retainedImageQueryNames.sorted().joined(separator: ", ") ?? "")
     _requiredText = State(initialValue: page?.options.requiredText ?? "")
-    _drafts = State(initialValue: RegionDrafts(page))
+    var initialDrafts = RegionDrafts(page)
+    if let regions = presentation.regions { initialDrafts[presentation.address ?? page?.url.absoluteString ?? ""] = regions }
+    _drafts = State(initialValue: initialDrafts)
     _linkRule = State(initialValue: page?.options.linkRule)
     _scrolling = State(initialValue: presentation.scrolling ?? page?.options.scrolling ?? .fullPage)
     _linkScrolling = State(initialValue: presentation.scrolling ?? page?.options.scrolling ?? .stayAtTop)
@@ -102,7 +113,19 @@ struct PageEditorView: View {
       Form {
         TextField("Name", text: $name).onChange(of: name) { clear(.name) }
         TextField("Page address", text: $address).onChange(of: address) { clear(.address) }
+        Picker("Alert me when", selection: $mode) {
+          Text("Anything changes").tag(WatchMode.any)
+          Text("Text appears").tag(WatchMode.textAppears)
+          Text("Text disappears").tag(WatchMode.textDisappears)
+          Text("New links appear").tag(WatchMode.newLinks)
+        }.onChange(of: mode) { clearIrrelevantError() }
         if mode == .newLinks {
+          Button("Choose links") { submit(edit: true) }
+            .keyboardShortcut("l", modifiers: .command)
+            .disabled(model.sessionBusy || model.clearing)
+          if let linkRule { Text(verbatim: linkRule.summary).textSelection(.enabled) }
+          Text("Only links in the chosen list count. Regions, exclusions and image settings stay inactive. Required text must appear in the list.")
+            .font(.callout)
           Picker("Scrolling", selection: $linkScrolling) {
             if linkScrolling == .selectedRegion { Text("Choose scrolling…").tag(Scrolling.selectedRegion) }
             Text("Stay at top").tag(Scrolling.stayAtTop)
@@ -122,7 +145,6 @@ struct PageEditorView: View {
             Button("Repair saved selectors…") { rules.scope = .selectedRegions }
           }
         }
-        Picker("Alert me when", selection: $mode) { Text("Anything changes").tag(WatchMode.any); Text("Text appears").tag(WatchMode.textAppears); Text("Text disappears").tag(WatchMode.textDisappears) }.onChange(of: mode) { clearIrrelevantError() }
         if mode.isPhrase { TextField("Text to look for", text: $phrase).onChange(of: phrase) { clear(.phrase) } }
         Picker("Check", selection: $custom) { Text("Default (\(Interval(seconds: model.defaultInterval)?.phrase ?? ""))").tag(false); Text("Custom").tag(true) }.onChange(of: custom) { clearIrrelevantError() }
         if custom { IntervalFields(count: $count, unit: $unit).onChange(of: count) { clear(.interval) }.onChange(of: unit) { clear(.interval) } }
@@ -156,7 +178,10 @@ struct PageEditorView: View {
         Text("There’s no watched region to scroll to. Saving now uses Full page. Restore a watched region to scroll to it.")
           .font(.callout).foregroundStyle(Theme.warning)
       }
-      Text("Preview and Edit regions pause all checks. Opening the first browser clears pending evidence and automatic ignores for every page, even if you cancel.").font(.callout)
+      Text(Copy.browserEffects).font(.callout)
+      if mode == .newLinks {
+        Text("The first successful check accepts visible links silently. An older link can alert if it appears later.").font(.callout)
+      }
       if page != nil {
         Text("Changing scrolling, active scope, address, alert or other watch options restarts the baseline and automatic learning, closes open changes and clears pending evidence, similar-line rules, stop-ignoring protections and the delivery-learning opt-out.").font(.callout)
       }
@@ -169,7 +194,10 @@ struct PageEditorView: View {
         Button("Cancel") { dismiss() }
         Button(page == nil ? "Add page" : "Save changes") { submit(preview: false) }.keyboardShortcut(.defaultAction)
       }
-    }.disabled(validating || request != nil).padding(20).frame(width: 520, height: 510)
+    }.disabled(validating || request != nil).padding(20).frame(width: 520, height: mode == .newLinks ? 620 : 510)
+      .onAppear {
+        if repairingLinks { repairingLinks = false; submit(edit: true) }
+      }
       .onDisappear { active = false; request?.cancel() }
       .confirmationDialog("Reset this watch?", isPresented: Binding(get: { resetting != nil },
         set: { if !$0 { resetting = nil } }), titleVisibility: .visible, presenting: resetting) { draft in
@@ -180,11 +208,12 @@ struct PageEditorView: View {
       } message: { draft in
         Text("Saving closes any open change and clears the baseline, pending evidence, automatic learning, similar-line rules and learning preferences. " +
           (page?.mode == .newLinks ? "All seen link history will be lost. " : "") +
+          (page?.mode != draft.mode ? "Switching alert modes also resets sign-in history for this watch. " : "") +
           (page?.url != PageAddress.validate(draft.address) ? "Changing address also clears exact ignores and failures. " : "") +
           "The next successful check starts a new baseline silently.")
       }
       .onChange(of: mode) { old, new in
-        if old == .newLinks || new == .newLinks { proof = nil }
+        if old == .newLinks || new == .newLinks { proof = nil; clear(.queryNames) }
       }
       .onChange(of: linkScrolling) { proof = nil; clear(.linkScrolling) }
       .onChange(of: requiredText) { if mode == .newLinks { proof = nil } }
@@ -201,8 +230,11 @@ struct PageEditorView: View {
   func clearIrrelevantError() { if let field = errorField, !field.isRelevant(mode: mode, custom: custom) { clear(field) } }
   func submit(preview: Bool = false, edit: Bool = false) {
     let draft = PageDraft(name: name, address: address, mode: mode, phrase: mode.isPhrase ? phrase : "", interval: custom ? (parseInterval(count, unit) ?? -1) : nil,
-      ignoredNames: ignoredNames, retainedNames: retainedNames, requiredText: requiredText,
-      regions: rules, scrolling: mode == .newLinks ? linkScrolling : scrolling, linkRule: mode == .newLinks ? linkRule : nil)
+      ignoredNames: ignoredNames, retainedNames: mode == .newLinks
+        ? (page?.options.retainedImageQueryNames.sorted().joined(separator: ", ") ?? "") : retainedNames,
+      requiredText: requiredText,
+      regions: rules, savedRegions: RegionDrafts(page),
+      scrolling: mode == .newLinks ? linkScrolling : scrolling, linkRule: mode == .newLinks ? linkRule : nil)
     do { _ = try edit ? draft.transport(at: Date()) : draft.preview(at: Date()) }
     catch let issue as PageDraftError { repair = issue == .regions && rules.scope == .entirePage; error = issue.message; errorField = issue; return }
     catch { self.error = error.localizedDescription; return }
@@ -218,7 +250,9 @@ struct PageEditorView: View {
         else if let page, page.mode == .newLinks || draft.mode == .newLinks,
                 let proposed = try? draft.preview(at: Date()),
                 page.resetsDefinition(url: proposed.url, mode: proposed.mode, phrase: proposed.phrase, options: proposed.options) {
-          resetting = draft
+          if draft.mode == .newLinks, proof == nil || proof?.generation != model.idleGeneration() {
+            error = "Choose links and verify this selection before saving."
+          } else { resetting = draft }
         } else if commit(draft) { dismiss() }
         else {
           error = model.error

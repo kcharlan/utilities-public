@@ -34,6 +34,7 @@ private func sampleRule(_ changes: [String: Any] = [:]) throws -> LinkRule {
   for changes: [String: Any] in [["version": 2], ["scope": []], ["scope": ["feed"]],
     ["scope": ["body", "article"]], ["scope": ["main", "body"]], ["index": -1], ["index": 5],
     ["index": 0], ["kind": "any"], ["path": ["a/b", ""]], ["path": ["%2E.", ""]],
+    ["path": ["[foo]", ""]], ["path": ["a|b", ""]], ["path": ["100%", ""]],
     ["origin": "https://user@fixture.invalid"], ["origin": "https://fixture.invalid:443"],
     ["origin": "https://fixture.invalid/x"], ["origin": "https://FIXTURE.invalid"],
     ["origin": "javascript:bad"], ["origin": "http://127.1"], ["origin": "https://fixture.invalid:65536"],
