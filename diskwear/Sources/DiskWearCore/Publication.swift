@@ -61,6 +61,10 @@ struct Recovery {
   let access: Access
   var date: Date
   let zone: TimeZone
+  var backupDiagnostic: @Sendable (String) -> Void = Recovery.standardError
+  static func standardError(_ message: String) {
+    FileHandle.standardError.write(Data((message + "\n").utf8))
+  }
   let context = UUID()
   let started = Date()
   var evidence: Evidence { Evidence(access: access, operation: context, started: started) }
@@ -277,8 +281,7 @@ struct Recovery {
 
   func afterChange() {
     do { try automatic() } catch {
-      FileHandle.standardError.write(
-        Data("Automatic backup unavailable. \(error.localizedDescription)\n".utf8))
+      backupDiagnostic("Automatic backup unavailable. \(error.localizedDescription)")
     }
   }
 
@@ -360,12 +363,13 @@ extension Collector {
         access.root == URL(fileURLWithPath: directory).appending(path: "state"),
         let phase = ProcessInfo.processInfo.environment["DISKWEAR_TEST_CRASH_PHASE"]
       {
-        return Recovery(access: access, date: now(), zone: zone) { point in
+        return Recovery(access: access, date: now(), zone: zone, backupDiagnostic: backupDiagnostic)
+        { point in
           if phase == point { _exit(88) }
         }
       }
     #endif
-    return Recovery(access: access, date: now(), zone: zone)
+    return Recovery(access: access, date: now(), zone: zone, backupDiagnostic: backupDiagnostic)
   }
 
   public func backup(output: URL? = nil) throws -> URL {

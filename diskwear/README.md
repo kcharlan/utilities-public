@@ -37,6 +37,31 @@ Run `make -C diskwear test-reports` for the reporting, CLI and browser checks.
 Both this target and the full suite download Chromium into a private temporary
 directory, then test generated files offline and remove the browser with the fixture.
 
+## Install and update
+
+From the repository root, run `node tools/deploy_diskwear.mjs --dry-run` to
+check the indexed inputs and destination ownership. With Node.js and the
+build prerequisites above, `make -C diskwear install` on merged main builds
+the signed pair in isolation. The installer places both products in
+`~/Applications/Disk Wear/` and links `~/Library/Scripts/diskwear` to the
+CLI there. Keep that folder together. Add `~/Library/Scripts` to your PATH
+if needed. The installer neither opens the app nor registers a job.
+
+Before replacing or rolling back a scheduled installation, note the cadence
+and enabled state and use the old signed CLI to run `diskwear schedule remove`.
+Even a disabled job records the old executable's file identity. Resolve any
+ownership conflict [before proceeding](#automatic-collection). Quit the app
+and avoid concurrent schedule changes during installation. Afterward, run
+`node tools/deploy_diskwear.mjs --audit`, `~/Library/Scripts/diskwear --version`
+and `~/Library/Scripts/diskwear open --help`. Reinstall a wanted schedule
+with its previous cadence and disable it again if necessary. Reinstallation
+uses the current time zone and starts a fresh schedule.
+
+See [Disk Wear installation and rollback](../docs/local_deployment_sync.md#disk-wear-installation-and-rollback)
+for recovery and verification. Run `node --test tools/tests/deploy_diskwear.test.mjs`
+for the synthetic lifecycle and `zsh tools/tests/test_check_local_deployments.zsh`
+for the fleet audit fixtures.
+
 ## Usage
 
 Use the signed command beside the app. Run `diskwear open` to open or focus
@@ -64,7 +89,11 @@ latest observed span with the previous one. Select a chart position to inspect
 earlier activity. The History range also scopes Events and Wear. Overview
 keeps its activity and recent events on the active series even when you
 browse another series or all series in History. With no active binding,
-Overview can show the unbound history.
+Overview can show the unbound history. **Show events** keeps that same
+scope. Opening Events from the sidebar uses the History selection again.
+After a time zone change, reload to refresh the date range and reporting
+zone. New captures and backups use the current zone. Earlier series and
+installed schedules retain their original analysis and schedule zones.
 
 Each collapsed row includes its series and ID plus lifetime write units
 when available. Search matches whole result rows. Sorting, chart and export use the matching
@@ -172,7 +201,9 @@ establishes ownership. Repair reapplies the saved configuration while keeping
 due progress. A missing startup file with a loaded service requires signing
 out and back in before repair or removal. An interrupted bootstrap can leave
 an uncertain service. Retry repair to withdraw only the proven startup file,
-then sign out and back in if requested. Restore the original trusted app if
+then sign out and back in if requested. If interrupted registration names
+a partial file whose ownership cannot be proven, preserve the file outside
+LaunchAgents and retry the command. Restore the original trusted app if
 it moved or changed. For lost or damaged evidence, restore matching
 Schedule.json, Registration.json and startup files from a trusted system
 backup and check again after login. Do not bypass a conflict with a second
@@ -286,7 +317,8 @@ Disk Wear workflow's home-relative Open File target. It reads known ZIP members
 in place, with a 1 MiB output limit per member. It requires the tracker header,
 Excel 1900 calendar, saved results and expected formula references. Dates stay
 date-only even when the note contains local times. Explicit wear survives note
-edits. Qualified crossings retain the TB qualifier separately.
+edits. Wear events distinguish imported crossing bounds and TB qualifiers
+from the row-end counters used to compare observations.
 
 A matching receipt makes a repeat a no-op, even after adding live readings.
 Changed inputs, existing history or a different receipt stop the transfer.
@@ -336,7 +368,8 @@ backups private. Machine settings, operational state and scheduling stay on the 
   continue after failures and return 1 when the inventory is incomplete.
 - `diskwear verify` checks live history. `diskwear verify FILE` independently checks
   a standalone owner-only backup, including one from an earlier location.
-  SQLite integrity, foreign keys, schema, series and counter order are checked.
+  SQLite integrity, foreign keys, schema, series, counter order and active
+  event evidence are checked.
   A new snapshot also has to match its source revision and counts. The default
   verification setting adds a canonical content comparison.
 - `diskwear restore FILE --dry-run` compares the selected backup with local history.

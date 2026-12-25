@@ -240,6 +240,7 @@ struct Registration {
       let folder = try Folder(agent.directory, privateRoot: false)
       let name = ".\(job.generation).partial"
       let id = try folder.reserve(name)
+      agent.checkpoint("reserved")
       defer {
         if (try? folder.inspect(name).map(FileID.init)) == id { try? folder.remove(name, id) }
       }
@@ -334,11 +335,19 @@ struct Registration {
         throw registrationConflict
       }
     }
-    if let created = change.created, let intended = change.intended {
-      let folder = try Folder(agent.directory, privateRoot: false)
+    if let intended = change.intended, intended.enabled {
       let name = ".\(intended.generation).partial"
-      if try folder.inspect(name) != nil {
+      let path = agent.directory.appending(path: name).path
+      var info = stat()
+      if lstat(path, &info) == 0 {
+        guard let created = change.created else {
+          throw Fault(
+            "Cannot prove ownership of \(path). Preserve it outside LaunchAgents before retrying.")
+        }
+        let folder = try Folder(agent.directory, privateRoot: false)
         try folder.remove(name, created.id, hash: created.hash)
+      } else if errno != ENOENT {
+        throw Fault("Cannot inspect \(path). Check permissions before retrying.")
       }
     }
     guard try agent.presence() == .absent else { throw signOut }

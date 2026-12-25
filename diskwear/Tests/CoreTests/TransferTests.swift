@@ -20,6 +20,66 @@ import Testing
     ]
   }
 
+  @Test func qualifiedCrossingSurvivesEditsAndSupersedesOldEvidence() throws {
+    try syntheticHome { a, c in
+      let wear = WearEvidence(percent: 18, bound: true, qualifierTB: "after 0.000008")
+      let row = ImportedInterval(
+        order: 3, start: "1969-12-29", end: "1969-12-30", low: "10", high: "20",
+        cells: "FAKE", results: "FAKE", provenance: "FAKE", note: "FAKE crossing", wear: wear)
+      _ = try c.preserve([records[0], row], source: "FAKE", hash: hash) {}
+      let history = try c.history()
+      let target = try #require(history.rows.last?.id)
+      let db = try Store(a.database, write: true)
+      let prior = try #require(
+        try db.activeDerivedEvents().values.first {
+          $0.1.category == .wear && $0.1.source == target
+        })
+      // Simulate the pre-fix JSON retained by an earlier transfer.
+      try db.execute(
+        """
+        UPDATE events SET evidence=json_remove(json_set(evidence,'$.evidence',?),'$.wear')
+        WHERE id=?
+        """, ["18% rise at 20 units (+10 units)", prior.0])
+      _ = try c.verify()
+      func assertEvidence() throws {
+        let report = try c.report(ReportQuery())
+        let event = try #require(report.events.first { $0.id == prior.1.id })
+        #expect(event.wear == wear)
+        #expect(event.evidence.contains("crossed 18%"))
+        #expect(event.evidence.contains("after 0.000008 TB"))
+        #expect(event.evidence.contains("row-end counter 20 units"))
+        #expect(event.deltaUnits == "10")
+        #expect(report.html().contains(event.evidence))
+        let json = try JSONEncoder().encode(event)
+        #expect(try JSONDecoder().decode(ReportEvent.self, from: json).wear == wear)
+      }
+      try assertEvidence()
+      try c.apply(
+        c.preview(history, target: target, field: .note, value: "FAKE edit", reason: "FAKE"))
+      try assertEvidence()
+      let current = try #require(try db.activeDerivedEvents()[prior.1.id])
+      #expect(current.1.wear == wear)
+      #expect(try db.scalar("SELECT supersededBy FROM events WHERE id=?", [prior.0]) == current.0)
+    }
+  }
+
+  @Test func mixedIdentifiersHaveConsistentOrder() throws {
+    try syntheticHome { a, c in
+      _ = try c.preserve(records, source: "FAKE", hash: hash) {}
+      let imported = "1A000000-0000-0000-0000-000000000000"
+      try Store(a.database, write: true).execute(
+        "UPDATE intervals SET id=? WHERE sourceOrder=3", [imported])
+      _ = try c.capture()
+      _ = try c.capture(confirming: c.pending(), linkImport: true)
+      for _ in 2...10 { _ = try c.capture() }
+      let report = try c.report(ReportQuery())
+      let expected = (1...10).map(String.init) + report.rows.prefix(2).map(\.id).sorted()
+      #expect(expected.contains(imported))
+      #expect(report.selected(sort: .id, descending: false).rows.map(\.id) == expected)
+      #expect(report.selected(sort: .id).rows.map(\.id) == Array(expected.reversed()))
+    }
+  }
+
   @Test func emptyDestinationRepeatJoinAndRevert() throws {
     try syntheticHome { a, c in
       _ = try c.preserve(records, source: "FAKE", hash: hash) {}
@@ -110,9 +170,13 @@ import Testing
 
   @Test func lateMismatchRollsBackAndOfflineSafetyWorks() throws {
     for exists in [false, true] {
-      try syntheticHome { a, c in
+      try syntheticHome { a, original in
+        var c = original
+        let errors = Mutex([String]())
+        c.backupDiagnostic = { message in errors.withLock { $0.append(message) } }
         let root = a.root.deletingLastPathComponent()
         _ = try c.configure("backup.location", root.path)
+        let offline = try #require(try a.settings().policy.external?.url)
         try FileManager.default.moveItem(
           at: root.appending(path: "DiskWear"), to: root.appending(path: "FAKE-OFFLINE"))
         if exists { try a.state(write: true) { _ = try Store(a.database, write: true) } }
@@ -130,6 +194,10 @@ import Testing
         _ = try c.preserve(records, source: "FAKE", hash: hash) {}
         #expect(try c.history().rows.count == 2)
         #expect(try c.recovery.manifest().entries.contains { $0.group == .maintenance } == exists)
+        #expect(
+          errors.withLock { $0 } == [
+            "Automatic backup unavailable. Unavailable or unsafe directory \(offline.path)"
+          ])
       }
     }
   }

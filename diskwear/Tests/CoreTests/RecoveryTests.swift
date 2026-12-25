@@ -29,6 +29,33 @@ func contents(_ root: URL) throws -> [String: Data] {
 }
 
 @Suite(.serialized) struct RecoveryTests {
+  @Test func invalidActiveEventsRefusedBeforeRestore() throws {
+    for sql in [
+      "UPDATE events SET evidence='{' WHERE id LIKE 'derived/%'",
+      "INSERT INTO events(id,instant,category,evidence) VALUES('FAKE',100,'unknown','FAKE')",
+    ] {
+      try syntheticHome { a, c in
+        _ = try c.capture()
+        let copy = try c.backup()
+        try Store(copy, write: true).execute(sql)
+        _ = try c.capture()
+        let before = try Data(contentsOf: a.database)
+        #expect(throws: Fault.self) { try c.verify(copy) }
+        var prompted = false
+        #expect(throws: Fault.self) {
+          try c.rebuild(restore: copy, dryRun: false) { _ in
+            prompted = true
+            return true
+          }
+        }
+        #expect(!prompted)
+        #expect(try Data(contentsOf: a.database) == before)
+        _ = try c.capture()
+        #expect(try c.history().rows.count == 3)
+      }
+    }
+  }
+
   @Test func probeCrossingMidnightUsesCompletionBucket() throws {
     for failed in [false, true] {
       try syntheticHome { a, _ in

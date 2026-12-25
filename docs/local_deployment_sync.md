@@ -322,7 +322,7 @@ until the native version matching current source is deployed again.
 Installer lifecycle and fleet integration fixtures use invented data:
 
 ```sh
-node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_calculator_pages.test.mjs
+node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_diskwear.test.mjs tools/tests/deploy_calculator_pages.test.mjs
 zsh tools/tests/test_check_local_deployments.zsh
 ```
 
@@ -411,6 +411,60 @@ at login registration for the `/Applications` copy require operator checks.
 Synthetic tests establish none of those live outcomes. The separately authorized
 `make -C anker_charge_monitor live-check` contacts the real vault and service;
 its output belongs only in private storage.
+
+## Disk Wear installation and rollback
+
+The [installer](../tools/deploy_diskwear.mjs) owns one directory,
+`~/Applications/Disk Wear/`, containing the signed `Disk Wear.app` and
+`diskwear`. An absolute symlink at `~/Library/Scripts/diskwear` preserves
+the CLI's signed sibling lookup. A 0600 receipt in the same Scripts folder,
+`.diskwear-native.json`, binds the source hash, version, signing fingerprint
+and whole directory hash including names, types, modes and bytes.
+Missing or altered parts, foreign contents and unexpected links block
+replacement. Preserve them and investigate ownership before retrying.
+
+Use Node.js, Xcode or Command Line Tools with Swift 6, clang and the macOS
+27 SDK, and the [Disk Wear signing prerequisites](../diskwear/README.md#build-and-test).
+Run the [validation matrix](../agents.md#validation-matrix). For an authorized
+installation from merged main, `make -C diskwear install` and `make -C diskwear deploy`
+invoke the same command as the second line below.
+
+```sh
+node tools/deploy_diskwear.mjs --dry-run
+node tools/deploy_diskwear.mjs
+node tools/deploy_diskwear.mjs --audit
+zsh tools/check_local_deployments.zsh
+```
+
+Before replacement or rollback, follow [Install and update](../diskwear/README.md#install-and-update).
+A schedule binds the previous executable's inode. The installer refuses to
+replace it while the LaunchAgent plist, Schedule.json, Registration.json or
+RegistrationTransition.json exists. It does not change jobs, history,
+settings or Alfred, or start the GUI. Keep schedule changes separate.
+
+Only indexed `diskwear/Package.swift`, `Makefile`, `Sources`, `Resources`,
+`Packaging`, the three SwiftPM test directories under `Tests` (AppTests,
+CLITests, CoreTests) and `tools/check_no_temp_leaks.sh` enter the build.
+The one-time transfer package stays out. Working bytes and modes must match
+the index, including after the isolated release build. The installer verifies
+both macOS minimums, bundle metadata, signing identifiers and certificate,
+CLI version, help and `open --help` through the installed link. Audit checks
+source, receipt, plist, pair and link without building, querying signing
+identities or executing either product. Success prints
+`OK: diskwear native deployment`. Dry-run checks inputs and ownership only.
+The [Brew Version options](#native-brew-version-deployment) for destination
+overrides, repository selection, rebuild and audit inventory apply.
+
+The installer verifies a private copy under
+`~/.utilities-deploy-backups/diskwear/copy-*` before each change. Use
+`node tools/deploy_diskwear.mjs --rollback "/path/from/Recovery backup"`
+with that printed directory. A first-install backup restores absence.
+Updates atomically exchange the entire pair on its own volume, leaving
+the link in place. Receipt publication and first-link creation are separate
+steps. Activation errors reverse completed steps. If recovery also fails,
+preserve the reported staging and backup paths for repair. A cleanup-only
+error leaves the verified release active. Only a successful forward change
+prunes older verified backups, keeping the newest two.
 
 ## Tripwire app deployment
 

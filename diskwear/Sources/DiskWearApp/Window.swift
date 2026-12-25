@@ -256,7 +256,7 @@ struct Overview: View {
       HStack {
         Text("Recent events").font(.headline)
         Spacer()
-        Button("Show events") { model.navigate(.events) }
+        Button("Show events") { model.navigate(.events, fromOverview: true) }
       }
       if report.events.isEmpty {
         Text("No events in this period. Change the range in History.").foregroundStyle(.secondary)

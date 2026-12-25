@@ -60,6 +60,7 @@ extension Collector {
     return try access.capture {
       try access.state(write: true) {
         let service = recovery
+        let zone = service.zone
         try service.checkInspection()
         if try Access.validate(access.database) {
           try Store.standalone(access.database)

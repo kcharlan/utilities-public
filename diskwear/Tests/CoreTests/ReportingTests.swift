@@ -4,6 +4,33 @@ import Testing
 @testable import DiskWearCore
 
 @Suite(.serialized) struct ReportingTests {
+  @Test func dayAfterSkippedMidnight() throws {
+    let zone = try #require(TimeZone(identifier: "America/Sao_Paulo"))
+    let query = try ReportQuery(mode: .daily, from: "2018-11-04", until: "2018-11-04")
+    let w = Window(query, zone)
+    #expect(w.start.ISO8601Format() == "2018-11-04T03:00:00Z")
+    #expect(w.end.ISO8601Format() == "2018-11-05T02:00:00Z")
+    let late = try Date("2018-11-05T01:59:59Z", strategy: .iso8601)
+    #expect(Cadence.every(1).next(after: late, zone: zone) == w.end)
+    #expect(Cadence.daily("00:15").next(after: late, zone: zone) == w.end.addingTimeInterval(900))
+    let row = HistoryRow(
+      id: "FAKE", series: "FAKE", startBoundary: "A", endBoundary: "B",
+      startLabel: query.from, endLabel: query.until, low: "0", note: nil,
+      written: "100", instant: nil, wear: nil, original: nil)
+    let span = try #require(try build([row], query, zone).first?.spans.first)
+    #expect(span.allocated && span.end == w.end.timeIntervalSince1970)
+  }
+
+  @Test func anomalyBoundsIdentifyBothSettings() throws {
+    try syntheticHome { _, c in
+      for (key, value) in [("anomaly.minimumDays", "31"), ("anomaly.windowDays", "13")] {
+        #expect(throws: Fault("anomaly.windowDays must be at least anomaly.minimumDays.")) {
+          try c.configure(key, value)
+        }
+      }
+    }
+  }
+
   func reading(
     _ i: Int, _ time: Double, _ low: Int?, _ units: Int, _ note: String? = nil, wear: UInt8 = 1
   ) -> HistoryRow {

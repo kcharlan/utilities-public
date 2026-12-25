@@ -28,7 +28,11 @@ struct Browser: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
       HStack {
-        Picker("Period", selection: Binding(get: { draft.period }, set: { draft.preset($0) })) {
+        Picker(
+          "Period",
+          selection: Binding(
+            get: { draft.period }, set: { draft.preset($0, zone: model.collector.zone) })
+        ) {
           ForEach(Collector.options("general.period"), id: \.self) { Text($0.capitalized).tag($0) }
           Text("Custom").tag("custom")
         }

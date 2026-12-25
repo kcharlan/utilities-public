@@ -45,7 +45,7 @@ public enum Cadence: Codable, Equatable, Sendable {
           return value
         }
       }
-      day = calendar.date(byAdding: .day, value: 1, to: day)!
+      day = calendar.dateInterval(of: .day, for: day)!.end
     }
   }
 }

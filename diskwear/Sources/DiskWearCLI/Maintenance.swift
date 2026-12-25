@@ -135,9 +135,9 @@ struct LogFilter {
   var end: Date?
   var follow = false
 
-  init?(_ args: [String]) {
+  init?(_ args: [String], zone: TimeZone = .current) {
     var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .current
+    calendar.timeZone = zone
     func date(_ value: String) -> Date? {
       guard value.wholeMatch(of: /[0-9]{4}-[0-9]{2}-[0-9]{2}/) != nil else { return nil }
       let parts = value.split(separator: "-").compactMap { Int($0) }
@@ -167,7 +167,7 @@ struct LogFilter {
         start = d
       case "--until":
         guard let d = date(value) else { return nil }
-        end = calendar.date(byAdding: .day, value: 1, to: d)
+        end = calendar.dateInterval(of: .day, for: d)?.end
       default: return nil
       }
     }

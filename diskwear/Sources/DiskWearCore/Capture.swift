@@ -27,7 +27,9 @@ public struct Collector: Sendable {
   let access: Access
   let probe: @Sendable (Settings) throws -> Drive
   let now: @Sendable () -> Date
-  let zone: TimeZone
+  private let currentZone: @Sendable () -> TimeZone
+  package var zone: TimeZone { currentZone() }
+  var backupDiagnostic: @Sendable (String) -> Void = Recovery.standardError
   let agent: Agent?
   let notify: @Sendable (Notice) -> Void
 
@@ -38,13 +40,14 @@ public struct Collector: Sendable {
 
   init(
     access: Access, probe: @escaping @Sendable (Settings) throws -> Drive,
-    now: @escaping @Sendable () -> Date = Date.init, zone: TimeZone = .current, agent: Agent? = nil,
+    now: @escaping @Sendable () -> Date = Date.init, zone: TimeZone? = nil,
+    currentZone: @escaping @Sendable () -> TimeZone = { .current }, agent: Agent? = nil,
     notify: @escaping @Sendable (Notice) -> Void = { _ in }
   ) {
     self.access = access
     self.probe = probe
     self.now = now
-    self.zone = zone
+    self.currentZone = { zone ?? currentZone() }
     self.agent = agent
     self.notify = notify
   }
@@ -147,7 +150,7 @@ public struct Collector: Sendable {
           try evidence.reconcile(store)
           let prior = try store.decision()
           let outcome = try store.append(
-            drive, date: date, zone: zone, note: note, confirming: decision,
+            drive, date: date, zone: service.zone, note: note, confirming: decision,
             linkImport: linkImport, mode: mode, slot: slot)
           if case .recorded = outcome { try evidence.close(mode, store) }
           return (outcome, try store.liveNotices(outcome, previous: prior, policy: settings.policy))

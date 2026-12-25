@@ -15,6 +15,7 @@ public struct ReportEvent: Codable, Sendable, Identifiable, Equatable {
   public var written, deltaUnits: String?
   public var liveChange = false
   public var zone: String?
+  public var wear: WearEvidence?
 
   package var explanation: String {
     guard category == .failure,
@@ -63,18 +64,25 @@ struct SeriesInput {
             ruleVersion: 1, written: r.written, deltaUnits: delta, liveChange: notify))
       }
       if let note = r.note, !note.isEmpty { record(.note, note) }
-      if let value = r.wear.map({ Int($0.percent) }), value != percent,
+      if let wear = r.wear, Int(wear.percent) != percent,
         let units = UInt128(r.written)
       {
+        let value = Int(wear.percent)
         let change = value - (percent ?? value)
         let flag =
           percent == nil
           ? "baseline" : change < 0 ? "decrease" : change > 1 ? "skipped levels" : "rise"
         let delta = change > 0 ? milestone.map { String(units - $0) } : nil
-        record(
-          .wear,
-          "\(value)% \(flag) at \(r.written) units" + (delta.map { " (+\($0) units)" } ?? ""),
-          percent != nil, delta: delta)
+        var text = "\(value)% \(flag)"
+        if wear.bound || wear.qualifierTB != nil {
+          if wear.bound { text += " · crossed \(value)%" }
+          if let qualifier = wear.qualifierTB { text += " · \(qualifier) TB" }
+          text += " · row-end counter \(r.written) units"
+        } else {
+          text += " at \(r.written) units"
+        }
+        record(.wear, text + (delta.map { " (+\($0) units)" } ?? ""), percent != nil, delta: delta)
+        if wear.bound || wear.qualifierTB != nil { results[results.count - 1].wear = wear }
         if percent == nil || change > 0 { milestone = units }
         percent = value
       }
@@ -136,7 +144,7 @@ struct SeriesInput {
     for key in days.keys.sorted() {
       guard let day = days[key], (64800...108000).contains(day.seconds) else { continue }
       let rate = day.units.gb / (day.seconds / 86400)
-      let cutoff = c.date(byAdding: .day, value: -window, to: key)!
+      let cutoff = c.startOfDay(for: c.date(byAdding: .day, value: -window, to: key)!)
       valid.removeAll { $0.0 < cutoff }
       defer { valid.append((key, rate)) }
       guard valid.count >= minimum else { continue }
@@ -196,6 +204,21 @@ extension Store {
     }
   }
 
+  func activeDerivedEvents() throws -> [String: (String, ReportEvent)] {
+    var prior = [String: (String, ReportEvent)]()
+    for r in try rows(
+      "SELECT id,evidence,series,category FROM events WHERE id LIKE 'derived/%' AND supersededBy IS NULL"
+    ) {
+      guard let key = r[0], let raw = r[1],
+        let e = try? JSONDecoder().decode(ReportEvent.self, from: Data(raw.utf8)),
+        key.hasPrefix(e.id + "/"), e.series == r[2], e.category.rawValue == r[3],
+        prior[e.id] == nil
+      else { throw Fault("Invalid derived event evidence.") }
+      prior[e.id] = (key, e)
+    }
+    return prior
+  }
+
   // Keep immutable old evidence when a recalculation changes or removes a finding.
   // Logical IDs remain stable across recalculations. Physical versions never reuse a claim.
   @discardableResult func refreshEvents(policy: MaintenanceSettings) throws -> [ReportEvent] {
@@ -203,14 +226,7 @@ extension Store {
     let current = try inputs(series: "all", events: events).flatMap { try $0.derived(policy) }
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
-    var prior = [String: (String, ReportEvent)]()
-    for r in try rows(
-      "SELECT id,evidence FROM events WHERE id LIKE 'derived/%' AND supersededBy IS NULL")
-    {
-      guard let key = r[0], let raw = r[1] else { throw Fault("Invalid event.") }
-      let e = try JSONDecoder().decode(ReportEvent.self, from: Data(raw.utf8))
-      prior[e.id] = (key, e)
-    }
+    var prior = try activeDerivedEvents()
     var inserted = [ReportEvent]()
     for event in current {
       let old = prior.removeValue(forKey: event.id)

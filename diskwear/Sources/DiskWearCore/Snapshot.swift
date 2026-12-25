@@ -98,6 +98,8 @@ extension Store {
       ) == nil
     else { throw invalid }
     try validateSchema(schema)
+    _ = try recordedEvents()
+    _ = try activeDerivedEvents()
     if schema == 2 {
       guard try scalar("SELECT rebind FROM metadata WHERE rebind IN (0,1)") != nil else {
         throw invalid

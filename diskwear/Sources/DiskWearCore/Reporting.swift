@@ -80,7 +80,7 @@ struct Window {
     self.query = query
     start = query.from.map { Self.day($0, c) } ?? Date(timeIntervalSince1970: -62_135_683_200)
     end =
-      query.until.map { c.date(byAdding: .day, value: 1, to: Self.day($0, c))! }
+      query.until.map { c.dateInterval(of: .day, for: Self.day($0, c))!.end }
       ?? Date(timeIntervalSince1970: 253_402_387_200)
   }
   func label(_ date: Date) -> String {
@@ -246,7 +246,7 @@ struct SeriesReport {
       }
       let legacy = r.instant == nil
       let close = legacy ? date : w.close(date)
-      let end = legacy ? c.date(byAdding: .day, value: 1, to: date)! : date
+      let end = legacy ? c.dateInterval(of: .day, for: date)!.end : date
       let start = r.startLabel.map { Window.day($0, c) } ?? previous ?? date
       let kind: Span.Kind = legacy ? .legacy : prior?.endLabel != nil ? .bridge : .measured
       let duration = end.timeIntervalSince(start)

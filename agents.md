@@ -97,6 +97,7 @@ Project-specific validation commands, applied with the Testing Scope above. A co
   - `make -C diskwear test` runs the Swift, CLI, schedule, recovery, isolated transfer and offline Chromium suites including native window checks. Prepare its own browser venv as documented. Keep test data synthetic.
   - `make -C diskwear snapshots` renders nine private light, dark, narrow, empty, failure and populated scenes. Inspect each PNG and remove the printed directory.
   - `make -C diskwear signing-preflight release` verifies both signed products, their versions, inventory, help and sibling lookup. The transfer utility is separate. Do not access live drives, workbooks, history, schedules or notifications for tests.
+  - Installer or release input changes also require the Static deployment/fleet audit tooling below, including the synthetic Disk Wear lifecycle. Real installation with `node tools/deploy_diskwear.mjs` or `make -C diskwear install` requires separate authorization.
 - `tripwire` (native app; see its README):
   - `make -C tripwire test` runs the complete Swift and synthetic release-check suite under the shared temp-leak checker.
   - `make -C tripwire release` builds and strictly verifies the signed bundle. `make -C tripwire snapshots` renders the maintained synthetic scenes in private temporary space; inspect each image and remove the printed directory.
@@ -142,10 +143,10 @@ Project-specific validation commands, applied with the Testing Scope above. A co
 - Static deployment/fleet audit tooling:
   - `node --test tools/tests/deploy_web_game.test.mjs tools/tests/deploy_rps_screen.test.mjs`
   - `zsh tools/tests/test_check_home_residue.zsh` (synthetic home residue audit cases).
-  - `node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_calculator_pages.test.mjs tools/tests/deploy_copies.test.mjs tools/tests/transaction.test.mjs` (installer lifecycles and shared filesystem helpers).
+  - `node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_diskwear.test.mjs tools/tests/deploy_calculator_pages.test.mjs tools/tests/deploy_copies.test.mjs tools/tests/transaction.test.mjs` (installer lifecycles and shared filesystem helpers).
   - `node --test tools/tests/check_static_deployments.test.mjs`
   - `zsh tools/tests/test_check_local_deployments.zsh`
-  - A native app's receipt covers its own project files and, for Telltale and Tripwire, `tools/check_no_temp_leaks.sh`. A change to those leaves that app reported as drifted until its deployer installs it again. A completion report for such a change names every native app it leaves drifted, with its deployer command.
+  - A native app's receipt covers its own build inputs and, for Telltale, Tripwire and Disk Wear, `tools/check_no_temp_leaks.sh`. A change to those leaves that app reported as drifted until its deployer installs it again. A completion report for such a change names every native app it leaves drifted, with its deployer command.
   - Changes to the static audit or its child runner also require Market Atlas's complete suites above. The app synthetic command does not implicitly run root suites.
 - Docker update propagation (`docker/propagate-updates.zsh`):
   - `zsh docker/tests/test_propagate_updates.zsh` (stubbed refresh/deploy suite; no Docker, network or real deployment access).

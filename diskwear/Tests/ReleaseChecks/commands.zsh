@@ -36,7 +36,8 @@ done
 [[ $(stat -f %Lp "$db") == 600 && $(stat -f %Lp "$root/state") == 700 ]] || exit 1
 if grep -r -a -q 'SYNTHETIC-SECRET' "$root/state" || grep -q -F '$(false)' "$root/state/Logs/events.jsonl"; then exit 1; fi
 # A separate process owns the capture lock. Exit without explicit unlock to exercise kernel recovery.
-perl -MFcntl=:flock -e 'open(my $lock,"<",$ARGV[0]) or die; flock($lock,LOCK_EX) or die; exit(system($ARGV[1],"capture") == 256 ? 0 : 1)' "$root/state/capture.lock" "$cli"
+perl -MFcntl=:flock -e 'open(my $lock,"<",$ARGV[0]) or die; flock($lock,LOCK_EX) or die; exit(system($ARGV[1],"capture") == 256 ? 0 : 1)' "$root/state/capture.lock" "$cli" 2>"$root/busy"
+[[ $(<"$root/busy") == 'Disk Wear is busy.' ]] || { cat "$root/busy" >&2; exit 1; }
 "$cli" capture >/dev/null
 [[ $(sqlite3 "$db" 'select count(*) from readings') == 3 ]] || exit 1
 echo 'Synthetic CLI, app entry, private storage and process lock passed.'

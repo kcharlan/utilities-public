@@ -115,6 +115,13 @@ private final class WindowFixture {
       #expect(overview.rows.map(\.series) == [second])
       #expect(overview.events.contains { $0.evidence == "Synthetic second" })
       #expect(!overview.events.contains { $0.evidence == "Synthetic first" })
+      model.navigate(.events, fromOverview: true)
+      #expect(model.eventReport?.scope == second)
+      #expect(model.eventReport?.events == overview.events)
+      model.navigate(.history)
+      model.navigate(.events)
+      #expect(model.eventReport?.scope == selection)
+      model.navigate(.overview)
     }
   }
 
@@ -212,6 +219,13 @@ private final class WindowFixture {
     #expect(report.events.filter { $0.category == .wear && $0.position != nil }.count == 3)
     var selection = MarkerSelection()
     let marker = try #require(selection.visible(report.events).first)
+    let instant = try #require(marker.position)
+    for offset in [0, 9 * 3600] {
+      var travel = marker
+      let zone = try #require(TimeZone(secondsFromGMT: offset))
+      travel.zone = zone.identifier
+      #expect(travel.dateText == instant.formatted(Date.FormatStyle(timeZone: zone)))
+    }
     selection.select(marker)
     #expect(selection.selected?.evidence.contains("4% rise") == true)
     #expect(model.collector.scheduleStatus().color == .green)
@@ -286,7 +300,10 @@ private final class WindowFixture {
       var blue = IndexSet()
       var iris = IndexSet()
       let scale = CGFloat(bitmap.pixelsWide) / width
-      for y in 0..<bitmap.pixelsHigh {
+      // The synthetic Overview and History layouts put the chart at slightly
+      // different heights. Exclude metrics, adjacent values and recent events.
+      let top: CGFloat = name == "narrow" ? 252 : 270
+      for y in Int(top * scale)..<Int((top + 182) * scale) {
         for x in stride(from: Int(182 * scale), to: bitmap.pixelsWide - Int(177 * scale), by: 2) {
           guard let color = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
           if color.blueComponent - color.redComponent > 0.20
@@ -303,6 +320,35 @@ private final class WindowFixture {
       }
       #expect(blue.count > Int(80 * scale), "Missing timeline spans in \(name)")
       #expect(!iris.isEmpty, "Missing event markers in \(name)")
+      if name == "populated" {
+        let marker = try #require(model.overviewReport?.events.last)
+        func findButton(_ view: NSView) -> NSButton? {
+          if let button = view as? NSButton, button.identifier?.rawValue == marker.id {
+            return button
+          }
+          for child in view.subviews {
+            if let button = findButton(child) { return button }
+          }
+          return nil
+        }
+        let button = try #require(findButton(host))
+        let center = NSPoint(x: button.bounds.midX, y: button.bounds.midY)
+        let hitButton = host.hitTest(button.convert(center, to: host.superview)) === button
+        #expect(hitButton)
+        button.performClick(nil)
+        try await Task.sleep(for: .milliseconds(150))
+        host.layoutSubtreeIfNeeded()
+        let after = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+        host.cacheDisplay(in: host.bounds, to: after)
+        // The selected evidence extends past the short placeholder, below the plot.
+        var changed = 0
+        for y in Int(498 * scale)..<Int(525 * scale) {
+          for x in Int(510 * scale)..<Int(850 * scale) {
+            if bitmap.colorAt(x: x, y: y) != after.colorAt(x: x, y: y) { changed += 1 }
+          }
+        }
+        #expect(changed > 100, "Pressing the wear marker must reveal evidence")
+      }
     }
     if let folder = ProcessInfo.processInfo.environment["DISKWEAR_PREVIEWS"] {
       try png.write(

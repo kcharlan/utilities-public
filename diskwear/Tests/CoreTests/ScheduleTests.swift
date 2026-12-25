@@ -34,6 +34,38 @@ private final class JobFixture: Sendable {
 }
 
 struct ScheduleTests {
+  @Test func oneCollectorTracksTravelAcrossOperations() throws {
+    let f = try JobFixture()
+    let zone = Mutex(TimeZone.gmt)
+    let west = try #require(TimeZone(identifier: "America/Los_Angeles"))
+    let c = Collector(
+      access: f.access, probe: f.collector().probe, now: f.collector().now,
+      currentZone: { zone.withLock { $0 } }, agent: f.collector().agent)
+    _ = try c.capture()
+    let initial = try c.report(ReportQuery())
+    #expect(initial.zone == TimeZone.gmt.identifier)
+    zone.withLock { $0 = west }
+    f.set(60)
+    _ = try c.capture(note: "FAKE travel")
+    let report = try c.report(ReportQuery(until: "1969-12-31"))
+    #expect(report.zone == west.identifier)
+    #expect(report.rows.count == 2)
+    #expect(report.rows.last?.reading?.telemetry?.offset == -28800)
+    #expect(report.events.allSatisfy { $0.zone == west.identifier })
+    #expect(report.analysisZones == initial.analysisZones)
+    // Both early samples share a local day in the new zone. Advance to a
+    // fresh bucket that differs from both the initial key and the UTC day.
+    f.set(172860)
+    _ = try c.capture()
+    #expect(try c.recovery.manifest().lastBucket == "1970-1-2")
+    try c.changeSchedule(.install)
+    #expect(try f.job().zone == west.identifier)
+    zone.withLock { $0 = .gmt }
+    try c.changeSchedule(.update, cadence: .every(1))
+    #expect(try f.job().zone == west.identifier)
+    #expect(try c.report(ReportQuery()).zone == TimeZone.gmt.identifier)
+  }
+
   @Test func calendar() throws {
     let zone = try #require(TimeZone(identifier: "America/New_York"))
     func next(_ cadence: Cadence, _ date: String) throws -> String {

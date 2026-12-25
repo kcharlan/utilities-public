@@ -44,18 +44,18 @@ struct Filters: Sendable, Equatable {
     guard let count = Int(name.dropLast()), count > 0 else { return }
     var calendar = Calendar(identifier: .gregorian)
     calendar.timeZone = zone
-    let end = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: now))!
+    let end = calendar.dateInterval(of: .day, for: now)!.end
     let start = calendar.date(byAdding: name.hasSuffix("y") ? .year : .day, value: -count, to: end)!
     from = HistoryRow.label(start.timeIntervalSince1970, in: zone)
     until = HistoryRow.label(now.timeIntervalSince1970, in: zone)
   }
 
-  func query(_ history: HistorySnapshot) throws -> ReportQuery {
+  func query(_ history: HistorySnapshot, zone: TimeZone = .current) throws -> ReportQuery {
     let requested = series.isEmpty ? nil : series
     let active = requested ?? (history.stamp.last ?? nil) ?? "all"
     let range = history.rows.lazy.filter { active == "all" || $0.series == active }
     func label(_ row: HistoryRow, first: Bool) -> String {
-      (first ? row.startLabel : row.endLabel) ?? HistoryRow.label(row.instant ?? 0, in: .current)
+      (first ? row.startLabel : row.endLabel) ?? HistoryRow.label(row.instant ?? 0, in: zone)
     }
     let first = from.isEmpty ? range.map { label($0, first: true) }.min() : from
     let last = until.isEmpty ? range.map { label($0, first: false) }.max() : until
@@ -100,6 +100,8 @@ struct Approval: Identifiable {
   var history: HistorySnapshot?
   var report: Report?
   var overviewReport: Report?
+  private var eventsFromOverview = false
+  var eventReport: Report? { eventsFromOverview ? overviewReport : report }
   var selected: Report?
   var pending: Decision?
   var failure: FailureSummary?
@@ -126,8 +128,9 @@ struct Approval: Identifiable {
 
   init(_ collector: Collector) { self.collector = collector }
 
-  func navigate(_ target: Destination) {
+  func navigate(_ target: Destination, fromOverview: Bool = false) {
     guard !busy else { return }
+    eventsFromOverview = target == .events && fromOverview
     destination = target
     page = 0
   }
@@ -157,11 +160,12 @@ struct Approval: Identifiable {
     problem = ""
     do {
       let fresh = try config.get()
+      let zone = collector.zone
       if !started || settings["general.period"] != fresh["general.period"] {
-        filters.preset(fresh["general.period"] ?? "1y")
+        filters.preset(fresh["general.period"] ?? "1y", zone: zone)
       } else if filters.period != "custom" {
         let override = filters.resolution
-        filters.preset(filters.period)
+        filters.preset(filters.period, zone: zone)
         filters.resolution = override
       }
       if !started {
@@ -182,11 +186,11 @@ struct Approval: Identifiable {
         message = "Series changed. Showing the current selection."
       }
       let (data, overview) = try await Task.detached { [collector, filters] in
-        let data = try collector.report(filters.query(history))
+        let data = try collector.report(filters.query(history, zone: zone), in: zone)
         guard !filters.series.isEmpty else { return (data, data) }
         var active = filters
         active.series = ""
-        return (data, try collector.report(active.query(history)))
+        return (data, try collector.report(active.query(history, zone: zone), in: zone))
       }.value
       guard id == refreshID else { return }
       guard data.stamp == history.stamp, overview.stamp == history.stamp else {

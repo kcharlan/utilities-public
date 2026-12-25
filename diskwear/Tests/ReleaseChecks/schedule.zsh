@@ -42,6 +42,16 @@ echo foreign > "$plist"
 expect_code 1 job install
 grep -q foreign "$plist"
 rm "$plist"
+DISKWEAR_TEST_JOB_CRASH=reserved expect_code 89 job install
+partial="$root/LaunchAgents/.$(jq -r .intended.generation "$state/RegistrationTransition.json").partial"
+[[ -f "$partial" && ! -s "$partial" ]] || exit 1
+echo 'FAKE unproven file' > "$partial"
+expect_code 1 job remove
+grep -Fq "$partial" "$root/stderr"
+[[ $(<"$partial") == 'FAKE unproven file' && -f "$state/RegistrationTransition.json" ]] || exit 1
+mv "$partial" "$root/preserved"
+job remove
+[[ ! -e "$state/RegistrationTransition.json" ]] || exit 1
 DISKWEAR_TEST_JOB_CRASH=bootstrap expect_code 89 job install
 [[ -f "$root/loaded" && -f "$plist" && ! -f "$state/Registration.json" ]] || exit 1
 expect_code 1 job remove

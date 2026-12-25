@@ -3,7 +3,11 @@ import DiskWearCore
 import SwiftUI
 
 extension ReportEvent {
-  var dateText: String { dateLabel ?? position?.formatted() ?? "Unknown date" }
+  var dateText: String {
+    if let dateLabel { return dateLabel }
+    let reportingZone = zone.flatMap(TimeZone.init(identifier:)) ?? .current
+    return position?.formatted(Date.FormatStyle(timeZone: reportingZone)) ?? "Unknown date"
+  }
 }
 
 struct MarkerSelection {
@@ -13,6 +17,35 @@ struct MarkerSelection {
     Array(events.reversed().dropFirst(page * 12).prefix(12))
   }
   mutating func select(_ event: ReportEvent) { selected = event }
+}
+
+// A native control keeps chart selection gestures out of marker clicks.
+struct MarkerButton: NSViewRepresentable {
+  let event: ReportEvent
+  let select: () -> Void
+
+  final class Coordinator: NSObject {
+    var select: () -> Void
+    init(_ select: @escaping () -> Void) { self.select = select }
+    @objc func press() { select() }
+  }
+  func makeCoordinator() -> Coordinator { Coordinator(select) }
+  func makeNSView(context: Context) -> NSButton {
+    let button = NSButton(
+      title: "", target: context.coordinator, action: #selector(Coordinator.press))
+    button.isBordered = false
+    button.imagePosition = .imageOnly
+    button.contentTintColor = NSColor(Color.iris)
+    return button
+  }
+  func updateNSView(_ button: NSButton, context: Context) {
+    context.coordinator.select = select
+    button.identifier = NSUserInterfaceItemIdentifier(event.id)
+    button.image = NSImage(
+      systemSymbolName: event.category == .wear ? "diamond.fill" : "circle.fill",
+      accessibilityDescription: nil)
+    button.setAccessibilityLabel(event.dateText + " " + event.category.rawValue)
+  }
 }
 
 struct Timeline: View {
@@ -119,22 +152,29 @@ struct Timeline: View {
       ForEach(events) { event in
         if let date = event.position {
           RuleMark(x: .value("Event", date)).foregroundStyle(Color.iris.opacity(0.3))
-            .annotation(position: .top, spacing: 0) {
-              Button {
-                selection.select(event)
-              } label: {
-                Image(systemName: event.category == .wear ? "diamond.fill" : "circle.fill")
-                  .font(.caption).foregroundStyle(Color.iris).padding(3)
-              }.buttonStyle(.plain).accessibilityLabel(
-                event.dateText + " " + event.category.rawValue)
-            }
         }
       }
     }
     .chartXSelection(value: $cursor)
+    .chartYScale(range: .plotDimension(startPadding: 0, endPadding: 22))
+    .chartOverlay { proxy in
+      GeometryReader { geometry in
+        if let frame = proxy.plotFrame {
+          let plot = geometry[frame]
+          ForEach(events) { event in
+            if let date = event.position, let x = proxy.position(forX: date) {
+              MarkerButton(event: event) { selection.select(event) }
+                .frame(width: 18, height: 18)
+                .position(x: plot.minX + x, y: plot.minY + 9)
+            }
+          }
+        }
+      }
+    }
     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
     .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
     .chartXScale(range: .plotDimension(padding: 10))
+    .environment(\.timeZone, TimeZone(identifier: report.zone) ?? .current)
   }
 }
 
@@ -162,7 +202,7 @@ struct Events: View {
   var body: some View {
     let wear = model.destination == .wear
     let filter: EventType? = wear ? .wear : category
-    let events = (model.report?.events ?? []).reversed().filter {
+    let events = (model.eventReport?.events ?? []).reversed().filter {
       (filter == nil || $0.category == filter)
         && (search.isEmpty
           || ($0.evidence + " " + $0.dateText + " " + ($0.series ?? ""))
@@ -185,7 +225,7 @@ struct Events: View {
         "Each rise compares cumulative writes with the previous rise or the baseline in its series."
       )
     }
-    if let report = model.report {
+    if let report = model.eventReport {
       Text(
         "\(report.query.from ?? "Beginning") through \(report.query.until ?? "latest") · \(report.zone) · \(events.count) events"
       )

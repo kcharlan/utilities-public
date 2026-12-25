@@ -46,10 +46,11 @@ public struct Report: Encodable, Sendable {
       case .date: ordered = compare(a.time, b.time)
       case .series: ordered = compare(a.series, b.series)
       case .id:
-        if let x = Int(a.id), let y = Int(b.id) {
-          ordered = compare(x, y)
-        } else {
-          ordered = compare(a.id, b.id)
+        switch (Int(a.id), Int(b.id)) {
+        case (let x?, let y?): ordered = compare(x, y)
+        case (nil, nil): ordered = compare(a.id, b.id)
+        case (_?, nil): ordered = !descending
+        case (nil, _?): ordered = descending
         }
       case .written: ordered = compare(UInt128(a.written ?? "") ?? 0, UInt128(b.written ?? "") ?? 0)
       case .delta:
@@ -203,6 +204,10 @@ extension Report {
 
 extension Collector {
   public func report(_ query: ReportQuery) throws -> Report {
+    try report(query, in: zone)
+  }
+
+  package func report(_ query: ReportQuery, in zone: TimeZone) throws -> Report {
     let w = Window(query, zone)
     let (inputs, stamp, revisions, recorded, policy, failure, scope) = try access.state(
       write: false

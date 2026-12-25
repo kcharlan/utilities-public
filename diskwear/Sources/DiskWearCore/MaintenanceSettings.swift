@@ -69,9 +69,13 @@ struct MaintenanceSettings: Codable, Equatable, Sendable {
     return result
   }
   func validate() throws {
-    guard values.allSatisfy({ Self.registry[$0.key]?.0.accepts($0.value) == true }),
-      number("anomaly.windowDays") >= number("anomaly.minimumDays"),
-      number("logging.totalMiB") >= number("logging.fileMiB") * 2,
+    for (key, value) in values where Self.registry[key]?.0.accepts(value) != true {
+      throw Fault("Invalid maintenance setting \(key).")
+    }
+    guard number("anomaly.windowDays") >= number("anomaly.minimumDays") else {
+      throw Fault("anomaly.windowDays must be at least anomaly.minimumDays.")
+    }
+    guard number("logging.totalMiB") >= number("logging.fileMiB") * 2,
       ["error", "warning", "info"].contains(previous),
       (verboseUntil != nil) == ["debug", "trace"].contains(self["logging.level"]),
       (external == nil) == (self["backup.location"] == "Backups")

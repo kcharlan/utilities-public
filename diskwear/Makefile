@@ -3,6 +3,9 @@
 CHECK = ../tools/check_no_temp_leaks.sh --names '(^|_)diskwear[-_]'
 build:
 	@$(CHECK) swift build -Xswiftc -warnings-as-errors
+.PHONY: install deploy
+install deploy:
+	@node ../tools/deploy_diskwear.mjs
 .PHONY: signing-preflight release-bundle snapshots
 export SIGN_IDENTITY ?= CodexBar Local
 signing-preflight:
