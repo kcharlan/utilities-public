@@ -59,9 +59,8 @@ struct Browser: View {
           draft.search = model.filters.search
           draft.sort = model.filters.sort
           draft.descending = model.filters.descending
-          model.filters = draft
-          model.reload()
-        }.keyboardShortcut(.return, modifiers: .command)
+          model.applyRange(draft)
+        }.keyboardShortcut(.return, modifiers: .command).disabled(model.applying)
       }
       HStack {
         TextField("Find in result rows", text: $model.filters.search)
@@ -97,13 +96,13 @@ struct Browser: View {
       if report.rows.isEmpty {
         Text("No matching observations. Clear the search or apply a wider period.")
       } else {
-        Timeline(report: report, unit: model.unit)
+        Timeline(report: report, plot: model.historyPlot, unit: model.unit)
         Pager(page: $model.page, count: report.rows.count)
         HStack {
           Text("End or period start")
           Spacer()
           Text("Delta units").frame(width: 130, alignment: .trailing)
-          Text("Observed GB/day").frame(width: 125, alignment: .trailing)
+          Text("GB/day").frame(width: 125, alignment: .trailing)
         }.font(.headline)
         LazyVStack(alignment: .leading, spacing: 10) {
           ForEach(report.page(model.page, size: 50)) { row in
@@ -115,18 +114,31 @@ struct Browser: View {
               VStack(alignment: .leading, spacing: 4) {
                 HStack {
                   Text(row.label)
+                  if row.estimatedImport != nil {
+                    Text("Estimated").font(.callout.weight(.medium)).foregroundStyle(Color.copper)
+                  } else if row.legacy != nil {
+                    Text("Imported").font(.callout).foregroundStyle(.secondary)
+                  }
                   Spacer()
-                  Text(row.deltaUnits ?? "Unknown").frame(width: 130, alignment: .trailing)
-                  Text(row.display[5]).frame(width: 125, alignment: .trailing).foregroundStyle(
-                    Color.ocean)
+                  Text(row.displayDelta ?? "—").frame(width: 130, alignment: .trailing)
+                  Text(row.displayRate.map { amount($0) } ?? "—")
+                    .frame(width: 125, alignment: .trailing).foregroundStyle(Color.ocean)
                 }.monospacedDigit()
-                Text(row.collapsedIdentity).font(.caption).monospacedDigit()
-                  .fixedSize(horizontal: false, vertical: true)
-                Text(
-                  ([row.coverage.joined(separator: ", "), row.note]).filter { !$0.isEmpty }.joined(
-                    separator: " · ")
-                )
-                .font(.callout).foregroundStyle(.secondary)
+                if let total = row.estimatedImport {
+                  Text("Writes spread across \(Int(total.days)) covered days")
+                    .font(.callout).foregroundStyle(.secondary)
+                }
+                if row.observedGBPerDay != nil, let imported = row.importedTotal {
+                  Text("Rate above is measured. Imports account for \(imported.units) units at \(amount(imported.gbPerDay)) GB/day.")
+                    .font(.callout).foregroundStyle(.secondary)
+                }
+                if row.estimatedImport == nil && (!row.coverage.isEmpty || !row.note.isEmpty) {
+                  Text(([row.coverage.joined(separator: ", "), row.note]).filter { !$0.isEmpty }.joined(separator: " · "))
+                    .font(.callout).foregroundStyle(.secondary)
+                }
+                if model.historyPlot.series.count > 1 || !report.search.isEmpty {
+                  Text(row.collapsedIdentity).font(.caption).foregroundStyle(.secondary)
+                }
               }
             }
             Divider()
@@ -158,6 +170,12 @@ struct RowDetails: View {
   @State private var page = 0
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
+      Text(row.collapsedIdentity).font(.caption).textSelection(.enabled)
+      if let estimate = row.estimatedImport {
+        Text("Estimated import · \(estimate.units) units · \(amount(estimate.gbPerDay)) GB/day")
+        Text("Includes whole imports plus the share of each crossing interval. Exact coverage follows.")
+        Text(row.coverage.joined(separator: ", ")).foregroundStyle(.secondary)
+      }
       if let reading = row.reading {
         Text("Lifetime \(reading.written) units · \(amount(row.lifetimeTB)) TB")
         Button("Correct observation") { edit(reading) }

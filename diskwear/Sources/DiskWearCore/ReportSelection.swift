@@ -54,8 +54,8 @@ public struct Report: Encodable, Sendable {
         }
       case .written: ordered = compare(UInt128(a.written ?? "") ?? 0, UInt128(b.written ?? "") ?? 0)
       case .delta:
-        ordered = compare(UInt128(a.deltaUnits ?? "") ?? 0, UInt128(b.deltaUnits ?? "") ?? 0)
-      case .rate: ordered = compare(a.observedGBPerDay ?? -1, b.observedGBPerDay ?? -1)
+        ordered = compare(UInt128(a.displayDelta ?? "") ?? 0, UInt128(b.displayDelta ?? "") ?? 0)
+      case .rate: ordered = compare(a.displayRate ?? -1, b.displayRate ?? -1)
       case .coverage: ordered = compare(a.coverage.joined(), b.coverage.joined())
       case .note: ordered = compare(a.note, b.note)
       }

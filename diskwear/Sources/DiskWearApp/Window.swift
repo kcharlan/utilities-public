@@ -17,6 +17,7 @@ extension Color {
   static let graphite = adaptive(0x202C36, 0xE4EDF5)
   static let ocean = adaptive(0x216D91, 0x79CDEF)
   static let iris = adaptive(0x7956B3, 0xC7A6FA)
+  static let copper = adaptive(0xA24406, 0xFFBA68)
 }
 
 struct CaptureView: View {
@@ -77,7 +78,7 @@ struct CaptureView: View {
         HStack {
           Text(model.destination.rawValue.capitalized).font(.title2.weight(.semibold))
           Spacer()
-          if model.busy { ProgressView().controlSize(.small) }
+          if model.busy || model.applying { ProgressView().controlSize(.small) }
           ScheduleIndicator(
             collector: model.collector,
             settings: {
@@ -134,7 +135,7 @@ struct CaptureView: View {
     .preferredColorScheme(model.appearance)
     .task { if inspect { await model.collector.requestNotifications() } }
     .task(id: phase) {
-      if inspect, !model.busy {
+      if inspect, !model.started || phase == .active, !model.busy, !model.applying {
         await model.refresh()
         didRefresh()
       }
@@ -251,7 +252,7 @@ struct Overview: View {
         )
         .font(.callout).textSelection(.enabled)
       }
-      Timeline(report: report, unit: model.unit)
+      Timeline(report: report, plot: model.overviewPlot, unit: model.unit)
       Divider()
       HStack {
         Text("Recent events").font(.headline)

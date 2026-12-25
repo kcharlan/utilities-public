@@ -62,7 +62,7 @@ private final class WindowFixture {
     let written = try #require(row.written)
     for value in [row.series, row.id, written] {
       model.filters.search = value
-      model.select()
+      await model.select().value
       let selected = try #require(model.selected)
       #expect(selected.rows.count == 1)
       let match = try #require(selected.rows.first)
@@ -206,6 +206,62 @@ private final class WindowFixture {
     #expect(Set(model.settings.keys) == Set(Collector.maintenanceKeys))
   }
 
+  @Test func renderWindowsAfterChangingPeriodAndOpeningEvents() async throws {
+    let fixture = try WindowFixture()
+    let c = fixture.collector()
+    let intervals = (1...24).map { index in
+      func counter(_ n: Int) -> String { String(n * 100000 + n * n * 4000) }
+      return ImportedInterval(
+        order: index, start: HistoryRow.label(Double((index - 1) * 32 * 86400), in: .gmt),
+        end: HistoryRow.label(Double((index * 32 - 1) * 86400), in: .gmt),
+        low: counter(index - 1), high: counter(index),
+        cells: "FAKE", results: "FAKE", provenance: "FAKE",
+        note: "Synthetic interval \(index)", wear: nil)
+    }
+    _ = try c.preserve(intervals, source: "FAKE", hash: String(repeating: "f", count: 64)) {}
+    let model = Workspace(c)
+    await model.refresh()
+    model.navigate(.history)
+    let host = NSHostingView(rootView: CaptureView(collector: c, model: model))
+    host.frame.size = NSSize(width: 1024, height: 740)
+    host.layoutSubtreeIfNeeded()
+    let clock = ContinuousClock()
+    let start = clock.now
+    var filters = model.filters
+    filters.preset("all")
+    model.applyRange(filters)
+    #expect(!model.busy && !model.canExport)
+    model.navigate(.events)
+    #expect(model.destination == .events)
+    model.navigate(.history)
+    while model.applying { try await Task.sleep(for: .milliseconds(5)) }
+    host.layoutSubtreeIfNeeded()
+    let applied = clock.now
+    #expect(model.selected?.query.mode == .monthly)
+    let report = try #require(model.selected)
+    let id = try #require(report.rows.first?.series)
+    let points = try #require(model.historyPlot.points[id])
+    #expect(points.count == intervals.count)
+    #expect(report.rows.allSatisfy { $0.displayDelta != nil && $0.displayRate != nil })
+    #expect(PlotData.index(at: points[1].start + 1, in: points) == 1)
+    #expect(PlotData.index(at: points[1].end, in: points) == 2)
+    #expect(PlotData.index(at: points[0].start - 1, in: points) == 0)
+    #expect(PlotData.index(at: points.last!.end, in: points) == points.count - 1)
+    model.navigate(.events)
+    host.layoutSubtreeIfNeeded()
+    #expect(model.eventReport?.events.count == intervals.count)
+    print("Synthetic History apply", start.duration(to: applied), "Events layout", applied.duration(to: clock.now))
+    model.navigate(.history)
+    try await render(model, "estimates", dark: true)
+    model.filters.search = "missing value"
+    let older = model.select()
+    model.filters.search = ""
+    await model.select().value
+    await older.value
+    #expect(model.canExport && model.selected?.rows.count == report.rows.count)
+    #expect(model.historyPlot.points[id]?.count == intervals.count)
+  }
+
   @Test func renderWindows() async throws {
     let f = try WindowFixture()
     let model = Workspace(f.collector(16))
@@ -292,10 +348,45 @@ private final class WindowFixture {
       #expect(model.destination == .history)
       host.layoutSubtreeIfNeeded()
     }
+    var inspectedX: CGFloat?
+    if name == "estimates" {
+      func findSurface(_ view: NSView) -> Scrubber.Surface? {
+        if let surface = view as? Scrubber.Surface { return surface }
+        for child in view.subviews {
+          if let surface = findSurface(child) { return surface }
+        }
+        return nil
+      }
+      let surface = try #require(findSurface(host))
+      let position = surface.convert(
+        NSPoint(x: surface.bounds.width * 0.42, y: surface.bounds.midY), to: nil)
+      inspectedX = position.x
+      let move = try #require(NSEvent.mouseEvent(
+        with: .mouseMoved, location: position, modifierFlags: [], timestamp: 1,
+        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: 0, pressure: 0))
+      surface.mouseMoved(with: move)
+      try await Task.sleep(for: .milliseconds(100))
+      host.layoutSubtreeIfNeeded()
+    }
     let bitmap = try #require(host.bitmapImageRepForCachingDisplay(in: host.bounds))
     host.cacheDisplay(in: host.bounds, to: bitmap)
     let png = try #require(bitmap.representation(using: .png, properties: [:]))
     #expect(png.count > 12000)
+    if let inspectedX {
+      let scale = CGFloat(bitmap.pixelsWide) / width
+      var orange = IndexSet()
+      let center = Int(inspectedX * scale)
+      for x in center - Int(40 * scale)...center + Int(40 * scale) {
+        for y in Int(245 * scale)..<Int(445 * scale) {
+          guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+          if pixel.redComponent > 0.88 && pixel.redComponent - pixel.blueComponent > 0.4 {
+            orange.insert(x)
+          }
+        }
+      }
+      #expect(orange.contains(center) && orange.count > Int(20 * scale),
+        "Pointer must highlight the full span under the cursor")
+    }
     if ["populated", "dark", "narrow", "imported"].contains(name) {
       var blue = IndexSet()
       var iris = IndexSet()
