@@ -420,8 +420,12 @@ final class FixtureServer: @unchecked Sendable {
     reportFailure: { _ in preconditionFailure("Unexpected check error") })
   let rules = RegionRules(watch: "main")
   let added = try store.addPage(name: "Synthetic feed", url: url, mode: .any, phrase: nil, intervalSeconds: nil,
-    options: scrollPolicy(.stayAtTop, rules).options, at: Date())
-  guard await runner.check(added) == nil, let page = try store.page(added.id),
+    options: scrollPolicy(.fullPage, rules).options, at: Date())
+  let top = PageDraft(name: added.name, address: url.absoluteString, mode: .any,
+    phrase: "", interval: nil, regions: rules, scrolling: .stayAtTop)
+  _ = try top.save(store: store, pageID: added.id, original: added, at: Date())
+  guard let saved = try store.page(added.id), saved.options == scrollPolicy(.stayAtTop, rules).options,
+    await runner.check(saved) == nil, let page = try store.page(added.id), probe.extractions == 2,
     page.baseline?.textLines == ["Initial row"], probe.calls.isEmpty else {
     throw NSError(domain: "Could not establish feed baseline", code: 1)
   }

@@ -83,8 +83,11 @@ struct PageDraft {
             owner: UUID? = nil, generation: Int? = nil, proof: RegionProof? = nil, at now: Date) throws -> Int64 {
     let (name, url, phrase, options) = try validate()
     func verify(_ current: PageRecord?) throws {
-      guard regions.scope == .selectedRegions,
-        current?.url != url || current?.options.sameCaptureScope(as: options) != true else { return }
+      guard regions.scope == .selectedRegions else { return }
+      // A growing feed may never settle. Stopping the sweep can reuse the
+      // saved selection, but must not authorize a new address or new rules.
+      if let current, current.url == url, current.options.effectiveRegions == regions,
+         options.scrolling == .stayAtTop || current.options.scrolling == options.scrolling { return }
       guard let owner, let generation, proof == RegionProof(owner: owner, generation: generation,
         draft: try preview(at: now), saved: current, store: store) else { throw RegionValidationError.stale }
     }

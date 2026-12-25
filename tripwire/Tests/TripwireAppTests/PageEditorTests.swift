@@ -1,9 +1,49 @@
 import Foundation
+import AppKit
 import SQLite3
 import SwiftUI
 import Testing
 import TripwireCore
 @testable import Tripwire
+
+@MainActor @Test func saveButtonPersistsStayAtTopWithoutOpeningTheRegionEditor() async throws {
+  _ = NSApplication.shared
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-save-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: nil, regions: .init(watch: "main")))
+  let page = try store.addPage(name: "Synthetic feed", url: #require(URL(string: "https://fixture.invalid/feed")),
+    mode: .any, phrase: nil, intervalSeconds: nil, options: options, at: Date())
+  let model = try PagesModel(store: store, kick: {}, openURL: { _ in })
+  var opened = false
+  model.editRegions = { request in opened = true; request.cancel() }
+  let host = NSHostingView(rootView: PageEditorView(model: model, page: page,
+    presentation: .init(scrolling: .stayAtTop, advanced: true)))
+  let window = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 520, height: 510),
+    styleMask: [.borderless], backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  window.contentView = host
+  window.orderFront(nil)
+  defer { window.orderOut(nil); window.contentView = nil }
+  host.layoutSubtreeIfNeeded()
+  try await Task.sleep(for: .milliseconds(100))
+  // Exercise the sheet's default Save action, including selector validation.
+  let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+    characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+  try #require(window.performKeyEquivalent(with: event))
+  let deadline = ContinuousClock.now + .seconds(5)
+  while !opened && model.pages.first?.options.scrolling != .stayAtTop && ContinuousClock.now < deadline {
+    try await Task.sleep(for: .milliseconds(20))
+  }
+  #expect(!opened)
+  #expect(model.error == nil)
+  let saved = try #require(try Store.open(db, mode: .readWriteExisting).page(page.id))
+  #expect(saved.options.scrolling == .stayAtTop && saved.options.regions == options.regions)
+}
 
 @MainActor @Test func scrollingIntentSurvivesRulesAndAddressesUntilReplaced() throws {
   let first = "https://fixture.invalid/first", other = "https://fixture.invalid/other"
@@ -37,7 +77,48 @@ import TripwireCore
   #expect(try visit(other) == .stayAtTop)
 }
 
-@MainActor @Test func scrollingEditsRequireFreshProofAndExplicitSave() throws {
+@MainActor @Test func stayAtTopReusesOnlyAnUnchangedSavedSelection() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-feed-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  let now = Date(), url = try #require(URL(string: "https://fixture.invalid/feed"))
+  let model = try PagesModel(store: store, kick: {}, openURL: { _ in })
+  for rules in [RegionRules(watch: "main"), RegionRules(exclude: [".promo"])] {
+    for start in [Scrolling.fullPage, .selectedRegion] where start.effective(for: rules) == start {
+      let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+        requiredText: nil, regions: rules, scrolling: start))
+      let page = try store.addPage(name: "Synthetic feed", url: url, mode: .any, phrase: nil,
+        intervalSeconds: nil, options: options, at: now)
+      try model.reload()
+      let draft = PageDraft(name: page.name, address: url.absoluteString, mode: .any, phrase: "",
+        interval: nil, regions: rules, scrolling: .stayAtTop)
+      #expect(throws: RegionValidationError.stale) { try draft.save(store: store, pageID: nil, at: now) }
+      var changed = draft
+      changed.address += "/other"
+      #expect(throws: RegionValidationError.stale) { try changed.save(store: store, pageID: page.id, at: now) }
+      changed = draft
+      changed.regions = .init(watch: "article")
+      #expect(throws: RegionValidationError.stale) { try changed.save(store: store, pageID: page.id, at: now) }
+      #expect(try store.page(page.id) == page)
+      try #require(PageEditorView(model: model, page: page).commit(draft))
+      let saved = try #require(try Store.open(db, mode: .readWriteExisting).page(page.id))
+      #expect(saved.options.scrolling == .stayAtTop && saved.options.regions == rules)
+      #expect(saved.revision == page.revision + 1 && saved.nextCheckAt != nil)
+      #expect(throws: RegionValidationError.conflict) {
+        try draft.save(store: store, pageID: page.id, original: page, at: now)
+      }
+      for other in [Scrolling.fullPage, .selectedRegion] where other.effective(for: rules) == other {
+        var reverse = draft
+        reverse.scrolling = other
+        #expect(throws: RegionValidationError.stale) { try reverse.save(store: store, pageID: page.id, at: now) }
+      }
+    }
+  }
+}
+
+@MainActor @Test func restoringTheSweepRequiresFreshProofAndExplicitSave() throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-scroll-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
@@ -45,7 +126,7 @@ import TripwireCore
   let store = try Store.open(db, mode: .readWrite)
   let now = Date(), owner = UUID()
   var draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid", mode: .any,
-    phrase: "", interval: nil, regions: .init(exclude: [".promo"]), scrolling: .selectedRegion)
+    phrase: "", interval: nil, regions: .init(exclude: [".promo"]), scrolling: .stayAtTop)
   func proof(_ page: PageRecord?) throws -> RegionProof {
     RegionProof(owner: owner, generation: 7, draft: try draft.preview(at: now), saved: page, store: store)
   }
@@ -54,9 +135,9 @@ import TripwireCore
   }
   let id = try save(nil, proof(nil))
   let original = try #require(try store.page(id))
-  #expect(original.options.scrolling == .fullPage)
+  #expect(original.options.scrolling == .stayAtTop)
   let old = try proof(original)
-  draft.scrolling = .stayAtTop
+  draft.scrolling = .fullPage
   #expect(throws: RegionValidationError.stale) { try save(original, old) }
   var cancelled = false
   let request = RegionRequest(draft: draft, owner: owner, original: original) { edit, _ in cancelled = edit == nil }
@@ -74,7 +155,7 @@ import TripwireCore
   try #require(sqlite3_exec(handle, "DROP TRIGGER reject_scroll", nil, nil, nil) == SQLITE_OK)
   _ = try save(original, verified)
   let reopened = try #require(try Store.open(db, mode: .readWriteExisting).page(id))
-  #expect(reopened.options.scrolling == .stayAtTop)
+  #expect(reopened.options.scrolling == .fullPage)
   #expect(throws: RegionValidationError.conflict) { try save(original, old) }
   _ = try save(reopened, nil)
   draft.regions = .init(watch: "main")
