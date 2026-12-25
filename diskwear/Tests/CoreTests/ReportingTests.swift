@@ -99,6 +99,58 @@ import Testing
     }
   }
 
+  @Test func importEstimatesReconcileAcrossCalendarBoundaries() throws {
+    try syntheticHome { _, c in
+      let records = [
+        ImportedInterval(
+          order: 1, start: "2024-02-28", end: "2024-03-11", low: "0", high: "1300001",
+          cells: "FAKE", results: "FAKE", provenance: "FAKE", note: nil, wear: nil),
+        ImportedInterval(
+          order: 2, start: "2024-03-11", end: "2024-03-12", low: "1300001", high: "1500001",
+          cells: "FAKE", results: "FAKE", provenance: "FAKE", note: nil, wear: nil)
+      ]
+      _ = try c.preserve(records, source: "FAKE", hash: String(repeating: "b", count: 64)) {}
+      let report = try c.report(ReportQuery(mode: .monthly))
+      #expect(report.rows.map(\.displayDelta) == ["200000", "1300001"])
+      #expect(report.rows.map(\.deltaUnits) == [nil, "200000"])
+      #expect(report.rows.map { $0.estimatedImport?.days } == [2, 12])
+      #expect(report.rows.first?.displayRate == 51.2)
+      #expect(report.rows.last?.coverage.contains("overlap") == true)
+      #expect(report.rows.allSatisfy { $0.observedGBPerDay == nil })
+      #expect(report.rows.flatMap(\.spans).count == 2)
+      #expect(report.selected(search: "estimated").rows.count == 2)
+      #expect(report.selected(sort: .rate).rows.first?.label == "2024-03-01")
+      #expect(report.csv().contains("Estimated import units"))
+      #expect(report.html().contains("Estimated import"))
+      let zone = try #require(TimeZone(identifier: "America/New_York"))
+      let subset = try c.report(
+        ReportQuery(mode: .daily, from: "2024-03-09", until: "2024-03-10"), in: zone)
+      #expect(subset.rows.map(\.displayDelta) == ["100000", "100000"])
+      for mode in [Resolution.daily, .weekly, .monthly, .quarterly, .yearly] {
+        let rows = try c.report(ReportQuery(mode: mode), in: zone).rows
+        #expect(rows.compactMap { Int($0.displayDelta ?? "") }.reduce(0, +) == 1500001)
+      }
+      let whole = try #require(try c.report(ReportQuery(mode: .yearly)).rows.first)
+      #expect(whole.estimatedImport == nil)
+      #expect(whole.displayRate == whole.legacy?.gbPerDay && whole.displayRate != nil)
+    }
+  }
+
+  @Test func importEstimatesPreserveWideCountersAndMissingDays() throws {
+    try syntheticHome { _, c in
+      let row = ImportedInterval(
+        order: 1, start: "2000-01-31", end: "2000-03-01", low: "0",
+        high: String(UInt128.max), cells: "FAKE", results: "FAKE",
+        provenance: "FAKE", note: nil, wear: nil)
+      _ = try c.preserve([row], source: "FAKE", hash: String(repeating: "c", count: 64)) {}
+      let months = try c.report(ReportQuery(mode: .monthly))
+      #expect(months.rows.map { $0.estimatedImport?.days } == [1, 29, 1])
+      #expect(months.rows.compactMap { UInt128($0.displayDelta ?? "") }.reduce(0, +) == UInt128.max)
+      let clipped = try c.report(ReportQuery(mode: .monthly, from: "2000-02-01", until: "2000-02-29"))
+      #expect(clipped.rows.first?.displayDelta == months.rows[1].displayDelta)
+    }
+  }
+
   @Test func quarterLegacyUnionAndBridge() throws {
     try syntheticHome { a, _ in
       let c = Collector(

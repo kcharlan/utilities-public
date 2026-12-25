@@ -103,6 +103,11 @@ struct Approval: Identifiable {
   private var eventsFromOverview = false
   var eventReport: Report? { eventsFromOverview ? overviewReport : report }
   var selected: Report?
+  var historyPlot = PlotData()
+  var overviewPlot = PlotData()
+  var applying = false
+  private var selectionID = UUID()
+  private var selecting = false
   var pending: Decision?
   var failure: FailureSummary?
   var live: DriveObservation?
@@ -116,7 +121,7 @@ struct Approval: Identifiable {
   var started = false
   var captureNote = ""
   var refreshID = UUID()
-  var canExport: Bool { !busy && selected?.rows.isEmpty == false }
+  var canExport: Bool { !busy && !applying && !selecting && selected?.rows.isEmpty == false }
   var unit: String { settings["general.units"] ?? "GB" }
   var appearance: ColorScheme? {
     switch settings["general.appearance"] {
@@ -145,11 +150,13 @@ struct Approval: Identifiable {
       )
     }.value
     guard id == refreshID else { return }
-    statusID = id
+    if !applying { statusID = id }
     failure = try? last.get()
     pending = try? decision.get()
     let incoming = try? state.get()
     if history?.stamp != incoming?.stamp {
+      selectionID = UUID()
+      selecting = false
       // Invalidate both sides together. Never edit a visible row with a newer revision token.
       report = nil
       overviewReport = nil
@@ -185,12 +192,13 @@ struct Approval: Identifiable {
         filters.series = ""
         message = "Series changed. Showing the current selection."
       }
-      let (data, overview) = try await Task.detached { [collector, filters] in
+      let (data, overview, plot) = try await Task.detached { [collector, filters] in
         let data = try collector.report(filters.query(history, zone: zone), in: zone)
-        guard !filters.series.isEmpty else { return (data, data) }
         var active = filters
         active.series = ""
-        return (data, try collector.report(active.query(history, zone: zone), in: zone))
+        let overview = filters.series.isEmpty
+          ? data : try collector.report(active.query(history, zone: zone), in: zone)
+        return (data, overview, PlotData(overview))
       }.value
       guard id == refreshID else { return }
       guard data.stamp == history.stamp, overview.stamp == history.stamp else {
@@ -198,7 +206,9 @@ struct Approval: Identifiable {
       }
       report = data
       overviewReport = overview
-      select()
+      overviewPlot = plot
+      await select().value
+      guard id == refreshID else { return }
       _ = try last.get()
       _ = try decision.get()
     } catch {
@@ -206,14 +216,45 @@ struct Approval: Identifiable {
       report = nil
       overviewReport = nil
       selected = nil
+      selectionID = UUID()
+      selecting = false
       problem = error.localizedDescription
     }
   }
 
-  func select() {
-    page = 0
-    selected = report?.selected(
-      search: filters.search, sort: filters.sort, descending: filters.descending)
+  @discardableResult
+  func select() -> Task<Void, Never> {
+    let id = UUID()
+    selectionID = id
+    selecting = true
+    let reuse = filters.search.isEmpty && filters.series.isEmpty ? overviewPlot : nil
+    return Task { [report, filters] in
+      if !filters.search.isEmpty {
+        try? await Task.sleep(for: .milliseconds(100))
+        guard id == selectionID else { return }
+      }
+      let (result, plot) = await Task.detached {
+        let result = report?.selected(
+          search: filters.search, sort: filters.sort, descending: filters.descending)
+        return (result, reuse ?? result.map(PlotData.init) ?? PlotData())
+      }.value
+      guard id == selectionID else { return }
+      page = 0
+      selected = result
+      historyPlot = plot
+      selecting = false
+    }
+  }
+
+  // Only the range controls depend on this read. Keep sidebar navigation available.
+  func applyRange(_ draft: Filters) {
+    guard !busy, !applying else { return }
+    filters = draft
+    applying = true
+    Task {
+      defer { applying = false }
+      await refresh()
+    }
   }
 
   func scheduleChanged(_ error: String?) async {

@@ -1,7 +1,7 @@
 import Darwin
 import Foundation
 
-public let diskWearVersion = "0.1.2"
+public let diskWearVersion = "0.1.3"
 
 public struct Fault: LocalizedError, Equatable, Sendable {
   public let message: String

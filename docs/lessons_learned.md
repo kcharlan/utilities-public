@@ -1,5 +1,15 @@
 # Lessons learned
 
+## Check Disk Wear calendar rows against the imported intervals
+
+An interval can span several calendar months. Test months without a closing
+record as well as months with both whole and crossing intervals. Round
+cumulative shares before subtracting so adjacent periods reconcile even
+when a filter clips the source. Keep the estimates separate from exact
+evidence. For chart scrubbing, verify the pointer inside a long interval
+and check the rendered highlight. Cache plot preparation outside the
+SwiftUI body so pointer motion never rebuilds the report.
+
 ## Test Disk Wear from startup disk discovery through the timer
 
 The diskutil info plist uses WholeDisk. A fixture using only Whole let

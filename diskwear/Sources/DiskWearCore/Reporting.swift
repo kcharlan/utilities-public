@@ -118,9 +118,13 @@ public struct Total: Encodable, Sendable {
   public let gb, tb, days: Double
   public let gbPerDay: Double?
   init(_ spans: [Span], days: Double) throws {
+    try self.init(deltas: spans.map { $0.reading.delta }, days: days)
+  }
+
+  init(deltas: [UInt128], days: Double) throws {
     var units: UInt128 = 0
-    for span in spans {
-      let (sum, overflow) = units.addingReportingOverflow(span.reading.delta)
+    for delta in deltas {
+      let (sum, overflow) = units.addingReportingOverflow(delta)
       guard !overflow else { throw Fault("Write total exceeds supported range.") }
       units = sum
     }
@@ -138,6 +142,14 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
   public let reading: HistoryRow?
   public let spans: [Span]
   public let measured, legacy: Total?
+  // Includes whole imports in this bin. Never add this to legacy a second time.
+  public internal(set) var estimatedImport: Total? = nil
+  public var importedTotal: Total? { estimatedImport ?? legacy }
+  public var displayRate: Double? { observedGBPerDay ?? importedTotal?.gbPerDay }
+  public var displayDelta: String? {
+    guard let estimate = estimatedImport else { return deltaUnits }
+    return String((UInt128(measured?.units ?? "") ?? 0) + (UInt128(estimate.units) ?? 0))
+  }
   public let observedGBPerDay: Double?
   public let coverage: [String]
   public var note: String { reading?.note ?? "" }
@@ -155,7 +167,18 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
       coverage.joined(separator: ", "), note,
     ]
   }
-  public var text: String { display.joined(separator: " · ") }
+  public var text: String {
+    var fields = display
+    fields[4] = displayDelta ?? "unknown"
+    fields[5] = displayRate.map { String(format: "%.3f", $0) } ?? "unknown"
+    if let importedTotal {
+      fields.append(estimatedImport == nil ? "Imported" : "Estimated import")
+      fields.append("\(Int(importedTotal.days)) covered days")
+      fields.append(importedTotal.units)
+      if let rate = importedTotal.gbPerDay { fields.append(String(format: "%.3f", rate)) }
+    }
+    return fields.joined(separator: " · ")
+  }
   static func tie(_ a: Self, _ b: Self) -> Bool {
     if a.series != b.series { return a.series < b.series }
     if let x = Int(a.id), let y = Int(b.id) { return x < y }
@@ -163,13 +186,35 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
   }
 }
 
+// Cumulative rounded shares telescope across adjacent bins, including clipped queries.
+// Divide first so the multiplier cannot overflow even for a UInt128.max counter.
+private struct ImportShare {
+  let start, end: Date
+  let units: UInt128
+
+  init(_ span: Span, interval: DateInterval, window: Window, days: Int) {
+    let origin = Date(timeIntervalSince1970: span.start)
+    start = max(origin, interval.start, window.start)
+    end = min(Date(timeIntervalSince1970: span.end), interval.end, window.end)
+    let divisor = UInt128(days)
+    let delta = span.reading.delta
+    func cumulative(_ date: Date) -> UInt128 {
+      let count = window.calendar.dateComponents([.day], from: origin, to: date).day!
+      let n = UInt128(min(days, max(0, count)))
+      return delta / divisor * n + (delta % divisor * n + divisor / 2) / divisor
+    }
+    units = cumulative(end) - cumulative(start)
+  }
+}
+
 private struct Bin {
   let interval: DateInterval
   var spans = [Span]()
   var crossing = false
+  var shares = [ImportShare]()
   func row(_ w: Window, _ series: String) throws -> ReportRow {
     let measured = spans.filter { $0.allocated && $0.kind == .measured }
-    let legacy = spans.filter { $0.allocated && $0.kind == .legacy }.sorted { $0.start < $1.start }
+    let legacy = spans.filter { $0.allocated && $0.kind == .legacy }
     let observed = spans.filter { $0.activity && ($0.seconds ?? 0) > 0 }
     func sum(_ rows: [Span]) throws -> Total? {
       try rows.isEmpty ? nil : Total(rows, days: rows.reduce(0) { $0 + ($1.seconds ?? 0) } / 86400)
@@ -179,44 +224,56 @@ private struct Bin {
     if spans.contains(where: { $0.gap || $0.seconds == 0 || $0.kind == .bridge }) {
       flags.append("gap")
     }
-    var last: Double?
-    var days = 0
-    for span in legacy {
-      let lower = max(last ?? span.start, span.start)
-      if lower > span.start && !flags.contains("overlap") { flags.append("overlap") }
-      if lower < span.end {
-        days += w.calendar.dateComponents(
-          [.day], from: Date(timeIntervalSince1970: lower),
-          to: Date(timeIntervalSince1970: span.end)
-        ).day!
+    func coveredDays(_ ranges: [(Date, Date)]) -> Double {
+      var last: Date?
+      var days = 0
+      for (start, end) in ranges.sorted(by: { $0.0 < $1.0 }) {
+        let lower = max(last ?? start, start)
+        if lower > start && !flags.contains("overlap") { flags.append("overlap") }
+        if lower < end {
+          days += w.calendar.dateComponents([.day], from: lower, to: end).day!
+        }
+        last = max(last ?? end, end)
       }
-      last = max(last ?? span.end, span.end)
+      return Double(days)
+    }
+    let whole = legacy.map { (Date(timeIntervalSince1970: $0.start), Date(timeIntervalSince1970: $0.end)) }
+    let days = coveredDays(whole)
+    var estimate: Total?
+    if !shares.isEmpty {
+      estimate = try Total(
+        deltas: legacy.map { $0.reading.delta } + shares.map(\.units),
+        days: coveredDays(whole + shares.map { ($0.start, $0.end) }))
+      flags.append("estimated import")
     }
     var edge = interval.start.timeIntervalSince1970
-    let contained = spans.filter(\.allocated).sorted { $0.start < $1.start }
+    var contained = spans.filter(\.allocated).map { ($0.start, $0.end) }
+    contained += shares.map { ($0.start.timeIntervalSince1970, $0.end.timeIntervalSince1970) }
+    contained.sort { $0.0 < $1.0 }
     var gap = false
-    for span in contained {
-      if span.start > edge { gap = true }
-      edge = max(edge, span.end)
+    for (start, end) in contained {
+      if start > edge { gap = true }
+      edge = max(edge, end)
     }
     if gap || edge < interval.end.timeIntervalSince1970 || interval.start < w.start
       || interval.end > w.end
     {
       flags.append("partial")
-      if contained.first?.start != interval.start.timeIntervalSince1970
+      if contained.first?.0 != interval.start.timeIntervalSince1970
         || edge < interval.end.timeIntervalSince1970
       {
         flags.append("unmeasured boundary")
       }
       if !flags.contains("gap") { flags.append("gap") }
     }
-    if contained.isEmpty { flags.append("unknown") }
+    if contained.isEmpty && estimate == nil { flags.append("unknown") }
     let label = w.label(interval.start)
     return try ReportRow(
       id: series + "/" + label, series: series, label: label, zone: w.calendar.timeZone.identifier,
       precision: w.query.mode.rawValue, time: interval.start.timeIntervalSince1970, reading: nil,
       spans: spans,
-      measured: sum(measured), legacy: legacy.isEmpty ? nil : Total(legacy, days: Double(days)),
+      measured: sum(measured), legacy: legacy.isEmpty ? nil : Total(legacy, days: days),
+      estimatedImport: estimate,
       observedGBPerDay: sum(observed)?.gbPerDay, coverage: flags)
   }
 }
@@ -282,6 +339,10 @@ struct SeriesReport {
             var cursor = mode.bin(max(start, w.start), c)
             while cursor.start <= bin.start {
               bins[cursor.start, default: Bin(interval: cursor)].crossing = true
+              if legacy {
+                bins[cursor.start]?.shares.append(
+                  ImportShare(span, interval: cursor, window: w, days: Int(days)))
+              }
               cursor = mode.bin(cursor.end, c)
             }
           }

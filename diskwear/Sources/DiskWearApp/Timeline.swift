@@ -26,6 +26,7 @@ struct MarkerButton: NSViewRepresentable {
 
   final class Coordinator: NSObject {
     var select: () -> Void
+    var event: ReportEvent?
     init(_ select: @escaping () -> Void) { self.select = select }
     @objc func press() { select() }
   }
@@ -40,6 +41,8 @@ struct MarkerButton: NSViewRepresentable {
   }
   func updateNSView(_ button: NSButton, context: Context) {
     context.coordinator.select = select
+    guard context.coordinator.event != event else { return }
+    context.coordinator.event = event
     button.identifier = NSUserInterfaceItemIdentifier(event.id)
     button.image = NSImage(
       systemSymbolName: event.category == .wear ? "diamond.fill" : "circle.fill",
@@ -48,18 +51,75 @@ struct MarkerButton: NSViewRepresentable {
   }
 }
 
+// Track the plot, leaving the marker buttons above it free to receive clicks.
+struct Scrubber: NSViewRepresentable {
+  var move: (CGFloat) -> Void
+
+  final class Surface: NSView {
+    var move: ((CGFloat) -> Void)?
+    private var tracking: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+      super.updateTrackingAreas()
+      if let tracking { removeTrackingArea(tracking) }
+      let area = NSTrackingArea(rect: .zero,
+        options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+      tracking = area
+      addTrackingArea(area)
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+      move?(min(bounds.width, max(0, convert(event.locationInWindow, from: nil).x)))
+    }
+    override func mouseDown(with event: NSEvent) { mouseMoved(with: event) }
+    override func mouseDragged(with event: NSEvent) { mouseMoved(with: event) }
+  }
+
+  func makeNSView(context: Context) -> Surface { Surface() }
+  func updateNSView(_ view: Surface, context: Context) { view.move = move }
+}
+
+struct PlotData: Sendable {
+  let id = UUID()
+  var series = [String]()
+  var points = [String: [ActivityPoint]]()
+  var events = [String: [ReportEvent]]()
+
+  init() {}
+  init(_ report: Report) {
+    series = Set(report.rows.map(\.series)).sorted()
+    for id in series {
+      points[id] = report.activity(series: id, limit: 260)
+      events[id] = report.events.filter { $0.series == nil || $0.series == id }
+    }
+  }
+
+  // Endpoints alone select the preceding span for much of a long interval.
+  static func index(at time: Double, in points: [ActivityPoint]) -> Int? {
+    if let index = points.lastIndex(where: { $0.start <= time && time < $0.end }) {
+      return index
+    }
+    return points.indices.min {
+      min(abs(points[$0].start - time), abs(points[$0].end - time))
+        < min(abs(points[$1].start - time), abs(points[$1].end - time))
+    }
+  }
+}
+
 struct Timeline: View {
   let report: Report
+  let plot: PlotData
   let unit: String
   @State private var series = ""
   @State private var selection = MarkerSelection()
-  @State private var cursor: Date?
+  @State private var cursor: Int?
 
   var body: some View {
-    let ids = Set(report.rows.map(\.series)).sorted()
+    let ids = plot.series
     let id = ids.contains(series) ? series : ids.first ?? ""
-    let activity = report.activity(series: id, limit: 260)
-    let events = report.events.filter { $0.series == nil || $0.series == id }
+    let activity = plot.points[id] ?? []
+    let events = plot.events[id] ?? []
+    let selected = cursor.flatMap { activity.indices.contains($0) ? $0 : nil }
     let markers = selection.visible(events)
     VStack(alignment: .leading, spacing: 10) {
       HStack {
@@ -81,31 +141,23 @@ struct Timeline: View {
           .foregroundStyle(.secondary)
       } else {
         HStack(alignment: .center, spacing: 16) {
-          chart(activity, markers).frame(height: 175).padding(.top, 14)
+          chart(activity, markers, selected).frame(height: 175).padding(.top, 14)
           VStack(alignment: .trailing, spacing: 8) {
-            let point =
-              cursor.flatMap { date in
-                activity.min {
-                  abs($0.end - date.timeIntervalSince1970)
-                    < abs($1.end - date.timeIntervalSince1970)
-                }
-              } ?? activity.last!
-            Text(point.legacy ? "Imported span" : cursor == nil ? "Latest rate" : "Selected rate")
-            Text(rate(point)).font(.title2.weight(.medium)).foregroundStyle(Color.ocean)
+            let index = selected ?? (activity.count - 1)
+            let point = activity[index]
+            Text(point.legacy ? "Imported span" : selected == nil ? "Latest rate" : "Selected rate")
+            Text(rate(point)).font(.title2.weight(.semibold))
+              .foregroundStyle(selected == nil ? Color.ocean : Color.copper)
             Text(point.label).font(.callout).textSelection(.enabled)
             if point.gap { Text("Gap in coverage").foregroundStyle(.orange) }
-            if let index = activity.firstIndex(where: {
-              $0.start == point.start && $0.end == point.end
-            }),
-              index > 0
-            {
+            if index > 0 {
               Text("Previous  " + rate(activity[index - 1])).font(.callout)
             }
           }.frame(width: 155, alignment: .trailing).monospacedDigit().multilineTextAlignment(
             .trailing)
         }
         Text(
-          "Observed rates exclude unknown duration. Dashed spans are imports. Rates do not add to calendar totals."
+          "Dashed lines show imported intervals. Move over a line to inspect its full date range."
         )
         .foregroundStyle(.secondary).font(.caption)
       }
@@ -128,7 +180,7 @@ struct Timeline: View {
           }
         }
       }
-    }.onChange(of: report.summary) {
+    }.onChange(of: plot.id) {
       selection = MarkerSelection()
       cursor = nil
     }
@@ -136,7 +188,73 @@ struct Timeline: View {
 
   func rate(_ point: ActivityPoint) -> String { amount(point.rate / (unit == "TB" ? 1000 : 1)) }
 
-  func chart(_ points: [ActivityPoint], _ events: [ReportEvent]) -> some View {
+  func chart(_ points: [ActivityPoint], _ events: [ReportEvent], _ selected: Int?) -> some View {
+    let point = selected.map { points[$0] }
+    return chartMarks(points, events)
+      .focusable()
+      .onKeyPress(.leftArrow) {
+        cursor = max(0, (selected ?? points.count - 1) - 1)
+        return .handled
+      }
+      .onKeyPress(.rightArrow) {
+        cursor = min(points.count - 1, (selected ?? -1) + 1)
+        return .handled
+      }
+      .chartYScale(range: .plotDimension(startPadding: 0, endPadding: 22))
+      .chartOverlay { proxy in
+        GeometryReader { geometry in
+          if let frame = proxy.plotFrame {
+            let plot = geometry[frame]
+            Scrubber { x in
+              if let date: Date = proxy.value(atX: x) { scrub(date, points) }
+            }.frame(width: plot.width, height: plot.height)
+              .position(x: plot.midX, y: plot.midY)
+            if let point {
+              highlight(point, proxy, plot).allowsHitTesting(false).accessibilityHidden(true)
+            }
+            ForEach(events) { event in
+              if let date = event.position, let x = proxy.position(forX: date) {
+                MarkerButton(event: event) { selection.select(event) }
+                  .frame(width: 18, height: 18)
+                  .position(x: plot.minX + x, y: plot.minY + 9)
+              }
+            }
+          }
+        }
+      }
+      .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
+      .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
+      .chartXScale(range: .plotDimension(padding: 10))
+      .environment(\.timeZone, TimeZone(identifier: report.zone) ?? .current)
+  }
+
+  private func scrub(_ date: Date, _ points: [ActivityPoint]) {
+    let index = PlotData.index(at: date.timeIntervalSince1970, in: points)
+    if index != cursor { cursor = index }
+  }
+
+  @ViewBuilder
+  private func highlight(_ point: ActivityPoint, _ proxy: ChartProxy, _ plot: CGRect) -> some View {
+    if let a = proxy.position(forX: Date(timeIntervalSince1970: point.start)),
+      let b = proxy.position(forX: Date(timeIntervalSince1970: point.end)),
+      let y = proxy.position(forY: point.rate / (unit == "TB" ? 1000 : 1))
+    {
+      let width = max(3, b - a)
+      let center = plot.minX + (a + b) / 2
+      Rectangle().fill(Color.copper.opacity(0.16))
+        .frame(width: max(6, width), height: plot.height)
+        .position(x: center, y: plot.midY)
+      Capsule().fill(Color.copper).frame(width: width, height: 6)
+        .position(x: center, y: plot.minY + y)
+      ForEach(0..<2) { index in
+        Circle().fill(Color.copper).stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 2)
+          .frame(width: 11, height: 11)
+          .position(x: plot.minX + (index == 0 ? a : b), y: plot.minY + y)
+      }
+    }
+  }
+
+  private func chartMarks(_ points: [ActivityPoint], _ events: [ReportEvent]) -> some View {
     Chart {
       ForEach(Array(points.enumerated()), id: \.offset) { _, point in
         RuleMark(
@@ -155,26 +273,6 @@ struct Timeline: View {
         }
       }
     }
-    .chartXSelection(value: $cursor)
-    .chartYScale(range: .plotDimension(startPadding: 0, endPadding: 22))
-    .chartOverlay { proxy in
-      GeometryReader { geometry in
-        if let frame = proxy.plotFrame {
-          let plot = geometry[frame]
-          ForEach(events) { event in
-            if let date = event.position, let x = proxy.position(forX: date) {
-              MarkerButton(event: event) { selection.select(event) }
-                .frame(width: 18, height: 18)
-                .position(x: plot.minX + x, y: plot.minY + 9)
-            }
-          }
-        }
-      }
-    }
-    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 4)) }
-    .chartYAxis { AxisMarks(position: .leading, values: .automatic(desiredCount: 4)) }
-    .chartXScale(range: .plotDimension(padding: 10))
-    .environment(\.timeZone, TimeZone(identifier: report.zone) ?? .current)
   }
 }
 
@@ -202,12 +300,14 @@ struct Events: View {
   var body: some View {
     let wear = model.destination == .wear
     let filter: EventType? = wear ? .wear : category
-    let events = (model.eventReport?.events ?? []).reversed().filter {
+    let source = model.eventReport?.events ?? []
+    let matches = filter == nil && search.isEmpty ? source : source.filter {
       (filter == nil || $0.category == filter)
         && (search.isEmpty
           || ($0.evidence + " " + $0.dateText + " " + ($0.series ?? ""))
             .localizedCaseInsensitiveContains(search))
     }
+    let events = matches.reversed()
     HStack {
       if !wear {
         Picker("Type", selection: $category) {
@@ -220,6 +320,7 @@ struct Events: View {
       TextField("Filter evidence", text: $search)
       Button("Change range") { model.navigate(.history) }
     }.onChange(of: search) { page = 0 }.onChange(of: category) { page = 0 }
+      .onChange(of: events.count) { page = 0 }
     if wear {
       Text(
         "Each rise compares cumulative writes with the previous rise or the baseline in its series."
@@ -232,10 +333,12 @@ struct Events: View {
     }
     if events.isEmpty { Text("No matching events. Widen the range or clear the filter.") }
     Pager(page: $page, count: events.count)
-    ForEach(events.dropFirst(page * 50).prefix(50)) { event in
-      VStack(alignment: .leading, spacing: 4) {
-        EventLine(event: event)
-        Text(event.series ?? "Host").font(.caption).foregroundStyle(.secondary)
+    LazyVStack(alignment: .leading, spacing: 16) {
+      ForEach(events.dropFirst(page * 50).prefix(50)) { event in
+        VStack(alignment: .leading, spacing: 4) {
+          EventLine(event: event)
+          Text(event.series ?? "Host").font(.caption).foregroundStyle(.secondary)
+        }
       }
     }
   }

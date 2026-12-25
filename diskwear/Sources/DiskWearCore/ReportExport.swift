@@ -36,7 +36,14 @@ extension ReportRow {
   public var description: String {
     let dates = ISO8601DateFormatter()
     dates.timeZone = TimeZone(identifier: zone)
-    var parts = [text]
+    var values = display
+    values[4] = (estimatedImport == nil ? "" : "Estimated ") + (displayDelta ?? "unknown")
+    values[5] = (estimatedImport != nil && observedGBPerDay == nil ? "Estimated " : "") + rate(displayRate)
+    var parts = [values.joined(separator: " · ")]
+    if let estimatedImport {
+      parts.append(
+        "Estimated import \(estimatedImport.units) units · \(rate(estimatedImport.gbPerDay)) GB/day over \(Int(estimatedImport.days)) days")
+    }
     if let measured {
       parts.append(
         "Measured \(measured.units) units · \(rate(measured.gb)) GB · \(rate(measured.gbPerDay)) GB/day"
@@ -65,7 +72,8 @@ extension Report {
         "End or period start", "Series", "ID", "Lifetime units", "Delta units", "Observed GB/day",
         "Coverage", "Note",
         "Reporting zone", "Measured GB", "Measured GB/day", "Legacy GB", "Legacy GB/day",
-        "Spans and saved results",
+        "Spans and saved results", "Estimated import units", "Estimated import GB/day",
+        "Estimated import days",
       ]
     ]
     for row in rows {
@@ -84,7 +92,8 @@ extension Report {
           rate(legacy),
           rate(
             row.reading == nil ? row.legacy?.gbPerDay : span?.kind == .legacy ? span?.gbPerDay : nil
-          ), details,
+          ), details, row.estimatedImport?.units ?? "", rate(row.estimatedImport?.gbPerDay),
+          row.estimatedImport.map { String(Int($0.days)) } ?? "",
         ])
     }
     return lines.map { $0.map(csvCell).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
@@ -148,7 +157,7 @@ extension Report {
     let groups = Dictionary(grouping: rows, by: \.series)
     for id in groups.keys.sorted() { output += chart(id, groups[id] ?? [], dates) }
     let headers = [
-      "Period and series", "Write units", "Observed GB/day", "Coverage and rates",
+      "Period and series", "Write units", "GB/day", "Coverage and rates",
       "Spans and notes",
     ]
     output +=
@@ -157,11 +166,16 @@ extension Report {
     for row in rows {
       let values = [
         row.label + " " + row.series,
-        (row.written.map { "Lifetime \($0) · " } ?? "") + "Delta " + (row.deltaUnits ?? "unknown"),
-        rate(row.observedGBPerDay),
+        (row.written.map { "Lifetime \($0) · " } ?? "")
+          + (row.estimatedImport == nil ? "Delta " : "Estimated delta ") + (row.displayDelta ?? "unknown"),
+        (row.observedGBPerDay != nil ? "Observed " : row.estimatedImport != nil ? "Estimated " : "")
+          + rate(row.displayRate),
         row.coverage.joined(separator: ", ")
           + (row.measured.map { " Measured \(rate($0.gb)) GB, \(rate($0.gbPerDay)) GB/day." } ?? "")
-          + (row.legacy.map { " Legacy \(rate($0.gb)) GB, \(rate($0.gbPerDay)) GB/day." } ?? ""),
+          + (row.legacy.map { " Legacy \(rate($0.gb)) GB, \(rate($0.gbPerDay)) GB/day." } ?? "")
+          + (row.estimatedImport.map {
+            " Estimated import \($0.units) units, \(rate($0.gbPerDay)) GB/day over \(Int($0.days)) days, including whole imports."
+          } ?? ""),
         ([row.note]
           + row.spans.map {
             $0.detail(dates) + (row.reading == nil ? " " + ($0.reading.note ?? "") : "")
