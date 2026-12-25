@@ -32,6 +32,7 @@ struct PageDraft {
   var retainedNames = ""
   var requiredText = ""
   var regions = RegionRules()
+  var scrolling = Scrolling.fullPage
 
   func transport(at now: Date) throws -> PageRecord {
     guard regions.isValid || (regions.watches.isEmpty && regions.exclusions.isEmpty) else { throw PageDraftError.regions }
@@ -73,7 +74,8 @@ struct PageDraft {
     }
     guard regions.isValid else { throw PageDraftError.regions }
     guard let options = WatchOptions(ignoredPageQueryNames: names(ignoredNames),
-      retainedImageQueryNames: names(retainedNames), requiredText: requiredText, regions: regions)
+      retainedImageQueryNames: names(retainedNames), requiredText: requiredText, regions: regions,
+      scrolling: scrolling.effective(for: regions))
     else { throw PageDraftError.queryNames }
     return (name, url, mode == .any ? nil : phrase, options)
   }
@@ -82,7 +84,7 @@ struct PageDraft {
     let (name, url, phrase, options) = try validate()
     func verify(_ current: PageRecord?) throws {
       guard regions.scope == .selectedRegions,
-        current?.url != url || current?.options.effectiveRegions != regions else { return }
+        current?.url != url || current?.options.sameCaptureScope(as: options) != true else { return }
       guard let owner, let generation, proof == RegionProof(owner: owner, generation: generation,
         draft: try preview(at: now), saved: current, store: store) else { throw RegionValidationError.stale }
     }

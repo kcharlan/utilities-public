@@ -5,6 +5,86 @@ import Testing
 import TripwireCore
 @testable import Tripwire
 
+@MainActor @Test func scrollingIntentSurvivesRulesAndAddressesUntilReplaced() throws {
+  let first = "https://fixture.invalid/first", other = "https://fixture.invalid/other"
+  var drafts = RegionDrafts(nil)
+  drafts[first] = .init(watch: "main")
+  drafts[other] = .init(exclude: [".promo"])
+  var draft = PageDraft(name: "Synthetic", address: first, mode: .any, phrase: "", interval: nil)
+  #expect(try draft.validate().3.scrolling == .fullPage)
+  draft.scrolling = .selectedRegion
+  func visit(_ address: String) throws -> Scrolling {
+    draft.address = address
+    draft.regions = drafts[address]
+    return try draft.validate().3.scrolling
+  }
+  #expect(try visit(first) == .selectedRegion)
+  #expect(try draft.transport(at: Date()).options.scrolling == .fullPage)
+  #expect(try visit(other) == .fullPage)
+  #expect(try visit(first) == .selectedRegion)
+  drafts[first].scope = .entirePage
+  #expect(try visit(first) == .fullPage)
+  drafts[first].scope = .selectedRegions
+  #expect(try visit(first) == .selectedRegion)
+  #expect(try visit(other) == .fullPage)
+  let choices = draft.scrolling.choices(for: draft.regions)
+  #expect(choices.map { $0.pickerLabel(for: draft.regions) } == ["Full page", "Stay at top", "Full page (temporary)"])
+  #expect(choices.last == draft.scrolling)
+  draft.scrolling = try #require(choices.first { $0.pickerLabel(for: draft.regions) == "Full page" })
+  #expect(draft.scrolling.choices(for: draft.regions) == [.fullPage, .stayAtTop])
+  #expect(try visit(first) == .fullPage)
+  draft.scrolling = .stayAtTop
+  #expect(try visit(other) == .stayAtTop)
+}
+
+@MainActor @Test func scrollingEditsRequireFreshProofAndExplicitSave() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-scroll-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let db = TripwirePaths(home: home).database
+  let store = try Store.open(db, mode: .readWrite)
+  let now = Date(), owner = UUID()
+  var draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid", mode: .any,
+    phrase: "", interval: nil, regions: .init(exclude: [".promo"]), scrolling: .selectedRegion)
+  func proof(_ page: PageRecord?) throws -> RegionProof {
+    RegionProof(owner: owner, generation: 7, draft: try draft.preview(at: now), saved: page, store: store)
+  }
+  func save(_ page: PageRecord?, _ evidence: RegionProof?) throws -> Int64 {
+    try draft.save(store: store, pageID: page?.id, original: page, owner: owner, generation: 7, proof: evidence, at: now)
+  }
+  let id = try save(nil, proof(nil))
+  let original = try #require(try store.page(id))
+  #expect(original.options.scrolling == .fullPage)
+  let old = try proof(original)
+  draft.scrolling = .stayAtTop
+  #expect(throws: RegionValidationError.stale) { try save(original, old) }
+  var cancelled = false
+  let request = RegionRequest(draft: draft, owner: owner, original: original) { edit, _ in cancelled = edit == nil }
+  request.cancel()
+  #expect(cancelled)
+  let verified = try proof(original)
+  #expect(try store.page(id) == original)
+  var handle: OpaquePointer?
+  try #require(sqlite3_open(db.path, &handle) == SQLITE_OK)
+  defer { sqlite3_close(handle) }
+  let abort = "CREATE TRIGGER reject_scroll BEFORE UPDATE OF revision ON pages BEGIN SELECT RAISE(ABORT,'synthetic rollback'); END"
+  try #require(sqlite3_exec(handle, abort, nil, nil, nil) == SQLITE_OK)
+  #expect(throws: StoreError.self) { try save(original, verified) }
+  #expect(try store.page(id) == original)
+  try #require(sqlite3_exec(handle, "DROP TRIGGER reject_scroll", nil, nil, nil) == SQLITE_OK)
+  _ = try save(original, verified)
+  let reopened = try #require(try Store.open(db, mode: .readWriteExisting).page(id))
+  #expect(reopened.options.scrolling == .stayAtTop)
+  #expect(throws: RegionValidationError.conflict) { try save(original, old) }
+  _ = try save(reopened, nil)
+  draft.regions = .init(watch: "main")
+  let wrong = try proof(reopened)
+  draft.scrolling = .selectedRegion
+  #expect(throws: RegionValidationError.stale) { try save(reopened, wrong) }
+  _ = try save(reopened, proof(reopened))
+  #expect(try store.page(id)?.options.scrolling == .selectedRegion)
+}
+
 @MainActor @Test func pageDraftValidatesAndWritesTrimmedValues() throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-editor-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

@@ -331,29 +331,48 @@ struct RegionEvidence: Decodable, Equatable {
       }
     """
   }
+  private static let positionRegion = """
+    const positioned = Symbol.for('Tripwire.positioned');
+    if (!document[positioned]) {
+      const {root, frames} = watchNodes[0];
+      root.scrollIntoView({behavior:'instant', block:'start', inline:'nearest'});
+      for (let i = frames.length - 1; i >= 0; --i)
+        frames[i].scrollIntoView({behavior:'instant', block:'nearest', inline:'nearest'});
+      document[positioned] = true;
+    }
+    """
+
   private func tick(_ token: Int) {
     guard token == generation, !capturing, let view else { return }
     // The settle deadline can start extraction while this sample is in flight.
     // Until it returns, continuity through this tick is unproven.
     let priorMissingTicks = missingFormTicks
     missingFormTicks = 0
-    evaluate(
-      view,
-      """
-      window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * \(min(step, 2)) / 2);
-      \(policy.options.effectiveRegions.script(sample + "return [hash, Number(pending)];", search: policy.needsSearch, checking: true))
-      """
-    ) { [weak self] value, error in
+    let prefix: String, positioning: String
+    switch policy.options.scrolling {
+    case .fullPage:
+      prefix = "window.scrollTo(0, (document.documentElement.scrollHeight - innerHeight) * \(min(step, 2)) / 2);\n"
+      positioning = ""
+    case .stayAtTop:
+      prefix = ""
+      positioning = ""
+    case .selectedRegion:
+      prefix = ""
+      positioning = Self.positionRegion
+    }
+    let script = policy.options.effectiveRegions.script(sample + "return [hash, Number(pending)];",
+      search: policy.needsSearch, checking: true, beforeFiltering: positioning)
+    evaluate(view, prefix + script) { [weak self] value, error in
       guard let self, token == self.generation else { return }
       let flags = value as? [String: Any] ?? [:]
       if flags["obscured"] as? Bool == true { self.finish(.obscured); return }
-      let swept = self.step > 2
-      if swept, error == nil, flags["regionError"] is String, let indices = self.missingForm(flags) {
+      let sampling = self.step > 2
+      if sampling, error == nil, flags["regionError"] is String, let indices = self.missingForm(flags) {
         self.missingFormTicks = indices == self.missingIndices ? priorMissingTicks + 1 : 1
         self.missingIndices = indices
       }
       guard !self.capturing else { return }
-      // Scroll through the page even when a required target is lazy-loaded.
+      // All modes advance through the same warm-up, even with missing targets.
       self.step += 1
       if flags["regionError"] is String {
         self.previous = nil
@@ -366,7 +385,7 @@ struct RegionEvidence: Decodable, Equatable {
         return
       }
       self.waitingOnImage = values[1] != 0
-      self.stable = swept && values[0] == self.previous ? self.stable + 1 : 0
+      self.stable = sampling && values[0] == self.previous ? self.stable + 1 : 0
       self.previous = values[0]
       if !self.waitingOnImage && self.stable >= self.timing.stableTicks {
         self.capture(token)

@@ -1,18 +1,31 @@
 import Foundation
 
+public enum Scrolling: String, Codable, CaseIterable, Sendable {
+  case fullPage, stayAtTop, selectedRegion
+
+  public func effective(for regions: RegionRules) -> Self {
+    self == .selectedRegion && !regions.hasExplicitRoots ? .fullPage : self
+  }
+}
+
 public struct WatchOptions: Codable, Equatable, Sendable {
   public let ignoredPageQueryNames: Set<String>
   public let retainedImageQueryNames: Set<String>
   public let requiredText: String?
 
   public let regions: RegionRules
+  public let scrolling: Scrolling
 
   public var effectiveRegions: RegionRules { regions.scope == .entirePage ? .init() : regions }
 
   public func sameEffectiveDefinition(as other: WatchOptions) -> Bool {
     ignoredPageQueryNames == other.ignoredPageQueryNames &&
       retainedImageQueryNames == other.retainedImageQueryNames && requiredText == other.requiredText &&
-      effectiveRegions == other.effectiveRegions
+      sameCaptureScope(as: other)
+  }
+
+  public func sameCaptureScope(as other: WatchOptions) -> Bool {
+    effectiveRegions == other.effectiveRegions && scrolling == other.scrolling
   }
 
   public init() {
@@ -20,6 +33,7 @@ public struct WatchOptions: Codable, Equatable, Sendable {
     retainedImageQueryNames = []
     requiredText = nil
     regions = .init()
+    scrolling = .fullPage
   }
 
   public init(from decoder: Decoder) throws {
@@ -28,17 +42,19 @@ public struct WatchOptions: Codable, Equatable, Sendable {
       ignoredPageQueryNames: fields.decodeIfPresent([String].self, forKey: .ignoredPageQueryNames) ?? [],
       retainedImageQueryNames: fields.decodeIfPresent([String].self, forKey: .retainedImageQueryNames) ?? [],
       requiredText: fields.decodeIfPresent(String.self, forKey: .requiredText),
-      regions: fields.decodeIfPresent(RegionRules.self, forKey: .regions) ?? .init())
+      regions: fields.decodeIfPresent(RegionRules.self, forKey: .regions) ?? .init(),
+      scrolling: fields.contains(.scrolling) ? fields.decode(Scrolling.self, forKey: .scrolling) : .fullPage)
     else {
-      throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Empty query name"))
+      throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid watch options"))
     }
     self = options
   }
 
   public init?(ignoredPageQueryNames: [String], retainedImageQueryNames: [String], requiredText: String?,
-               regions: RegionRules = .init()) {
-    guard regions.isValid else { return nil }
+               regions: RegionRules = .init(), scrolling: Scrolling = .fullPage) {
+    guard regions.isValid, scrolling.effective(for: regions) == scrolling else { return nil }
     self.regions = regions
+    self.scrolling = scrolling
     func names(_ raw: [String]) -> Set<String> {
       Set(raw.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) })
     }

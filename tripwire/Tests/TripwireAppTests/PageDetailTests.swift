@@ -3,6 +3,12 @@ import Testing
 @testable import TripwireCore
 @testable import Tripwire
 
+@Test func scrollingLabelsDescribeTheSavedOption() {
+  #expect(Scrolling.allCases.map(\.label) == ["Full page", "Stay at top", "Scroll to selected region"])
+  #expect(Scrolling.selectedRegion.explanation.contains("first watched region"))
+  #expect(Scrolling.stayAtTop.explanation.contains("initial position"))
+}
+
 @MainActor @Test func deliveryStatusDistinguishesProgressFromSuspensionAndVeto() {
   var rules = LineRuleState()
   var slot = DeliveryLearning(landing: "web://example.invalid", label: "Deliver to ", path: "Synthetic", accepted: nil)

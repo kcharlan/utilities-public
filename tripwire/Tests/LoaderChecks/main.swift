@@ -134,6 +134,47 @@ final class FixtureServer: @unchecked Sendable {
             e.textContent=String(++n); e.style.height=n+'px'
           }),30)</script>
           """
+      case "/scroll-feed", "/scroll-finite":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><main><div style="height:5000px">Initial row</div></main>
+          <script>
+          const feed = document.querySelector('main');
+          onscroll = () => {
+            if (scrollY + innerHeight < document.documentElement.scrollHeight - 1) return;
+            if (location.pathname === '/scroll-finite' && feed.children.length > 1) return;
+            const next = document.createElement('div');
+            next.style.height = '500px';
+            next.textContent = 'Older row ' + feed.children.length;
+            feed.append(next);
+          };
+          </script>
+          """
+      case "/scroll-anchors", "/scroll-new":
+        status = "200 OK"
+        type = "text/html"
+        body = """
+          <!doctype html><body style="margin:0"><header id="first">First</header>
+          <div style="height:5000px"></div><main id="last">Last</main><div style="height:5000px"></div>
+          <script>
+          document[Symbol.for('Tripwire.positioned')] = true;
+          new IntersectionObserver(entries => {
+            if (entries.some(e => e.isIntersecting)) document.querySelector('main').textContent = 'Revealed';
+          }).observe(document.querySelector('main'));
+          </script>
+          """
+      case "/scroll-outer", "/scroll-middle", "/scroll-inner", "/scroll-reloaded":
+        status = "200 OK"
+        type = "text/html"
+        let contents = path == "/scroll-outer" ? "<iframe id=outer src=/scroll-middle></iframe>" :
+          path == "/scroll-middle" ? "<iframe id=inner src=/scroll-inner></iframe>" : "<main id=target>\(path == "/scroll-reloaded" ? "Reloaded" : "Inside")</main>"
+        body = """
+          <!doctype html><body id=frameBody style="margin:0">
+          <div style="height:5000px"></div><section style="height:140px;overflow:auto">
+          <div style="height:650px"></div>\(contents)<div style="height:650px"></div></section>
+          <div style="height:5000px"></div>
+          """
       case "/lazy-row":
         status = "200 OK"
         type = "text/html"
@@ -366,6 +407,253 @@ final class FixtureServer: @unchecked Sendable {
   }
 }
 
+@MainActor private func reverseScrolling(_ url: URL, finite: Bool) async throws {
+  let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-reverse-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let data = WKWebsiteDataStore.nonPersistent()
+  let probe = ScrollProbe()
+  let loader = PageLoader(dataStore: data, timing: .init(navigationTimeout: .seconds(4),
+    tick: .milliseconds(80), stableTicks: 2, settleLimit: .milliseconds(1500)), evaluate: probe.evaluate)
+  let runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
+    reportFailure: { _ in preconditionFailure("Unexpected check error") })
+  let rules = RegionRules(watch: "main")
+  let added = try store.addPage(name: "Synthetic feed", url: url, mode: .any, phrase: nil, intervalSeconds: nil,
+    options: scrollPolicy(.stayAtTop, rules).options, at: Date())
+  guard await runner.check(added) == nil, let page = try store.page(added.id),
+    page.baseline?.textLines == ["Initial row"], probe.calls.isEmpty else {
+    throw NSError(domain: "Could not establish feed baseline", code: 1)
+  }
+  let draft = PageDraft(name: page.name, address: url.absoluteString, mode: .any,
+    phrase: "", interval: nil, regions: rules, scrolling: .fullPage)
+  let owner = UUID()
+  var proof: RegionProof?
+  func save() throws {
+    _ = try draft.save(store: store, pageID: page.id, original: page, owner: owner,
+      generation: 3, proof: proof, at: Date())
+  }
+  do { try save(); throw NSError(domain: "Unverified reverse edit", code: 1) }
+  catch RegionValidationError.stale {}
+  let request = RegionRequest(draft: draft, owner: owner, original: page) { edit, _ in proof = edit?.proof }
+  let editor = RegionEditor(request: request, loader: loader)
+  editor.runner = runner
+  editor.store = store
+  editor.exclusiveGeneration = { 3 }
+  let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
+    appearance: .system, editor: editor, closed: { _ in })
+  defer { browser.window.close() }
+  browser.show()
+  browser.window.orderFrontRegardless()
+  for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
+  guard editor.ready else { throw NSError(domain: "Reverse edit editor unavailable", code: 1) }
+  editor.done()
+  await editor.operation?.value
+  guard try store.page(page.id) == page, probe.calls.contains("sweep"),
+    (probe.rows.max() ?? 0) >= (finite ? 2 : 4) else { throw NSError(domain: "Reverse verification \(editor.message)", code: 1) }
+  if finite {
+    try save()
+    guard let saved = try store.page(page.id), saved.options.scrolling == .fullPage, saved.baseline == nil else {
+      throw NSError(domain: "Finite reverse edit did not reset", code: 1)
+    }
+  } else {
+    guard proof == nil, editor.message == "Both loads need a successful response, complete content and no sign-in form." else {
+      throw NSError(domain: "Growing feed yielded proof or wrong reason \(editor.message)", code: 1)
+    }
+    do { try save(); throw NSError(domain: "Failed verification allowed save", code: 1) }
+    catch RegionValidationError.stale {}
+    guard try store.page(page.id) == page else { throw NSError(domain: "Blocked edit changed page", code: 1) }
+  }
+}
+
+private func extraction(_ script: String) -> Bool {
+  script.contains("return capture();") || script.contains("return {...capture(),evidence};")
+}
+
+private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePolicy {
+  .init(options: WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: nil, regions: rules, scrolling: mode)!)
+}
+
+/// Wrap native calls before evaluation, then read positions and row counts
+/// without putting diagnostics in the document being sampled.
+@MainActor private final class ScrollProbe {
+  static let install = """
+    (() => {
+      const log = window.probeCalls ??= [];
+      function wrap(d) {
+        if (!d) return;
+        if (!d.probed) {
+          d.probed = true;
+          const prototype = d.defaultView.Element.prototype;
+          const original = prototype.scrollIntoView;
+          prototype.scrollIntoView = function(...args) {
+            const {behavior, block, inline} = args[0] ?? {};
+            log.push([this.id || this.localName, behavior, block, inline].join('/'));
+            if (window.throwOnce) { window.throwOnce = false; throw Error('Synthetic positioning error'); }
+            return original.apply(this, args);
+          };
+          const scroll = d.defaultView.scrollTo;
+          d.defaultView.scrollTo = function(...args) {
+            log.push('sweep');
+            return scroll.apply(this, args);
+          };
+        }
+        for (const frame of d.querySelectorAll('iframe')) wrap(frame.contentDocument);
+      }
+      wrap(document);
+    })();
+    """
+  var ticks = 0
+  var extractions = 0
+  var retries = 0
+  var errors = [String]()
+  var calls = [String]()
+  var positions = [Int]()
+  var rows = [Int]()
+  var containers = [Int]()
+  var mutation: (Int, Int) -> String = { _,_ in "" }
+  var navigate: URL?
+  func evaluate(_ view: WKWebView, _ script: String, _ callback: @escaping @MainActor @Sendable (Any?, Error?) -> Void) {
+    let final = extraction(script)
+    if final { extractions += 1 } else { ticks += 1 }
+    let probe = Self.install + "\n" + mutation(ticks, extractions) + "\n" + script
+    PageLoader.evaluateScript(view, probe) { result, error in
+      if let flags = result as? [String: Any] {
+        if flags["retry"] as? Bool == true { self.retries += 1 }
+        if let message = flags["regionError"] as? String { self.errors.append(message) }
+      }
+      PageLoader.evaluateScript(view, """
+        (() => {
+          const containers = [];
+          for (let d = document; d; d = d.querySelector('iframe')?.contentDocument) {
+            const section = d.querySelector('section');
+            if (section) containers.push(section.scrollTop);
+          }
+          return {calls:probeCalls.splice(0), y:Math.round(scrollY),
+                  rows:document.querySelector('main')?.children.length ?? 0, containers};
+        })()
+        """) { value, failure in
+          guard let data = value as? [String: Any], let log = data["calls"] as? [String],
+            let position = data["y"] as? Int, let count = data["rows"] as? Int,
+            let containers = data["containers"] as? [Int] else { callback(nil, failure); return }
+          self.calls += log
+          self.positions.append(position)
+          self.rows.append(count)
+          if self.containers.isEmpty { self.containers = containers }
+          if let next = self.navigate {
+            self.navigate = nil
+            view.load(URLRequest(url: next))
+          }
+          callback(result, error)
+        }
+    }
+  }
+}
+
+@MainActor func scrollingChecks(_ url: @escaping (String) -> URL, _ data: WKWebsiteDataStore) async throws {
+  let timing = LoaderTiming(navigationTimeout: .seconds(4), tick: .milliseconds(75),
+    stableTicks: 2, settleLimit: .milliseconds(1500))
+  let main = RegionRules(watch: "main")
+  func read(_ route: String, _ mode: Scrolling, _ rules: RegionRules, _ probe: ScrollProbe,
+            complete: Bool = true) async throws -> Capture {
+    let loader = PageLoader(dataStore: data, timing: timing, evaluate: probe.evaluate)
+    let result = await loader.load(url(route), policy: scrollPolicy(mode, rules))
+    guard case .loaded(let capture) = result, capture.quality == (complete ? .complete : .incomplete),
+      probe.extractions > 0 else {
+      throw NSError(domain: "\(route) \(mode) \(probe.calls) \(probe.errors) \(result)", code: 1)
+    }
+    return capture
+  }
+  let sweep = ScrollProbe(), top = ScrollProbe()
+  let growing = try await read("/scroll-feed", .fullPage, main, sweep, complete: false)
+  let initial = try await read("/scroll-feed", .stayAtTop, main, top)
+  guard growing.incompleteReason == "page did not settle", Set(sweep.rows).count >= 4,
+    Set(sweep.positions).count >= 5, sweep.rows.first == 1, sweep.calls == Array(repeating: "sweep", count: sweep.ticks),
+    initial.textLines == ["Initial row"], top.calls.isEmpty, Set(top.positions) == [0], Set(top.rows) == [1]
+  else { throw NSError(domain: "Feed positions \(sweep.positions), rows \(sweep.rows), top \(top.positions)", code: 1) }
+
+  let fragment = ScrollProbe()
+  let landing = try await read("/scroll-anchors#last", .stayAtTop, main, fragment)
+  guard fragment.calls.isEmpty, (fragment.positions.last ?? 0) > 4900, landing.textLines == ["Revealed"]
+  else { throw NSError(domain: "Fragment position changed \(fragment.positions) \(fragment.calls)", code: 1) }
+
+  let root = "/instant/start/nearest", frame = "/instant/nearest/nearest"
+  for ids in [["last", "first"], ["first", "last"]] {
+    let rules = RegionRules(scope: .selectedRegions, watches: ids.map { .init(selector: "#" + $0) })
+    let probe = ScrollProbe()
+    let capture = try await read("/scroll-anchors", .selectedRegion, rules, probe)
+    let down = ids[0] == "last"
+    guard probe.calls == [ids[0] + root], capture.lineRegions == [0, 1],
+      capture.textLines == (down ? ["Revealed", "First"] : ["First", "Last"]),
+      (down ? (probe.positions.last ?? 0) > 4900 : probe.positions.last == 0)
+    else { throw NSError(domain: "Anchor \(ids) \(probe.calls) \(probe.positions) \(capture)", code: 1) }
+  }
+  let delayed = ScrollProbe()
+  delayed.mutation = { tick, _ in
+    switch tick {
+    case 1: "document.querySelector('main').id='late';"
+    case 2: "document.querySelector('main').id='last'; window.throwOnce=true;"
+    case 3: ""
+    case 4: "document.querySelector('main').replaceWith(document.querySelector('main').cloneNode(true));"
+    case 5: "document.querySelector('main').id='gone';"
+    default: "document.querySelector('main').id='last';"
+    }
+  }
+  _ = try await read("/scroll-anchors", .selectedRegion, .init(watch: "#last"), delayed)
+  guard delayed.errors == ["Missing region 1.", "Synthetic positioning error", "Missing region 1."],
+    delayed.calls == ["last" + root, "last" + root]
+  else { throw NSError(domain: "Delayed/replaced target \(delayed.errors) \(delayed.calls)", code: 1) }
+
+  for body in [false, true] {
+    let rules = RegionRules(watch: body ? nil : "#target", frames: ["#outer", "#inner"])
+    let probe = ScrollProbe()
+    if !body {
+      probe.mutation = { tick, _ in
+        if tick == 2 {
+          return "document.querySelector('iframe').contentDocument.querySelector('iframe').src='/scroll-reloaded';"
+        }
+        return ""
+      }
+    }
+    let capture = try await read("/scroll-outer", .selectedRegion, rules, probe)
+    guard probe.calls == [(body ? "frameBody" : "target") + root, "inner" + frame, "outer" + frame],
+      capture.textLines == [body ? "Inside" : "Reloaded"], body || (probe.containers.count == 3 && probe.containers.allSatisfy { $0 > 0 })
+    else { throw NSError(domain: "Frames \(probe.calls) \(probe.containers) \(capture)", code: 1) }
+  }
+
+  let retry = ScrollProbe()
+  retry.mutation = { _, count in count == 1 ? "document.querySelector('header').textContent='Updated';" : "" }
+  let header = RegionRules(watch: "header")
+  let retried = try await read("/scroll-anchors", .selectedRegion, header, retry)
+  guard retry.retries == 1, retry.extractions == 2, retry.calls == ["first" + root],
+    retried.textLines == ["Updated"] else { throw NSError(domain: "Final validation \(retry.calls)", code: 1) }
+  let first = ScrollProbe(), second = ScrollProbe()
+  first.navigate = url("/scroll-new")
+  let pair = [first, second].map { probe in
+    Task { try await read("/scroll-anchors", .selectedRegion, main, probe) }
+  }
+  for task in pair { _ = try await task.value }
+  guard first.calls == ["last" + root, "last" + root], second.calls == ["last" + root]
+  else { throw NSError(domain: "Document isolation \(first.calls) \(second.calls)", code: 1) }
+
+  for (route, selector) in [("/nested", "#missing"), ("/nested", "p"), ("/pending", "#photo"), ("/ticker", "#label")] {
+    var reasons = Set<String>()
+    for mode in Scrolling.allCases {
+      let probe = ScrollProbe()
+      let capture = try await read(route, mode, .init(watch: selector), probe, complete: false)
+      guard let reason = capture.incompleteReason else {
+        throw NSError(domain: "No incomplete reason for \(route) \(mode)", code: 1)
+      }
+      reasons.insert(reason)
+      let expected = mode == .selectedRegion && route != "/nested" ? [String(selector.dropFirst()) + root] : []
+      guard mode == .fullPage || probe.calls == expected
+      else { throw NSError(domain: "Unexpected scroll \(route) \(probe.calls)", code: 1) }
+    }
+    guard reasons.count == 1 else { throw NSError(domain: "Inconsistent \(route) \(reasons)", code: 1) }
+  }
+}
+
 @MainActor func regionDone(_ server: FixtureServer, port: UInt16) async throws {
   let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-editor-done-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -373,7 +661,7 @@ final class FixtureServer: @unchecked Sendable {
   let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
   let previousRequests = server.servedPaths().count
   let draft = PageDraft(name: "Synthetic", address: "http://127.0.0.1:\(port)/delivery", mode: .textAppears,
-    phrase: "Absent", interval: nil, regions: .init(watch: "main"))
+    phrase: "Absent", interval: nil, regions: .init(watch: "main"), scrolling: .selectedRegion)
   let owner = UUID()
   var returned: RegionRequest.Edit?
   var completions = 0
@@ -382,8 +670,9 @@ final class FixtureServer: @unchecked Sendable {
     completions += 1
   }
   let data = WKWebsiteDataStore.nonPersistent()
+  let fresh = ScrollProbe()
   let loader = PageLoader(dataStore: data, timing: .init(navigationTimeout: .seconds(4), tick: .milliseconds(70),
-    stableTicks: 2, settleLimit: .seconds(3)))
+    stableTicks: 2, settleLimit: .seconds(3)), evaluate: fresh.evaluate)
   let editor = RegionEditor(request: request, loader: loader)
   editor.runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
     reportFailure: { _ in preconditionFailure("Unexpected check failure") })
@@ -418,6 +707,8 @@ final class FixtureServer: @unchecked Sendable {
   editor.retry()
   try await loaded()
   let beforeRotation = server.servedPaths().count
+  fresh.calls.removeAll()
+  _ = try await editor.evaluate(ScrollProbe.install + "\n({})")
   editor.done()
   let validating = editor.operation
   _ = try await editor.evaluate("""
@@ -434,6 +725,14 @@ final class FixtureServer: @unchecked Sendable {
   await validating?.value
   guard server.servedPaths().dropFirst(beforeRotation).filter({ $0.hasPrefix("/rotating-promo?") }).count >= 2 else {
     throw NSError(domain: "Expected rotating frame loads during validation: \(editor.message)", code: 1)
+  }
+  let interactive: [String]? = await withCheckedContinuation { continuation in
+    PageLoader.evaluateScript(browser.webView, "window.probeCalls") { value, _ in
+      continuation.resume(returning: value as? [String])
+    }
+  }
+  guard interactive == [], fresh.calls == ["main/instant/start/nearest"] else {
+    throw NSError(domain: "Editor calls \(String(describing: interactive)), verification calls \(fresh.calls)", code: 1)
   }
   guard let proof = returned?.proof else { throw NSError(domain: "Editor proof missing: \(editor.message)", code: 1) }
   guard completions == 1 && proof.generation == 9 && proof.owner == owner else { throw NSError(domain: "Wrong owner or duplicate completion", code: 1) }
@@ -895,13 +1194,14 @@ final class FixtureServer: @unchecked Sendable {
     ("/nested", RegionRules(watch: "p")), ("/nested", .init(frames: ["iframe"], exclude: ["body"])),
     ("/cross", .init(frames: ["iframe"])), ("/slot?mode=filled", .init(watch: "#hidden")),
     ("/nested", .init(watch: "#missing")), ("/nested", .init(exclude: ["body"])), ("/nested", .init(watch: "["))] {
-    guard case .loaded(let invalid) = await loader.load(url(route), policy: .init(options: options(rules))),
+    let result = await loader.load(url(route), policy: .init(options: options(rules)))
+    guard case .loaded(let invalid) = result,
       invalid.quality == .incomplete, invalid.incompleteReason != nil
-    else { throw NSError(domain: "invalid region \(rules)", code: 1) }
+    else { throw NSError(domain: "invalid region \(route) \(rules): \(result)", code: 1) }
   }
 }
 
-@MainActor func checkVisibility(_ url: URL, _ dataStore: WKWebsiteDataStore, _ timing: LoaderTiming) async throws {
+@MainActor func checkVisibility(_ url: URL, _ dataStore: WKWebsiteDataStore, _ timing: LoaderTiming, _ mode: Scrolling) async throws {
   // Hide a real capture window between samples, or just as extraction starts.
   for (duringSweep, missing) in [(true, false), (false, false), (true, true)] {
     var interrupted = false
@@ -909,7 +1209,7 @@ final class FixtureServer: @unchecked Sendable {
     var restoredVisible = false
     var lastVisibility = "not sampled"
     let loader = PageLoader(dataStore: dataStore, timing: timing, evaluate: { view, script, callback in
-      guard !interrupted, script.hasPrefix("window.scrollTo") == duringSweep,
+      guard !interrupted, extraction(script) != duringSweep,
         let window = view.window else { PageLoader.evaluateScript(view, script, callback); return }
       interrupted = true
       window.orderOut(nil)
@@ -931,11 +1231,11 @@ final class FixtureServer: @unchecked Sendable {
         PageLoader.evaluateScript(view, script, callback)
       }
     })
-    let rules = missing ? RegionRules(watch: "#missing") : RegionRules()
-    let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil, regions: rules)!
-    let result = await loader.load(url, policy: .init(options: options))
-    let stage = duringSweep ? "sweep" : "extraction"
-    let details = "\(stage), missing=\(missing), interrupted=\(interrupted), hidden=\(sawHidden), restored=\(duringSweep ? String(restoredVisible) : "not requested"), last=\(lastVisibility)"
+    let rules = missing ? RegionRules(watch: "#missing") :
+      (mode == .selectedRegion ? .init(watch: "body") : .init())
+    let result = await loader.load(url, policy: scrollPolicy(mode, rules))
+    let stage = duringSweep ? "sampling" : "extraction"
+    let details = "\(mode) \(stage), missing=\(missing), interrupted=\(interrupted), hidden=\(sawHidden), restored=\(duringSweep ? String(restoredVisible) : "not requested"), last=\(lastVisibility)"
     guard interrupted, sawHidden, !duringSweep || restoredVisible else {
       throw NSError(domain: "Visibility fixture failed: \(details), result=\(result)", code: 1)
     }
@@ -973,7 +1273,8 @@ final class FixtureServer: @unchecked Sendable {
     settleLimit: .seconds(3))
   let dataStore = WKWebsiteDataStore.nonPersistent()
   let loader = PageLoader(dataStore: dataStore, timing: timing)
-  try await checkVisibility(url("/framed"), dataStore, timing)
+  try await scrollingChecks(url, dataStore)
+  for mode in Scrolling.allCases { try await checkVisibility(url("/framed"), dataStore, timing, mode) }
   try await slotAndAvailability(url, dataStore)
   let config = loader.makeConfiguration()
   guard config.websiteDataStore === dataStore, !config.websiteDataStore.isPersistent else {
@@ -1170,21 +1471,25 @@ final class FixtureServer: @unchecked Sendable {
   guard case .loaded(let afterCancellation) = await loader.load(url("/final")),
     afterCancellation.textLines.contains("synthetic final")
   else { throw NSError(domain: "stale cancellation", code: 1) }
-  for duringPoll in [true, false] {
-    var held: (@MainActor @Sendable (Any?, Error?) -> Void)?
-    let cancellable = PageLoader(dataStore: dataStore, timing: timing,
-      evaluate: { view, script, callback in
-        if duringPoll == script.hasPrefix("window.scrollTo") { held = callback }
-        else { PageLoader.evaluateScript(view, script, callback) }
-      })
-    let task = Task { await cancellable.load(url("/final")) }
-    let start = clock.now
-    while held == nil && clock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(20)) }
-    task.cancel()
-    guard let held, case .failed(.timeout) = await task.value else {
-      throw NSError(domain: "cancel script", code: 1)
+  for mode in Scrolling.allCases {
+    for duringPoll in [true, false] {
+      var held: (@MainActor @Sendable (Any?, Error?) -> Void)?
+      let cancellable = PageLoader(dataStore: dataStore, timing: timing,
+        evaluate: { view, script, callback in
+          if duringPoll != extraction(script) { held = callback }
+          else { PageLoader.evaluateScript(view, script, callback) }
+        })
+      let rules = mode == .selectedRegion ? RegionRules(watch: "body") : .init()
+      let task = Task { await cancellable.load(url("/final"), policy: scrollPolicy(mode, rules)) }
+      let start = clock.now
+      while held == nil && clock.now - start < .seconds(3) { try await Task.sleep(for: .milliseconds(20)) }
+      task.cancel()
+      let result = await task.value
+      guard let held, case .failed(.timeout) = result else {
+        throw NSError(domain: "cancel script \(mode) poll=\(duringPoll) held=\(held != nil): \(result)", code: 1)
+      }
+      held(nil, nil)
     }
-    held(nil, nil)
   }
   // Simultaneous loads: every hidden window renders, and paired loads get separate responses.
   let concurrentLoader = PageLoader(
@@ -1213,6 +1518,8 @@ final class FixtureServer: @unchecked Sendable {
   // Opening and closing a key window affects AppKit activation and WebKit timer throttling.
   // Exercise it after the capture-window-only timing cases.
   try await regionDone(server, port: port)
+  try await reverseScrolling(url("/scroll-feed"), finite: false)
+  try await reverseScrolling(url("/scroll-finite"), finite: true)
   print("Synthetic loader checks passed")
 }
 let app = NSApplication.shared

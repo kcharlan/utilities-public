@@ -15,6 +15,41 @@ import TripwireCore
   }
 }
 
+@MainActor @Test func scopeChangesOnlyClearVisibilityBackoffAfterCommit() throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-scope-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let now = Date(), until = now.addingTimeInterval(300)
+  let url = try #require(URL(string: "https://fixture.invalid"))
+  let model = try PagesModel(store: store, kick: {}, openURL: { _ in })
+  let backoff = model.activity.backoff
+  for mode in Scrolling.allCases {
+    for reason in [CheckDeferral.internalError, .obscured] {
+      let rules = RegionRules(watch: "main")
+      let initial = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+        requiredText: nil, regions: rules))
+      let updated = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+        requiredText: nil, regions: mode == .fullPage ? .init(watch: "article") : rules, scrolling: mode))
+      let page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil,
+        intervalSeconds: nil, options: initial, at: now)
+      try model.reload()
+      backoff.deferCheck(page.id, reason: reason, until: until)
+      let delay = CheckBackoff.Delay(reason: reason, until: until)
+      #expect(!model.perform(pageIDs: [page.id]) { throw RegionValidationError.stale })
+      #expect(backoff.delay(for: page.id, at: now) == delay)
+      for options in [initial, updated] {
+        #expect(model.perform(pageIDs: [page.id]) {
+          try store.updatePage(pageID: page.id, name: page.name, url: url, mode: .any,
+            phrase: nil, intervalSeconds: nil, options: options, at: now)
+        })
+        let released = options == updated && reason == .obscured
+        #expect(backoff.delay(for: page.id, at: now) == (released ? nil : delay))
+      }
+    }
+  }
+}
+
 @MainActor @Test func hiddenCaptureExpiresOnceAndIgnoresObsoleteResults() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-expiry-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)

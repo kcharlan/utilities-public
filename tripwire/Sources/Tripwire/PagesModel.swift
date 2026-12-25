@@ -102,7 +102,7 @@ import TripwireCore
     for page in before {
       do {
         let updated = try store.page(page.id)
-        if page.options.effectiveRegions != updated?.options.effectiveRegions {
+        if updated?.options.sameCaptureScope(as: page.options) != true {
           activity.backoff.retryIfObscured(page.id)
         }
         recordChanged?(page, updated)

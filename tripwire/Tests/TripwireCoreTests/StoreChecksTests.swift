@@ -82,6 +82,72 @@ func dismissalIsAtomicAndKeepsAcceptedContent(paused: Bool) throws {
 }
 
 @Test(arguments: [true, false])
+func scrollingAndActiveRegionChangesResetTheSameState(paused: Bool) throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let url = try #require(URL(string: "https://example.invalid"))
+    var now = Date(timeIntervalSince1970: 1000)
+    let control = try store.addPage(name: "Control", url: url, mode: .any, phrase: nil, intervalSeconds: nil, at: now)
+    let rules = RegionRules(watch: "main")
+    let initial = regionOptions(rules)
+    for mode in Scrolling.allCases {
+      let changed = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil,
+        regions: mode == .fullPage ? .init(watch: "section") : rules, scrolling: mode))
+      var page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil,
+        intervalSeconds: nil, options: initial, at: now)
+      let id = page.id
+      let key = try #require(CookieIdentity(name: "synthetic", domain: "example.invalid", path: "/",
+        secure: true, httpOnly: true, expires: nil, at: now, url: url))
+      for text in ["Accepted", "Changed", "Changed", "Pending"] {
+        now.addTimeInterval(61)
+        var sample = Capture.make(status: 200, finalURL: url.absoluteString, rawText: text, rawImages: [])
+        sample.auth = AuthEvidence(form: false, control: .member)
+        let decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+          first: .loaded(sample), second: .loaded(sample), beganAt: now, failuresBeforeAlert: 3)
+        page = try #require(try store.apply(decision, to: id, expectedRevision: page.revision, at: now, memberCookies: [key]))
+      }
+      #expect(page.pendingSince != nil && page.confirmation != .init())
+      if paused { try store.setPaused(true, pageID: id, at: now) }
+      for source in ["auto", "user"] {
+        try store.run("INSERT INTO noise(page_id,kind,value,source,added_at) VALUES(?,'text',?,?,?)",
+          [.int(id), .text("Synthetic " + source), .text(source), .date(now)])
+      }
+      try store.run("UPDATE pages SET consecutive_failures=1,failure_detail='Synthetic failure',failure_episode_id=? WHERE id=?",
+        [.text(UUID().uuidString), .int(id)])
+      var state = try store.observation(id)
+      state.learning = NoiseLearning(overrides: [.init(kind: "text", value: "Synthetic protection"): now])
+      state.lineRules = .init()
+      state.lineRules?.stopDelivery()
+      try store.saveObservation(id, state)
+      let before = try #require(try store.page(id))
+      #expect(before.baseline != nil && before.openChange != nil && before.auth.learned == .member)
+      #expect(before.failureEpisodeID != nil && before.lineRules.deliveryStopped == true)
+      now.addTimeInterval(12)
+      func edit(_ options: WatchOptions) throws {
+        try store.updatePage(pageID: id, name: before.name, url: url, mode: .any,
+          phrase: nil, intervalSeconds: nil, options: options, at: now)
+      }
+      try edit(initial)
+      #expect(try store.page(id) == before)
+      #expect(try store.noise(pageID: id).count == 2)
+      try edit(changed)
+      let after = try #require(try store.page(id))
+      #expect(after.revision == before.revision + 1 && after.options == changed)
+      #expect(after.lineRules == .init() && after.confirmation == .init() && after.pendingSince == nil)
+      #expect(after.openChange == nil && after.baseline == nil && after.automaticNoiseLocationKey == nil)
+      #expect(after.nextCheckAt == (paused ? nil : now) && after.paused == paused)
+      #expect(after.failureEpisodeID == before.failureEpisodeID && after.consecutiveFailures == 1)
+      #expect(after.failureDetail == "Synthetic failure")
+      #expect(after.auth == before.auth && after.retainedLocation == before.accessLocation)
+      #expect(store.cookieCandidates[id] == [key])
+      #expect(try store.observation(id).learning == nil)
+      #expect(try store.noise(pageID: id).map(\.value) == ["Synthetic user"])
+      #expect(try store.page(control.id) == control)
+    }
+  }
+}
+
+@Test(arguments: [true, false])
 func similarLinesRestoreAcceptedCopiesAndRequireNewProof(seen: Bool) throws {
   try withScratchDirectory { home in
     let path = TripwirePaths(home: home).database

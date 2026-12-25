@@ -47,7 +47,7 @@ extension PageRecord {
       var current = future
       current.options = WatchOptions(ignoredPageQueryNames: Array(saved.options.ignoredPageQueryNames),
         retainedImageQueryNames: Array(options.retainedImageQueryNames), requiredText: options.requiredText,
-        regions: options.effectiveRegions)!
+        regions: options.effectiveRegions, scrolling: options.scrolling)!
       current.addressKey = PageAddress.locationKey(url, options: current.options)
       current.auth = saved.auth
       current.retainedLocation = saved.accessLocation
