@@ -62,15 +62,16 @@ private final class WindowFixture {
     await model.refresh()
     let row = try #require(model.report?.rows.first)
     let written = try #require(row.written)
-    for value in [row.series, row.id, written] {
+    // The visible counter is grouped, while CSV and raw search keep the original digits.
+    for value in [row.series, row.id, written, "100,000,000"] {
       model.filters.search = value
       await model.select().value
       let selected = try #require(model.selected)
       #expect(selected.rows.count == 1)
       let match = try #require(selected.rows.first)
-      #expect(match.collapsedIdentity.contains(value))
+      #expect(match.collapsedIdentity.contains(value == written ? "100,000,000" : value))
       let output = try c.export(selected, format: .csv)
-      #expect(try String(contentsOf: output, encoding: .utf8).contains(value))
+      #expect(try String(contentsOf: output, encoding: .utf8).contains(value == "100,000,000" ? written : value))
     }
   }
 
@@ -375,6 +376,10 @@ private final class WindowFixture {
     model.navigate(.settings)
     model.pane = "Collection"
     try await render(model, "settings", width: 780)
+    model.pane = "Storage"
+    model.message = try model.collector.storage().text
+    #expect(model.message.contains(/Total [0-9]{1,3}(,[0-9]{3})+ bytes/))
+    try await render(model, "storage", width: 780, dark: true)
     let failure = Workspace(f.collector(17, failed: true))
     await failure.observe(capture: true)
     try await render(failure, "failed", width: 780, dark: true)

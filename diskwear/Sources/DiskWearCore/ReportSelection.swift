@@ -29,7 +29,7 @@ public struct Report: Encodable, Sendable {
   }
 
   private func summary(scope: String) -> String {
-    "\(scope) · \(query.from ?? "beginning") through \(query.until ?? "latest") · \(zone) · \(query.mode.rawValue) · \(rows.count) \(rows.count == 1 ? "row" : "rows")"
+    "\(scope) · \(query.from ?? "beginning") through \(query.until ?? "latest") · \(zone) · \(query.mode.rawValue) · \(rows.count.groupedNumber) \(rows.count == 1 ? "row" : "rows")"
       + (search.isEmpty ? "" : " matching “\(search)”")
       + " · \(sort.rawValue) \(descending ? "descending" : "ascending")"
   }
@@ -142,6 +142,7 @@ extension Report {
   // a gap or a legacy span. The table and exports retain all original rows.
   public func activity(series: String, limit: Int = 800) -> [ActivityPoint] {
     let dates = formatter
+    let window = Window(query, dates.timeZone)
     func endpoints(_ start: Double, _ end: Double) -> String {
       dates.string(from: Date(timeIntervalSince1970: start)) + " → "
         + dates.string(from: Date(timeIntervalSince1970: end))
@@ -162,7 +163,18 @@ extension Report {
         run.removeAll(keepingCapacity: true)
       }
       for span in row.spans {
-        if span.activity, (span.seconds ?? 0) > 0 {
+        if row.estimatedLive != nil, span.kind == .measured, let rate = span.gbPerDay,
+          span.start < window.start.timeIntervalSince1970 || span.end > window.end.timeIntervalSince1970
+        {
+          // The closing observation can fall beyond the filter. Draw only
+          // the visible portion and leave the source interval intact.
+          flush()
+          let a = max(span.start, window.start.timeIntervalSince1970)
+          let b = min(span.end, window.end.timeIntervalSince1970)
+          points.append(ActivityPoint(
+            start: a, end: b, rate: rate, legacy: false, gap: span.gap,
+            estimated: true, label: endpoints(a, b), seconds: 0, baselineID: nil, closingID: nil))
+        } else if span.activity, (span.seconds ?? 0) > 0 {
           if span.gap || run.last?.reading.id != span.baselineID { flush() }
           run.append(span)
           if span.gap { flush() }

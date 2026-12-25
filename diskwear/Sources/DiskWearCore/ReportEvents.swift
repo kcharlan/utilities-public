@@ -18,11 +18,16 @@ public struct ReportEvent: Codable, Sendable, Identifiable, Equatable {
   public var wear: WearEvidence?
 
   package var explanation: String {
+    // Keep raw evidence and notes untouched. Only these generated descriptions
+    // contain counters or decimal rates in their prose.
+    if category == .wear || category == .media || category == .anomaly {
+      return evidence.replacing(/\b[0-9]+(?:\.[0-9]+)?\b/) { String($0.output).groupedNumber }
+    }
     guard category == .failure,
       let failure = try? JSONDecoder().decode(Evidence.Failure.self, from: Data(evidence.utf8))
     else { return evidence }
     return
-      "\(failure.mode?.rawValue.capitalized ?? "Collection") · \(failure.summary.explanation) · Attempts \(failure.count)"
+      "\(failure.mode?.rawValue.capitalized ?? "Collection") · \(failure.summary.explanation) · Attempts \(failure.count.groupedNumber)"
   }
 
   package var position: Date? {

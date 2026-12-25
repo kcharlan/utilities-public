@@ -146,24 +146,28 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
   // Includes whole imports in this bin. Never add this to legacy a second time.
   public internal(set) var estimatedImport: Total? = nil
   public internal(set) var estimatedBridge: Total? = nil
+  // Only the portions of timed intervals crossing a period or query boundary.
+  public internal(set) var estimatedLive: Total? = nil
   public var importedTotal: Total? { estimatedImport ?? legacy }
   public var estimatedDelta: Bool {
-    reading == nil && (estimatedImport != nil || estimatedBridge != nil)
+    reading == nil && (estimatedImport != nil || estimatedBridge != nil || estimatedLive != nil)
   }
   public var estimatedRate: Bool {
-    estimatedBridge != nil || (estimatedImport != nil && observedGBPerDay == nil)
+    estimatedBridge != nil || estimatedLive != nil || (estimatedImport != nil && observedGBPerDay == nil)
   }
   public var displayRate: Double? {
-    if let bridge = estimatedBridge, let units = displayDelta.flatMap(UInt128.init) {
-      let days = bridge.days + (importedTotal?.days ?? 0) + (measured?.days ?? 0)
+    if estimatedBridge != nil || estimatedLive != nil, let units = displayDelta.flatMap(UInt128.init) {
+      let days = contributions.reduce(0.0) { $0 + $1.days }
       return days > 0 ? units.gb / days : nil
     }
     return observedGBPerDay ?? importedTotal?.gbPerDay
   }
   public var displayDelta: String? {
     guard estimatedDelta else { return deltaUnits }
-    let totals = [measured, importedTotal, estimatedBridge].compactMap { $0 }
-    return String(totals.compactMap { UInt128($0.units) }.reduce(0, +))
+    return String(contributions.compactMap { UInt128($0.units) }.reduce(0, +))
+  }
+  private var contributions: [Total] {
+    [measured, importedTotal, estimatedBridge, estimatedLive].compactMap { $0 }
   }
   public let observedGBPerDay: Double?
   public let coverage: [String]
@@ -196,6 +200,14 @@ public struct ReportRow: Encodable, Sendable, Identifiable {
       fields.append("Estimated bridge \(bridge.units) units")
       if let rate = bridge.gbPerDay { fields.append(String(format: "%.3f", rate)) }
     }
+    if let live = estimatedLive {
+      fields.append("Estimated live \(live.units) units")
+      if let rate = live.gbPerDay { fields.append(String(format: "%.3f", rate)) }
+    }
+    // Accept both the visible counter and the original digits when searching.
+    for value in [written, displayDelta, importedTotal?.units, estimatedBridge?.units, estimatedLive?.units] {
+      if let value, value.count > 3 { fields.append(value.groupedNumber) }
+    }
     return fields.joined(separator: " · ")
   }
   static func tie(_ a: Self, _ b: Self) -> Bool {
@@ -224,7 +236,7 @@ private func calendarDays(from start: Date, to end: Date, in calendar: Calendar)
 
 // Cumulative rounded shares telescope across adjacent bins, including clipped queries.
 // Divide first so the multiplier cannot overflow even for a UInt128.max counter.
-private struct ImportShare {
+private struct PeriodShare {
   let start, end: Date
   let units: UInt128
 
@@ -233,15 +245,21 @@ private struct ImportShare {
     let finish = Date(timeIntervalSince1970: span.end)
     start = max(origin, interval.start, window.start)
     end = min(finish, interval.end, window.end)
-    // A bridge can end partway through a day. Microsecond ticks still leave
-    // room for the product of two remainders across the full calendar range.
-    let scale: UInt128 = span.kind == .bridge ? 86_400_000_000 : 1
-    let divisor = max(1, UInt128((days * Double(scale)).rounded()))
+    // Live spans use elapsed time, imports use calendar days. Microsecond
+    // ticks leave room for the product of remainders across the date range.
+    let scale: UInt128 = span.kind == .legacy ? 1 : 86_400_000_000
+    func ticks(_ date: Date) -> UInt128 {
+      if span.kind == .measured {
+        return UInt128((max(0, date.timeIntervalSince(origin)) * 1_000_000).rounded())
+      }
+      if date >= finish { return UInt128((days * Double(scale)).rounded()) }
+      return UInt128(max(0, window.calendar.dayDistance(from: origin, to: date))) * scale
+    }
+    let divisor = max(1, ticks(finish))
     let delta = span.reading.delta
     func cumulative(_ date: Date) -> UInt128 {
       if date >= finish { return delta }
-      let count = window.calendar.dayDistance(from: origin, to: date)
-      let n = min(divisor, UInt128(max(0, count)) * scale)
+      let n = min(divisor, ticks(date))
       return delta / divisor * n + (delta % divisor * n + divisor / 2) / divisor
     }
     units = cumulative(end) - cumulative(start)
@@ -252,8 +270,9 @@ private struct Bin {
   let interval: DateInterval
   var spans = [Span]()
   var crossing = false
-  var shares = [ImportShare]()
-  var bridge: ImportShare?
+  var shares = [PeriodShare]()
+  var bridge: PeriodShare?
+  var liveShares = [PeriodShare]()
   func row(_ w: Window, _ series: String) throws -> ReportRow {
     let measured = spans.filter { $0.allocated && $0.kind == .measured }
     let legacy = spans.filter { $0.allocated && $0.kind == .legacy }
@@ -298,6 +317,13 @@ private struct Bin {
       contained.append((bridge.start.timeIntervalSince1970, bridge.end.timeIntervalSince1970))
       flags.append("estimated bridge")
     }
+    var live: Total?
+    if !liveShares.isEmpty {
+      let seconds = liveShares.reduce(0.0) { $0 + $1.end.timeIntervalSince($1.start) }
+      live = try Total(deltas: liveShares.map(\.units), days: seconds / 86400)
+      contained += liveShares.map { ($0.start.timeIntervalSince1970, $0.end.timeIntervalSince1970) }
+      flags.append("estimated live")
+    }
     contained.sort { $0.0 < $1.0 }
     var gap = false
     for (start, end) in contained {
@@ -322,7 +348,7 @@ private struct Bin {
       precision: w.query.mode.rawValue, time: interval.start.timeIntervalSince1970, reading: nil,
       spans: spans,
       measured: sum(measured), legacy: legacy.isEmpty ? nil : Total(legacy, days: days),
-      estimatedImport: estimate, estimatedBridge: linked,
+      estimatedImport: estimate, estimatedBridge: linked, estimatedLive: live,
       observedGBPerDay: sum(observed)?.gbPerDay, coverage: flags)
   }
 }
@@ -396,15 +422,15 @@ struct SeriesReport {
           if !allocated {
             var cursor = mode.bin(max(start, w.start), c)
             while cursor.start <= bin.start {
-              if linked != nil {
-                bins[cursor.start, default: Bin(interval: cursor)].bridge =
-                  ImportShare(span, interval: cursor, window: w, days: days)
-              } else {
+              let share = PeriodShare(span, interval: cursor, window: w, days: days)
+              switch kind {
+              case .measured:
+                bins[cursor.start, default: Bin(interval: cursor)].liveShares.append(share)
+              case .bridge where linked != nil:
+                bins[cursor.start, default: Bin(interval: cursor)].bridge = share
+              default:
                 bins[cursor.start, default: Bin(interval: cursor)].crossing = true
-                if legacy {
-                  bins[cursor.start]?.shares.append(
-                    ImportShare(span, interval: cursor, window: w, days: days))
-                }
+                if legacy { bins[cursor.start]?.shares.append(share) }
               }
               cursor = mode.bin(cursor.end, c)
             }

@@ -13,7 +13,7 @@ struct Notice: Sendable {
     content.title = "Disk Wear"
     content.body =
       category == .gap
-      ? "\(count) missed collection slots."
+      ? "\(count.groupedNumber) missed collection slots."
       : "New \(category.rawValue) event. Open Disk Wear for details."
     content.sound = .default
     let done = DispatchSemaphore(value: 0)

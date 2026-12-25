@@ -16,6 +16,7 @@ ln -s "$PWD/$cli" "$root/linked-command"
 "$root/linked-command" open
 "$cli" --version | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 "$cli" --json | grep -q '"written":"18446744073709551619"'
+"$cli" status | grep -q '18,446,744,073,709,551,619 write units'
 "$cli" history --series all --json | jq -e 'length == 0' >/dev/null
 [[ ! -e "$root/state" ]] || exit 1
 for command in verify storage 'backup --list' 'compact --dry-run' 'cleanup --dry-run' 'config list' 'doctor --verbose' logs; do

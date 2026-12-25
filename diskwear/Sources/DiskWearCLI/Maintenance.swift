@@ -78,7 +78,10 @@ extension CLI {
     func dictionary(_ result: [String: String]) throws {
       try render(
         result, json: json,
-        text: result.keys.sorted().map { "\($0) = \(result[$0] ?? "")" }.joined(separator: "\n"))
+        text: result.keys.sorted().map { key in
+          let value = result[key] ?? ""
+          return "\(key) = \(name == "doctor" ? value.groupedNumber : value)"
+        }.joined(separator: "\n"))
     }
     switch name {
     case "backup" where rest == ["--list"] || rest == ["--verify-all"]:

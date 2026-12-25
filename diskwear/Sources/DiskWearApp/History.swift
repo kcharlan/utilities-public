@@ -8,7 +8,7 @@ struct Pager: View {
     if count > 50 {
       HStack {
         Button("Previous") { page -= 1 }.disabled(page == 0)
-        Text("\(page*50+1)–\(min(count,page*50+50)) of \(count)").monospacedDigit()
+        Text("\((page*50+1).groupedNumber)–\((min(count,page*50+50)).groupedNumber) of \(count.groupedNumber)").monospacedDigit()
         Button("Next") { page += 1 }.disabled((page + 1) * 50 >= count)
       }
     }
@@ -17,7 +17,7 @@ struct Pager: View {
 
 extension ReportRow {
   var collapsedIdentity: String {
-    "Series \(series) · ID \(id)" + (written.map { " · Lifetime \($0) units" } ?? "")
+    "Series \(series) · ID \(id)" + (written.map { " · Lifetime \($0.groupedNumber) units" } ?? "")
   }
 }
 
@@ -120,14 +120,14 @@ struct Browser: View {
                     Text("Imported").font(.callout).foregroundStyle(.secondary)
                   }
                   Spacer()
-                  Text(row.displayDelta ?? "—").frame(width: 130, alignment: .trailing)
+                  Text(row.displayDelta?.groupedNumber ?? "—").frame(width: 130, alignment: .trailing)
                   Text(row.displayRate.map { amount($0) } ?? "—")
                     .frame(width: 125, alignment: .trailing).foregroundStyle(Color.ocean)
                 }.monospacedDigit()
                 if let linked = row.estimatedBridge {
                   Group {
                     if row.importedTotal != nil || row.measured != nil {
-                      Text("Since last import · \(linked.units) units at \(amount(linked.gbPerDay)) GB/day")
+                      Text("Since last import · \(linked.units.groupedNumber) units at \(amount(linked.gbPerDay)) GB/day")
                     } else {
                       Text("From last import to first capture")
                     }
@@ -136,11 +136,11 @@ struct Browser: View {
                     }
                   }.font(.callout).foregroundStyle(.secondary)
                 } else if let total = row.estimatedImport {
-                  Text(total.days == 1 ? "Writes spread across 1 covered day" : "Writes spread across \(Int(total.days)) covered days")
+                  Text(total.days == 1 ? "Writes spread across 1 covered day" : "Writes spread across \(Int(total.days).groupedNumber) covered days")
                     .font(.callout).foregroundStyle(.secondary)
                 }
-                if row.estimatedBridge == nil, row.observedGBPerDay != nil, let imported = row.importedTotal {
-                  Text("Rate above is measured. Imports account for \(imported.units) units at \(amount(imported.gbPerDay)) GB/day.")
+                if !row.estimatedRate, row.observedGBPerDay != nil, let imported = row.importedTotal {
+                  Text("Rate above is measured. Imports account for \(imported.units.groupedNumber) units at \(amount(imported.gbPerDay)) GB/day.")
                     .font(.callout).foregroundStyle(.secondary)
                 }
                 if !row.estimatedDelta && (!row.coverage.isEmpty || !row.note.isEmpty) {
@@ -182,18 +182,25 @@ struct RowDetails: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
       Text(row.collapsedIdentity).font(.caption).textSelection(.enabled)
+      if let live = row.estimatedLive {
+        Text("Writes are split by elapsed time across period boundaries.")
+        Text("Share of crossing intervals · \(live.units.groupedNumber) units · \(amount(live.gbPerDay)) GB/day")
+        if row.estimatedBridge == nil && row.estimatedImport == nil {
+          Text(row.coverage.joined(separator: ", ")).foregroundStyle(.secondary)
+        }
+      }
       if let linked = row.estimatedBridge {
         Text("Estimated from the end of the final imported day to the first live reading.")
-        Text("This period’s share · \(linked.units) units · \(amount(linked.gbPerDay)) GB/day")
+        Text("This period’s share · \(linked.units.groupedNumber) units · \(amount(linked.gbPerDay)) GB/day")
         if row.estimatedImport == nil { Text(row.coverage.joined(separator: ", ")).foregroundStyle(.secondary) }
       }
       if let estimate = row.estimatedImport {
-        Text("Estimated import · \(estimate.units) units · \(amount(estimate.gbPerDay)) GB/day")
+        Text("Estimated import · \(estimate.units.groupedNumber) units · \(amount(estimate.gbPerDay)) GB/day")
         Text("Includes whole imports plus the share of each crossing interval. Exact coverage follows.")
         Text(row.coverage.joined(separator: ", ")).foregroundStyle(.secondary)
       }
       if let reading = row.reading {
-        Text("Lifetime \(reading.written) units · \(amount(row.lifetimeTB)) TB")
+        Text("Lifetime \(reading.written.groupedNumber) units · \(amount(row.lifetimeTB)) TB")
         Button("Correct observation") { edit(reading) }
       }
       if let total = row.measured {
@@ -266,7 +273,8 @@ struct Editor: View {
         Picker("Action", selection: $revision) {
           Text("Edit").tag(nil as Int64?)
           ForEach(revisions, id: \.id) { r in
-            Text("Revert #\(r.id) to \(r.before ?? "empty") · \(r.reason)").tag(Optional(r.id))
+            let before = field == .written ? r.before?.groupedNumber : r.before
+            Text("Revert #\(r.id) to \(before ?? "empty") · \(r.reason)").tag(Optional(r.id))
           }
         }
       }
@@ -311,7 +319,7 @@ struct Editor: View {
           func describe(_ row: HistoryRow) -> String {
             let date =
               row.instant.map { String($0) } ?? "\(row.startLabel ?? "") to \(row.endLabel ?? "")"
-            return "\(date) · \(row.written) units · Δ \(row.delta) · \(row.note ?? "")"
+            return "\(date) · \(row.written.groupedNumber) units · Δ \(row.delta.groupedNumber) · \(row.note ?? "")"
           }
           return a == b ? describe(a) : "\(describe(a))\n→ \(describe(b))"
         }.joined(separator: "\n\n")

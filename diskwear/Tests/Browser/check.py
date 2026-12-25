@@ -57,6 +57,7 @@ with sync_playwright() as playwright:
                 elif index == 3:
                     assert page.locator("svg .estimated").is_visible()
                     assert "Estimated bridge" in body and "Estimated 0.055" in body
+                    assert "Lifetime 1,000,110" in body
                 elif index == 2:
                     marks = page.locator("svg .measured")
                     assert marks.count() == 3
@@ -67,6 +68,9 @@ with sync_playwright() as playwright:
                     assert "FAKE missing" in body
                 else:
                     assert "FAKE legacy" not in body
+                    assert "Estimated delta 150" in body and "Estimated 0.922" in body
+                    assert "Estimated share of crossing intervals 50 units" in body
+                    assert page.locator("svg .estimated").is_visible()
                     assert "Delta 100" in body and "unallocated" in body
                     assert "Measured 0.051 GB" in body
                     assert page.locator("tbody tr").count() == 1

@@ -1,5 +1,13 @@
 # Lessons learned
 
+## Reconcile timed writes across calendar boundaries
+
+Two nightly readings at the same local time usually straddle midnight.
+Exercise consecutive nights over a Monday, a new month and a new year.
+Split a timed interval by elapsed seconds, round cumulative shares, and
+verify the grouped totals against the raw delta. Keep ungrouped digits in
+machine-readable fields and group the full-width counter only for display.
+
 ## Reconcile the link between date-only imports and timed readings
 
 Check totals across the transition as well as within each data source.
