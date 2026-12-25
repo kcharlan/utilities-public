@@ -18,14 +18,16 @@ export function sourceInventory(repo, snapshot, requireStaged = false) {
   }
   return hashInventory(repo,entries,requireStaged);
 }
-// This identity includes every entry's complete permission bits, including the root.
-export function appTreeHash(bundleDirectory) {
+// Include every entry and its complete permission bits by default. Only regular
+// files can be omitted by a caller's policy, never directories or links.
+export function appTreeHash(bundleDirectory,{omitFile}={}) {
   inspectAncestors(path.dirname(bundleDirectory));
   const hash=crypto.createHash('sha256');
   const entries=[];
   function visit(file,relative) {
     const stat=fs.lstatSync(file);
     if(stat.isSymbolicLink() || (!stat.isDirectory() && !stat.isFile())) throw new Error('App bundle contains symlink or unsupported entry');
+    if(stat.isFile() && omitFile?.(relative,stat)) return;
     const type=stat.isDirectory()?'directory':'file';
     entries.push({relative,type,mode:stat.mode & 0o7777,content:sha(stat.isFile()?fs.readFileSync(file):Buffer.alloc(0))});
     if(stat.isDirectory()) for(const name of fs.readdirSync(file).sort()) visit(path.join(file,name),relative==='.'?name:relative+'/'+name);

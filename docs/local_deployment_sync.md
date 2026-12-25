@@ -420,6 +420,12 @@ The [installer](../tools/deploy_diskwear.mjs) owns one directory,
 the CLI's signed sibling lookup. A 0600 receipt in the same Scripts folder,
 `.diskwear-native.json`, binds the source hash, version, signing fingerprint
 and whole directory hash including names, types, modes and bytes.
+The installed folder can also contain Finder's `.DS_Store` beside the app
+and CLI. The installer excludes only that exact name from the receipt check
+and recovery copies. It must be a regular file owned by the current user,
+with one link, no execute bits and no special mode bits. The audit leaves it
+in place. The signed app, release output and recovery copies still require
+an exact inventory. Concurrent changes during activation still stop cleanup.
 Missing or altered parts, foreign contents and unexpected links block
 replacement. Preserve them and investigate ownership before retrying.
 

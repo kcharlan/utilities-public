@@ -1,5 +1,14 @@
 # Lessons learned
 
+## Distinguish Finder folder preferences from Disk Wear release files
+
+Opening the installed folder in Finder can add a top-level `.DS_Store`
+and change the directory hash even when both signed products are intact.
+Check the same narrow exception in the installed hash and inventory, and
+omit the file from recovery copies. Exercise audit, failed activation and
+rollback with synthetic metadata. Keep rejecting links, nested metadata,
+unexpected files and changes to the objects being exchanged.
+
 ## Reconcile timed writes across calendar boundaries
 
 Two nightly readings at the same local time usually straddle midnight.

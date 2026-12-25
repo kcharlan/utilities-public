@@ -1995,6 +1995,12 @@ test_native_diskwear_deployment() {
   assert_status 0 "$AUDIT_STATUS" 'synthetic Disk Wear baseline'
   assert_contains "$AUDIT_STDOUT" 'OK: diskwear native deployment'
   cmp "$FIXTURE_ROOT/before" "$FIXTURE_ROOT/after" || fail 'Disk Wear audit wrote state'
+  local metadata="$FIXTURE_HOME/Applications/Disk Wear/.DS_Store"
+  print -r -- 'synthetic folder view' > "$metadata"
+  run_audit
+  assert_status 0 "$AUDIT_STATUS" 'Disk Wear Finder metadata'
+  assert_contains "$AUDIT_STDOUT" 'OK: diskwear native deployment'
+  [[ "$(cat "$metadata")" == 'synthetic folder view' ]] || fail 'Fleet audit changed Finder metadata'
   rm "$FIXTURE_SCRIPTS/diskwear"
   ln -s 'synthetic-foreign' "$FIXTURE_SCRIPTS/diskwear"
   run_audit
