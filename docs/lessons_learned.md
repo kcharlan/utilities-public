@@ -1,5 +1,13 @@
 # Lessons learned
 
+## Format chart ranges from their outer endpoints
+
+Combining already formatted intervals repeated interior timestamps and
+wrapped time-zone offsets in the narrow Disk Wear chart readout. Use the
+actual first start and last end for every grouping pass. Test a same-day
+group, midnight, a repeated hour and the inclusive end of a date-only import.
+Check the selected state in both appearances since the stroke colors differ.
+
 ## Check Disk Wear calendar rows against the imported intervals
 
 An interval can span several calendar months. Test months without a closing

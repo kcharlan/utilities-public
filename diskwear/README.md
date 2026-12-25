@@ -10,7 +10,7 @@ Probes run as the current user. No network or administrator prompt is involved.
 From the repository root run `make -C diskwear build` and `make -C diskwear test`.
 The suite uses synthetic disk metadata and SMART responses, temporary private homes,
 real SQLite, bounded child processes and debug CLI and app subprocesses.
-The shared temporary-file checker wraps each target. For the signed 0.1.3 pair,
+The shared temporary-file checker wraps each target. For the signed 0.1.4 pair,
 run `make -C diskwear signing-preflight release`. The default signing identity is
 `CodexBar Local`. Set `SIGN_IDENTITY` to the exact existing identity name or full
 40-hex fingerprint if the default is missing or ambiguous. Ad-hoc signing is
@@ -20,7 +20,7 @@ bundle version, CLI help and version, allowed inventory and lookup through a
 symlink. Run `zsh diskwear/Packaging/inventory.zsh diskwear/build/release`
 to repeat these checks without opening the app.
 
-Run `make -C diskwear snapshots` to inspect the ten synthetic native window
+Run `make -C diskwear snapshots` to inspect the twelve synthetic native window
 renders. Remove only the printed temporary directory after review. The full
 suite runs the same window checks without keeping screenshots.
 Use `make -C diskwear test-recovery` for the focused recovery and log suites plus
@@ -88,8 +88,10 @@ or use the marker menu for its evidence. The adjacent rates compare the
 latest span with the previous one. Move the pointer over the chart, drag, or
 focus the plot and use the left and right arrows. The shaded band and solid
 line with two endpoints mark the selected interval. The matching readout
-shows the original interval dates and rate. The History range also scopes
-Events and Wear. Overview
+shows the interval’s first and last endpoints in the report time zone.
+Same-day measurements share one date. Hover over the range to see the
+full timestamps. Imported intervals keep their inclusive dates.
+The History range also scopes Events and Wear. Overview
 keeps its activity and recent events on the active series even when you
 browse another series or all series in History. With no active binding,
 Overview can show the unbound history. **Show events** keeps that same

@@ -11,15 +11,17 @@ private final class WindowFixture {
   init() throws { try Access.ensureDirectory(root) }
   deinit { try? FileManager.default.removeItem(at: root) }
 
-  func collector(_ day: Int = 0, failed: Bool = false, alerts: Int32 = 0, device: String = "a")
+  func collector(_ day: Int = 0, failed: Bool = false, alerts: Int32 = 0, device: String = "a",
+    seconds: Int = 0)
     -> Collector
   {
-    let base = Date(timeIntervalSince1970: 946_684_800 + Double(day) * 86400 + 86100)
+    let base = Date(timeIntervalSince1970: 946_684_800 + Double(day) * 86400 + 86100 + Double(seconds))
     return Collector(
       access: access,
       probe: { _ in
         if failed { throw Fault("Synthetic disk unavailable. Check the configured device.") }
-        let units = 100_000_000 + day * 60000 + (day % 3) * 10000 + (day % 5) * 2000
+        let daily = 100_000_000 + day * 60000 + (day % 3) * 10000 + (day % 5) * 2000
+        let units = daily + 3 * seconds
         let value = Observation(
           disk: "disk999", model: "Synthetic NVMe", capacity: 1_000_000_000_000,
           written: String(units), read: nil, percentageUsed: UInt8(2 + day / 6), spare: 99,
@@ -206,6 +208,55 @@ private final class WindowFixture {
     #expect(Set(model.settings.keys) == Set(Collector.maintenanceKeys))
   }
 
+  @Test func readoutRangeUsesReportZoneAndInclusiveDates() throws {
+    let locale = Locale(identifier: "en_US")
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    func range(_ a: String, _ b: String, legacy: Bool = false) throws -> [String] {
+      let start = try Date(a, strategy: .iso8601).timeIntervalSince1970
+      let end = try Date(b, strategy: .iso8601).timeIntervalSince1970
+      return ActivityPoint(start: start, end: end, rate: 1, legacy: legacy, gap: false,
+        label: "FAKE", seconds: end - start, baselineID: nil, closingID: nil)
+        .readout(in: zone, locale: locale)
+    }
+    #expect(try range("2000-01-01T04:58:00Z", "2000-01-01T05:02:00Z")
+      == ["Dec 31, 1999  23:58:00", "→ Jan 1, 2000  00:02:00"])
+    #expect(try range("2000-01-01T05:00:00Z", "2000-01-02T05:00:00Z", legacy: true)
+      == ["Jan 1, 2000"])
+    #expect(try range("2000-01-01T05:00:00Z", "2000-02-01T05:00:00Z", legacy: true)
+      == ["Jan 1, 2000", "→ Jan 31, 2000"])
+    #expect(try range("2024-11-03T05:50:00Z", "2024-11-03T06:10:00Z")
+      == ["Nov 3, 2024", "01:50:00 -04:00", "→ 01:10:00 -05:00"])
+  }
+
+  @Test func renderWindowsGroupedReadout() async throws {
+    let f = try WindowFixture()
+    let c = f.collector()
+    _ = try c.configure("general.period", "all")
+    for seconds in [0, 17, 93] { _ = try f.collector(seconds: seconds).capture() }
+    let model = Workspace(c)
+    await model.refresh()
+    model.navigate(.history)
+    for mode in [Resolution.weekly, .monthly] {
+      model.filters.resolution = mode
+      await model.refresh()
+      let report = try #require(model.selected)
+      let id = try #require(report.rows.first?.series)
+      let points = try #require(model.historyPlot.points[id])
+      #expect(points.count == 1)
+      #expect(report.summary.hasPrefix(id + " · "))
+      #expect(report.summary.contains(" · 1 row · "))
+      #expect(report.chartSummary.hasPrefix("Series \(id.prefix(8)) · "))
+      #expect(!report.chartSummary.contains(id))
+      let point = try #require(points.first)
+      #expect(point.label == "2000-01-01T23:55:00Z → 2000-01-01T23:56:33Z")
+      let locale = Locale(identifier: "en_US")
+      let timeline = Timeline(report: report, plot: model.historyPlot, unit: "GB")
+      #expect(timeline.axisText(Date(timeIntervalSince1970: point.start), duration: 93) == "23:55:00")
+      #expect(point.readout(in: .gmt, locale: locale) == ["Jan 1, 2000", "23:55:00 – 23:56:33"])
+      try await render(model, mode.rawValue, width: 780, dark: mode == .weekly)
+    }
+  }
+
   @Test func renderWindowsAfterChangingPeriodAndOpeningEvents() async throws {
     let fixture = try WindowFixture()
     let c = fixture.collector()
@@ -349,7 +400,7 @@ private final class WindowFixture {
       host.layoutSubtreeIfNeeded()
     }
     var inspectedX: CGFloat?
-    if name == "estimates" {
+    if ["estimates", "weekly", "monthly"].contains(name) {
       func findSurface(_ view: NSView) -> Scrubber.Surface? {
         if let surface = view as? Scrubber.Surface { return surface }
         for child in view.subviews {
@@ -379,7 +430,9 @@ private final class WindowFixture {
       for x in center - Int(40 * scale)...center + Int(40 * scale) {
         for y in Int(245 * scale)..<Int(445 * scale) {
           guard let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
-          if pixel.redComponent > 0.88 && pixel.redComponent - pixel.blueComponent > 0.4 {
+          // The light appearance uses a deeper copper stroke for contrast.
+          let minimumRed = dark ? 0.88 : 0.56
+          if pixel.redComponent > minimumRed && pixel.redComponent - pixel.blueComponent > 0.4 {
             orange.insert(x)
           }
         }
