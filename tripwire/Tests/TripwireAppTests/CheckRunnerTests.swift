@@ -416,6 +416,58 @@ import TripwireTestSupport
   #expect(effects.decisions.isEmpty)
 }
 
+@MainActor @Test func transientOcclusionRestartsBothLoadsWithFreshEvidence() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-restart-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let url = try #require(URL(string: "https://fixture.invalid/"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .any,
+    phrase: nil, intervalSeconds: nil, at: Date())
+  func result(_ text: String) -> LoadResult {
+    .loaded(.make(status: 200, finalURL: url.absoluteString, rawText: text, rawImages: []))
+  }
+  let loader = ScriptedLoader([result("Discard"), .obscured, result("Fresh"), result("Fresh")])
+  let effects = Effects()
+  var pauses: [Duration] = []
+  var samples = 0
+  let runner = CheckRunner(store: store, loader: loader, effects: effects, now: Date.init,
+    reportFailure: { Issue.record("\($0)") }, secondLoadDelay: .seconds(3), pause: { pauses.append($0) })
+  runner.readCookies = { _, reply in samples += 1; reply([]) }
+  #expect(await runner.check(page) == nil)
+  #expect(loader.calls == 4)
+  #expect(pauses == [.seconds(3), .seconds(3), .seconds(3)])
+  #expect(samples == 3)
+  #expect(effects.decisions.count == 1)
+  #expect(try store.page(page.id)?.baseline?.textLines == ["Fresh"])
+}
+
+@MainActor @Test(arguments: [false, true])
+func interruptedPairStopsIfEditedOrCancelledDuringRetryDelay(cancel: Bool) async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://fixture.invalid/")),
+    mode: .any, phrase: nil, intervalSeconds: nil, at: Date())
+  let loader = ScriptedLoader([.obscured, .obscured])
+  let effects = Effects()
+  var pauses = 0
+  let runner = CheckRunner(store: store, loader: loader, effects: effects, now: Date.init,
+    reportFailure: { Issue.record("\($0)") }, secondLoadDelay: .seconds(3), pause: { _ in
+      pauses += 1
+      guard pauses == 2 else { return }
+      if cancel { withUnsafeCurrentTask { $0?.cancel() } }
+      else { try store.setPaused(true, pageID: page.id, at: Date()) }
+    })
+  let task = Task { await runner.check(page) }
+  #expect(await task.value == nil)
+  #expect(pauses == 2)
+  #expect(loader.calls == 2)
+  #expect(effects.decisions.isEmpty)
+  #expect(try store.page(page.id)?.lastCheckAt == nil)
+}
+
 @MainActor @Test func obscuredLoadDefersPairAndPreservesRealImageChanges() async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-runner-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -433,10 +485,13 @@ import TripwireTestSupport
   let effects = Effects()
   func visit(_ first: LoadResult, _ second: LoadResult) async throws -> PageRecord {
     let before = try #require(try store.page(page.id))
-    let runner = CheckRunner(store: store, loader: ScriptedLoader([first, second]), effects: effects,
-      now: { now }, reportFailure: { Issue.record("\($0)") })
     let deferred = first == .obscured || second == .obscured
+    // A persistent interruption must exhaust exactly one fresh pair.
+    let loader = ScriptedLoader(deferred ? [first, second, first, second] : [first, second])
+    let runner = CheckRunner(store: store, loader: loader, effects: effects,
+      now: { now }, reportFailure: { Issue.record("\($0)") })
     let completed = await runner.check(before)
+    #expect(loader.results.isEmpty)
     #expect(completed == (deferred ? .obscured : nil))
     let after = try #require(try store.page(page.id))
     if deferred { #expect(after == before) }

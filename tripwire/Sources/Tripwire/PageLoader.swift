@@ -149,6 +149,12 @@ struct RegionEvidence: Decodable, Equatable {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.isExcludedFromWindowsMenu = true
+        // Keep WebKit rendering independently of the console. Ordinary
+        // foreground windows must not cover this transparent, click-through
+        // surface. Never activate the app or make the capture window key.
+        window.canHide = false
+        window.hidesOnDeactivate = false
+        window.level = .floating
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications,
                                      .ignoresCycle, .stationary]
         let view = WKWebView(
