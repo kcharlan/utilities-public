@@ -3,15 +3,25 @@ import Foundation
 
 extension CLI {
   static let reportUsage = """
-    diskwear history [--last N] [--json] [MODE]
-    diskwear events [--type TYPE] [--json]
-    diskwear wear [--json]
-    diskwear export csv|html|json [--output DIRECTORY] [MODE]
-    Filters: --from YYYY-MM-DD --until YYYY-MM-DD --series ID|all
-    MODE: --raw --intervals --daily --weekly --monthly --quarterly --yearly
-    TYPE: \(EventType.allCases.map(\.rawValue).joined(separator:", "))
-    History and JSON default to raw. JSON export defaults to all series.
-    CSV and HTML default to intervals. Dates include both local calendar boundaries.
+    History and reports
+      diskwear history [--last N] [--json] [MODE]
+      diskwear events [--type TYPE] [--json]
+      diskwear wear [--json]
+      diskwear export csv|html|json [--output DIRECTORY] [MODE]
+
+    Filters
+      --from YYYY-MM-DD    First local date, inclusive
+      --until YYYY-MM-DD   Last local date, inclusive
+      --series ID|all      Select one series or all series
+
+    Modes for history and export (choose one)
+      --raw  --intervals  --daily  --weekly  --monthly  --quarterly  --yearly
+
+    Event types
+      \(EventType.allCases.map(\.rawValue).joined(separator: ", "))
+
+    History and JSON default to raw readings. JSON includes all series by default.
+    CSV and HTML default to intervals.
     """
   static func reports(_ args: [String]) throws -> Int32 {
     guard let name = args.first else { return 2 }

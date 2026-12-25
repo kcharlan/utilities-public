@@ -5,14 +5,37 @@ import Synchronization
 
 extension CLI {
   static let maintenanceUsage = """
-    backup [--output DIRECTORY | --list | --verify-all | --prune [--dry-run]]
-    verify [FILE] | restore FILE [--dry-run] | compact [--dry-run]
-    storage | cleanup [--dry-run] | doctor [--verbose]
-    diagnostics export [--output DIRECTORY]
-    logs [--last N] [--level LEVEL] [--component NAME] [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--follow]
-    config list | config get KEY | config set KEY VALUE [--duration Nh]
-    Queries accept --json. Changes require a fresh interactive confirmation for restore, compact, prune and cleanup.
-    Keys: \(Collector.maintenanceKeys.joined(separator:", "))
+    Backups and storage
+      diskwear backup [--output DIRECTORY]
+      diskwear backup --list | --verify-all
+      diskwear backup --prune [--dry-run]
+      diskwear verify [FILE]
+      diskwear restore FILE [--dry-run]
+      diskwear compact [--dry-run]
+      diskwear storage
+      diskwear cleanup [--dry-run]
+
+    Restore, compact, prune and cleanup prompt before making changes.
+    Use --dry-run to preview changes without applying them.
+
+    Diagnostics
+      diskwear doctor [--verbose]
+      diskwear diagnostics export [--output DIRECTORY]
+      diskwear logs [--last N] [--level LEVEL] [--component NAME]
+                    [--from YYYY-MM-DD] [--until YYYY-MM-DD] [--follow]
+
+    Queries and dry runs accept --json.
+    """
+  static let configUsage = """
+    Settings
+      diskwear config list [--json]
+      diskwear config get KEY [--json]
+      diskwear config set KEY VALUE [--duration Nh]
+
+    Use --duration for debug or trace logging (1–168 hours, default 24).
+
+    Keys
+    \(Collector.maintenanceKeys.map { "  " + $0 }.joined(separator: "\n"))
     """
   static let maintenanceNames = [
     "backup", "verify", "restore", "compact", "storage", "cleanup", "doctor", "diagnostics", "logs",
@@ -38,7 +61,7 @@ extension CLI {
         && [["list", "--help"], ["get", "--help"], ["set", "--help"]].contains(rest))
       || (name == "diagnostics" && rest == ["export", "--help"])
     {
-      print(maintenanceUsage)
+      print(name == "config" ? configUsage : maintenanceUsage)
       return 0
     }
     func flag(_ value: String) -> Bool {
