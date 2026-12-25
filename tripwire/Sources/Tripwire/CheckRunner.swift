@@ -85,6 +85,10 @@ enum CheckDeferral { case obscured, internalError }
 
   func check(_ page: PageRecord) async -> CheckDeferral? {
     defer { activity?.checkEnded(page: page) }
+    guard page.mode != .newLinks, page.options.linkRule == nil else {
+      reportFailure("Unsupported link watch")
+      return .internalError
+    }
     let result = await attempt(page)
     guard result == .obscured, !Task.isCancelled else { return result }
     // Give a window transition one normal load interval to finish. Restart

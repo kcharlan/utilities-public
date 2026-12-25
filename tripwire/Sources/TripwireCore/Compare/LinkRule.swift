@@ -1,0 +1,84 @@
+import Foundation
+
+/// A WebKit-serialized origin and encoded path. The empty slot at index is
+/// variable. All other components (even empty ones) are literal.
+public struct LinkRule: Codable, Equatable, Sendable {
+  public enum Landmark: String, Codable, Sendable { case body, main, feed, list }
+  public enum Rows: String, Codable, Sendable { case article, listitem, children }
+  public enum Role: String, Codable, Sendable { case timestamp, first }
+  public enum Kind: String, Codable, Sendable { case digits, slug }
+
+  public let version: Int
+  public let scope: [Landmark]
+  public let rows: Rows
+  public let container: RegionRules.Entry?
+  public let role: Role
+  public let origin: String
+  public let path: [String]
+  public let index: Int
+  public let kind: Kind
+  public let ignoreQuery: Bool
+
+  public init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    version = try c.decode(Int.self, forKey: .version)
+    scope = try c.decode([Landmark].self, forKey: .scope)
+    rows = try c.decode(Rows.self, forKey: .rows)
+    container = try c.decodeIfPresent(RegionRules.Entry.self, forKey: .container)
+    role = try c.decode(Role.self, forKey: .role)
+    origin = try c.decode(String.self, forKey: .origin)
+    path = try c.decode([String].self, forKey: .path)
+    index = try c.decode(Int.self, forKey: .index)
+    kind = try c.decode(Kind.self, forKey: .kind)
+    ignoreQuery = try c.decode(Bool.self, forKey: .ignoreQuery)
+    guard version == 1, scope.first == .main || scope.first == .body,
+      scope.count == 1 || (scope.count == 2 && (scope.last == .list || scope.last == .feed)),
+      container.map({ rows == .children && $0.frames.isEmpty && $0.signatures != nil && $0.valid(exclusion: false) }) ?? true,
+      Self.validOrigin(origin), path.indices.contains(index), path[index].isEmpty,
+      path.allSatisfy(Self.validComponent) else {
+      throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid link rule"))
+    }
+  }
+
+  private static func validOrigin(_ value: String) -> Bool {
+    guard let c = URLComponents(string: value, encodingInvalidCharacters: false),
+      let scheme = c.scheme, ["http", "https"].contains(scheme),
+      let host = c.percentEncodedHost, !host.isEmpty, host == host.lowercased(),
+      !host.contains("%"), host.utf8.allSatisfy({ $0 < 128 }),
+      value == scheme + "://" + host + (c.port.map { ":\($0)" } ?? ""),
+      (c.port ?? 0) <= 65535, c.port != (scheme == "http" ? 80 : 443) else { return false }
+    if let last = host.split(separator: ".").last,
+      last.allSatisfy(\.isNumber) || (last.hasPrefix("0x") && last.dropFirst(2).allSatisfy(\.isHexDigit)) {
+      let fields = host.components(separatedBy: ".")
+      return fields.count == 4 && fields.allSatisfy { part in UInt8(part).map { String($0) == part } == true }
+    }
+    return true
+  }
+
+  private static func validComponent(_ component: String) -> Bool {
+    let dots = component.lowercased().replacingOccurrences(of: "%2e", with: ".")
+    return dots != "." && dots != ".." && component.utf8.allSatisfy {
+      (33...126).contains($0) && !"\"#<>?/\u{5c}{}^\u{60}".utf8.contains($0)
+    }
+  }
+
+  /// Only accept a stored identity, never a URL requiring cleanup or query removal.
+  public func matches(_ key: String) -> Bool {
+    guard key.utf8.allSatisfy({ $0 < 128 }), key.hasPrefix(origin + "/") else { return false }
+    let parts = key.dropFirst(origin.count + 1).split(separator: "/", omittingEmptySubsequences: false)
+    guard parts.count == path.count, !parts[index].isEmpty,
+      parts.indices.allSatisfy({ $0 == index || parts[$0] == path[$0] }) else { return false }
+    return parts[index].utf8.allSatisfy {
+      (48...57).contains($0) || (kind == .slug && ((65...90).contains($0) || (97...122).contains($0) || $0 == 45 || $0 == 95))
+    }
+  }
+
+  public var summary: String {
+    var parts = path
+    parts[index] = kind == .digits ? "{digits}" : "{letters, digits, - or _}"
+    let list = scope.map(\.rawValue).joined(separator: " → ")
+    let link = role == .timestamp ? "first timestamp" : "first link"
+    return "\(list) · \(rows.rawValue) · \(link) · \(origin)/" + parts.joined(separator: "/") +
+      (ignoreQuery ? " · query parameters ignored" : " · no query parameters")
+  }
+}

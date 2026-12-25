@@ -1,7 +1,10 @@
 import CryptoKit
 import Foundation
 
-public enum WatchMode: String, Codable, Sendable { case any, textDisappears, textAppears }
+public enum WatchMode: String, Codable, Sendable {
+  case any, textDisappears, textAppears, newLinks
+  public var isPhrase: Bool { self == .textAppears || self == .textDisappears }
+}
 public enum PageAddress {
   public static func validate(_ text: String) -> URL? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -31,9 +34,10 @@ public enum PageAddress {
 }
 public struct Capture: Codable, Equatable, Sendable {
   enum CodingKeys: CodingKey {
-    case lineRegions, imageRegions, regionCount
+    case lineRegions, imageRegions, regionCount, linkKeys
     case status, finalURL, textLines, imageURLs, incompleteReason, matches, singleDocument, digests, timerKeys, recordedQuality
   }
+  public internal(set) var linkKeys: [String]?
   public internal(set) var lineRegions: [Int]?
   public internal(set) var imageRegions: [Int]?
   public internal(set) var regionCount: Int?

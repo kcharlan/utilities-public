@@ -10,7 +10,7 @@ public struct CapturePolicy: Equatable, Sendable {
   }
 
   public init(_ page: PageSnapshot) {
-    self.init(options: page.options, phrase: page.mode == .any ? nil : page.phrase)
+    self.init(options: page.options, phrase: page.mode.isPhrase ? page.phrase : nil)
   }
 
   public var needsSearch: Bool { phrase != nil || options.requiredText != nil }

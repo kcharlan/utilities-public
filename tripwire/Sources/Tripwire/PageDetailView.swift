@@ -167,6 +167,7 @@ struct PageDetailView: View {
   var modeDescription: String {
     switch page.mode {
     case .any: "Anything changes"
+    case .newLinks: "New links appear"
     case .textAppears: "“\(page.phrase ?? "")” appears"
     case .textDisappears: "“\(page.phrase ?? "")” disappears"
     }

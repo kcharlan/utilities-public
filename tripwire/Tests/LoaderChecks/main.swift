@@ -658,6 +658,161 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   }
 }
 
+@MainActor func linkPickerChecks(_ url: URL) async throws {
+  let draft = PageDraft(name: "Synthetic", address: url.absoluteString, mode: .newLinks, phrase: "",
+    interval: nil, regions: .init(watch: "["))
+  let request = RegionRequest(draft: draft, owner: UUID(), original: nil) { edit, _ in
+    precondition(edit == nil)
+  }
+  let data = WKWebsiteDataStore.nonPersistent()
+  let editor = RegionEditor(request: request, loader: PageLoader(dataStore: data))
+  let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
+    appearance: .system, editor: editor, closed: { _ in })
+  defer { browser.window.close() }
+  browser.show()
+  browser.window.orderFrontRegardless()
+  for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
+  func check(_ value: Bool, _ label: String) throws {
+    if !value { throw NSError(domain: "Link picker \(label) \(browser.webView.frame): \(editor.message)", code: 1) }
+  }
+  try check(editor.ready, "loading")
+  func show(_ html: String) async throws {
+    editor.startLinksOver()
+    let encoded = String(decoding: try JSONEncoder().encode(html), as: UTF8.self)
+    _ = try await editor.evaluate("""
+      document.head.innerHTML='<base href="https://FIXTURE.invalid:443/A%2Fb/">';
+      document.body.innerHTML=\(encoded); ({})
+      """)
+    await editor.refresh()
+  }
+  func keyboard(_ suffix: String) async throws {
+    guard let item = editor.linkPreview.candidates.first(where: { $0.key.hasSuffix(suffix) }) else {
+      throw NSError(domain: "Link picker missing \(suffix): \(editor.message)", code: 1)
+    }
+    editor.chooseLink(item)
+    await editor.operation?.value
+  }
+  func click(_ selector: String) async throws {
+    let data = try await editor.evaluate("""
+      (()=>{const r=document.querySelector('\(selector)').getBoundingClientRect();
+        return {x:(r.left+r.width/2)/innerWidth,y:(r.top+r.height/2)/innerHeight}})()
+      """)
+    let overlay = editor.overlay
+    let location = overlay.convert(NSPoint(x: (data["x"] as! Double)*overlay.bounds.width,
+      y: (data["y"] as! Double)*overlay.bounds.height), to: nil)
+    let event = NSEvent.mouseEvent(with: .leftMouseDown, location: location, modifierFlags: [],
+      timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: browser.window.windowNumber,
+      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+    overlay.mouseMoved(with: event)
+    await editor.refresh()
+    try check(overlay.hover != nil, "hover")
+    let hit = browser.window.contentView?.hitTest(location)
+    try check(hit === overlay, "click interception")
+    hit?.mouseDown(with: event)
+    try check(editor.selecting && !editor.canFinish, "pending callback")
+    await editor.operation?.value
+    try check(browser.webView.url == url, "unexpected navigation")
+  }
+  let first = """
+    <a href="/author">作者</a><a href="001/#abc"><time>hier</time><span><span id="hit">昨日</span></span></a>
+    """
+  let other = "<a href='002/'><time>hoy</time></a>"
+  let feed = """
+    <main><div role="feed">
+    <article>\(first)<a href="004/"><time>later</time></a>
+      <blockquote>\(other)</blockquote><a href="control">share</a></article>
+    <div role="article">\(other)<a href="control">share</a></div>
+    <article><a href="/other/003/"><time>foreign</time></a><article>\(other)</article></article>
+    <article><time>unlinked</time>\(other)</article>
+    <article><ul><li>\(other)</li></ul></article>
+    <li><article>\(other)</article></li>
+    <article>\(other)</article>
+    <article><div><a href="003/"><time>unmarked quote</time></a></div></article>
+    <article hidden><a href="099/">hidden</a></article>
+    <iframe sandbox srcdoc="<a href='005/'>inaccessible</a>"></iframe>
+    </div></main>
+    """
+  try await show(feed)
+  try await click("#hit")
+  let prefix = "https://fixture.invalid/A%2Fb/"
+  let keys = ["001/", "002/", "003/"].map { prefix + $0 }
+  let rule = editor.links.rule
+  try check(rule?.scope == [.main, .feed] && rule?.role == .timestamp && rule?.rows == .article &&
+    editor.linkPreview.matches == keys && editor.linkPreview.skipped.count == 4, "timestamp classification")
+  try check(!editor.linkPreview.candidates.contains { ["hidden","inaccessible"].contains($0.label) }, "hidden or frame")
+  editor.undo()
+  await editor.operation?.value
+  try check(editor.links.examples.isEmpty && editor.links.rule == nil, "undo")
+  try await keyboard("004/")
+  try check(editor.links.examples.isEmpty && !editor.overlay.watched.isEmpty, "reject and highlight")
+  try await keyboard("001/")
+  try check(editor.links.rule == rule && keys.allSatisfy { rule!.matches($0) }, "keyboard parity")
+  _ = try await editor.evaluate("document.querySelector('article').outerHTML=document.querySelector('article').outerHTML; ({})")
+  await editor.refresh()
+  try check(editor.linkPreview.matches.isEmpty && editor.message.contains("detached"), "replacement")
+  func replay() async throws -> [String] {
+    let action = LinkRule.matcher + "return {keys:linkInventory(\(rule!.argument)).keys};"
+    return try await editor.evaluate(RegionRules().script("", beforeFiltering: action))["keys"] as! [String]
+  }
+  try check(try await replay() == keys, "rule replay")
+  _ = try await editor.evaluate("document.querySelector('main').insertAdjacentHTML('beforeend','<div role=feed>two</div>'); ({})")
+  do { _ = try await replay(); try check(false, "ambiguous feed") }
+  catch RegionValidationError.invalid(let issue) { try check(issue.contains("Repair"), "scope repair") }
+  try await show("<main><div role=feed><article>empty</article></div></main>")
+  try check(try await replay().isEmpty, "zero matches")
+  try await show("<div role=feed><div>\(first)</div><div>\(other)</div></div>")
+  try await click("#hit")
+  try check(editor.links.rule == nil, "structural selection needs two rows")
+  try await keyboard("002/")
+  try check(editor.links.rule?.rows == .children && editor.links.rule?.container == nil &&
+    editor.links.rule?.scope == [.body,.feed] && editor.links.rule?.role == .timestamp, "plain feed")
+  try await show("<main><section id=posts><div><a href='a-1'>un</a></div><div><a href='b_2'>deux</a></div></section></main>")
+  try await keyboard("a-1")
+  try await keyboard("b_2")
+  try check(editor.links.rule?.container?.selector == "#posts" && editor.links.rule?.kind == .slug, "structural selector")
+  try await show("<ul><li><a href='a/1'>one</a></li><li><a href='b/1'>two</a></li><li><a href='a/2'>three</a></li></ul>")
+  try await keyboard("a/1")
+  try check(editor.links.rule == nil && editor.message.contains("Multiple"), "competing templates")
+  try await keyboard("a/2")
+  try check(editor.links.rule?.kind == .digits && editor.linkPreview.matches.count == 2, "correction")
+  try await show("""
+    <ul><li><a id="spaced" href="1&nbsp;">padded</a></li><li><a href="2">two</a></li>
+    <li><a href="3">three</a></li><li><a href=" &#9;#ignored">fragment</a></li></ul>
+    """)
+  let href = try await editor.evaluate("({href:document.querySelector('#spaced').href})")["href"] as? String
+  try check(href == prefix+"1%C2%A0" && editor.linkPreview.candidates.first?.key == href &&
+    editor.linkPreview.candidates.count == 3, "WebKit whitespace parity")
+  try await keyboard("/2")
+  try check(editor.linkPreview.matches == [prefix+"2",prefix+"3"], "nonbreaking space is path data")
+  try await show("""
+    <ul><li><a href='1?x'>https://fixture.invalid/1?invented=hidden</a></li>
+    <li><a id="second" href='2?y' aria-label="/2?invented=aria" style="display:block;width:50px;height:20px"></a>
+    row https://fixture.invalid/2?invented=context</li>
+    <li><a id="duplicate" href='1?z'>C</a></li></ul>
+    """)
+  try await keyboard("/1")
+  let labels = editor.linkPreview.candidates.flatMap { [$0.label, $0.context] } + editor.linkPreview.skipped
+  try check(!labels.joined().contains("invented") && labels.contains("https://fixture.invalid/1") &&
+    labels.contains("/2"), "redacted queries in labels, context and skips")
+  try check(editor.links.rule == nil && editor.linkPreview.queryKeys == [prefix+"1",prefix+"2"] &&
+    editor.linkPreview.collisions == 1, "query review")
+  let original = editor.linkPreview
+  _ = try await editor.evaluate("document.querySelector('#second').href='1?y'; ({})")
+  editor.ignoreLinkQueries(original)
+  await editor.operation?.value
+  try check(editor.links.rule == nil && editor.linkPreview.queryKeys.isEmpty, "collapsed paths invalidate opt-in")
+  _ = try await editor.evaluate("document.querySelector('#second').href='2?y'; document.querySelector('#duplicate').href='2?z'; ({})")
+  editor.ignoreLinkQueries(original)
+  await editor.operation?.value
+  try check(editor.links.rule == nil && editor.message.contains("Review") &&
+    editor.linkPreview.collisions == 1, "changed collision requires fresh consent")
+  editor.ignoreLinkQueries(editor.linkPreview)
+  await editor.operation?.value
+  try check(editor.links.rule?.ignoreQuery == true && editor.linkPreview.matches == [prefix+"1",prefix+"2"], "query opt-in")
+  editor.navigated()
+  try check(editor.links.examples.isEmpty && editor.linkHistory.isEmpty && editor.links.rule == nil, "navigation reset")
+}
+
 @MainActor func regionDone(_ server: FixtureServer, port: UInt16) async throws {
   let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-editor-done-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -1321,13 +1476,14 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   // still time out, while a feed that grows only on scroll must settle.
   let hidden = PageLoader(dataStore: dataStore, timing: LoaderTiming(settleLimit: .seconds(9)))
   let top = scrollPolicy(.stayAtTop, .init(watch: "main"))
-  guard NSApp.isHidden,
-    case .loaded(let feed) = await hidden.load(route("/scroll-feed"), policy: top),
-    feed.quality == .complete, feed.textLines == ["Initial row"],
-    case .loaded(let ticker) = await hidden.load(route("/ticker"), policy: scrollPolicy(.stayAtTop, .init())),
-    ticker.quality == .incomplete, ticker.incompleteReason == "page did not settle",
-    NSApp.isHidden, !NSApp.isActive
-  else { throw NSError(domain: "Hidden Stay at top settling", code: 1) }
+  guard NSApp.isHidden else { throw NSError(domain: "Stay at top started while visible", code: 1) }
+  let initial = await hidden.load(route("/scroll-feed"), policy: top)
+  guard case .loaded(let feed) = initial, feed.quality == .complete, feed.textLines == ["Initial row"]
+  else { throw NSError(domain: "Hidden Stay at top feed: \(initial)", code: 1) }
+  let changing = await hidden.load(route("/ticker"), policy: scrollPolicy(.stayAtTop, .init()))
+  guard case .loaded(let ticker) = changing, ticker.quality == .incomplete,
+    ticker.incompleteReason == "page did not settle", NSApp.isHidden, !NSApp.isActive
+  else { throw NSError(domain: "Hidden Stay at top ticker: \(changing), hidden=\(NSApp.isHidden), active=\(NSApp.isActive)", code: 1) }
   print("Background Stay at top passed: initial feed row captured, changing page rejected")
 }
 
@@ -1352,6 +1508,7 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   let port = try await server.start()
   server.setCrossOriginPort(try await crossServer.start())
   func url(_ path: String) -> URL { URL(string: "http://127.0.0.1:\(port)\(path)")! }
+  if CommandLine.arguments.dropFirst().first == "links" { return try await linkPickerChecks(url("/final")) }
   if let argument = CommandLine.arguments.dropFirst().first, let checks = Int(argument), [1, 4].contains(checks) {
     return try await benchmark(url("/near-limit"), checks: checks)
   }
@@ -1606,6 +1763,7 @@ private func scrollPolicy(_ mode: Scrolling, _ rules: RegionRules) -> CapturePol
   // Exercise it after the capture-window-only timing cases.
   try await checkBackground(url, dataStore)
   try await regionDone(server, port: port)
+  try await linkPickerChecks(url("/final"))
   try await reverseScrolling(url("/scroll-feed"), finite: false)
   try await reverseScrolling(url("/scroll-finite"), finite: true)
   print("Synthetic loader checks passed")

@@ -47,6 +47,7 @@ extension Store {
           difference: difference)
       }.first
       let options = modern ? try watchOptions(id) : WatchOptions()
+      guard mode != .newLinks, options.linkRule == nil else { throw StoreError.invalidData("Unsupported link watch") }
       let count = options.effectiveRegions.regionCount
       guard baseline?.0.validRegions(count) != false, change?.capture?.validRegions(count) != false,
             change?.difference.validRegions(count) != false, observation.confirmation.validRegions(count)
@@ -94,7 +95,8 @@ extension Store {
     name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?,
     options: WatchOptions = .init(), at now: Date
   ) throws -> PageRecord {
-    try transaction {
+    guard mode != .newLinks, options.linkRule == nil else { throw StoreError.invalidData("Unsupported link watch") }
+    return try transaction {
       try run(
         "INSERT INTO pages(name,url,mode,phrase,interval_seconds,created_at,next_check_at,position) VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM pages))",
         [
@@ -186,6 +188,7 @@ extension Store {
       try validate(p)
       let addressChanged = p.url != url
       let policy = options ?? p.options
+      guard mode != .newLinks, policy.linkRule == nil else { throw StoreError.invalidData("Unsupported link watch") }
       let reset = addressChanged || p.mode != mode || p.phrase != phrase || !p.options.sameEffectiveDefinition(as: policy)
       if p.options != policy { try saveOptions(policy, pageID: pageID) }
       try run(

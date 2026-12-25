@@ -59,6 +59,7 @@ struct PageEditorView: View {
   @State private var owner = UUID()
   @State private var request: RegionRequest?
   @State private var proof: RegionProof?
+  @State private var linkRule: LinkRule?
   @State private var repair = false
   @State private var active = true
   @State private var validating = false
@@ -75,6 +76,7 @@ struct PageEditorView: View {
     _retainedNames = State(initialValue: page?.options.retainedImageQueryNames.sorted().joined(separator: ", ") ?? "")
     _requiredText = State(initialValue: page?.options.requiredText ?? "")
     _drafts = State(initialValue: RegionDrafts(page))
+    _linkRule = State(initialValue: page?.options.linkRule)
     _scrolling = State(initialValue: presentation.scrolling ?? page?.options.scrolling ?? .fullPage)
     _advanced = State(initialValue: presentation.advanced)
     _custom = State(initialValue: page?.intervalSeconds != nil)
@@ -110,7 +112,7 @@ struct PageEditorView: View {
           Button("Repair saved selectors…") { rules.scope = .selectedRegions }
         }
         Picker("Alert me when", selection: $mode) { Text("Anything changes").tag(WatchMode.any); Text("Text appears").tag(WatchMode.textAppears); Text("Text disappears").tag(WatchMode.textDisappears) }.onChange(of: mode) { clearIrrelevantError() }
-        if mode != .any { TextField("Text to look for", text: $phrase).onChange(of: phrase) { clear(.phrase) } }
+        if mode.isPhrase { TextField("Text to look for", text: $phrase).onChange(of: phrase) { clear(.phrase) } }
         Picker("Check", selection: $custom) { Text("Default (\(Interval(seconds: model.defaultInterval)?.phrase ?? ""))").tag(false); Text("Custom").tag(true) }.onChange(of: custom) { clearIrrelevantError() }
         if custom { IntervalFields(count: $count, unit: $unit).onChange(of: count) { clear(.interval) }.onChange(of: unit) { clear(.interval) } }
         DisclosureGroup("Advanced", isExpanded: $advanced) {
@@ -152,14 +154,20 @@ struct PageEditorView: View {
       }
     }.disabled(validating || request != nil).padding(20).frame(width: 520, height: 510)
       .onDisappear { active = false; request?.cancel() }
-      .onChange(of: address) { repair = false; error = nil }.background(Theme.card).foregroundStyle(Theme.ink)
+      .onChange(of: address) {
+        request?.cancel()
+        linkRule = nil
+        proof = nil
+        repair = false
+        error = nil
+      }.background(Theme.card).foregroundStyle(Theme.ink)
   }
   func clear(_ field: PageDraftError) { if errorField == field { error = nil; errorField = nil } }
   func clearIrrelevantError() { if let field = errorField, !field.isRelevant(mode: mode, custom: custom) { clear(field) } }
   func submit(preview: Bool = false, edit: Bool = false) {
-    let draft = PageDraft(name: name, address: address, mode: mode, phrase: phrase, interval: custom ? (parseInterval(count, unit) ?? -1) : nil,
+    let draft = PageDraft(name: name, address: address, mode: mode, phrase: mode.isPhrase ? phrase : "", interval: custom ? (parseInterval(count, unit) ?? -1) : nil,
       ignoredNames: ignoredNames, retainedNames: retainedNames, requiredText: requiredText,
-      regions: rules, scrolling: scrolling)
+      regions: rules, scrolling: scrolling, linkRule: mode == .newLinks ? linkRule : nil)
     do { _ = try edit ? draft.transport(at: Date()) : draft.preview(at: Date()) }
     catch let issue as PageDraftError { repair = issue == .regions && rules.scope == .entirePage; error = issue.message; errorField = issue; return }
     catch { self.error = error.localizedDescription; return }
@@ -187,8 +195,11 @@ struct PageEditorView: View {
     }
     let pending = RegionRequest(draft: draft, owner: owner, original: page) { result, message in
       request = nil
-      guard active else { return }
-      if let result { rules = result.rules; proof = result.proof }
+      guard active, address == draft.address else { return }
+      if let result {
+        if draft.mode == .newLinks { linkRule = result.linkRule } else { rules = result.rules }
+        proof = result.proof
+      }
       error = message ?? result?.message
     }
     request = pending

@@ -137,6 +137,164 @@ extension RegionRules {
     };
     """#
 
+  /// Run in the same isolated world as picker, generator and LinkRule.matcher.
+  public static let linkPicker = #"""
+    const anchorAt = (u,v) => {
+      const e=document.elementFromPoint(u*innerWidth,v*innerHeight);
+      return e && !e.matches('iframe,frame') && linkVisible(e) ? e.closest('a[href]') : null;
+    };
+    // Visible text can repeat a destination, including its private query.
+    const shortLabel = e => (e?.innerText || e?.getAttribute('aria-label') || '')
+      .replace(/\?[^\s]+/g,'').trim().replace(/\s+/g,' ').slice(0,140);
+    const outerRow = a => {
+      let row=null;
+      for (let e=a;e && e!==document.body;e=e.parentElement) if (e.matches(linkRow)) row=e;
+      return row;
+    };
+    const selectableLink = a => {
+      if (!linkVisible(a) || !a.matches('a[href]') || a.closest(linkQuote)) return false;
+      const row=outerRow(a);
+      return !row || belongs(row,a);
+    };
+    const pickScope = picks => {
+      const mains=linkFind(document,linkLandmarks.main), includes=e=>picks.every(a=>e.contains(a));
+      const scope=[mains.length===1 && includes(mains[0]) ? 'main' : 'body'];
+      const root=linkScope(scope);
+      let deepest=root;
+      for (const kind of ['feed','list']) {
+        const matches=linkFind(root,linkLandmarks[kind]);
+        if (matches.length===1 && includes(matches[0]) && deepest.contains(matches[0]) &&
+            !matches[0].parentElement.closest(linkRow)) {
+          deepest=matches[0];
+          scope[1]=kind;
+        }
+      }
+      return scope;
+    };
+    const linkTemplate = (x,y) => {
+      if (!x || !y || x.origin!==y.origin || x.path.length!==y.path.length) return null;
+      const path=x.path.slice(), index=path.findIndex((p,i)=>p!==y.path[i]);
+      if (index<0 || !path.every((p,i)=>i===index || p===y.path[i])) return null;
+      const values=[path[index],y.path[index]];
+      if (!values.every(v=>linkVariable(v,'slug'))) return null;
+      const kind=values.every(v=>linkVariable(v,'digits')) ? 'digits' : 'slug';
+      path[index]='';
+      return {origin:x.origin,path,index,kind};
+    };
+    const linkPreview = (rule,result) => {
+      const {entries,keys}=linkInventory(rule);
+      result.matches=keys;
+      result.watched=[];
+      result.skipped=[];
+      for (const {row,a,d,reason} of entries) {
+        if (!reason) result.watched.push(rectangle(row));
+        else result.skipped.push([reason,d?.key,shortLabel(row)].filter(Boolean).join(' · '));
+      }
+      if (!keys.length) result.message='No matches. Repair selection or choose another example.';
+      if (!rule.ignoreQuery && entries.some(e=>e.d?.query && !linkReason({...rule,ignoreQuery:true},e.d))) {
+        const queryRule={...rule,ignoreQuery:true};
+        const merged=linkInventory(queryRule);
+        if (merged.keys.length<2) return;
+        result.queryRule=queryRule;
+        result.queryKeys=merged.keys;
+        result.collisionKeys=merged.entries.filter(e=>e.reason==='Same destination counted once').map(e=>e.d.key).sort();
+      }
+    };
+    const inspectLinks = (state,pick,hover,session) => {
+      const result={examples:state.examples,rule:state.rule,matches:[],watched:[],skipped:[],hover:[],candidates:[],
+        queryKeys:[], collisionKeys:[], message:'Click the date or time on a post you want to follow.'};
+      if (selectableLink(hover)) result.hover=rectangle(hover);
+      for (const a of document.querySelectorAll('a[href]')) {
+        if (!selectableLink(a)) continue;
+        const d=linkDestination(a);
+        if (!d) continue;
+        const context=outerRow(a) || a.parentElement;
+        result.candidates.push({id:handle(a),session,key:d.key,label:shortLabel(a),context:shortLabel(context)});
+      }
+      const picks=state.examples.map(p=>{
+        const a=node(p.id);
+        if (!selectableLink(a) || linkDestination(a)?.key!==p.key)
+          throw Error('Example changed. Start over and reselect.');
+        return a;
+      });
+      if (!pick && state.rule) {
+        linkPreview(state.rule,result);
+        if (picks.length) {
+          const entries=linkInventory(state.rule).entries;
+          if (!picks.every(a=>entries.some(e=>e.a===a && linkRole(e.row,a)===state.rule.role && !linkReason(state.rule,e.d))))
+            throw Error('Example is no longer primary. Start over and reselect.');
+        }
+        return result;
+      }
+      if (pick) {
+        const a=pick.anchor;
+        if (!selectableLink(a) || !linkDestination(a) || (pick.key && pick.key!==linkDestination(a).key))
+          throw Error('Select a visible link in the top page.');
+        picks.push(a);
+      }
+      if (!picks.length) return result;
+      const scope=pickScope(picks), root=linkScope(scope);
+      const outer=picks.map(outerRow);
+      let rows,container=null,base=root;
+      if (outer.some(Boolean)) {
+        rows=linkKind(outer.find(Boolean));
+        if (outer.some(e=>!e || linkKind(e)!==rows)) throw Error('Choose entries of the same kind.');
+      } else {
+        rows='children';
+        if (picks.length===1) {
+          result.examples=[{id:handle(picks[0]),key:linkDestination(picks[0]).key}];
+          result.message='Pick another example in a different row to identify the list.';
+          return result;
+        }
+        base=picks[0].parentElement;
+        while (base && !picks.every(a=>base.contains(a))) base=base.parentElement;
+        if (!base || !root.contains(base)) throw Error('Choose two entries in one list.');
+        if (base!==root) {
+          container=generate(base).entry;
+          if (!container) throw Error('No safe unique list container. Change list.');
+        }
+      }
+      const all=linkRows(base,rows), selected=picks.map(a=>all.find(row=>row.contains(a)));
+      if (selected.some(r=>!r) || new Set(selected).size!==picks.length)
+        throw Error('Pick a different entry in the same list.');
+      const role=linkRole(selected[0],picks[0]);
+      for (const [i,a] of picks.entries()) {
+        const primary=primaryLink(selected[i],role);
+        if (primary!==a || linkRole(selected[i],a)!==role) {
+          result.watched=primary ? [rectangle(primary)] : [];
+          result.message=role==='timestamp' ? 'Choose the first visible timestamp. It must be linked.' :
+            'Choose the first visible link in the row.';
+          result.rejected=primary ? handle(primary) : 0;
+          return result;
+        }
+      }
+      const first=linkDestination(picks[0]), candidates=new Map(), queried=new Map();
+      for (const row of all) {
+        if (row===selected[0] || (selected.length>1 && !selected.includes(row))) continue;
+        const a=primaryLink(row,role);
+        if (!a || linkRole(row,a)!==role) continue;
+        const second=linkDestination(a), template=linkTemplate(first,second);
+        if (!template) continue;
+        const bank=first.query || second.query ? queried : candidates;
+        bank.set(JSON.stringify(template),template);
+      }
+      const choices=candidates.size ? candidates : queried;
+      if (picks.length>1 && !choices.size) throw Error('Choose two destinations that differ in one path segment.');
+      result.examples=picks.map(a=>({id:handle(a),key:linkDestination(a).key}));
+      result.rule=null;
+      if (choices.size!==1) {
+        result.message=choices.size ? 'Multiple patterns fit. Pick another example from a different entry.' :
+          'No unique pattern. Pick another example or change list.';
+        return result;
+      }
+      const proposal={version:1,scope,rows,container,role,...choices.values().next().value,ignoreQuery:false};
+      if (candidates.size) result.rule=proposal;
+      linkPreview(proposal,result);
+      if (!result.rule) result.message='Review the destinations before ignoring query parameters.';
+      return result;
+    };
+    """#
+
   public static let evidence = #"""
     const pathKey = d => d===document ? [] : lineage(d.body).map(f =>
       [[...f.ownerDocument.querySelectorAll('iframe')].indexOf(f),signature(f)]);

@@ -37,10 +37,15 @@ struct RegionProof: Equatable {
   let draft: PageDraft
   let owner: UUID
   let original: PageRecord?
+  var savedLinkRule: LinkRule? {
+    guard draft.mode == .newLinks, original?.url == PageAddress.validate(draft.address) else { return nil }
+    return original?.options.linkRule
+  }
   struct Edit {
     let rules: RegionRules
     let proof: RegionProof?
     var message: String?
+    var linkRule: LinkRule?
   }
   private var completion: ((Edit?, String?) -> Void)?
   var active: Bool { completion != nil }

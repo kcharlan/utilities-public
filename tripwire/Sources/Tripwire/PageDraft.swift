@@ -3,9 +3,10 @@ import WebKit
 import TripwireCore
 
 enum PageDraftError: Error, Equatable {
-  case regions, name, address, phrase, interval, queryNames
+  case regions, name, address, phrase, interval, queryNames, links
   var message: String {
     switch self {
+    case .links: "Choose links for this address before continuing."
     case .regions: "Select a region or exclusion and complete every CSS or frame field."
     case .queryNames: "Separate query names with commas. No name can be empty."
     case .name: "Enter a name."
@@ -16,7 +17,8 @@ enum PageDraftError: Error, Equatable {
   }
   func isRelevant(mode: WatchMode, custom: Bool) -> Bool {
     switch self {
-    case .phrase: mode != .any
+    case .phrase: mode.isPhrase
+    case .links: mode == .newLinks
     case .interval: custom
     case .regions, .name, .address, .queryNames: true
     }
@@ -33,8 +35,13 @@ struct PageDraft {
   var requiredText = ""
   var regions = RegionRules()
   var scrolling = Scrolling.fullPage
+  var linkRule: LinkRule?
 
   func transport(at now: Date) throws -> PageRecord {
+    if mode == .newLinks {
+      let (name, url, _, options) = try validate(navigationOnly: true)
+      return .preview(name: name, url: url, mode: mode, phrase: nil, interval: interval, options: options, at: now)
+    }
     guard regions.isValid || (regions.watches.isEmpty && regions.exclusions.isEmpty) else { throw PageDraftError.regions }
     var copy = self
     copy.regions = .init()
@@ -42,7 +49,7 @@ struct PageDraft {
   }
 
   @MainActor func selectorError() async throws -> String? {
-    guard regions != RegionRules() else { return nil }
+    guard mode != .newLinks, regions != RegionRules() else { return nil }
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     let view = WKWebView(frame: .zero, configuration: configuration)
@@ -63,21 +70,30 @@ struct PageDraft {
   }
 
   func validate() throws -> (String, URL, String?, WatchOptions) {
+    try validate(navigationOnly: false)
+  }
+
+  private func validate(navigationOnly: Bool) throws -> (String, URL, String?, WatchOptions) {
     let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
     let phrase = phrase.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !name.isEmpty else { throw PageDraftError.name }
     guard let url = PageAddress.validate(address) else { throw PageDraftError.address }
-    guard mode == .any || !phrase.isEmpty else { throw PageDraftError.phrase }
+    guard !mode.isPhrase || !phrase.isEmpty else { throw PageDraftError.phrase }
+    if mode == .newLinks {
+      guard navigationOnly || (linkRule != nil && phrase.isEmpty) else { throw PageDraftError.links }
+    } else if linkRule != nil { throw PageDraftError.links }
     guard interval == nil || Interval(seconds: interval!) != nil else { throw PageDraftError.interval }
     func names(_ text: String) -> [String] {
       text.isEmpty ? [] : text.components(separatedBy: ",")
     }
+    let regions = mode == .newLinks && !self.regions.isValid ? RegionRules() : self.regions
     guard regions.isValid else { throw PageDraftError.regions }
     guard let options = WatchOptions(ignoredPageQueryNames: names(ignoredNames),
       retainedImageQueryNames: names(retainedNames), requiredText: requiredText, regions: regions,
-      scrolling: scrolling.effective(for: regions))
+      scrolling: scrolling.effective(for: mode == .newLinks ? .init() : regions),
+      linkRule: navigationOnly ? nil : linkRule)
     else { throw PageDraftError.queryNames }
-    return (name, url, mode == .any ? nil : phrase, options)
+    return (name, url, mode.isPhrase ? phrase : nil, options)
   }
   func save(store: Store, pageID: Int64?, original: PageRecord? = nil,
             owner: UUID? = nil, generation: Int? = nil, proof: RegionProof? = nil, at now: Date) throws -> Int64 {

@@ -2,6 +2,90 @@ import SwiftUI
 import TripwireCore
 import WebKit
 
+struct LinkSelection: Codable, Equatable {
+  struct Example: Codable, Equatable {
+    let id: Int
+    let key: String
+  }
+  var rule: LinkRule?
+  var examples = [Example]()
+}
+
+struct LinkPreview: Decodable, Equatable {
+  static let prompt = "Click the date or time on a post you want to follow."
+  struct Candidate: Decodable, Equatable, Identifiable {
+    let id: Int
+    let label, context, key, session: String
+  }
+  var candidates = [Candidate]()
+  var examples = [LinkSelection.Example]()
+  var watched = [[Double]]()
+  var hover = [Double]()
+  var rule, queryRule: LinkRule?
+  var matches = [String]()
+  var skipped = [String]()
+  var queryKeys = [String]()
+  var collisionKeys = [String]()
+  var collisions: Int { collisionKeys.count }
+  var rejected: Int?
+  var message = prompt
+}
+
+struct LinkToolbar: View {
+  @Bindable var editor: RegionEditor
+  var body: some View {
+    let preview = editor.linkPreview
+    VStack(alignment: .leading, spacing: 5) {
+      HStack {
+        Picker("Action", selection: $editor.mode) {
+          Text("Navigate").tag(RegionEditor.Mode.navigate)
+          Text("Pick a link").tag(RegionEditor.Mode.link)
+        }.pickerStyle(.segmented).labelsHidden().frame(width: 175)
+        Button("Undo") { editor.undo() }.disabled(editor.linkHistory.isEmpty || editor.selecting)
+        Button("Start over") { editor.startLinksOver() }
+        Button("Retry") { editor.retry() }
+        Button("Cancel") { editor.cancel() }.keyboardShortcut(.cancelAction)
+      }
+      Text(verbatim: editor.message).lineLimit(2)
+      if editor.mode == .link {
+        HStack {
+          Menu("Pick another example") {
+            ForEach(preview.candidates) { item in
+              Button { editor.chooseLink(item) } label: {
+                Text(verbatim: [item.label, item.key, item.context].joined(separator: " · "))
+              }
+            }
+          }.disabled(editor.selecting || preview.candidates.isEmpty).frame(width: 175)
+          Button("Change list") { editor.startLinksOver() }
+          if !preview.queryKeys.isEmpty {
+            Button("Ignore query parameters") { editor.ignoreLinkQueries(preview) }.disabled(editor.selecting)
+          }
+        }
+        if let rule = preview.rule ?? preview.queryRule {
+          Text(verbatim: rule.summary).lineLimit(2)
+          ScrollView {
+            LazyVStack(alignment: .leading) {
+              Text("Will match (\(preview.matches.count))").bold()
+              ForEach(preview.matches, id: \.self) { Text(verbatim: $0) }
+              if !preview.queryKeys.isEmpty {
+                Text("Ignoring queries would merge \(preview.collisions) duplicate links. Each path below counts once.").bold()
+                ForEach(preview.queryKeys, id: \.self) { key in
+                  let count = preview.collisionKeys.filter { $0 == key }.count
+                  Text(verbatim: key + (count == 0 ? "" : " · \(count + 1) links"))
+                }
+              }
+              Text("Skipped (\(preview.skipped.count))").bold()
+              ForEach(preview.skipped.indices, id: \.self) { Text(verbatim: preview.skipped[$0]) }
+            }.frame(maxWidth: .infinity, alignment: .leading)
+          }.frame(height: 80)
+          Text("Unmarked quotes can look like original entries. If a quote matches incorrectly, this list isn’t supported.")
+        }
+      }
+    }.font(.callout).controlSize(.small).frame(maxWidth: .infinity, alignment: .leading)
+      .frame(height: editor.mode == .link ? 220 : 52, alignment: .topLeading)
+  }
+}
+
 struct RegionPreview: View {
   let capture: Capture
   let policy: CapturePolicy

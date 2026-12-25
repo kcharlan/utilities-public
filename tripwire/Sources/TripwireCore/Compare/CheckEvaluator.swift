@@ -83,6 +83,10 @@ public enum CheckEvaluator {
     _ page: PageSnapshot, first: LoadResult, second: LoadResult?, beganAt: Date,
     failuresBeforeAlert: Int
   ) -> CheckDecision {
+    guard page.mode != .newLinks, page.options.linkRule == nil else {
+      return CheckDecision(outcome: .failed(kind: .unstable, detail: "Unsupported link watch"),
+        newNoise: Noise(), postFailureAlert: false, postRecoveryNotice: false)
+    }
     var page = page
     let assessment = AuthAssessment.assess(page, first, second)
     if let reason = assessment.blocked {
@@ -171,7 +175,7 @@ public enum CheckEvaluator {
       return fail(.redirected, b.finalURL)
     }
     if (b.isRefusal && baseline?.isRefusal == false)
-      || (page.mode != .any && b.status >= 400 && !b.isRefusal) {
+      || (page.mode.isPhrase && b.status >= 400 && !b.isRefusal) {
       return fail(.http, String(b.status))
     }
     let protectedCard = "the destination or response changed. Choose “Dismiss false alert” to keep the baseline. You can also mark the change as seen or start fresh"
@@ -239,7 +243,7 @@ public enum CheckEvaluator {
       }
     }
     let phrase = (page.phrase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if page.mode != .any {
+    if page.mode.isPhrase {
       guard b.isRefusal || (!a.textLines.isEmpty && !b.textLines.isEmpty) else {
         return fail(.unstable, "no readable text")
       }
@@ -298,7 +302,7 @@ public enum CheckEvaluator {
       }
     }
     var rebase: RebaseReason?
-    if baseline.isRefusal && !b.isRefusal && page.mode != .any {
+    if baseline.isRefusal && !b.isRefusal && page.mode.isPhrase {
       rebase = .firstReadableText
     } else if !baseline.isRefusal && baselineKey != page.addressKey
       && landing == page.addressKey
@@ -309,7 +313,7 @@ public enum CheckEvaluator {
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
       return success(.rebased(initial(), rebase), learned)
     }
-    if page.mode != .any, baseline.match(phrase) == nil {
+    if page.mode.isPhrase, baseline.match(phrase) == nil {
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
       return success(.rebased(b, .phraseUpgrade))
     }

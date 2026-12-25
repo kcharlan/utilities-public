@@ -58,7 +58,7 @@ private final class BrowserLabel: NSTextField {
     NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -20), webView.widthAnchor.constraint(equalTo: bar.widthAnchor)])
     setAddress(page.url)
     if let editor {
-      window.title = "Edit regions"
+      window.title = editor.pickingLinks ? "Choose links" : "Edit regions"
       window.contentMinSize = NSSize(width: 665, height: 390)
       editor.install(self, stack: stack)
     } else { load(webView, URLRequest(url: page.url)) }

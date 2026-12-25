@@ -72,7 +72,13 @@ struct RegionSelection {
 }
 
 @MainActor @Observable final class RegionEditor {
-  enum Mode { case navigate, watch, ignore }
+  enum Mode { case navigate, watch, ignore, link }
+  var pickingLinks: Bool { request.draft.mode == .newLinks }
+  var links = LinkSelection()
+  var linkHistory = [LinkSelection]()
+  var linkPreview = LinkPreview()
+  private var rejectedLink: Int?
+  private var linkSession = UUID()
   weak var browser: BrowserWindowController?
   let request: RegionRequest
   let overlay = RegionOverlay()
@@ -84,6 +90,7 @@ struct RegionSelection {
     didSet {
       overlay.pointer = nil
       overlay.hover = nil
+      if pickingLinks && mode == .navigate { overlay.clear() }
       if mode != .navigate { browser?.window.makeFirstResponder(overlay) }
       selecting = false
       sequence += 1
@@ -103,14 +110,15 @@ struct RegionSelection {
   private var document = 0
   private var recordedGeneration: Int?
   private(set) var selecting = false
-  var canFinish: Bool { !locked && !selecting && state.canFinish && request.active }
+  var canFinish: Bool { !pickingLinks && !locked && !selecting && state.canFinish && request.active }
   var optionDown: () -> Bool = { NSEvent.modifierFlags.contains(.option) }
   private var targetingFrame: Bool { mode == .ignore && optionDown() }
 
   init(request: RegionRequest, loader: PageLoader) {
     self.request = request
     self.loader = loader
-    state = RegionSelection(request.draft.regions)
+    state = RegionSelection(request.draft.mode == .newLinks ? .init() : request.draft.regions)
+    links.rule = request.savedLinkRule
     overlay.editor = self
   }
   func install(_ browser: BrowserWindowController, stack: NSStackView) {
@@ -152,12 +160,14 @@ struct RegionSelection {
     ready = false
     status = 0
     history.removeAll()
+    resetLinks()
     state.forgetDocument()
     overlay.clear()
     interrupt("Loading…")
   }
   func loaded() {
     ready = true
+    if pickingLinks { message = LinkPreview.prompt; return }
     message = "Choose Watch or Ignore. Option-click to ignore a frame itself."
   }
   func interrupt(_ reason: String) {
@@ -172,6 +182,7 @@ struct RegionSelection {
   }
   func stop() {
     ticker?.cancel()
+    resetLinks()
     interrupt("")
     overlay.removeFromSuperview()
     browser?.webView.stopLoading()
@@ -206,6 +217,11 @@ struct RegionSelection {
       beforeFiltering: RegionRules.picker + RegionRules.handles + action))
   }
   func refresh() async {
+    if pickingLinks {
+      guard mode == .link else { return }
+      await inspectLinks(links, sequence, pick: nil, change: false)
+      return
+    }
     let number = sequence
     let point = overlay.pointer
     let frame = targetingFrame
@@ -268,6 +284,11 @@ struct RegionSelection {
       "No safe selector. Expand to an immediate parent or remove this hit." : next.rules.summary
   }
   func undo() {
+    if pickingLinks {
+      guard !locked, !selecting, let prior = linkHistory.popLast() else { return }
+      updateLinks(prior, remember: false)
+      return
+    }
     guard !locked, let prior = history.popLast() else { return }
     state = prior
     focus(prior.focus)
@@ -282,6 +303,11 @@ struct RegionSelection {
 
   func pick(_ p: CGPoint, parentFrame: Bool) {
     guard mode != .navigate, !locked, ready, state.provisional == nil else { return }
+    if pickingLinks {
+      guard mode == .link else { return }
+      pickLink("{anchor:anchorAt(\(p.x),\(p.y))}")
+      return
+    }
     select("hit(\(p.x),\(p.y),\(parentFrame && mode == .ignore))", expand: nil)
   }
   func refine(expand: Bool) {
@@ -333,13 +359,139 @@ struct RegionSelection {
 }
 
 extension RegionEditor {
+  private func resetLinks() {
+    linkSession = UUID()
+    links = LinkSelection(rule: request.savedLinkRule)
+    linkHistory.removeAll()
+    linkPreview = .init()
+    rejectedLink = nil
+  }
+
+  func startLinksOver() {
+    guard pickingLinks, !locked else { return }
+    interrupt(LinkPreview.prompt)
+    resetLinks()
+    links = .init()
+    overlay.clear()
+    mode = .link
+  }
+
+  func chooseLink(_ candidate: LinkPreview.Candidate) {
+    guard candidate.session == linkSession.uuidString, linkPreview.candidates.contains(candidate) else { return }
+    let key = String(decoding: try! JSONEncoder().encode(candidate.key), as: UTF8.self)
+    pickLink("{anchor:node(\(candidate.id)),key:\(key)}")
+  }
+
+  private func pickLink(_ expression: String) {
+    guard mode == .link, !selecting, !locked, ready, request.active else { return }
+    var next = links
+    if next.examples.count >= 2 { next = .init() }
+    next.rule = nil
+    updateLinks(next, pick: expression)
+  }
+
+  func ignoreLinkQueries(_ reviewed: LinkPreview) {
+    guard mode == .link, reviewed.queryKeys.count >= 2, reviewed.queryRule != nil,
+      reviewed.examples == links.examples, reviewed.candidates.first?.session == linkSession.uuidString else { return }
+    updateLinks(links, reviewed: reviewed)
+  }
+
+  private func updateLinks(_ next: LinkSelection, pick: String? = nil, remember: Bool = true,
+                           reviewed: LinkPreview? = nil) {
+    guard !locked, !selecting, ready, request.active else { return }
+    sequence += 1
+    let number = sequence
+    selecting = true
+    operation?.cancel()
+    rejectedLink = nil
+    operation = Task {
+      defer { if number == sequence { selecting = false } }
+      await inspectLinks(next, number, pick: pick, change: true, remember: remember, reviewed: reviewed)
+    }
+  }
+
+  private func inspectLinks(_ next: LinkSelection, _ number: Int, pick: String?, change: Bool,
+                            remember: Bool = true, reviewed: LinkPreview? = nil) async {
+    let hover = overlay.pointer.map { "anchorAt(\($0.x),\($0.y))" } ?? "null"
+    do {
+      let input = String(decoding: try JSONEncoder().encode(next), as: UTF8.self)
+      let action = RegionRules.generator + LinkRule.matcher + RegionRules.linkPicker + """
+        if (document.visibilityState!=='visible') throw Error('Window hidden. Choose Retry.');
+        const result=inspectLinks(\(input),\(pick ?? "null"),\(hover),'\(linkSession.uuidString)');
+        if (\(reviewed != nil) && result.queryRule) {
+          // Read both views in one turn so a page change cannot intervene.
+          const accepted={examples:result.examples,rule:result.queryRule};
+          result.accepted=inspectLinks(accepted,null,\(hover),'\(linkSession.uuidString)');
+        }
+        if (\(rejectedLink ?? 0)) result.watched=[rectangle(node(\(rejectedLink ?? 0)))];
+        return result;
+        """
+      let data = try await inspect(state, action)
+      guard sequence == number, request.active else { return }
+      func decode(_ value: Any) throws -> LinkPreview {
+        try JSONDecoder().decode(LinkPreview.self, from: JSONSerialization.data(withJSONObject: value))
+      }
+      var answer = try decode(data)
+      if let reviewed {
+        guard answer.queryRule == reviewed.queryRule, answer.queryKeys == reviewed.queryKeys,
+          answer.collisionKeys == reviewed.collisionKeys, let accepted = data["accepted"] else {
+          linkPreview = answer
+          overlay.clear()
+          message = "The list changed. Review the destinations and duplicates again."
+          return
+        }
+        answer = try decode(accepted)
+      }
+      if let rule = answer.rule, !answer.matches.allSatisfy(rule.matches) {
+        throw RegionValidationError.invalid("Unsupported destination. Choose another example.")
+      }
+      if change {
+        if let id = answer.rejected { rejectedLink = id }
+        else {
+          // A replacement between hit testing and the native callback must not
+          // silently bind the pick to a new row at the same screen position.
+          if pick != nil {
+            let ids = answer.examples.map(\.id)
+            let check = try await inspect(state, LinkRule.matcher + RegionRules.linkPicker + """
+              return {keys:\(ids).map(id=>{
+                const a=node(id);
+                return selectableLink(a) ? linkDestination(a)?.key : null;
+              })};
+              """)
+            guard sequence == number, request.active else { return }
+            guard check["keys"] as? [String] == answer.examples.map(\.key) else {
+              throw RegionValidationError.invalid("Example moved. Reselect it.")
+            }
+          }
+          if remember { linkHistory.append(links) }
+          links = .init(rule: answer.rule, examples: answer.examples)
+        }
+        message = answer.message
+      }
+      if answer != linkPreview { linkPreview = answer }
+      overlay.watched = answer.watched.compactMap(overlay.rect)
+      overlay.hover = overlay.rect(answer.hover)
+      overlay.needsDisplay = true
+    } catch {
+      guard number == sequence, !(error is CancellationError) else { return }
+      overlay.clear()
+      linkPreview = .init()
+      message = error.localizedDescription
+    }
+  }
+
   private func draft() throws -> PageRecord {
     var draft = request.draft
+    if pickingLinks {
+      draft.linkRule = links.rule
+      return try draft.preview(at: Date())
+    }
     draft.regions = state.rules.empty ? .init() : state.rules
     return try draft.preview(at: Date())
   }
   func preview() {
     guard let browser, !locked, !selecting else { return }
+    if pickingLinks { return }
     operation?.cancel()
     operation = Task {
       do {

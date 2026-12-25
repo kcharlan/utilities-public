@@ -28,6 +28,9 @@ extension PageRecord {
 
   /// Evaluate both policies without applying a check or learning a new destination.
   public func validateRegions(_ a: Capture, _ b: Capture, saved: PageRecord?, cookieLoss: Bool) throws -> Bool {
+    guard mode != .newLinks, options.linkRule == nil else {
+      throw RegionValidationError.invalid("Link verification unavailable.")
+    }
     guard a.status == b.status, (200...299).contains(a.status),
       a.quality == .complete, b.quality == .complete, a.auth.form == false, b.auth.form == false
     else { throw RegionValidationError.invalid("Both loads need a successful response, complete content and no sign-in form.") }
@@ -36,7 +39,7 @@ extension PageRecord {
         throw RegionValidationError.invalid("Region \(index + 1) has no usable text or images. Wait, expand or reselect.")
       }
     }
-    if mode != .any {
+    if mode.isPhrase {
       guard let phrase, !a.textLines.isEmpty, !b.textLines.isEmpty,
         let match = a.match(phrase), match == b.match(phrase)
       else { throw RegionValidationError.invalid("The two loads must agree on the phrase in readable text.") }
