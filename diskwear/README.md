@@ -10,7 +10,7 @@ Probes run as the current user. No network or administrator prompt is involved.
 From the repository root run `make -C diskwear build` and `make -C diskwear test`.
 The suite uses synthetic disk metadata and SMART responses, temporary private homes,
 real SQLite, bounded child processes and debug CLI and app subprocesses.
-The shared temporary-file checker wraps each target. For the signed 0.1.0 pair,
+The shared temporary-file checker wraps each target. For the signed 0.1.1 pair,
 run `make -C diskwear signing-preflight release`. The default signing identity is
 `CodexBar Local`. Set `SIGN_IDENTITY` to the exact existing identity name or full
 40-hex fingerprint if the default is missing or ambiguous. Ad-hoc signing is
@@ -124,6 +124,11 @@ and hotkey bindings as a reference. Choose unused alternatives while the
 original bindings remain active. No workbook is needed to open the app.
 
 ### Command examples
+
+Run `diskwear --help` for a command overview. Use `diskwear config --help` for
+the full key list, `diskwear history --help` for filters and grouping, and
+`diskwear schedule --help` for timing options. Schedule status displays times
+in the schedule's time zone. The JSON output keeps UTC timestamps.
 
 - `diskwear` or `diskwear status [--json]` probes without creating or updating history.
   JSON reports counters as decimal strings. One NVMe data unit represents 512,000 bytes.

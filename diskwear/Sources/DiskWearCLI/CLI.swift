@@ -3,14 +3,42 @@ import Foundation
 
 public enum CLI {
   public static let usage = """
-    Usage: diskwear [status [--json]]
-           diskwear open
-           diskwear capture [--note TEXT]
-    \(reportUsage)
-           diskwear --version | --help
-    Status probes without recording. Capture saves a manual reading.
-    \(maintenanceUsage)
-    \(jobUsage)
+    Disk Wear  •  SSD health and write history
+
+    Usage: diskwear [command] [options]
+
+    Drive
+      status [--json]           Check health without recording (default)
+      open                      Open or focus the app
+      capture [--note TEXT]     Record a reading
+      schedule ACTION           Manage automatic collection
+
+    History and reports
+      history [--last N]        Browse readings or grouped intervals
+      events [--type TYPE]      Show changes, warnings and missed runs
+      wear                      Show wear milestones
+      export csv|html|json      Save a report
+
+    Backups and storage
+      backup                    Create, list, verify or prune backups
+      verify [FILE]             Check the live database or a backup
+      restore FILE              Restore a verified backup
+      compact                   Reclaim unused database space
+      storage                   Show disk usage
+      cleanup                   Review and remove expired files
+
+    Settings and diagnostics
+      config list|get|set       View or change settings
+      doctor [--verbose]        Check device access, backups and scheduling
+      logs [--follow]           Read or follow the log
+      diagnostics export        Save a diagnostic archive
+
+    Examples
+      diskwear open
+      diskwear history --last 7
+      diskwear schedule install --daily --at 23:55
+
+    Use diskwear COMMAND --help for options or diskwear --version for the version.
     """
   public static func collector() -> Collector {
     #if DEBUG
@@ -28,7 +56,6 @@ public enum CLI {
     }
     if [
       ["--help"], ["open", "--help"], ["status", "--help"], ["capture", "--help"],
-      ["history", "--help"],
     ].contains(
       args)
     {
@@ -57,7 +84,7 @@ public enum CLI {
       }
       if let first = args.first, maintenanceNames.contains(first) {
         let code = try maintenance(args)
-        return code == 2 ? error(maintenanceUsage, code: 2) : code
+        return code == 2 ? error(first == "config" ? configUsage : maintenanceUsage, code: 2) : code
       }
       let value: Observation
       if [[], ["status"], ["--json"], ["status", "--json"]].contains(args) {
