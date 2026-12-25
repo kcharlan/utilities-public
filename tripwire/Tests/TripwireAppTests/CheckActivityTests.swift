@@ -52,6 +52,72 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     phrase: nil, intervalSeconds: nil, at: date)
 }
 
+@MainActor @Test func visibilityRetryKeepsChangeAndFailureAboveTheSavedSchedule() async throws {
+  try await withStore { _, store in
+    var page = try add(store, "Synthetic")
+    let model = try PagesModel(store: store, kick: {}, now: { start })
+    let activity = model.activity
+    let retry = start.addingTimeInterval(300)
+    activity.backoff.deferCheck(page.id, reason: .obscured, until: retry)
+    page.openChange = .init(id: 1, detectedAt: start, updatedAt: start, difference: .init())
+    page.consecutiveFailures = 2
+    page.failureKind = .timeout
+    page.pendingSince = start.addingTimeInterval(-120)
+    model.pages = [page]
+    let overview = OverviewView(model: model, now: start)
+    #expect(overview.changePages == [page])
+    #expect(overview.warningPages.isEmpty)
+    let label = ActivityCopy.accessibilityLabel(for: page, activity: activity, now: start)
+    #expect(label.contains("timed out"))
+    #expect(label.contains("Check interrupted"))
+    #expect(!label.contains("Confirming now"))
+    let detail = PageDetailView(model: model, page: page, now: start)
+    #expect(detail.nextCheck.contains(retry.formatted(date: .omitted, time: .shortened)))
+    #expect(label.contains(detail.nextCheck))
+    #expect(!detail.nextCheck.contains("Due now"))
+    model.checksPaused = true
+    #expect(detail.nextCheck == "After the screen is back on")
+    model.sessionPaused = true
+    #expect(detail.nextCheck == "Paused for sign-in")
+    model.sessionPaused = false
+    model.checksPaused = false
+    activity.checkStage(.loading, page: page)
+    #expect(detail.nextCheck == "Checking now")
+    #expect(activity.interruption(for: page, now: start) == nil)
+    activity.checkEnded(page: page)
+    #expect(activity.interruption(for: page, now: retry) == nil)
+    page.paused = true
+    #expect(activity.interruption(for: page, now: start) == nil)
+    #expect(PageDetailView(model: model, page: page, now: start).nextCheck == "Paused")
+  }
+}
+
+@MainActor @Test func internalErrorBackoffSurvivesActionsAndFailedWritesKeepVisibilityDelay() async throws {
+  try await withStore { paths, store in
+    let page = try add(store, "Synthetic")
+    let reader = try Store.open(paths.database, mode: .readOnly)
+    let failed = try PagesModel(store: reader, kick: {}, now: { start })
+    let backoff = failed.activity.backoff
+    let retry = start.addingTimeInterval(300)
+    backoff.deferCheck(page.id, reason: .obscured, until: retry)
+    failed.check(page.id)
+    failed.checkAll()
+    failed.startFresh(page.id)
+    #expect(failed.error != nil)
+    #expect(backoff.delay(for: page.id, at: start)?.reason == .obscured)
+    let model = try PagesModel(store: store, kick: {}, now: { start }, backoff: backoff)
+    backoff.deferCheck(page.id, reason: .internalError, until: retry)
+    model.check(page.id)
+    model.checkAll()
+    model.startFresh(page.id)
+    #expect(model.error == nil)
+    #expect(model.activity.interruption(for: page, now: start) == nil)
+    #expect(backoff.delay(for: page.id, at: start)?.until == retry)
+    #expect(backoff.excluding(at: start) == [page.id])
+    #expect(backoff.excluding(at: retry).isEmpty)
+  }
+}
+
 // MARK: Runner seam
 
 @MainActor @Test func runnerReportsStagesInOrder() async throws {
@@ -70,7 +136,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
         store: store, loader: Loader(results), effects: recorder, now: { start },
         reportFailure: { _ in Issue.record("Unexpected store error") })
       runner.activity = recorder
-      #expect(await runner.check(page))
+      #expect(await runner.check(page) == nil)
       #expect(recorder.events == expected)
     }
   }
@@ -92,7 +158,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
       store: store, loader: loader, effects: activity, now: { start },
       reportFailure: { _ in Issue.record("Unexpected store error") })
     runner.activity = activity
-    #expect(await runner.check(first))
+    #expect(await runner.check(first) == nil)
     #expect(seen.map(\.stage) == [.loading, .loading])
     #expect(seen.allSatisfy { $0.pageID == first.id && $0.name == "First" })
     #expect(queues.allSatisfy { $0.0 == 2 && $0.1 == second.id })
@@ -114,7 +180,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
       store: reader, loader: loader, effects: activity, now: { start },
       reportFailure: { _ in failures += 1 })
     runner.activity = activity
-    #expect(await !runner.check(page))
+    #expect(await runner.check(page) == .internalError)
     #expect(failures == 1)
     #expect(during?.stage == .loading)
     #expect(activity.checks.isEmpty)
@@ -132,7 +198,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
       store: store, loader: loader, effects: activity, now: { start },
       reportFailure: { _ in Issue.record("Unexpected store error") })
     runner.activity = activity
-    #expect(await runner.check(page))
+    #expect(await runner.check(page) == nil)
     #expect(try store.page(page.id)?.baseline == nil)
     #expect(activity.checks.isEmpty)
     #expect(activity.lastFinished == nil)
@@ -278,7 +344,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
 }
 
 @Test func versionTextReadsTripwiresBundleAndFallsBackToTheRelease() throws {
-  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.12 (13)")
+  #expect(AppVersion.text(bundle: .main) == "Tripwire 0.1.13 (14)")
   #expect(AppVersion.text(bundle: .main) == "Tripwire \(TripwireRelease.version) (\(TripwireRelease.build))")
   try withScratchDirectory { directory in
     func bundle(_ name: String, identifier: String) throws -> Bundle {
@@ -295,7 +361,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     let tripwire = try bundle("Synthetic", identifier: TripwireRelease.bundleIdentifier)
     let other = try bundle("Other", identifier: "com.example.other")
     #expect(AppVersion.text(bundle: tripwire) == "Tripwire 9.8.7 (65)")
-    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.12 (13)")
+    #expect(AppVersion.text(bundle: other) == "Tripwire 0.1.13 (14)")
   }
 }
 
@@ -379,12 +445,12 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     var entered = false
     var finish: CheckedContinuation<Void, Never>?
     let scheduler = CheckScheduler(store: store, runner: runner, now: { start }, reportFailure: { _ in }, check: { page in
-      if page.id == blocked.id { return false }
+      if page.id == blocked.id { return .internalError }
       entered = true
       await withCheckedContinuation { finish = $0 }
-      return true
+      return nil
     }, limit: { 1 })
-    let activity = CheckActivity(store: store, now: { start }, excluded: { scheduler.effectiveBackoff(at: $0) })
+    let activity = CheckActivity(store: store, now: { start }, backoff: scheduler.backoff)
     scheduler.start()
     for _ in 0..<1000 where !entered { await Task.yield() }
     #expect(entered)
@@ -395,7 +461,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     activity.refreshQueue()
     #expect(activity.queued == 2)
     #expect(activity.nextPageID == second.id)
-    #expect(scheduler.effectiveBackoff(at: start.addingTimeInterval(300)).isEmpty)
+    #expect(scheduler.backoff.excluding(at: start.addingTimeInterval(300)).isEmpty)
     scheduler.stop()
     finish?.resume()
     await scheduler.stopAndDrain()
@@ -443,7 +509,7 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
       let capture = Capture.make(status: 200, finalURL: page.url.absoluteString,
         documents: [text], rawImages: [], policy: .init(), reason: text.isEmpty ? "incomplete" : nil)
       loader.results = [.loaded(capture), .loaded(capture)]
-      #expect(await runner.check(page))
+      #expect(await runner.check(page) == nil)
       page = try #require(try store.page(page.id))
       #expect(activity.checks.isEmpty && activity.lastFinished?.result == result)
     }

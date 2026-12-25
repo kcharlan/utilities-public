@@ -66,9 +66,9 @@ import TripwireCore
     }
   }
   var clearSignIn: (() async throws -> Void)?
-  init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) throws {
+  init(store: Store, kick: @escaping () -> Void, openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }, now: @escaping () -> Date = Date.init, login: LoginItem? = nil, setBadge: @escaping (String?) -> Void = { _ in }, backoff: CheckBackoff = CheckBackoff()) throws {
     self.store = store; self.kick = kick; self.openURL = openURL; self.now = now; self.login = login; self.setBadge = setBadge
-    activity = CheckActivity(store: store, now: now, excluded: excluded)
+    activity = CheckActivity(store: store, now: now, backoff: backoff)
     do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
     do { nextWake = try store.nextCheckDate() } catch { self.error = error.localizedDescription }
   }
@@ -94,7 +94,13 @@ import TripwireCore
     let before = pageIDs.compactMap { try? store.page($0) }
     do { try action() } catch { self.error = error.localizedDescription; return false }
     for page in before {
-      do { recordChanged?(page, try store.page(page.id)) } catch { self.error = error.localizedDescription }
+      do {
+        let updated = try store.page(page.id)
+        if page.options.effectiveRegions != updated?.options.effectiveRegions {
+          activity.backoff.retryIfObscured(page.id)
+        }
+        recordChanged?(page, updated)
+      } catch { self.error = error.localizedDescription }
     }
     if schedule { kick() }
     do { try updateBadge(); try reload() } catch { self.error = error.localizedDescription }
@@ -121,8 +127,24 @@ import TripwireCore
     perform(pageIDs: [id]) { try store.deletePage(pageID: id); if selection == id { selection = nil } }
   }
   func pause(_ page: PageRecord) { perform { try store.setPaused(!page.paused, pageID: page.id, at: now()) } }
-  func check(_ id: Int64) { perform { try store.requestCheck(pageID: id, at: now()) } }
-  func checkAll() { perform { try store.requestCheckAll(at: now()) } }
+  func check(_ id: Int64) {
+    perform {
+      try store.requestCheck(pageID: id, at: now())
+      activity.backoff.retryIfObscured(id)
+    }
+  }
+  func checkAll() {
+    perform {
+      try store.requestCheckAll(at: now())
+      for page in pages where !page.paused { activity.backoff.retryIfObscured(page.id) }
+    }
+  }
+  func startFresh(_ id: Int64) {
+    perform(pageIDs: [id]) {
+      try store.resetBaseline(pageID: id, at: now())
+      activity.backoff.retryIfObscured(id)
+    }
+  }
   func seen(_ page: PageRecord) {
     resolve(page, using: store.markSeen)
   }

@@ -1,0 +1,131 @@
+import AppKit
+import Foundation
+import Testing
+import TripwireCore
+
+@testable import Tripwire
+
+@MainActor private final class VisibilityLoader: PageLoading {
+  var calls: [URL: Int] = [:]
+  var hidden = true
+  func load(_ url: URL, policy: CapturePolicy) async -> LoadResult {
+    calls[url, default: 0] += 1
+    if hidden { return .obscured }
+    return .loaded(.make(status: 200, finalURL: url.absoluteString, rawText: "Synthetic", rawImages: []))
+  }
+}
+
+@MainActor @Test func hiddenCaptureExpiresOnceAndIgnoresObsoleteResults() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-expiry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let start = Date(timeIntervalSince1970: 1000)
+  var now = start
+  let url = try #require(URL(string: "https://example.invalid/synthetic"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .any, phrase: nil,
+                               intervalSeconds: nil, at: now)
+  try store.requestCheck(pageID: page.id, at: now)
+  let capture = LoadResult.loaded(.make(status: 200, finalURL: url.absoluteString,
+                                        rawText: "Synthetic", rawImages: []))
+  let loader = ScriptedLoader([.obscured, .obscured, .obscured, capture, capture, capture])
+  loader.onLoad = {
+    if loader.calls == 1 {
+      do { try store.resetBaseline(pageID: page.id, at: now) }
+      catch { Issue.record("\(error)") }
+    }
+  }
+  defer { loader.onLoad = nil }
+  let effects = Effects()
+  let runner = CheckRunner(store: store, loader: loader, effects: effects, now: { now },
+                           reportFailure: { Issue.record("\($0)") })
+  var waits = 0
+  var scheduler: CheckScheduler!
+  scheduler = CheckScheduler(store: store, runner: runner, now: { now },
+    reportFailure: { Issue.record("\($0)") }, wait: { date in
+      waits += 1
+      if waits == 1 {
+        #expect(loader.calls == 4)
+        #expect(effects.decisions.isEmpty)
+        #expect(date == start.addingTimeInterval(300))
+        now = start.addingTimeInterval(300)
+      } else { scheduler.stop() }
+    })
+  scheduler.start()
+  for _ in 0..<2000 where waits < 2 { await Task.yield() }
+  await scheduler.stopAndDrain()
+  scheduler = nil
+  #expect(waits == 2)
+  #expect(loader.calls == 6)
+  #expect(effects.decisions.count == 1)
+  #expect(try store.page(page.id)?.lastCheckAt == now)
+}
+
+@MainActor @Test func hiddenCaptureRetriesThroughAppActions() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-retry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let loader = VisibilityLoader()
+  let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { loader },
+    eventSources: [], secondLoadDelay: .zero, beginActivity: { NSObject() }, endActivity: { _ in },
+    quit: {}, reportFailure: { Issue.record("\($0)") })
+  let event = Notification(name: .init("synthetic"))
+  delegate.applicationDidFinishLaunching(event)
+  defer { delegate.applicationWillTerminate(event) }
+  let scheduler = try #require(delegate.scheduler)
+  let model = try #require(delegate.model)
+  func add(_ name: String, options: WatchOptions = .init()) throws -> PageRecord {
+    try model.store.addPage(name: name, url: #require(URL(string: "https://example.invalid/\(name)")),
+      mode: .any, phrase: nil, intervalSeconds: nil, options: options, at: Date())
+  }
+  let rules = RegionRules(scope: .selectedRegions, watches: [.init(selector: "#synthetic")])
+  let first = try add("First", options: #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil, regions: rules)))
+  let second = try add("Second")
+  let paused = try add("Paused")
+  try model.store.setPaused(true, pageID: paused.id, at: Date())
+  try model.reload()
+
+  // Wait for the scheduler to park again, even if a broken action starts no loads.
+  var idle = false
+  scheduler.waitArmed = { if scheduler.checking.isEmpty { idle = true } }
+  defer { scheduler.waitArmed = nil }
+  func run(_ action: () -> Void, firstLoads: Int, secondLoads: Int) async {
+    idle = false
+    action()
+    for _ in 0..<2000 where !idle { await Task.yield() }
+    #expect(idle)
+    #expect(loader.calls[first.url] == firstLoads)
+    #expect(loader.calls[second.url] == secondLoads)
+    #expect(loader.calls[paused.url] == nil)
+  }
+  await run(scheduler.kick, firstLoads: 2, secondLoads: 2)
+  let interrupted = try #require(model.activity.interruption(for: first, now: Date()))
+  #expect(interrupted.contains("Check interrupted"))
+  #expect(interrupted.contains("capture window was hidden"))
+  let overview = OverviewView(model: model, now: Date())
+  #expect(overview.warningPages.map(\.id) == [first.id, second.id])
+  #expect(overview.noChangeHeadline == "No confirmed changes")
+  #expect(overview.quietPages.map(\.id) == [paused.id])
+  await run({ model.check(first.id) }, firstLoads: 4, secondLoads: 2)
+  await run(scheduler.kick, firstLoads: 4, secondLoads: 2)
+  await run(model.checkAll, firstLoads: 6, secondLoads: 4)
+  let editor = PageEditorView(model: model, page: first)
+  var draft = PageDraft(name: "Renamed", address: first.url.absoluteString, mode: .any,
+                        phrase: "", interval: nil, regions: rules)
+  await run({ #expect(editor.commit(draft)) }, firstLoads: 6, secondLoads: 4)
+  draft.regions = .init()
+  // A stale editor cannot release the delay.
+  #expect(!editor.commit(draft))
+  await run(scheduler.kick, firstLoads: 6, secondLoads: 4)
+  let renamed = try #require(try model.store.page(first.id))
+  await run({ #expect(PageEditorView(model: model, page: renamed).commit(draft)) },
+            firstLoads: 8, secondLoads: 4)
+  await run({ model.startFresh(second.id) }, firstLoads: 8, secondLoads: 6)
+  loader.hidden = false
+  await run(model.checkAll, firstLoads: 10, secondLoads: 8)
+  #expect(model.activity.interruption(for: first, now: Date()) == nil)
+  #expect(OverviewView(model: model, now: Date()).warningPages.isEmpty)
+  #expect(try model.store.page(first.id)?.baseline != nil)
+  #expect(try model.store.page(second.id)?.baseline != nil)
+  await scheduler.stopAndDrain()
+}

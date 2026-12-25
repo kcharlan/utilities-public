@@ -6,7 +6,7 @@ import TripwireCore
 @main struct Snapshots {
   static let deliveryScenes = ["preview", "learned", "suspended", "stopped"]
   static let narrowScenes = ["overview-narrow", "changed-narrow", "auth-narrow", "auth-warning"]
-  static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "region-editor", "region-preview", "region-toolbar", "settings", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
+  static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "region-editor", "region-preview", "region-toolbar", "settings", "interrupted", "interrupted-detail", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
   @MainActor static func main() throws {
     umask(0o077)
     _ = NSApplication.shared
@@ -48,6 +48,20 @@ import TripwireCore
         if scene == "quiet" {
           for page in model.pages where page.name != "Text" { try model.store.deletePage(pageID: page.id) }
           try model.reload()
+        }
+        if scene.hasPrefix("interrupted") {
+          let retry = Date().addingTimeInterval(300)
+          model.pages = model.pages.filter { ["Synthetic change", "Text"].contains($0.name) }
+          for page in model.pages {
+            model.activity.backoff.deferCheck(page.id, reason: .obscured, until: retry)
+          }
+          model.nextWake = retry
+          if scene == "interrupted-detail" { model.selection = changedPage.id }
+          let overview = OverviewView(model: model, now: Date())
+          guard overview.warningPages.map(\.name) == ["Text"], overview.changePages == [changedPage],
+            model.activity.interruption(for: changedPage, now: Date()) != nil else {
+            fatalError("Interrupted scenes must retain the open change and show the other page's warning")
+          }
         }
         if scene.hasPrefix("checking") {
           // Fewer cards so the checked and confirming rows fit above the fold.

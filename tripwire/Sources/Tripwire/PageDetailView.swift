@@ -44,6 +44,11 @@ struct PageDetailView: View {
   let model: PagesModel
   let page: PageRecord
   let now: Date
+  var nextCheck: String {
+    if model.sessionPaused { return "Paused for sign-in" }
+    return ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id),
+      screenPaused: model.checksPaused, retryAt: model.activity.backoff.delay(for: page.id, at: now)?.until)
+  }
   @State private var deleting: PageDeletion?
   @State var showIgnored = false
   @State private var draft: SimilarLinesDraft?
@@ -77,10 +82,10 @@ struct PageDetailView: View {
         GridRow { Text("Alert me when").foregroundStyle(Theme.dim); Text(modeDescription) }
         if let regionDescription { GridRow { Text("Region").foregroundStyle(Theme.dim); Text(regionDescription).textSelection(.enabled) } }
         GridRow { Text("Check").foregroundStyle(Theme.dim); Text(intervalDescription) }
-        GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(model.sessionPaused ? "Paused for sign-in" : ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id), screenPaused: model.checksPaused)) }
+        GridRow { Text("Next check").foregroundStyle(Theme.dim); Text(nextCheck) }
       }
       Button("Open in Tripwire's browser") { Task { await model.openBrowser?(page) } }.disabled(model.clearing || model.sessionBusy)
-      Button("Start fresh from the page as it is now") { model.perform(pageIDs: [page.id]) { try model.store.resetBaseline(pageID: page.id, at: Date()) } }
+      Button("Start fresh from the page as it is now") { model.startFresh(page.id) }
       DisclosureGroup("Ignored lines (\(noise.count + page.lineRules.manual.count + (page.lineRules.delivery?.filtering == true ? 1 : 0)))", isExpanded: $showIgnored) {
         if page.mode == .any { DeliveryControls(model: model, page: page) }
         if let undoMessage { Text(undoMessage).foregroundStyle(.secondary) }

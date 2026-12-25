@@ -54,7 +54,7 @@ import TripwireCore
         if Task.isCancelled { cancelled.append(page.id) }
         active -= 1
         try? store.setPaused(true, pageID: page.id, at: time)
-        return true
+        return nil
       }, resumeDelay: resumeDelay, limit: limit, memoryLevel: memory, memoryRecheck: recheck)
   }
   func release(_ id: Int64) { gates.removeValue(forKey: id)?.resume() }
@@ -166,7 +166,7 @@ import TripwireCore
   }, check: { page in
     starts.append(page.id)
     if !open { await withCheckedContinuation { gates[page.id] = $0 } }
-    return true
+    return nil
   }, limit: { 2 })
   scheduler.start()
   for _ in 0..<2000 where starts.count < 2 { await Task.yield() }

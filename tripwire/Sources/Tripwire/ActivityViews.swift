@@ -110,6 +110,11 @@ struct PageStatusText: View {
           Text(ActivityCopy.checkingSentence(stage))
         }.accessibilityElement(children: .combine)
         Text(ActivityCopy.lastResult(status)).font(.caption).foregroundStyle(Theme.dim)
+      } else if let interruption = model.activity.interruption(for: page, now: now) {
+        Text(interruption).foregroundStyle(Theme.warning)
+        if page.lastCheckAt != nil {
+          Text(ActivityCopy.lastResult(status)).font(.caption).foregroundStyle(Theme.dim)
+        }
       } else if let confirming = ActivityCopy.confirming(page, now: now) {
         Text(confirming).foregroundStyle(Theme.warning)
       } else {

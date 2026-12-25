@@ -37,7 +37,7 @@ import TripwireCore
     check: { page in
       calls.append(page.id)
       if page.id == second.id { try? store.setPaused(true, pageID: page.id, at: time) }
-      return page.id != first.id
+      return page.id == first.id ? .internalError : nil
     })
   scheduler.start()
   for _ in 0..<100 where waits.isEmpty { await Task.yield() }
@@ -151,7 +151,7 @@ import TripwireCore
         try? store.setPaused(true, pageID: page.id, at: time)
       }
       active -= 1
-      return true
+      return nil
     })
   scheduler.start()
   for _ in 0..<100 where calls < 1 { await Task.yield() }
@@ -190,7 +190,7 @@ import TripwireCore
     check: { _ in
       calls.append(time)
       if calls.count == 2 { try? store.setPaused(true, pageID: page.id, at: time) }
-      return calls.count > 1
+      return calls.count == 1 ? .internalError : nil
     })
   scheduler.start()
   for _ in 0..<100 where waits < 2 { await Task.yield() }
@@ -312,7 +312,7 @@ import TripwireCore
   let scheduler = CheckScheduler(store: store, runner: runner, now: { now }, reportFailure: { _ in }, check: { _ in
     started = true
     await withCheckedContinuation { finish = $0 }
-    return true
+    return nil
   })
   scheduler.start()
   for _ in 0..<1000 where !started { await Task.yield() }
@@ -342,7 +342,7 @@ import TripwireCore
     calls += 1
     if calls == 1 { await withCheckedContinuation { finish = $0 } }
     else { try? store.setPaused(true, pageID: page.id, at: now) }
-    return true
+    return nil
   })
   var closed = false
   var cleared = false
@@ -376,7 +376,7 @@ import TripwireCore
   let scheduler = CheckScheduler(store: store, runner: runner, now: { now }, reportFailure: { _ in }, check: { candidate in
     checked = candidate.id == page.id
     try? store.setPaused(true, pageID: candidate.id, at: now)
-    return true
+    return nil
   })
   let cleaner = SignInCleaner(scheduler: scheduler, closeWindows: { steps.append("closed") }, clearData: { steps.append("cleared") }, preflight: {
     steps.append("requested")
@@ -416,7 +416,7 @@ import TripwireCore
   }
   func scheduler(
     resumeDelay: Duration = .zero, due: @escaping CheckScheduler.DueQuery,
-    check: @escaping (PageRecord) async -> Bool
+    check: @escaping (PageRecord) async -> CheckDeferral?
   ) -> CheckScheduler {
     let time = time
     let runner = CheckRunner(
@@ -450,7 +450,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   var calls = 0
   let scheduler = fixture.scheduler(due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
     calls += 1
-    return true
+    return nil
   }
   defer { fixture.finish(scheduler) }
   scheduler.setAvailable(false)
@@ -478,7 +478,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
       try? await Task.sleep(for: .seconds(60))
       sawCancellation = Task.isCancelled
     }
-    return true
+    return nil
   }
   defer { fixture.finish(scheduler) }
   scheduler.start()
@@ -501,7 +501,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   var calls = 0
   let scheduler = fixture.scheduler(resumeDelay: .milliseconds(100), due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
     calls += 1
-    return true
+    return nil
   }
   defer { fixture.finish(scheduler) }
   scheduler.setAvailable(false)
@@ -523,7 +523,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   let scheduler = fixture.scheduler(due: { _, _ in calls < 2 ? fixture.page : nil }) { _ in
     calls += 1
     if calls == 1 { await withCheckedContinuation { release = $0 } }
-    return true
+    return nil
   }
   defer { fixture.finish(scheduler) }
   scheduler.start()
@@ -554,7 +554,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   var calls = 0
   let scheduler = fixture.scheduler(due: { _, _ in calls == 0 ? fixture.page : nil }) { _ in
     calls += 1
-    return true
+    return nil
   }
   defer { fixture.finish(scheduler) }
   scheduler.setAvailable(false)
@@ -582,7 +582,7 @@ private func settle() async { for _ in 0..<50 { await Task.yield() } }
   let scheduler = CheckScheduler(store: store, runner: runner, now: { t }, reportFailure: { _ in Issue.record("Scheduler failure") }, check: { page in
     seen.append(page.id)
     try? store.setPaused(true, pageID: page.id, at: t)
-    return true
+    return nil
   })
   scheduler.start()
   for _ in 0..<1000 where seen.count < 2 { await Task.yield() }

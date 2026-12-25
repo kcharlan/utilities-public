@@ -131,11 +131,18 @@ struct OverviewView: View {
   let model: PagesModel
   let now: Date
   var noChangeHeadline: String {
-    model.pages.contains(where: { Copy.authWarning($0) != nil }) ? "No confirmed changes" : "Nothing has changed"
+    model.pages.contains(where: { Copy.authWarning($0) != nil || interrupted($0) }) ? "No confirmed changes" : "Nothing has changed"
   }
-  var changePages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .change } }
-  var warningPages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .warning } }
-  var quietPages: [PageRecord] { model.pages.filter { PagePresentation($0).overviewKind == .quiet } }
+  private func interrupted(_ page: PageRecord) -> Bool {
+    model.activity.visibilityRetry(for: page, now: now) != nil
+  }
+  private func kind(_ page: PageRecord) -> PagePresentation.OverviewKind {
+    if page.openChange == nil && interrupted(page) { return .warning }
+    return PagePresentation(page).overviewKind
+  }
+  var changePages: [PageRecord] { model.pages.filter { kind($0) == .change } }
+  var warningPages: [PageRecord] { model.pages.filter { kind($0) == .warning } }
+  var quietPages: [PageRecord] { model.pages.filter { kind($0) == .quiet } }
   var body: some View {
     let changed = changePages
     let warnings = warningPages
@@ -150,7 +157,7 @@ struct OverviewView: View {
         VStack(alignment: .leading, spacing: 10) {
           HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
           Text(page.url.host() ?? "").foregroundStyle(Theme.dim)
-          if model.activity.isChecking(page.id) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
+          if model.activity.isChecking(page.id) || interrupted(page) { PageStatusText(model: model, page: page, relativeTime: relative(page.openChange?.detectedAt), now: now) }
           AuthWarning(model: model, page: page)
           if let change = page.openChange { DifferenceList(difference: change.difference, limit: 8) }
           if let failure = Copy.failureDetail(for: page) { Label(failure, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning) }
@@ -165,7 +172,7 @@ struct OverviewView: View {
         VStack(alignment: .leading, spacing: 10) {
           HStack { Text(page.name).font(.headline); Spacer(); StatusMark(page: page) }
           AuthWarning(model: model, page: page)
-          if page.consecutiveFailures > 0 || model.activity.isChecking(page.id) {
+          if page.consecutiveFailures > 0 || model.activity.isChecking(page.id) || interrupted(page) {
             PageStatusText(model: model, page: page, relativeTime: relative(page.lastCheckAt), now: now,
                            idleText: Copy.failureDetail(for: page)).foregroundStyle(Theme.warning)
           }

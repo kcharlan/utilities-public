@@ -28,19 +28,21 @@ enum CheckStage: Equatable, Sendable { case loading, comparing }
   private(set) var queued = 0
   private(set) var nextPageID: Int64?
   private(set) var lastFinished: Finished?
+  let backoff: CheckBackoff
   private let queue: Queue
   private let now: () -> Date
-  init(queue: @escaping Queue, now: @escaping () -> Date = Date.init) {
+  init(queue: @escaping Queue, now: @escaping () -> Date = Date.init, backoff: CheckBackoff = CheckBackoff()) {
+    self.backoff = backoff
     self.queue = queue
     self.now = now
   }
-  convenience init(store: Store, now: @escaping () -> Date = Date.init, excluded: @escaping (Date) -> Set<Int64> = { _ in [] }) {
+  convenience init(store: Store, now: @escaping () -> Date = Date.init, backoff: CheckBackoff = CheckBackoff()) {
     self.init(
       queue: { ids, date in
-        let exclusions = excluded(date).union(ids)
+        let exclusions = backoff.excluding(at: date).union(ids)
         let due = try store.dueOrder(at: date, excluding: exclusions)
         return (due.count, try due.first ?? store.nextFuturePageID(at: date, excluding: exclusions))
-      }, now: now)
+      }, now: now, backoff: backoff)
   }
   func checkStage(_ stage: CheckStage, page: PageRecord) {
     let current = Current(pageID: page.id, name: page.name, stage: stage)
@@ -60,6 +62,17 @@ enum CheckStage: Equatable, Sendable { case loading, comparing }
   }
   func checkFinished(before: PageRecord, after: PageRecord, decision: CheckDecision) {
     lastFinished = Finished(name: after.name, result: Copy.checkResult(decision.outcome), at: now())
+  }
+  func visibilityRetry(for page: PageRecord, now: Date) -> Date? {
+    guard !page.paused, !isChecking(page.id),
+      let delay = backoff.delay(for: page.id, at: now), delay.reason == .obscured else { return nil }
+    return delay.until
+  }
+  func interruption(for page: PageRecord, now: Date) -> String? {
+    guard let date = visibilityRetry(for: page, now: now) else { return nil }
+    let retry = ActivityCopy.nextCheck(page: page, now: now, checking: false, screenPaused: false,
+                                      retryAt: date)
+    return "Check interrupted. The capture window was hidden. Retry at \(retry)."
   }
   func isChecking(_ pageID: Int64) -> Bool { checks.contains { $0.pageID == pageID } }
   func stage(for pageID: Int64) -> CheckStage? { checks.first { $0.pageID == pageID }?.stage }
@@ -105,11 +118,12 @@ enum ActivityCopy {
     }
   }
   static let pausedLine = "Paused while the screen is off or locked"
-  static func nextCheck(page: PageRecord, now: Date, checking: Bool, screenPaused: Bool, calendar: Calendar = .current) -> String {
+  static func nextCheck(page: PageRecord, now: Date, checking: Bool, screenPaused: Bool, retryAt: Date? = nil, calendar: Calendar = .current) -> String {
     if page.paused { return "Paused" }
     if checking { return "Checking now" }
     if screenPaused { return "After the screen is back on" }
-    guard let date = page.nextCheckAt else { return "Not scheduled" }
+    guard let scheduled = page.nextCheckAt else { return "Not scheduled" }
+    let date = max(scheduled, retryAt ?? scheduled)
     if date <= now { return "Due now" }
     var style: Date.FormatStyle = calendar.isDate(date, inSameDayAs: now)
       ? Date.FormatStyle(date: .omitted, time: .shortened)
@@ -153,6 +167,7 @@ enum ActivityCopy {
     if let stage = activity.stage(for: page.id) {
       return "\(base), \(checkingSentence(stage))"
     }
+    if let interruption = activity.interruption(for: page, now: now) { return "\(base), \(interruption)" }
     if let confirming = confirming(page, now: now) { return "\(base), \(confirming)" }
     return base
   }
