@@ -17,7 +17,7 @@ struct Summary: Codable, Equatable, Sendable {
   var stamp: String { "\(generation)/\(revision)" }
   var description: String {
     "schema \(schema), generation \(generation), revision \(revision), series [\(series.joined(separator:", "))], active \(active ?? "none"), last reading \(lastReading ?? "none"), last interval \(lastInterval ?? "none"), "
-      + counts.keys.sorted().map { "\($0) \(counts[$0] ?? 0)" }.joined(separator: ", ")
+      + counts.keys.sorted().map { "\($0) \((counts[$0] ?? 0).groupedNumber)" }.joined(separator: ", ")
   }
   func sameHistory(_ other: Summary) -> Bool {
     revision == other.revision && counts == other.counts && active == other.active

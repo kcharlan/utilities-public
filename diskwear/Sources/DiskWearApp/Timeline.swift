@@ -377,7 +377,7 @@ struct Events: View {
     let matches = filter == nil && search.isEmpty ? source : source.filter {
       (filter == nil || $0.category == filter)
         && (search.isEmpty
-          || ($0.evidence + " " + $0.dateText + " " + ($0.series ?? ""))
+          || ($0.evidence + " " + $0.explanation + " " + $0.dateText + " " + ($0.series ?? ""))
             .localizedCaseInsensitiveContains(search))
     }
     let events = matches.reversed()
@@ -401,7 +401,7 @@ struct Events: View {
     }
     if let report = model.eventReport {
       Text(
-        "\(report.query.from ?? "Beginning") through \(report.query.until ?? "latest") · \(report.zone) · \(events.count) events"
+        "\(report.query.from ?? "Beginning") through \(report.query.until ?? "latest") · \(report.zone) · \(events.count.groupedNumber) events"
       )
     }
     if events.isEmpty { Text("No matching events. Widen the range or clear the filter.") }

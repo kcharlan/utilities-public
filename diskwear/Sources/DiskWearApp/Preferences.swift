@@ -74,7 +74,7 @@ struct Preferences: View {
     if let pending = model.pending, ignored != pending {
       Text("Review \(pending.cause) change").font(.headline)
       Text(
-        "Drive fingerprint \(pending.fingerprint)\n\(Date(timeIntervalSince1970:pending.instant).formatted()) · \(pending.written) write units"
+        "Drive fingerprint \(pending.fingerprint)\n\(Date(timeIntervalSince1970:pending.instant).formatted()) · \(pending.written.groupedNumber) write units"
       )
       .textSelection(.enabled)
       if pending.linkableSeries != nil {
@@ -175,7 +175,7 @@ struct Preferences: View {
     HStack {
       Button("Run doctor") {
         model.perform {
-          $0.doctor(verbose: true).sorted { $0.key < $1.key }.map { $0.key + " · " + $0.value }
+          $0.doctor(verbose: true).sorted { $0.key < $1.key }.map { $0.key + " · " + $0.value.groupedNumber }
             .joined(separator: "\n")
         }
       }

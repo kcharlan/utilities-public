@@ -92,7 +92,7 @@ extension CLI {
         text: ([report.zone]
           + events.map {
             let date = $0.dateLabel ?? Date(timeIntervalSince1970: $0.instant ?? 0).ISO8601Format()
-            return "\(date) \($0.series ?? "host") \($0.category.rawValue) \($0.evidence)"
+            return "\(date) \($0.series ?? "host") \($0.category.rawValue) \($0.explanation)"
           }).joined(separator: "\n"))
     } else {
       try render(

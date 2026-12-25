@@ -157,7 +157,7 @@ struct CaptureView: View {
 @MainActor func reveal(_ url: URL) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
 
 func amount(_ n: Double?) -> String {
-  n?.formatted(.number.precision(.fractionLength(0...3))) ?? "Unknown"
+  n?.formatted(.number.locale(Locale(identifier: "en_US")).precision(.fractionLength(0...3))) ?? "Unknown"
 }
 
 struct Overview: View {
@@ -224,7 +224,7 @@ struct Overview: View {
       }
       if let failure = model.failure {
         Text(
-          "Manual capture failed \(Date(timeIntervalSince1970:failure.instant).formatted()) · \(failure.explanation) · Attempts \(failure.count)"
+          "Manual capture failed \(Date(timeIntervalSince1970:failure.instant).formatted()) · \(failure.explanation) · Attempts \(failure.count.groupedNumber)"
         )
       }
       if model.pending != nil {

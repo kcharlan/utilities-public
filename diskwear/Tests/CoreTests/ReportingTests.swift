@@ -92,7 +92,14 @@ import Testing
       ]
       let groups = try build(rows, query, zone)
       let group = try #require(groups.first)
-      #expect(group.coverage.contains("partial"))
+      // The first hour used to be discarded. The crossing span now covers it
+      // with the remaining four units after five were assigned before midnight.
+      #expect(group.coverage == ["estimated live"])
+      #expect(group.estimatedLive?.units == "4" && group.displayDelta == "94")
+      #expect(group.estimatedLive?.days == 1.0 / 24)
+      let partial = try build([reading(2, a + 3600, nil, 10), rows[2]], query, zone)
+      #expect(partial.first?.coverage.contains("partial") == true)
+      #expect(partial.first?.estimatedLive == nil && partial.first?.displayDelta == "90")
       #expect(group.measured?.units == "90")
       #expect(group.observedGBPerDay == UInt128(99).gb / (Double(hours + 1) / 24))
       #expect(group.spans.map(\.deltaUnits) == ["9", "90"])
@@ -106,6 +113,100 @@ import Testing
         }.reduce(0, +)
         #expect(attributed + crossing == 119)
       }
+    }
+  }
+
+  @Test func nightlyCapturesReconcileAtEveryCalendarBoundary() throws {
+    // A Sunday night followed by Monday, New Year's Day. Rates vary each night.
+    let start = try Date("2000-12-30T23:55:00Z", strategy: .iso8601).timeIntervalSince1970
+    let rows = [
+      reading(1, start, nil, 0), reading(2, start + 86400, 0, 86400),
+      reading(3, start + 172800, 86400, 259200), reading(4, start + 259200, 259200, 302400),
+    ]
+    for mode in [Resolution.daily, .weekly, .monthly, .quarterly, .yearly] {
+      let result = try build(rows, ReportQuery(mode: mode))
+      let expected = mode == .daily ? ["300", "86700", "172350", "43050"] : ["87000", "215400"]
+      #expect(result.map(\.displayDelta) == expected)
+      #expect(result.allSatisfy { $0.displayRate != nil && !$0.coverage.contains("unknown") })
+      #expect(result.flatMap(\.spans).map(\.deltaUnits) == ["86400", "172800", "43200"])
+      let clipped = try build(rows, ReportQuery(mode: mode, from: "2001-01-01", until: "2001-01-01"))
+      #expect(clipped.map(\.displayDelta) == ["172350"])
+      #expect(clipped.first?.displayRate == UInt128(172350).gb)
+    }
+    let days = try build(rows, ReportQuery(mode: .daily))
+    #expect(days[1].observedGBPerDay == UInt128(86400).gb)
+    #expect(days[1].measured == nil && !days[1].coverage.contains("gap"))
+    #expect(days[1].description.contains("86,700"))
+  }
+
+  @Test func nightlySharesUseElapsedTimeAndRoundOnlyOnce() throws {
+    let zone = try #require(TimeZone(identifier: "America/New_York"))
+    for (label, hours) in [("2024-03-10", 23), ("2024-11-03", 25)] {
+      let filter = try ReportQuery(mode: .daily, from: label, until: label)
+      let w = Window(filter, zone)
+      let seconds = 3600 * hours
+      let rows = [
+        reading(1, w.start.timeIntervalSince1970 - 300, nil, 0),
+        reading(2, w.end.timeIntervalSince1970 - 300, 0, seconds),
+        reading(3, w.end.timeIntervalSince1970 + 86100, seconds, seconds + 86400),
+      ]
+      let day = try #require(try build(rows, filter, zone).first)
+      #expect(day.displayDelta == String(seconds))
+      #expect(abs((day.displayRate ?? 0) - UInt128(86400).gb) < 1e-10)
+    }
+    let start = reading(1, 0.25, nil, 0)
+    let last = reading(2, 86400 * 9 + 0.25, 0, 5)
+    let days = try build([start, last], ReportQuery(mode: .daily))
+    #expect(days.count == 10 && days.allSatisfy { $0.displayRate != nil })
+    #expect(days.compactMap { Int($0.displayDelta ?? "") }.reduce(0, +) == 5)
+    let huge = HistoryRow(id: "2", series: "FAKE", startBoundary: nil, endBoundary: nil,
+      startLabel: nil, endLabel: nil, low: "0", note: nil, written: String(UInt128.max),
+      instant: last.instant, wear: nil, original: nil)
+    let wide = try build([start, huge], ReportQuery(mode: .daily))
+    #expect(wide.compactMap { UInt128($0.displayDelta ?? "") }.reduce(0, +) == UInt128.max)
+  }
+
+  @Test func storageAndHistoryGroupNumbersForDisplayOnly() throws {
+    var storage = StorageReport()
+    storage.categories = ["FAKE": 12345678]
+    storage.reclaimable = 1234
+    storage.classify(0)
+    #expect(storage.text.contains("FAKE 12,345,678 bytes"))
+    #expect(storage.text.contains("Total 12,345,678 bytes, reclaimable 1,234 bytes"))
+    #expect(String(decoding: try JSONEncoder().encode(storage), as: UTF8.self).contains("12345678"))
+    let rows = [reading(1, 0, nil, 0), reading(2, 86400, 0, 12345678, "FAKE 12345678")]
+    let row = try #require(try build(rows, ReportQuery(mode: .intervals)).first)
+    #expect(row.description.contains("12,345,678 units"))
+    #expect(row.description.contains("6,320.987 GB"))
+    #expect(row.description.contains("FAKE 12345678"))
+    #expect(row.displayDelta == "12345678")
+    #expect(UInt128.max.groupedNumber == "340,282,366,920,938,463,463,374,607,431,768,211,455")
+    let wear = ReportEvent(id: "FAKE", source: "FAKE", series: nil, category: .wear,
+      evidence: "1% rise at 12345678 units (+5678 units)", instant: 0, dateLabel: nil, ruleVersion: 1)
+    #expect(wear.explanation == "1% rise at 12,345,678 units (+5,678 units)")
+    #expect(wear.evidence.contains("12345678"))
+    let anomaly = ReportEvent(id: "FAKE", source: "FAKE", series: nil, category: .anomaly,
+      evidence: "12345.67891 GB/day vs median 12.34567", instant: 0, dateLabel: nil, ruleVersion: 1)
+    #expect(anomaly.explanation == "12,345.67891 GB/day vs median 12.34567")
+  }
+
+  @Test func filteredLiveShareKeepsSourceAndChart() throws {
+    try syntheticHome { a, c in
+      _ = try CaptureTests().collector(a, "FAKE-A", "0", 0).capture()
+      _ = try CaptureTests().collector(a, "FAKE-A", "3000000", 3 * 86400).capture()
+      let query = try ReportQuery(mode: .daily, from: "1970-01-02", until: "1970-01-02")
+      let report = try c.report(query, in: .gmt)
+      let row = try #require(report.rows.first)
+      #expect(row.estimatedLive?.units == "1000000" && row.displayRate == 512)
+      #expect(row.spans.first?.deltaUnits == "3000000" && row.observedGBPerDay == nil)
+      let point = try #require(report.activity(series: row.series).first)
+      #expect(point.estimated && point.start == 86400 && point.end == 172800)
+      let west = try c.report(query, in: #require(TimeZone(secondsFromGMT: -28800)))
+      let shifted = try #require(west.activity(series: row.series).first)
+      #expect(shifted.estimated && shifted.start == 115200 && shifted.end == 201600)
+      #expect(report.csv().contains("\"1000000\",\"512.000\""))
+      #expect(report.html().contains("Estimated delta 1,000,000"))
+      #expect(report.selected(search: "1,000,000").rows.count == 1)
     }
   }
 

@@ -115,7 +115,7 @@ public enum CLI {
             ? "Open Disk Wear to confirm."
             : "Open Disk Wear to review. To link, run\ndiskwear capture --link-import \(decision.linkToken)"
           return error(
-            "Pending \(decision.cause) decision at \(decision.instant), \(decision.written) units. \(tip)",
+            "Pending \(decision.cause) decision at \(decision.instant), \(decision.written.groupedNumber) units. \(tip)",
             code: 1)
         }
       } else {
@@ -126,10 +126,10 @@ public enum CLI {
           print(String(decoding: try JSONEncoder().encode(value), as: UTF8.self))
         } else {
           print(
-            "\(value.disk) \(value.model), \(value.capacity) bytes, \(value.written) write units, \(value.percentageUsed)% used"
+            "\(value.disk) \(value.model), \(value.capacity.groupedNumber) bytes, \(value.written.groupedNumber) write units, \(value.percentageUsed)% used"
           )
           print(
-            "SMART \(value.passed ? "passed":"failed"), warning \(value.warning), media errors \(value.mediaErrors), alerts \(value.alerts)"
+            "SMART \(value.passed ? "passed":"failed"), warning \(value.warning), media errors \(value.mediaErrors.groupedNumber), alerts \(value.alerts)"
           )
         }
       }

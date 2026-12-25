@@ -10,7 +10,7 @@ Probes run as the current user. No network or administrator prompt is involved.
 From the repository root run `make -C diskwear build` and `make -C diskwear test`.
 The suite uses synthetic disk metadata and SMART responses, temporary private homes,
 real SQLite, bounded child processes and debug CLI and app subprocesses.
-The shared temporary-file checker wraps each target. For the signed 0.1.5 pair,
+The shared temporary-file checker wraps each target. For the signed 0.1.6 pair,
 run `make -C diskwear signing-preflight release`. The default signing identity is
 `CodexBar Local`. Set `SIGN_IDENTITY` to the exact existing identity name or full
 40-hex fingerprint if the default is missing or ambiguous. Ad-hoc signing is
@@ -20,7 +20,7 @@ bundle version, CLI help and version, allowed inventory and lookup through a
 symlink. Run `zsh diskwear/Packaging/inventory.zsh diskwear/build/release`
 to repeat these checks without opening the app.
 
-Run `make -C diskwear snapshots` to inspect the thirteen synthetic native window
+Run `make -C diskwear snapshots` to inspect the fourteen synthetic native window
 renders. Remove only the printed temporary directory after review. The full
 suite runs the same window checks without keeping screenshots.
 Use `make -C diskwear test-recovery` for the focused recovery and log suites plus
@@ -102,6 +102,8 @@ installed schedules retain their original analysis and schedule zones.
 
 Expand a row for its series and ID plus lifetime write units when available.
 Identifiers also appear in search results and multi-series views.
+Counts in the app, CLI and HTML use commas for thousands. Search accepts write
+counters with or without commas. JSON and CSV numeric fields keep plain digits.
 Search matches whole result rows. Sorting, chart and export use the matching
 rows, including all pages. Review the range, grouping and count before
 confirming export. Expand a row to inspect its intervals and edit an observation.
@@ -297,8 +299,14 @@ between rounded cumulative shares at its boundaries. This preserves the
 original total even when the units do not divide evenly. The rate divides
 the imported units by the number of distinct covered days, including
 whole intervals in the same period. Days without coverage stay unknown.
-A row with live activity and imports normally shows the measured rate first
-and lists the import rate separately. Live measurements are never prorated.
+For timed readings that cross a period or filter boundary, Disk Wear splits
+the write delta by elapsed time. For example, a reading at 23:55 followed by
+another at 23:55 the next day normally assigns five minutes to the first
+date and 23 hours 55 minutes to the second. The split uses actual elapsed
+seconds across clock changes and missed nights. Rounded shares sum to the
+recorded delta. A period with a split shows an estimated total and rate
+over the covered time. There is no extrapolation beyond the latest reading.
+The next capture fills in any remaining time up to that capture.
 
 When a drive is linked, the bridge to its first capture has an exact counter
 difference but no recorded start time. Disk Wear estimates it from the end
@@ -317,10 +325,13 @@ already includes any whole imported intervals in the period, so do not add
 it to the legacy subtotal. JSON reports the separate linked share as
 `estimatedBridge`. CSV includes estimated bridge units, GB/day and days.
 In raw and interval reports the bridge units refer to the original delta.
+JSON records only the crossing shares of timed readings in `estimatedLive`.
+CSV adds the live shares and the combined calendar units and GB/day.
+The original interval remains available in the closing row for inspection.
+Its full delta is already represented by the shares and must not be added again.
 
 Observed activity groups measured spans by closing time and weights by elapsed
-duration. Midnight belongs to the preceding day, so overnight activity can have
-a rate even when the calendar total is unknown. Legacy rates appear as separate
+duration. Midnight belongs to the preceding day. Legacy rates appear as separate
 spans. In HTML, follow the orange marks to the event evidence below the table.
 Keep reports private. Exports contain notes and may contain original import
 cells. JSON includes provenance, telemetry, exact counters, revisions, events

@@ -215,7 +215,7 @@ extension Recovery {
       throw original
     }
     let result =
-      "\(kind.rawValue) complete. \(size) bytes before, \(op.candidate?.size ?? 0) bytes after."
+      "\(kind.rawValue) complete. \(size.groupedNumber) bytes before, \((op.candidate?.size ?? 0).groupedNumber) bytes after."
     evidence.record(kind == .restore ? .restore : .maintenance, result: "success")
     do {
       try checkpoint("committed")

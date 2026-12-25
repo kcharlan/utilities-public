@@ -18,7 +18,7 @@ struct Removal: Equatable {
   let reason: String
   var entry: Entry?
   var output: UUID?
-  var description: String { "\(folder.item(name).path) · \(file.size) bytes · \(reason)" }
+  var description: String { "\(folder.item(name).path) · \(file.size.groupedNumber) bytes · \(reason)" }
 }
 
 struct Cleanup: Equatable {
@@ -200,8 +200,8 @@ public struct StorageReport: Codable, Sendable {
   public var warning = "Below threshold"
   public private(set) var total: Int64 = 0
   public var text: String {
-    (categories.keys.sorted().map { "\($0) \(categories[$0] ?? 0) bytes" } + [
-      "\(problems.isEmpty ? "Total":"At least") \(total) bytes, reclaimable \(reclaimable) bytes. \(warning)"
+    (categories.keys.sorted().map { "\($0) \((categories[$0] ?? 0).groupedNumber) bytes" } + [
+      "\(problems.isEmpty ? "Total":"At least") \(total.groupedNumber) bytes, reclaimable \(reclaimable.groupedNumber) bytes. \(warning)"
     ] + problems).joined(separator: "\n")
   }
 

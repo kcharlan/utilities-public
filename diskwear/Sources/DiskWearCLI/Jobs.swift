@@ -41,7 +41,7 @@ extension CLI {
     row("Operator run", health.operatorSummary)
     for key in health.failures.keys.sorted() {
       if let failure = health.failures[key] {
-        row(key.capitalized + " error", "\(failure.explanation) (count: \(failure.count))")
+        row(key.capitalized + " error", "\(failure.explanation) (count: \(failure.count.groupedNumber))")
       }
     }
     if health.message == "Not installed" {

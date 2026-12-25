@@ -16,7 +16,8 @@ private func csvCell(_ text: String) -> String {
   return "\"" + prefix + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
 }
 
-private func rate(_ n: Double?) -> String { n.map { String(format: "%.3f", $0) } ?? "unknown" }
+private func rawRate(_ n: Double?) -> String { n.map { String(format: "%.3f", $0) } ?? "unknown" }
+private func rate(_ n: Double?) -> String { rawRate(n).groupedNumber }
 
 extension Span {
   func endpoints(_ format: ISO8601DateFormatter) -> String {
@@ -26,12 +27,12 @@ extension Span {
   }
   package func detail(_ format: ISO8601DateFormatter) -> String {
     if let estimatedGBPerDay {
-      return "Estimated bridge \(endpoints(format)) · \(deltaUnits) units · \(rate(gb)) GB · \(rate(estimatedGBPerDay)) GB/day"
+      return "Estimated bridge \(endpoints(format)) · \(deltaUnits.groupedNumber) units · \(rate(gb)) GB · \(rate(estimatedGBPerDay)) GB/day"
         + (gap ? " · gap" : "")
     }
     let saved = reading.original.map { " · saved \($0.results)" } ?? ""
     return
-      "\(kind.rawValue) \(endpoints(format)) · \(deltaUnits) units · \(rate(gb)) GB · \(rate(gbPerDay)) GB/day"
+      "\(kind.rawValue) \(endpoints(format)) · \(deltaUnits.groupedNumber) units · \(rate(gb)) GB · \(rate(gbPerDay)) GB/day"
       + (allocated ? "" : " · unallocated") + (gap ? " · gap" : "") + saved
   }
 }
@@ -41,24 +42,28 @@ extension ReportRow {
     let dates = ISO8601DateFormatter()
     dates.timeZone = TimeZone(identifier: zone)
     var values = display
-    values[4] = (estimatedDelta ? "Estimated " : "") + (displayDelta ?? "unknown")
+    values[3] = values[3].groupedNumber
+    values[4] = (estimatedDelta ? "Estimated " : "") + (displayDelta?.groupedNumber ?? "unknown")
     values[5] = (estimatedRate ? "Estimated " : "") + rate(displayRate)
     var parts = [values.joined(separator: " · ")]
+    if let live = estimatedLive {
+      parts.append("Estimated share of crossing intervals \(live.units.groupedNumber) units · \(rate(live.gbPerDay)) GB/day")
+    }
     if let bridge = estimatedBridge, reading == nil {
-      parts.append("Estimated bridge share \(bridge.units) units · \(rate(bridge.gbPerDay)) GB/day")
+      parts.append("Estimated bridge share \(bridge.units.groupedNumber) units · \(rate(bridge.gbPerDay)) GB/day")
     }
     if let estimatedImport {
       parts.append(
-        "Estimated import \(estimatedImport.units) units · \(rate(estimatedImport.gbPerDay)) GB/day over \(Int(estimatedImport.days)) days")
+        "Estimated import \(estimatedImport.units.groupedNumber) units · \(rate(estimatedImport.gbPerDay)) GB/day over \(Int(estimatedImport.days).groupedNumber) days")
     }
     if let measured {
       parts.append(
-        "Measured \(measured.units) units · \(rate(measured.gb)) GB · \(rate(measured.gbPerDay)) GB/day"
+        "Measured \(measured.units.groupedNumber) units · \(rate(measured.gb)) GB · \(rate(measured.gbPerDay)) GB/day"
       )
     }
     if let legacy {
       parts.append(
-        "Legacy \(legacy.units) units · \(rate(legacy.gb)) GB · \(rate(legacy.gbPerDay)) GB/day")
+        "Legacy \(legacy.units.groupedNumber) units · \(rate(legacy.gb)) GB · \(rate(legacy.gbPerDay)) GB/day")
     }
     for span in spans where reading != nil || !span.allocated { parts.append(span.detail(dates)) }
     return parts.joined(separator: "\n  ")
@@ -81,7 +86,8 @@ extension Report {
         "Reporting zone", "Measured GB", "Measured GB/day", "Legacy GB", "Legacy GB/day",
         "Spans and saved results", "Estimated import units", "Estimated import GB/day",
         "Estimated import days", "Estimated bridge units", "Estimated bridge GB/day",
-        "Estimated bridge days",
+        "Estimated bridge days", "Estimated live units", "Estimated live GB/day",
+        "Estimated live days", "Calendar units", "Calendar GB/day",
       ]
     ]
     for row in rows {
@@ -93,17 +99,21 @@ extension Report {
       let legacy = row.reading == nil ? row.legacy?.gb : span?.kind == .legacy ? span?.gb : nil
       lines.append(
         row.display + [
-          zone, rate(measured),
-          rate(
+          zone, rawRate(measured),
+          rawRate(
             row.reading == nil
               ? row.measured?.gbPerDay : span?.kind == .measured ? span?.gbPerDay : nil),
-          rate(legacy),
-          rate(
+          rawRate(legacy),
+          rawRate(
             row.reading == nil ? row.legacy?.gbPerDay : span?.kind == .legacy ? span?.gbPerDay : nil
-          ), details, row.estimatedImport?.units ?? "", rate(row.estimatedImport?.gbPerDay),
+          ), details, row.estimatedImport?.units ?? "", rawRate(row.estimatedImport?.gbPerDay),
           row.estimatedImport.map { String(Int($0.days)) } ?? "",
-          row.estimatedBridge?.units ?? "", rate(row.estimatedBridge?.gbPerDay),
+          row.estimatedBridge?.units ?? "", rawRate(row.estimatedBridge?.gbPerDay),
           row.estimatedBridge.map { String($0.days) } ?? "",
+          row.estimatedLive?.units ?? "", rawRate(row.estimatedLive?.gbPerDay),
+          row.estimatedLive.map { String($0.days) } ?? "",
+          row.reading == nil ? row.displayDelta ?? "unknown" : "",
+          row.reading == nil ? rawRate(row.displayRate) : "",
         ])
     }
     return lines.map { $0.map(csvCell).joined(separator: ",") }.joined(separator: "\r\n") + "\r\n"
@@ -122,7 +132,7 @@ extension Report {
     let top = max(points.map(\.rate).max() ?? 0, 0.000001)
     func x(_ t: Double) -> Double { 12 + 776 * (t - first) / max(last - first, 0.000001) }
     html += """
-      <p>Peak \(rate(top)) GB/day · \(breaks) breaks. Blue shows measurements. Purple shows imports. Orange shows the estimate through the first capture.</p>
+      <p>Peak \(rate(top)) GB/day · \(breaks.groupedNumber) breaks. Blue shows measurements. Purple shows imports. Orange shows estimated spans.</p>
       <svg role="img" aria-label="Observed activity in GB per day for \(escaped(series)). Values follow in the table." viewBox="0 0 800 180">
       <path d="M12 164H788" stroke="#788895"/>
       """
@@ -145,7 +155,7 @@ extension Report {
         let t = event.date(w).timeIntervalSince1970
         guard t >= first && t <= last else { continue }
         html += """
-          <a href="#event-\(index)"><circle cx="\(x(t))" cy="171" r="5" fill="#a34b00"><title>\(index+1). \(event.category.rawValue) · \(escaped(event.evidence))</title></circle></a>
+          <a href="#event-\(index)"><circle cx="\(x(t))" cy="171" r="5" fill="#a34b00"><title>\(index+1). \(event.category.rawValue) · \(escaped(event.explanation))</title></circle></a>
           """
       }
     }
@@ -167,7 +177,7 @@ extension Report {
       @media(max-width:760px){thead{position:absolute;clip-path:inset(100%)}tr,td,tbody,table,caption{display:block}td{border:0;padding:.25rem 0}
       td:before{content:attr(data-label) " ";font-weight:bold}tr{padding:1rem 0;border-bottom:1px solid #bfccd6}}
       </style></head><body><main><h1>Disk Wear history</h1><p>\(escaped(summary))</p><p>Generated \(escaped(generated))</p>
-      <h2>Write activity</h2><p>Measured GB/day uses elapsed time. Estimates spread writes over imported dates and from the end of the last imported day to the first capture. Unknown means insufficient coverage.</p>
+      <h2>Write activity</h2><p>Measured GB/day uses elapsed time. Calendar estimates split timed writes by elapsed time and imported writes by calendar day. Unknown means insufficient coverage.</p>
       """
     let groups = Dictionary(grouping: rows, by: \.series)
     for id in groups.keys.sorted() { output += chart(id, groups[id] ?? [], dates) }
@@ -181,18 +191,21 @@ extension Report {
     for row in rows {
       let values = [
         row.label + " " + row.series,
-        (row.written.map { "Lifetime \($0) · " } ?? "")
-          + (row.estimatedDelta ? "Estimated delta " : "Delta ") + (row.displayDelta ?? "unknown"),
+        (row.written.map { "Lifetime \($0.groupedNumber) · " } ?? "")
+          + (row.estimatedDelta ? "Estimated delta " : "Delta ") + (row.displayDelta?.groupedNumber ?? "unknown"),
         (row.estimatedRate ? "Estimated " : row.observedGBPerDay != nil ? "Observed " : "")
           + rate(row.displayRate),
         row.coverage.joined(separator: ", ")
-          + (row.measured.map { " Measured \(rate($0.gb)) GB, \(rate($0.gbPerDay)) GB/day." } ?? "")
+          + (row.measured.map { " Measured \(rate($0.gb)) GB, \(rate($0.gbPerDay)) GB/day. Delta \($0.units.groupedNumber) units." } ?? "")
+          + (row.estimatedLive.map {
+            " Estimated share of crossing intervals \($0.units.groupedNumber) units, \(rate($0.gbPerDay)) GB/day."
+          } ?? "")
           + (row.legacy.map { " Legacy \(rate($0.gb)) GB, \(rate($0.gbPerDay)) GB/day." } ?? "")
           + (row.estimatedBridge.map {
-            " Estimated bridge share \($0.units) units, \(rate($0.gbPerDay)) GB/day."
+            " Estimated bridge share \($0.units.groupedNumber) units, \(rate($0.gbPerDay)) GB/day."
           } ?? "")
           + (row.estimatedImport.map {
-            " Estimated import \($0.units) units, \(rate($0.gbPerDay)) GB/day over \(Int($0.days)) days, including whole imports."
+            " Estimated import \($0.units.groupedNumber) units, \(rate($0.gbPerDay)) GB/day over \(Int($0.days).groupedNumber) days, including whole imports."
           } ?? ""),
         ([row.note]
           + row.spans.map {
@@ -208,7 +221,7 @@ extension Report {
     for (index, e) in events.enumerated() {
       let date = e.dateLabel ?? dates.string(from: Date(timeIntervalSince1970: e.instant ?? 0))
       output +=
-        "<li id=\"event-\(index)\"><b>\(e.category.rawValue)</b> \(escaped(date)) · \(escaped(e.series ?? "host")) · \(escaped(e.evidence))</li>"
+        "<li id=\"event-\(index)\"><b>\(e.category.rawValue)</b> \(escaped(date)) · \(escaped(e.series ?? "host")) · \(escaped(e.explanation))</li>"
     }
     return output + "</ol></main></body></html>"
   }
