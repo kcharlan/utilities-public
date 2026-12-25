@@ -22,14 +22,20 @@ import TripwireCore
   var appearance: Appearance = .system
   let activity: CheckActivity
   var nextWake: Date?
-  var checksPaused = false
+  var checksPaused: Bool {
+    get { activity.checksPaused }
+    set { activity.checksPaused = newValue }
+  }
   var memory = MemoryState.normal
   var error: String?
   var showSettings = false
   var editing: PageRecord?
   var adding = false
   var sessionBusy = false
-  var sessionPaused = false
+  var sessionPaused: Bool {
+    get { activity.sessionPaused }
+    set { activity.sessionPaused = newValue }
+  }
   var closeBrowsers: (() -> Void)?
   var clearing = false
   var appearanceChanged: ((Appearance) -> Void)?

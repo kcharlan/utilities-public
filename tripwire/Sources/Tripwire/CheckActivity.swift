@@ -28,6 +28,8 @@ enum CheckStage: Equatable, Sendable { case loading, comparing }
   private(set) var queued = 0
   private(set) var nextPageID: Int64?
   private(set) var lastFinished: Finished?
+  var checksPaused = false
+  var sessionPaused = false
   let backoff: CheckBackoff
   private let queue: Queue
   private let now: () -> Date
@@ -72,7 +74,13 @@ enum CheckStage: Equatable, Sendable { case loading, comparing }
     guard let date = visibilityRetry(for: page, now: now) else { return nil }
     let retry = ActivityCopy.nextCheck(page: page, now: now, checking: false, screenPaused: false,
                                       retryAt: date)
-    return "Check interrupted. The capture window was hidden. Retry at \(retry)."
+    let reason = "Check interrupted. The capture window was hidden."
+    if let pause = pauseReason { return "\(reason) \(pause). Earliest retry at \(retry)." }
+    return "\(reason) Retry at \(retry)."
+  }
+  private var pauseReason: String? {
+    if sessionPaused { return ActivityCopy.signInPause }
+    return checksPaused ? ActivityCopy.pausedLine : nil
   }
   func isChecking(_ pageID: Int64) -> Bool { checks.contains { $0.pageID == pageID } }
   func stage(for pageID: Int64) -> CheckStage? { checks.first { $0.pageID == pageID }?.stage }
@@ -117,6 +125,7 @@ enum ActivityCopy {
     case .comparing: "Comparing with what you last saw."
     }
   }
+  static let signInPause = "Paused for sign-in"
   static let pausedLine = "Paused while the screen is off or locked"
   static func nextCheck(page: PageRecord, now: Date, checking: Bool, screenPaused: Bool, retryAt: Date? = nil, calendar: Calendar = .current) -> String {
     if page.paused { return "Paused" }

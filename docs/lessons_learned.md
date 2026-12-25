@@ -1,14 +1,5 @@
 # Lessons learned
 
-## Distinguish interrupted Tripwire captures from internal errors
-
-A hidden capture and a failed database write both delayed the next check.
-The page still looked due, and requesting it again left the delay in place.
-Keep the reason and deadline together so the scheduler and views agree.
-Release only the visibility delay after a successful user action. Reading a
-saved request as a new action on every pass would spin while the window
-stays hidden. Check the watch revision before delaying an edited page.
-
 ## Format chart ranges from their outer endpoints
 
 Combining already formatted intervals repeated interior timestamps and
@@ -56,6 +47,15 @@ Before reversing a move or removing staging, verify the identities and
 contents of both the live and displaced objects. A changed receipt or an
 extra file inside either directory must survive recovery. Report the paths
 and retain the backup when ownership becomes uncertain.
+
+## Distinguish interrupted Tripwire captures from internal errors
+
+A hidden capture and a failed database write both delayed the next check.
+The page still looked due, and requesting it again left the delay in place.
+Keep the reason and deadline together so the scheduler and views agree.
+Release only the visibility delay after a successful user action. Reading a
+saved request as a new action on every pass would spin while the window
+stays hidden. Check the watch revision before delaying an edited page.
 
 ## Clip Tripwire’s document scroller only at the viewport
 

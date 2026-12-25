@@ -27,7 +27,7 @@ struct CheckStatusLine: View {
   let model: PagesModel
   let now: Date
   var text: String {
-    if model.sessionPaused { return "Paused for sign-in" }
+    if model.sessionPaused { return ActivityCopy.signInPause }
     return ActivityCopy.statusLine(
       checks: model.activity.checks, queued: model.activity.queued, nextWake: model.nextWake,
       hasScheduledPages: model.pages.contains { !$0.paused }, now: now, paused: model.checksPaused)

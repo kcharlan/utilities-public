@@ -45,7 +45,7 @@ struct PageDetailView: View {
   let page: PageRecord
   let now: Date
   var nextCheck: String {
-    if model.sessionPaused { return "Paused for sign-in" }
+    if model.sessionPaused { return ActivityCopy.signInPause }
     return ActivityCopy.nextCheck(page: page, now: now, checking: model.activity.isChecking(page.id),
       screenPaused: model.checksPaused, retryAt: model.activity.backoff.delay(for: page.id, at: now)?.until)
   }

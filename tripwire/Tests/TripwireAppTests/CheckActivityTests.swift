@@ -75,12 +75,26 @@ private func add(_ store: Store, _ name: String, at date: Date = start) throws -
     #expect(detail.nextCheck.contains(retry.formatted(date: .omitted, time: .shortened)))
     #expect(label.contains(detail.nextCheck))
     #expect(!detail.nextCheck.contains("Due now"))
+    let next = detail.nextCheck
+    @MainActor func expectPause(_ reason: String) throws {
+      let message = try #require(activity.interruption(for: page, now: start))
+      #expect(message.contains("Check interrupted. The capture window was hidden."))
+      #expect(message.contains(reason))
+      #expect(message.contains("Earliest retry at \(next)"))
+      #expect(!message.contains("Retry at "))
+      let spoken = ActivityCopy.accessibilityLabel(for: page, activity: activity, now: start)
+      #expect(spoken.contains(message))
+      #expect(spoken.contains("timed out"))
+    }
     model.checksPaused = true
+    try expectPause(ActivityCopy.pausedLine)
     #expect(detail.nextCheck == "After the screen is back on")
     model.sessionPaused = true
+    try expectPause("Paused for sign-in")
     #expect(detail.nextCheck == "Paused for sign-in")
     model.sessionPaused = false
     model.checksPaused = false
+    #expect(ActivityCopy.accessibilityLabel(for: page, activity: activity, now: start) == label)
     activity.checkStage(.loading, page: page)
     #expect(detail.nextCheck == "Checking now")
     #expect(activity.interruption(for: page, now: start) == nil)
