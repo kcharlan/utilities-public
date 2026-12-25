@@ -2,6 +2,52 @@ import Foundation
 import TripwireCore
 
 @MainActor enum SyntheticPages {
+  static func linkPage(_ scene: String, model: PagesModel) throws -> PageRecord {
+    let rule = try JSONDecoder().decode(LinkRule.self, from: Data("""
+      {"version":1,"scope":["main"],"rows":"article","role":"timestamp","origin":"https://fixture.invalid",
+      "path":["post",""],"index":1,"kind":"digits","ignoreQuery":false}
+      """.utf8))
+    let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil,
+      scrolling: .stayAtTop, linkRule: rule)!
+    var date = Date().addingTimeInterval(scene == "links-pending" ? -70 : -135)
+    let store = model.store
+    for page in model.pages { try store.deletePage(pageID: page.id) }
+    var page = try store.addPage(name: "Synthetic updates", url: URL(string: "https://fixture.invalid/feed")!,
+      mode: .newLinks, phrase: nil, intervalSeconds: nil, options: options, at: date)
+    func check(_ ids: [Int]) throws {
+      let keys = ids.map { "https://fixture.invalid/post/\($0)" }
+      var snapshot = page.snapshot(noise: .init(), userNoise: .init())
+      snapshot.seenLinks = try store.seenLinks(pageID: page.id, among: keys)
+      let result: LoadResult
+      if keys.isEmpty { result = .failed(.network("No matching links. Check sign-in or repair selection.")) }
+      else {
+        var capture = Capture.links(status: 200, finalURL: page.url.absoluteString, keys: keys, listText: nil,
+          policy: .init(options: options))!
+        capture.auth = AuthEvidence(form: false, control: .absent)
+        capture.auth.readable = true
+        result = .loaded(capture)
+      }
+      let decision = CheckEvaluator.evaluate(snapshot, first: result, second: result, beganAt: date, failuresBeforeAlert: 3)
+      page = try store.apply(decision, to: page.id, expectedRevision: page.revision, at: date)!
+      date.addTimeInterval(61)
+    }
+    try check([1, 2])
+    if scene == "links-repair" {
+      try check([])
+      precondition(page.consecutiveFailures == 1 && page.linkInventory?.keys.count == 2)
+    } else if scene != "links-preview" {
+      try check([1, 2, 3])
+      precondition(PagePresentation(page).accessibilityLabel.contains("1 link awaiting confirmation"))
+      if scene != "links-pending" {
+        try check([1, 3])
+        precondition(page.openChange?.difference.addedLinks == ["https://fixture.invalid/post/3"])
+        precondition(PagePresentation(page).accessibilityLabel.contains("1 new link"))
+      }
+    }
+    try model.reload()
+    return page
+  }
+
   static func delivery(_ scene: String, model: PagesModel) throws -> PageRecord {
     let store = model.store
     var date = Date().addingTimeInterval(-300)

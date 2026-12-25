@@ -68,7 +68,9 @@ import WebKit
       (label as NSString).draw(at: rect.origin, withAttributes: [.foregroundColor: NSColor.white,
         .backgroundColor: NSColor.black.withAlphaComponent(0.8), .font: NSFont.boldSystemFont(ofSize: 12)])
     }
-    for (i, r) in watched.enumerated() where !r.isEmpty { outline(r, .systemGreen, " ✓ Watch \(i+1) ") }
+    for (i, r) in watched.enumerated() where !r.isEmpty {
+      outline(r, .systemGreen, editor?.pickingLinks == true ? " ✓ Link " : " ✓ Watch \(i+1) ")
+    }
     for r in ignored { outline(r, .systemRed, " − Ignore ") }
     if let hover { outline(hover, .systemBlue, " + Select ") }
   }
@@ -77,6 +79,10 @@ import WebKit
 struct RegionToolbar: View {
   @Bindable var editor: RegionEditor
   var body: some View {
+    if editor.pickingLinks { LinkToolbar(editor: editor) }
+    else { regionTools }
+  }
+  private var regionTools: some View {
     VStack(alignment: .leading, spacing: 5) {
       HStack {
         Picker("Action", selection: $editor.mode) {

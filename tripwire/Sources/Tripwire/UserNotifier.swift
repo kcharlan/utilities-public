@@ -30,11 +30,13 @@ import UserNotifications
   }
   func registerCategories() {
     let open = UNNotificationAction(identifier: "open", title: "Open page", options: [.foreground])
+    let details = UNNotificationAction(identifier: "open", title: "Show details", options: [.foreground])
     let seen = UNNotificationAction(identifier: "seen", title: "Mark as seen")
     let acknowledge = UNNotificationAction(identifier: "acknowledge", title: "Acknowledge")
     let browser = UNNotificationAction(identifier: "browser", title: "Open Tripwire Browser", options: [.foreground])
     center.setNotificationCategories([
       UNNotificationCategory(identifier: "tripwire.auth", actions: [browser], intentIdentifiers: []),
+      UNNotificationCategory(identifier: "tripwire.links", actions: [details, seen], intentIdentifiers: []),
       UNNotificationCategory(identifier: "tripwire.change", actions: [open, seen], intentIdentifiers: []),
       UNNotificationCategory(identifier: "tripwire.failure", actions: [acknowledge], intentIdentifiers: [])
     ])

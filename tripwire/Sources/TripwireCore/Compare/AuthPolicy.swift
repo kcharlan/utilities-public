@@ -2,7 +2,7 @@ import Foundation
 
 public enum AccountControl: String, Codable, Sendable { case member, guest, absent }
 
-public struct AuthEvidence: Sendable {
+public struct AuthEvidence: Sendable, Equatable {
   public var form: Bool?
   public var control: AccountControl?
   public var readable = false
@@ -95,7 +95,11 @@ struct AuthAssessment: Equatable, Sendable {
     }
     if learned == .member && control == .guest { return Self(blocked: .guest) }
     func readable(_ sample: Capture) -> Bool {
-      !sample.textLines.isEmpty || (page.options.effectiveRegions.scope == .selectedRegions &&
+      if page.mode == .newLinks {
+        return sample.auth.readable && sample.auth.form == false &&
+          page.options.linkRule?.validInventory(sample.linkKeys ?? []) == true
+      }
+      return !sample.textLines.isEmpty || (page.options.effectiveRegions.scope == .selectedRegions &&
         page.mode == .any && sample.auth.readable && !sample.imageURLs.isEmpty)
     }
     guard let control, let form = a.auth.form, form == b.auth.form,

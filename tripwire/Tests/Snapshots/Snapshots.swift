@@ -6,7 +6,8 @@ import TripwireCore
 @main struct Snapshots {
   static let deliveryScenes = ["preview", "learned", "suspended", "stopped"]
   static let narrowScenes = ["overview-narrow", "changed-narrow", "auth-narrow", "auth-warning"]
-  static let scenes = deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "scroll-editor", "fallback-editor", "scroll-detail", "region-editor", "region-preview", "region-toolbar", "settings", "interrupted", "interrupted-detail", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
+  static let linkScenes = ["links-setup", "links-preview", "links-repair", "links-pending", "links-confirmed", "links-overview"]
+  static let scenes = linkScenes + deliveryScenes + narrowScenes + ["overview", "quiet", "empty", "changed", "failing", "refused", "text", "editor", "scroll-editor", "fallback-editor", "scroll-detail", "region-editor", "region-preview", "region-toolbar", "settings", "interrupted", "interrupted-detail", "checking", "checking-detail", "paused-detail", "scheduled-detail", "memory-slowed", "memory-unreadable"]
   @MainActor static func main() throws {
     umask(0o077)
     _ = NSApplication.shared
@@ -90,7 +91,30 @@ import TripwireCore
           model.selection = page.id
         }
         let root: AnyView
-        if scene == "editor" { root = AnyView(PageEditorView(model: model, page: nil, initialError: "Enter a full HTTP or HTTPS address without a username or password.")) }
+        if scene == "links-setup" {
+          root = AnyView(PageEditorView(model: model, page: nil, presentation: .init(
+            name: "Synthetic updates", address: "https://fixture.invalid/feed", mode: .newLinks)))
+        } else if linkScenes.contains(scene) {
+          let page = try SyntheticPages.linkPage(scene, model: model)
+          if scene == "links-preview" {
+            let draft = PageDraft(name: page.name, address: page.url.absoluteString, mode: .newLinks, phrase: "",
+              interval: nil, scrolling: .stayAtTop)
+            let request = RegionRequest(draft: draft, owner: UUID(), original: nil) { _,_ in }
+            let editor = RegionEditor(request: request, loader: PageLoader(dataStore: .nonPersistent()))
+            editor.ready = true
+            editor.mode = .link
+            editor.message = "Check the highlighted entries, then choose Verify."
+            let keys = page.linkInventory!.keys
+            editor.links = .init(rule: page.options.linkRule, examples: [.init(id: 1, key: keys[0])])
+            editor.linkPreview = .init(candidates: [.init(id: 1, label: "Now", context: "Synthetic row", key: keys[0], session: "")],
+              rule: page.options.linkRule, matches: keys, skipped: ["Quoted link · nested row"])
+            precondition(editor.canVerify && !editor.canFinish)
+            root = AnyView(LinkToolbar(editor: editor).padding(10).background(Theme.card).foregroundStyle(Theme.ink))
+          } else {
+            if scene != "links-overview" { model.selection = page.id }
+            root = AnyView(MainContent(model: model))
+          }
+        } else if scene == "editor" { root = AnyView(PageEditorView(model: model, page: nil, initialError: "Enter a full HTTP or HTTPS address without a username or password.")) }
         else if scene == "scroll-editor" {
           root = AnyView(PageEditorView(model: model, page: nil, presentation: .init(scrolling: .stayAtTop, advanced: true)))
         }
@@ -154,7 +178,10 @@ import TripwireCore
           }.background(Theme.card).foregroundStyle(Theme.ink))
         }
         else { root = AnyView(MainView(model: model)) }
-        let size = narrowScenes.contains(scene) ? NSSize(width: 480, height: 700) :
+        let size = scene == "links-setup" ? NSSize(width: 520, height: 620) :
+          scene == "links-preview" ? NSSize(width: 665, height: 240) :
+          linkScenes.contains(scene) ? NSSize(width: 480, height: 920) :
+          narrowScenes.contains(scene) ? NSSize(width: 480, height: 700) :
           scene == "region-toolbar" ? NSSize(width: 665, height: 110) : scene == "region-preview" ? NSSize(width: 510, height: 450) :
           scene == "preview" ? NSSize(width: 540, height: 520) : scene.hasSuffix("editor") ? NSSize(width: 520, height: 510) : scene == "settings" ? NSSize(width: 500, height: 540) : NSSize(width: 1060, height: 700)
         let path = home.appendingPathComponent("\(scene)-\(dark ? "dark" : "light").png")

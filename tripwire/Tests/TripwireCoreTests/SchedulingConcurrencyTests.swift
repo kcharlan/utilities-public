@@ -6,6 +6,29 @@ import TripwireTestSupport
 
 @testable import TripwireCore
 
+@Test func completedLinkChecksAndScopeEditsInvalidateConcurrentPairs() throws {
+  try withScratchDirectory { home in
+    let database = TripwirePaths(home: home).database
+    let store = try Store.open(database, mode: .readWrite)
+    let other = try Store.open(database, mode: .readWriteExisting)
+    let url = try #require(URL(string: "https://fixture.invalid/feed"))
+    let now = Date()
+    let page = try store.addPage(name: "Synthetic", url: url, mode: .newLinks, phrase: nil, intervalSeconds: nil,
+      options: syntheticLinkOptions(), at: now)
+    let sample = try syntheticLinkCapture([1], page.options)
+    let check = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+      first: .loaded(sample), second: .loaded(sample), beganAt: now, failuresBeforeAlert: 2)
+    let seeded = try #require(try other.apply(check, to: page.id, expectedRevision: page.revision, at: now))
+    #expect(seeded.revision == page.revision + 1)
+    #expect(try store.apply(check, to: page.id, expectedRevision: page.revision, at: now) == nil)
+    try other.updatePage(pageID: page.id, name: page.name, url: url, mode: .any, phrase: nil, intervalSeconds: nil,
+      options: .init(), original: seeded, confirmLinkReset: true, at: now)
+    #expect(try store.apply(check, to: page.id, expectedRevision: seeded.revision, at: now) == nil)
+    #expect(try store.page(page.id)?.linkInventory == nil)
+    #expect(try store.seenLinks(pageID: page.id, among: syntheticLinks([1])).isEmpty)
+  }
+}
+
 private final class ScheduleRace: @unchecked Sendable {
   let ready = DispatchSemaphore(value: 0)
   let go = DispatchSemaphore(value: 0)

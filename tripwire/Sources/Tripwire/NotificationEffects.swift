@@ -68,24 +68,27 @@ import UserNotifications
   private static func notice(_ head: NoticeHead, store: Store) throws -> Notice {
     guard let page = try store.page(head.pageID) else { throw StoreError.invalidData("Missing notification page") }
     let title: String, body: String, category: String
+    let links = page.mode == .newLinks
+    let name = links && page.name.contains("://") ? "Link watch" : page.name
     switch head.kind {
     case .auth:
       title = "Sign-in required"
-      body = page.name
+      body = name
       category = "tripwire.auth"
     case .change:
       guard let card = page.openChange else { throw StoreError.invalidData("Missing change") }
-      title = "\(page.name) changed"
-      body = "\(card.difference.summary). Click to open the page." + (page.auth.possible ? " Possible sign-in required." : "")
-      category = "tripwire.change"
+      title = "\(name) changed"
+      let action = links ? "Click to review in Tripwire." : "Click to open the page."
+      body = "\(card.difference.summary). \(action)" + (page.auth.possible ? " Possible sign-in required." : "")
+      category = links ? "tripwire.links" : "tripwire.change"
     case .failure:
       guard let kind = page.failureKind else { throw StoreError.invalidData("Missing failure") }
-      title = "Couldn't check \(page.name)"
-      let reason = Copy.failureSentence(kind: kind, detail: page.failureDetail ?? "")
+      title = "Couldn't check \(name)"
+      let reason = links ? "Review the link selection in Tripwire." : Copy.failureSentence(kind: kind, detail: page.failureDetail ?? "")
       body = "\(page.consecutiveFailures) checks in a row failed: \(reason)"
       category = "tripwire.failure"
     case .recovery:
-      title = "\(page.name) can be checked again"
+      title = "\(name) can be checked again"
       body = ""
       category = ""
     }
@@ -106,14 +109,19 @@ import UserNotifications
         model.dispatchAuth(page, request: request, episode: episode, show: showConsole)
       }
     } else if request.hasPrefix("change-") {
-      guard (try? store.noticeHead(id, channel: "change"))?.id == request, page.openChange?.episode == episode else {
-        try? model.reload()
+      func showDetail() {
+        model.retryLoad()
         model.selection = id
         showConsole?()
+      }
+      guard (try? store.noticeHead(id, channel: "change"))?.id == request, page.openChange?.episode == episode else {
+        showDetail()
         return
       }
       if action == "seen" { model.seen(page) }
-      else if action == "open" || action == UNNotificationDefaultActionIdentifier { model.open(page) }
+      else if action == "open" || action == UNNotificationDefaultActionIdentifier {
+        if page.mode == .newLinks { showDetail() } else { model.open(page) }
+      }
     } else if request.hasPrefix("failure-") {
       if action == "acknowledge" {
         guard (try? store.noticeHead(id, channel: "failure"))?.id == request, page.failureEpisodeID?.uuidString == episode, !page.failureAcknowledged else { return }

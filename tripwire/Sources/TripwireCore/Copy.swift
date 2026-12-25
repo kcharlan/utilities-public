@@ -1,4 +1,5 @@
 public enum Copy {
+  public static let browserEffects = "Opening Tripwire’s browser shares sign-in and pauses all checks until the last window closes. The first window clears pending evidence and automatic ignores for every page and schedules active pages immediately, even if you cancel."
   public static func failureSentence(kind: FailureKind, detail: String) -> String {
     switch kind {
     case .network: detail
@@ -41,13 +42,18 @@ extension Copy {
     }
     switch page.status {
     case .paused: return "Paused"
-    case .changed: return "Changed \(relativeTime)"
+    case .changed:
+      if let count = page.openChange?.difference.addedLinks?.count {
+        return "\(count) new \(count == 1 ? "link" : "links") · \(relativeTime)"
+      }
+      return "Changed \(relativeTime)"
     case .couldntCheck: return failureDetail(for: page) ?? "Couldn't check"
     case .starting: return "First check pending"
     case .refused:
+      if page.mode == .newLinks { return "Couldn’t read the selected links." }
       let status = page.baseline?.status ?? 0
       let reset = "The first normal response starts a new phrase baseline without an alert."
-      if page.mode != .any && page.baseline?.textLines.isEmpty == true {
+      if page.mode.isPhrase && page.baseline?.textLines.isEmpty == true {
         return "The site answers HTTP \(status) with nothing to read. \(reset)"
       }
       // A refusal page with text is read and watched like any other text.
@@ -61,7 +67,10 @@ extension Copy {
       }
       return "\(note) \(phraseSentence(page, baseline, relativeTime)). \(reset)"
     case .watching:
-      guard page.mode != .any, let baseline = page.baseline else {
+      if page.mode == .newLinks {
+        return page.pendingLinks.isEmpty ? "No new links. Checked \(relativeTime)" : "Confirming new links."
+      }
+      guard page.mode.isPhrase, let baseline = page.baseline else {
         return "No change. Checked \(relativeTime)"
       }
       return phraseSentence(page, baseline, relativeTime)

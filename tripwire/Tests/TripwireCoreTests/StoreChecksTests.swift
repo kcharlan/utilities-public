@@ -4,6 +4,167 @@ import TripwireTestSupport
 
 @testable import TripwireCore
 
+@Test func linkHistoryAndCardsRemainIndependentAcrossChecksAndActions() throws {
+  try withScratchDirectory { home in
+    let db = TripwirePaths(home: home).database
+    var store = try Store.open(db, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    let url = try #require(URL(string: "https://fixture.invalid/feed"))
+    let initial = try store.addPage(name: "Synthetic", url: url, mode: .newLinks, phrase: nil,
+      intervalSeconds: nil, options: syntheticLinkOptions(), at: now)
+    let id = initial.id
+    func current() throws -> PageRecord { try #require(try store.page(id)) }
+    @discardableResult func visit(_ ids: [Int], failure: LoadResult? = nil) throws -> PageRecord {
+      let prior = try current()
+      var snapshot = prior.snapshot(noise: .init(), userNoise: .init())
+      snapshot.seenLinks = try store.seenLinks(pageID: id, among: syntheticLinks(ids))
+      let sample = try failure ?? .loaded(syntheticLinkCapture(ids, prior.options))
+      now.addTimeInterval(60)
+      let decision = CheckEvaluator.evaluate(snapshot, first: sample, second: sample, beganAt: now, failuresBeforeAlert: 2)
+      now.addTimeInterval(2)
+      return try #require(try store.apply(decision, to: id, expectedRevision: prior.revision, at: now))
+    }
+    let seed = try visit([1, 2])
+    #expect(seed.baseline?.linkKeys == syntheticLinks([1, 2]) && seed.openChange == nil)
+    #expect(seed.linkInventory?.capturedAt == now && seed.pendingLinks.isEmpty)
+    let pending = try visit([3])
+    try store.requestCheck(pageID: id, at: now)
+    #expect(try current().nextCheckAt == now.addingTimeInterval(60))
+    store = try Store.open(db, mode: .readWriteExisting)
+    #expect(try current().confirmation == pending.confirmation)
+    let opened = try visit([3, 4])
+    let first = try #require(opened.openChange)
+    #expect(first.capture?.linkKeys == syntheticLinks([3]) && opened.pendingLinks == syntheticLinks([4]))
+    store = try Store.open(db, mode: .readWriteExisting)
+    #expect(try current() == opened)
+    let updated = try visit([4, 5])
+    let second = try #require(updated.openChange)
+    #expect(second.difference.addedLinks == syntheticLinks([3, 4]) && updated.pendingLinks == syntheticLinks([5]))
+    #expect(second.id == first.id && second.revision == first.revision + 1)
+    #expect(throws: StoreError.self) { try store.markSeen(pageID: id, changeID: first.id, revision: first.revision, at: now) }
+    for _ in 1...2 {
+      let failed = try visit([], failure: .failed(.timeout))
+      #expect(failed.linkInventory == updated.linkInventory && failed.pendingLinks.isEmpty && failed.openChange == second)
+    }
+    #expect(try store.noticeHead(id, channel: "failure")?.kind == .failure)
+    let recovered = try visit([5])
+    #expect(recovered.openChange == second && recovered.pendingSince == now)
+    #expect(try store.noticeHead(id, channel: "failure")?.kind == .recovery)
+    let denied = Capture.make(status: 401, finalURL: url.absoluteString, rawText: "", rawImages: [])
+    let blocked = try visit([], failure: .loaded(denied))
+    #expect(blocked.auth.episode != nil && blocked.pendingLinks.isEmpty && blocked.linkInventory == recovered.linkInventory)
+    try store.requestCheckAfterSignIn(pageID: id, at: now)
+    try visit([5])
+    try store.sessionBoundary(at: now)
+    #expect(try current().pendingLinks.isEmpty)
+    try visit([5])
+    try store.setPaused(true, pageID: id, at: now)
+    try store.setPaused(false, pageID: id, at: now)
+    #expect(try current().pendingLinks.isEmpty)
+    let latest = try visit([5])
+    try store.exec("CREATE TRIGGER reject_close BEFORE UPDATE ON changes BEGIN SELECT RAISE(ABORT,'synthetic'); END")
+    #expect(throws: StoreError.self) { try store.markAllSeen(at: now) }
+    #expect(try current() == latest)
+    try store.exec("DROP TRIGGER reject_close")
+    try store.markAllSeen(at: now)
+    #expect(try store.seenLinks(pageID: id, among: syntheticLinks([1, 2, 3, 4, 5])) == Set(syntheticLinks([1, 2, 3, 4])))
+    #expect(try current().linkInventory == latest.linkInventory)
+    #expect(try visit([3]).pendingLinks.isEmpty)
+    #expect(try visit([5]).pendingLinks == syntheticLinks([5]))
+    let again = try #require(try visit([5]).openChange)
+    try store.dismissFalseAlert(pageID: id, changeID: again.id, revision: again.revision, at: now)
+    #expect(try visit([5]).pendingLinks == syntheticLinks([5]))
+    let reopened = try visit([5])
+    #expect(reopened.openChange != nil)
+    #expect(throws: StoreError.self) { try store.resetBaseline(pageID: id, at: now) }
+    #expect(throws: StoreError.self) { try store.resetBaseline(pageID: id, confirmedLinkRevision: latest.revision, at: now) }
+    try store.resetBaseline(pageID: id, confirmedLinkRevision: reopened.revision, at: now)
+    let reset = try current()
+    #expect(reset.baseline == nil && reset.openChange == nil && reset.linkInventory == nil)
+    #expect(try store.seenLinks(pageID: id, among: syntheticLinks([1, 2, 3, 4, 5])).isEmpty)
+    try visit([1])
+    try store.deletePage(pageID: id)
+    #expect(try store.seenLinks(pageID: id, among: syntheticLinks([1])).isEmpty)
+  }
+}
+
+@Test(arguments: ["missing", "retimed", "prestamped"])
+func invalidLinkCandidateTransitionRollsBack(_ corruption: String) throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    var now = Date(timeIntervalSince1970: 1000)
+    var page = try store.addPage(name: "Synthetic", url: #require(URL(string: "https://fixture.invalid/feed")),
+      mode: .newLinks, phrase: nil, intervalSeconds: nil, options: syntheticLinkOptions(), at: now)
+    func check(_ ids: [Int]) throws -> CheckDecision {
+      let capture = try syntheticLinkCapture(ids, page.options)
+      return CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: .loaded(capture), second: .loaded(capture), beganAt: now, failuresBeforeAlert: 2)
+    }
+    func apply(_ decision: CheckDecision) throws -> PageRecord? {
+      try store.apply(decision, to: page.id, expectedRevision: page.revision, at: now)
+    }
+    page = try #require(try apply(check([1])))
+    now.addTimeInterval(1)
+    if corruption == "retimed" {
+      page = try #require(try apply(check([2])))
+      now.addTimeInterval(10)
+    }
+    var decision = try check([1, 2])
+    try #require(decision.confirmation.candidates.count == 1)
+    if corruption == "missing" {
+      decision.outcome = .unchanged(rebaseline: nil)
+      decision.confirmation = .init()
+    } else {
+      decision.confirmation.candidates[0].since = now
+    }
+    let events = try store.events(pageID: page.id)
+    #expect(throws: StoreError.self) { try apply(decision) }
+    #expect(try store.page(page.id) == page)
+    #expect(try store.events(pageID: page.id) == events)
+    #expect(try store.noticeHeads().isEmpty)
+  }
+}
+
+@Test func inconsistentLinkEvidenceCannotBeReadOrCommitted() throws {
+  try withScratchDirectory { home in
+    let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+    let url = try #require(URL(string: "https://fixture.invalid/feed"))
+    let options = try syntheticLinkOptions()
+    var now = Date(timeIntervalSince1970: 1000)
+    #expect(throws: StoreError.self) {
+      try store.addPage(name: "Synthetic", url: url, mode: .newLinks, phrase: "wrong", intervalSeconds: nil, options: options, at: now)
+    }
+    var page = try store.addPage(name: "Synthetic", url: url, mode: .newLinks, phrase: nil,
+      intervalSeconds: nil, options: options, at: now)
+    let id = page.id
+    for ids in [[1], [2], [2, 3]] {
+      let capture = try syntheticLinkCapture(ids, options)
+      now.addTimeInterval(61)
+      var decision = CheckEvaluator.evaluate(page.snapshot(noise: .init(), userNoise: .init()),
+        first: .loaded(capture), second: .loaded(capture), beganAt: now, failuresBeforeAlert: 2)
+      if ids == [2] {
+        let good = decision
+        decision.linkInventory = syntheticLinks([2, 2])
+        #expect(throws: StoreError.self) { try store.apply(decision, to: id, expectedRevision: page.revision, at: now) }
+        #expect(try store.page(id) == page)
+        decision = good
+      }
+      page = try #require(try store.apply(decision, to: id, expectedRevision: page.revision, at: now))
+    }
+    var mismatch = Difference()
+    mismatch.addedLinks = syntheticLinks([4])
+    for sql in ["DELETE FROM seen_links", "UPDATE changes SET difference='\(try StoreJSON.encode(mismatch))'",
+                "INSERT INTO seen_links VALUES(\(id),'https://fixture.invalid/entry/2')",
+                "INSERT INTO seen_links VALUES(\(id),'https://fixture.invalid/entry/3')",
+                "UPDATE pages SET phrase='invalid'"] {
+      try store.exec("SAVEPOINT synthetic")
+      try store.exec(sql)
+      #expect(throws: StoreError.self) { try store.page(id) }
+      try store.exec("ROLLBACK TO synthetic; RELEASE synthetic")
+    }
+  }
+}
+
 @Test(arguments: [true, false])
 func dismissalIsAtomicAndKeepsAcceptedContent(paused: Bool) throws {
   try withScratchDirectory { home in

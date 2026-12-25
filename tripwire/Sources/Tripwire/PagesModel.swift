@@ -30,6 +30,7 @@ import TripwireCore
   var error: String?
   var showSettings = false
   var editing: PageRecord?
+  var repairingLinks: PageRecord?
   var adding = false
   var sessionBusy = false
   var sessionPaused: Bool {
@@ -151,9 +152,9 @@ import TripwireCore
       for page in pages where !page.paused { activity.backoff.retryIfObscured(page.id) }
     }
   }
-  func startFresh(_ id: Int64) {
+  func startFresh(_ id: Int64, confirmedLinkRevision: Int? = nil) {
     perform(pageIDs: [id]) {
-      try store.resetBaseline(pageID: id, at: now())
+      try store.resetBaseline(pageID: id, confirmedLinkRevision: confirmedLinkRevision, at: now())
       activity.backoff.retryIfObscured(id)
     }
   }
@@ -170,7 +171,7 @@ import TripwireCore
     }) { selection = page.id; try? reload() }
   }
   func ignore(_ row: DifferenceRow, on page: PageRecord) {
-    guard let card = page.openChange, let kind = row.kind else { return }
+    guard page.mode != .newLinks, let card = page.openChange, let kind = row.kind else { return }
     if !perform(pageIDs: [page.id], {
       guard let key = row.key, !key.isEmpty else {
         throw StoreError.invalidData("The original value is ambiguous. Review the latest page.")
@@ -199,6 +200,20 @@ import TripwireCore
   }
   func acknowledge(_ id: Int64) { perform(pageIDs: [id]) { try store.acknowledgeFailure(pageID: id, at: now()) } }
   func open(_ page: PageRecord) { openURL(page.url) }
+  func openLink(_ key: String, on page: PageRecord) {
+    do {
+      guard let expected = page.openChange, let current = try store.page(page.id),
+            current.mode == .newLinks, let card = current.openChange,
+            card.id == expected.id, card.revision == expected.revision,
+            card.difference.addedLinks?.contains(key) == true,
+            let url = current.options.linkRule?.destination(key) else {
+        try reload()
+        error = "This link is no longer on the current change. Review the latest page."
+        return
+      }
+      openURL(url)
+    } catch { self.error = error.localizedDescription }
+  }
   func clearSignInData() async {
     guard hasSnapshot, !clearing, !sessionBusy, let clearSignIn else { return }
     clearing = true

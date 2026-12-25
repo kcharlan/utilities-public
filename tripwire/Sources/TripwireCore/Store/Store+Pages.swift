@@ -51,7 +51,7 @@ extension Store {
       guard baseline?.0.validRegions(count) != false, change?.capture?.validRegions(count) != false,
             change?.difference.validRegions(count) != false, observation.confirmation.validRegions(count)
       else { throw StoreError.invalidData("Invalid region indices") }
-      return PageRecord(
+      let page = PageRecord(
         retainedLocation: observation.retainedLocation, auth: observation.auth ?? .init(),
         id: Int64(r.int(0)), name: r.text(1), url: url, mode: mode, phrase: r.optionalText(4),
         intervalSeconds: r.optionalInt(5), paused: r.bool(6), revision: r.int(7),
@@ -64,7 +64,9 @@ extension Store {
         failureAcknowledged: r.bool(18), failureNotified: r.bool(19), baseline: baseline?.0,
         baselineAt: baseline?.1, openChange: change, options: options,
         observedURL: observation.observedURL ?? baseline?.0.finalURL, confirmation: observation.confirmation,
-        lineRules: observation.lineRules ?? .init())
+        linkInventory: observation.linkInventory, lineRules: observation.lineRules ?? .init())
+      try validateLinks(page)
+      return page
     }.first
     // Older keys discarded hash routes. Recompute from the observed URL, never from
     // a filtered key. A writable reader also retires the stale rows atomically.
@@ -94,7 +96,7 @@ extension Store {
     name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?,
     options: WatchOptions = .init(), at now: Date
   ) throws -> PageRecord {
-    try transaction {
+    return try transaction {
       try run(
         "INSERT INTO pages(name,url,mode,phrase,interval_seconds,created_at,next_check_at,position) VALUES(?,?,?,?,?,?,?,(SELECT COALESCE(MAX(position),0)+1 FROM pages))",
         [
@@ -176,7 +178,7 @@ extension Store {
 extension Store {
   public func updatePage(
     pageID: Int64, name: String, url: URL, mode: WatchMode, phrase: String?, intervalSeconds: Int?,
-    options: WatchOptions? = nil, original: PageRecord? = nil,
+    options: WatchOptions? = nil, original: PageRecord? = nil, confirmLinkReset: Bool = false,
     validate: (PageRecord) throws -> Void = { _ in }, at now: Date
   ) throws {
     try transaction {
@@ -186,7 +188,10 @@ extension Store {
       try validate(p)
       let addressChanged = p.url != url
       let policy = options ?? p.options
-      let reset = addressChanged || p.mode != mode || p.phrase != phrase || !p.options.sameEffectiveDefinition(as: policy)
+      let reset = p.resetsDefinition(url: url, mode: mode, phrase: phrase, options: policy)
+      if reset && (mode == .newLinks || p.mode == .newLinks) && !confirmLinkReset {
+        throw StoreError.invalidData("Confirm the change to this watch before resetting its history.")
+      }
       if p.options != policy { try saveOptions(policy, pageID: pageID) }
       try run(
         "UPDATE pages SET name=?,url=?,mode=?,phrase=?,interval_seconds=? WHERE id=?",
@@ -195,6 +200,7 @@ extension Store {
           .integer(intervalSeconds), .int(pageID),
         ])
       if reset {
+        try run("DELETE FROM seen_links WHERE page_id=?", [.int(pageID)])
         if p.keepsAccess(url: url, mode: mode, phrase: phrase, options: policy) {
           try saveObservation(pageID, Observation(retainedLocation: p.accessLocation, auth: p.auth))
         } else {
@@ -218,6 +224,7 @@ extension Store {
         try rescheduleInterval(
           p, seconds: try intervalSeconds ?? value(.defaultIntervalSeconds), at: now)
       }
+      _ = try page(pageID)
     }
   }
   func rescheduleInterval(_ p: PageRecord, seconds: Int, at now: Date) throws {
@@ -328,7 +335,11 @@ extension Store {
       guard let card = p.openChange, let capture = card.capture else {
         throw StoreError.invalidData("Invalid open change")
       }
-      try saveBaseline(pageID, capture: capture, at: card.capturedAt ?? card.updatedAt)
+      if p.mode == .newLinks {
+        try acceptLinks(capture.linkKeys ?? [], for: p)
+      } else {
+        try saveBaseline(pageID, capture: capture, at: card.capturedAt ?? card.updatedAt)
+      }
       if p.baseline?.locationKey(options: p.options) != capture.locationKey(options: p.options) {
         var state = try observation(pageID)
         resetHistory(&state, pageID: pageID, moved: true)
@@ -341,6 +352,7 @@ extension Store {
       }
       try invalidateCardEvidence(pageID, at: now)
       _ = try closeChange(pageID, at: now, resolution: "seen")
+      if p.mode == .newLinks { _ = try page(pageID) }
       try event(pageID, at: now, text: "Marked as seen")
     }
   }
@@ -519,13 +531,20 @@ extension Store {
       "UPDATE pages SET revision=revision+1,pending_since=NULL,pending_location_key=NULL,next_check_at=CASE WHEN paused=1 THEN NULL ELSE ? END WHERE id=?",
       [.date(now), .int(pageID)])
   }
-  public func resetBaseline(pageID: Int64, at now: Date) throws {
+  public func resetBaseline(pageID: Int64, confirmedLinkRevision: Int? = nil, at now: Date) throws {
     try transaction {
-      guard try page(pageID) != nil else { return }
+      guard let page = try page(pageID) else { return }
+      if page.mode == .newLinks || confirmedLinkRevision != nil {
+        guard confirmedLinkRevision == page.revision else {
+          throw StoreError.invalidData("Review the current watch and confirm clearing its link history.")
+        }
+      }
       try invalidateNoise(pageID, at: now)
       var state = try observation(pageID)
       state.learning = nil
       state.retainedLocation = nil
+      state.linkInventory = nil
+      try run("DELETE FROM seen_links WHERE page_id=?", [.int(pageID)])
       state.auth = nil
       pendingCookies[pageID] = []
       state.lineRules?.delivery = nil

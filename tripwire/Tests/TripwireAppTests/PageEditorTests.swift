@@ -6,6 +6,75 @@ import Testing
 import TripwireCore
 @testable import Tripwire
 
+@MainActor @Test func linkPickerTransportCannotAuthorizePreviewOrSaving() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-links-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  var draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid/", mode: .newLinks,
+    phrase: "", interval: nil, regions: .init(watch: "["), scrolling: .stayAtTop)
+  let page = try draft.transport(at: Date())
+  #expect(page.mode == .newLinks && page.phrase == nil && page.options.linkRule == nil)
+  #expect(page.options.scrolling == .stayAtTop)
+  #expect(try await draft.selectorError() == nil)
+  #expect(throws: PageDraftError.links) { try draft.preview(at: Date()) }
+  #expect(throws: PageDraftError.links) { try draft.save(store: store, pageID: nil, at: Date()) }
+  draft.interval = -1
+  #expect(throws: PageDraftError.interval) { try draft.transport(at: Date()) }
+  draft.interval = nil
+  draft.linkRule = try JSONDecoder().decode(LinkRule.self, from: Data("""
+    {"version":1,"scope":["body"],"rows":"article","role":"first","origin":"https://fixture.invalid",
+    "path":[""],"index":0,"kind":"slug","ignoreQuery":false}
+    """.utf8))
+  #expect(try draft.preview(at: Date()).options.linkRule == draft.linkRule)
+  #expect(try draft.transport(at: Date()).options.linkRule == nil)
+  let owner = UUID()
+  let verified = try draft.preview(at: Date())
+  let key = "https://fixture.invalid/example"
+  let review = RegionProof.ReviewedLinks(examples: [key], preview: [key], production: [key])
+  let proof = RegionProof(owner: owner, generation: 3, draft: verified, saved: nil, store: store, reviewed: review)
+  func save(_ evidence: RegionProof?, _ generation: Int = 3, _ sheet: UUID? = nil) throws -> Int64 {
+    try draft.save(store: store, pageID: nil, owner: sheet ?? owner, generation: generation, proof: evidence, at: Date())
+  }
+  #expect(throws: RegionValidationError.stale) { try save(nil) }
+  #expect(throws: RegionValidationError.stale) { try save(proof, 4) }
+  #expect(throws: RegionValidationError.stale) { try save(proof, 3, UUID()) }
+  draft.scrolling = .selectedRegion
+  #expect(throws: PageDraftError.linkScrolling) { try draft.transport(at: Date()) }
+  draft.scrolling = .fullPage
+  #expect(throws: RegionValidationError.stale) { try save(proof) }
+  draft.scrolling = .stayAtTop
+  draft.requiredText = "Synthetic"
+  #expect(throws: RegionValidationError.stale) { try save(proof) }
+  draft.requiredText = ""
+  draft.regions = .init()
+  #expect(throws: RegionValidationError.stale) { try save(nil) }
+  draft.phrase = "dormant"
+  #expect(throws: PageDraftError.links) { try draft.preview(at: Date()) }
+  draft.mode = .any
+  #expect(throws: PageDraftError.links) { try draft.validate() }
+  #expect(try store.pages().isEmpty)
+
+  let old = try store.addPage(name: draft.name, url: verified.url, mode: .any, phrase: nil,
+    intervalSeconds: nil, at: Date())
+  draft.mode = .newLinks
+  draft.phrase = ""
+  let conversion = RegionProof(owner: owner, generation: 3, draft: try draft.preview(at: Date()),
+    saved: old, store: store, reviewed: review)
+  func convert(_ confirm: Bool, _ proof: RegionProof?) throws -> Int64 {
+    try draft.save(store: store, pageID: old.id, original: old, confirmLinkReset: confirm,
+      owner: owner, generation: 3, proof: proof, at: Date())
+  }
+  #expect(throws: RegionValidationError.stale) { try convert(true, nil) }
+  #expect(throws: StoreError.self) { try convert(false, conversion) }
+  #expect(try store.page(old.id) == old)
+  #expect(try convert(true, conversion) == old.id)
+  let converted = try #require(try store.page(old.id))
+  #expect(converted.options.linkRule == draft.linkRule && converted.linkInventory == nil)
+  #expect(converted.baseline == nil && converted.pendingLinks.isEmpty)
+  #expect(throws: RegionValidationError.conflict) { try convert(true, conversion) }
+}
+
 @MainActor @Test func saveButtonPersistsStayAtTopWithoutOpeningTheRegionEditor() async throws {
   _ = NSApplication.shared
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-save-\(UUID())")

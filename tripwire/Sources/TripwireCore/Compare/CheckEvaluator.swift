@@ -1,6 +1,7 @@
 import Foundation
 
 public struct PageSnapshot: Sendable {
+  public var seenLinks: Set<String> = []
   public var retainedLocation: String?
   public var auth = AuthState()
   public var cookieLoss = false
@@ -61,6 +62,7 @@ public enum CheckOutcome: Equatable, Sendable {
   case failed(kind: FailureKind, detail: String)
 }
 public struct CheckDecision: Equatable, Sendable {
+  public var linkInventory: [String]?
   public var lineRules = LineRuleState()
   public var confirmation = ConfirmationState()
   public var diagnosticSample: Capture?
@@ -94,13 +96,13 @@ public enum CheckEvaluator {
       page.pendingSince = nil
       page.pendingLocationKey = nil
     }
-    var result = ordinary(page, first: first, second: second, beganAt: beganAt,
+    var result = compare(page, first: first, second: second, beganAt: beganAt,
                           failuresBeforeAlert: failuresBeforeAlert)
     result.auth = assessment
     return result
   }
 
-  private static func ordinary(
+  private static func compare(
     _ page: PageSnapshot, first: LoadResult, second: LoadResult?, beganAt: Date,
     failuresBeforeAlert: Int
   ) -> CheckDecision {
@@ -125,6 +127,42 @@ public enum CheckEvaluator {
     if let failure = loadFailure(first) ?? loadFailure(second) { return failure }
     guard case .loaded(let a) = first, case .loaded(let rawSecond) = second else {
       return fail(.unstable)
+    }
+    if page.mode == .newLinks || page.options.linkRule != nil {
+      do { _ = try page.validateLinkPair(a, rawSecond) }
+      catch { return fail(.unstable, error.localizedDescription) }
+      guard let keys = rawSecond.linkKeys else { return fail(.unstable, "Repair the link selection.") }
+      func links(_ outcome: CheckOutcome, _ evidence: ConfirmationState = .init()) -> CheckDecision {
+        CheckDecision(linkInventory: keys, confirmation: evidence, observedURL: rawSecond.finalURL,
+          outcome: outcome, observedLandingKey: rawSecond.locationKey(options: page.options), newNoise: Noise(),
+          postFailureAlert: false,
+          postRecoveryNotice: page.consecutiveFailures > 0 && (page.failureNotified || page.failureAcknowledged))
+      }
+      guard let baseline = page.baseline else { return links(.baselineCaptured(rawSecond)) }
+      let open = page.openChange?.addedLinks ?? []
+      let known = page.seenLinks.union(baseline.linkKeys ?? []).union(open)
+      var proof = Confirmation(page.confirmation, current: rawSecond, beganAt: beganAt, options: page.options)
+      var additions = open
+      for key in keys where !known.contains(key) {
+        if proof.accept(.link(key)) { additions.append(key) }
+      }
+      let remaining = proof.state.candidates.isEmpty ? ConfirmationState() : proof.state
+      if !proof.confirmed {
+        if let card = page.openCapture { return links(.stillChanged(card), remaining) }
+        return links(remaining.candidates.isEmpty ? .unchanged(rebaseline: nil) : proof.waiting, remaining)
+      }
+      guard additions.count <= LinkRule.maximumKeys else {
+        // The pair itself was valid, even though its additions cannot fit on the card.
+        var full = fail(.unstable, "Review the open change before adding more links. It would exceed \(LinkRule.maximumKeys) destinations.")
+        full.linkInventory = keys
+        full.observedURL = rawSecond.finalURL
+        full.observedLandingKey = rawSecond.locationKey(options: page.options)
+        return full
+      }
+      var card = rawSecond, difference = Difference()
+      card.linkKeys = additions.sorted()
+      difference.addedLinks = card.linkKeys
+      return links(page.openChange == nil ? .changed(card, difference) : .changeUpdated(card, difference), remaining)
     }
     if let partial = [a, rawSecond].first(where: { $0.quality == .incomplete }) {
       return fail(.unstable, partial.incompleteReason.map { "incomplete page, " + $0 } ?? "incomplete page")
@@ -171,7 +209,7 @@ public enum CheckEvaluator {
       return fail(.redirected, b.finalURL)
     }
     if (b.isRefusal && baseline?.isRefusal == false)
-      || (page.mode != .any && b.status >= 400 && !b.isRefusal) {
+      || (page.mode.isPhrase && b.status >= 400 && !b.isRefusal) {
       return fail(.http, String(b.status))
     }
     let protectedCard = "the destination or response changed. Choose “Dismiss false alert” to keep the baseline. You can also mark the change as seen or start fresh"
@@ -239,7 +277,7 @@ public enum CheckEvaluator {
       }
     }
     let phrase = (page.phrase ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-    if page.mode != .any {
+    if page.mode.isPhrase {
       guard b.isRefusal || (!a.textLines.isEmpty && !b.textLines.isEmpty) else {
         return fail(.unstable, "no readable text")
       }
@@ -298,7 +336,7 @@ public enum CheckEvaluator {
       }
     }
     var rebase: RebaseReason?
-    if baseline.isRefusal && !b.isRefusal && page.mode != .any {
+    if baseline.isRefusal && !b.isRefusal && page.mode.isPhrase {
       rebase = .firstReadableText
     } else if !baseline.isRefusal && baselineKey != page.addressKey
       && landing == page.addressKey
@@ -309,7 +347,7 @@ public enum CheckEvaluator {
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
       return success(.rebased(initial(), rebase), learned)
     }
-    if page.mode != .any, baseline.match(phrase) == nil {
+    if page.mode.isPhrase, baseline.match(phrase) == nil {
       guard page.openChange == nil else { return fail(.unstable, protectedCard) }
       return success(.rebased(b, .phraseUpgrade))
     }

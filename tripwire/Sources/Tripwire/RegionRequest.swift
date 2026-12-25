@@ -2,6 +2,11 @@ import Foundation
 import TripwireCore
 
 struct RegionProof: Equatable {
+  struct ReviewedLinks: Equatable {
+    let examples: Set<String>
+    let preview, production: [String]
+  }
+  let reviewed: ReviewedLinks?
   struct Access: Equatable {
     let id: Int64
     let baseline, retained: String?
@@ -18,7 +23,9 @@ struct RegionProof: Equatable {
   let options: WatchOptions
   let access: Access?
 
-  init(owner: UUID, generation: Int, draft: PageRecord, saved: PageRecord?, store: Store) {
+  init(owner: UUID, generation: Int, draft: PageRecord, saved: PageRecord?, store: Store,
+       reviewed: ReviewedLinks? = nil) {
+    self.reviewed = reviewed
     self.owner = owner
     self.generation = generation
     url = draft.url
@@ -37,10 +44,15 @@ struct RegionProof: Equatable {
   let draft: PageDraft
   let owner: UUID
   let original: PageRecord?
+  var savedLinkRule: LinkRule? {
+    guard draft.mode == .newLinks, original?.url == PageAddress.validate(draft.address) else { return nil }
+    return original?.options.linkRule
+  }
   struct Edit {
     let rules: RegionRules
     let proof: RegionProof?
     var message: String?
+    var linkRule: LinkRule?
   }
   private var completion: ((Edit?, String?) -> Void)?
   var active: Bool { completion != nil }

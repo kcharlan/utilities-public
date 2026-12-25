@@ -5,6 +5,123 @@ import TripwireTestSupport
 @testable import Tripwire
 @testable import TripwireCore
 
+@MainActor @Test func linkVerificationRequiresTwoEqualFreshLoadsAndAnInteractivePositive() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-link-pair-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let rule = try JSONDecoder().decode(LinkRule.self, from: Data("""
+    {"version":1,"scope":["main"],"rows":"article","role":"first","origin":"https://fixture.invalid",
+     "path":[""],"index":0,"kind":"digits","ignoreQuery":false}
+    """.utf8))
+  var draft = PageDraft(name: "Synthetic", address: "https://fixture.invalid/feed", mode: .newLinks,
+    phrase: "", interval: nil, requiredText: "Required label", regions: .init(watch: "#dormant"),
+    scrolling: .stayAtTop, linkRule: rule)
+  // This fixture verifies a previously saved selection, not a pending edit.
+  draft.savedRegions[draft.address] = draft.regions
+  let page = try draft.preview(at: Date())
+  let policy = CapturePolicy(page.snapshot(noise: .init(), userNoise: .init()))
+  var redirected = Capture.make(status: 200, finalURL: "https://fixture.invalid/sign-in", documents: [],
+    rawImages: [], policy: policy, reason: "Missing list")
+  redirected.auth = AuthEvidence(form: true, missingTarget: true)
+  let access = AuthAssessment.assess(page.snapshot(noise: .init(), userNoise: .init()),
+    .loaded(redirected), .loaded(redirected))
+  #expect(access.blocked == .form && !access.eligible)
+  #expect(policy.options.regions == draft.regions && policy.options.effectiveRegions == .init())
+  let one = "https://fixture.invalid/1", two = "https://fixture.invalid/2"
+  func sample(_ keys: [String], text: String = "Required label", url: String? = nil) throws -> Capture {
+    var value = try #require(Capture.links(status: 200, finalURL: url ?? page.url.absoluteString,
+      keys: keys, listText: text, policy: policy))
+    value.auth = AuthEvidence(form: false, control: .absent)
+    value.auth.readable = true
+    return value
+  }
+  let deep = try sample([one, two]), shallow = try sample([one])
+  let loader = ScriptedLoader([.loaded(shallow), .loaded(deep)])
+  let effects = Effects()
+  let runner = CheckRunner(store: store, loader: loader, effects: effects, now: Date.init,
+    reportFailure: { Issue.record(Comment(rawValue: $0)) })
+  let pair = await runner.loadTwice(page.url, policy: policy)
+  #expect(pair.0 == .loaded(shallow) && pair.1 == .loaded(deep))
+  #expect(loader.policies == [policy, policy] && effects.decisions.isEmpty)
+  #expect(try store.pages().isEmpty)
+  #expect(try !page.validateRegions(deep, shallow, saved: nil, cookieLoss: false, interactiveExamples: [one]))
+  #expect(try !page.validateRegions(shallow, shallow, saved: nil, cookieLoss: false))
+  #expect(throws: RegionValidationError.self) {
+    try page.validateRegions(deep, shallow, saved: nil, cookieLoss: false, interactiveExamples: [two])
+  }
+  var form = shallow, unreadable = shallow
+  form.auth.form = true
+  unreadable.auth.readable = false
+  for invalid in [deep, form, unreadable, try sample([one], text: "Missing"),
+                  try sample([one], url: "https://fixture.invalid/elsewhere")] {
+    #expect(throws: RegionValidationError.self) {
+      try page.validateRegions(shallow, invalid, saved: nil, cookieLoss: false)
+    }
+  }
+  var saved = page
+  saved.auth.learned = .member
+  var guest = shallow
+  guest.auth.control = .guest
+  #expect(throws: RegionValidationError.self) {
+    try page.validateRegions(guest, guest, saved: saved, cookieLoss: true)
+  }
+  saved.baseline = try sample([one], url: "https://fixture.invalid/accepted")
+  #expect(throws: RegionValidationError.self) {
+    try page.validateRegions(shallow, shallow, saved: saved, cookieLoss: false)
+  }
+  for keys in [[], [one, one], [two, one], [one + "?x"], ["bad"], [one + String(repeating: "1", count: 4096)]] {
+    #expect(Capture.links(status: 200, finalURL: page.url.absoluteString, keys: keys, listText: "", policy: policy) == nil)
+  }
+  let maximum = one + String(repeating: "1", count: 4096 - one.utf8.count)
+  #expect(rule.validInventory([maximum]))
+  #expect(!rule.validInventory([maximum + "1"]))
+  #expect(rule.validInventory((0..<500).map { one + String($0) }.sorted()))
+  #expect(!rule.validInventory((0...500).map { one + String($0) }.sorted()))
+
+  // The automated path alone seeds history. A failed notice write rolls
+  // back promotion and does not publish effects.
+  let stored = try store.addPage(name: page.name, url: page.url, mode: .newLinks, phrase: nil,
+    intervalSeconds: nil, options: page.options, at: Date())
+  var now = Date(timeIntervalSince1970: 1000)
+  var errors: [String] = []
+  let checks = CheckRunner(store: store, loader: loader, effects: effects, now: { now }, reportFailure: { errors.append($0) })
+  let navigation = try draft.transport(at: now)
+  let invalid = await checks.check(navigation)
+  #expect(invalid == .internalError && loader.calls == 2)
+  #expect(errors.count == 1)
+  errors.removeAll()
+  func read() throws -> PageRecord { try #require(try store.page(stored.id)) }
+  func visit(_ capture: Capture, expecting deferral: CheckDeferral? = nil) async throws {
+    now.addTimeInterval(61)
+    loader.results = [.loaded(capture), .loaded(capture)]
+    let before = try read()
+    let result = await checks.check(before)
+    #expect(result == deferral)
+  }
+  try await visit(shallow)
+  try await visit(deep)
+  let pending = try read()
+  loader.results = Array(repeating: .obscured, count: 4)
+  let interrupted = await checks.check(pending)
+  #expect(interrupted == .obscured)
+  #expect(try read() == pending)
+  try store.exec("CREATE TRIGGER reject_notice BEFORE INSERT ON delivery BEGIN SELECT RAISE(ABORT,'synthetic notice'); END")
+  try await visit(deep, expecting: .internalError)
+  #expect(try read() == pending)
+  #expect(errors.count == 1 && errors[0].contains("synthetic notice"))
+  #expect(effects.decisions.count == 2)
+  try store.exec("DROP TRIGGER reject_notice")
+  try await visit(deep)
+  let card = try #require(try read().openChange)
+  try store.markSeen(pageID: stored.id, changeID: card.id, revision: card.revision, at: now)
+  try await visit(shallow)
+  try await visit(deep)
+  #expect(effects.decisions.last?.outcome == .unchanged(rebaseline: nil))
+  #expect(try read().pendingLinks.isEmpty)
+  #expect(try store.noticeHeads().isEmpty)
+}
+
 @MainActor final class ScriptedLoader: PageLoading {
   var results: [LoadResult]
   var policies: [CapturePolicy] = []

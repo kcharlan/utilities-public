@@ -3,6 +3,67 @@ import Testing
 
 @testable import TripwireCore
 
+func syntheticLinkOptions() throws -> WatchOptions {
+  let rule = try StoreJSON.decode(LinkRule.self, from: """
+    {"version":1,"scope":["main","feed"],"rows":"children","role":"first","origin":"https://fixture.invalid",
+    "path":["entry",""],"index":1,"kind":"digits","ignoreQuery":false}
+    """)
+  return try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [], requiredText: nil,
+    scrolling: .stayAtTop, linkRule: rule))
+}
+
+func syntheticLinks(_ ids: [Int]) -> [String] { ids.map { "https://fixture.invalid/entry/\($0)" }.sorted() }
+
+func syntheticLinkCapture(_ ids: [Int], _ options: WatchOptions) throws -> Capture {
+  var sample = try #require(Capture.links(status: 200, finalURL: "https://fixture.invalid/feed",
+    keys: syntheticLinks(ids), listText: nil, policy: .init(options: options)))
+  sample.auth = AuthEvidence(form: false, control: .member)
+  sample.auth.readable = true
+  return sample
+}
+
+@Test func linkConfirmationRetainsOnlyContinuousAdditionsAndCapsOpenCards() throws {
+  let now = Date(timeIntervalSince1970: 1000)
+  var page = PageSnapshot(addressKey: "web://fixture.invalid/feed", mode: .newLinks)
+  page.options = try syntheticLinkOptions()
+  page.baseline = try syntheticLinkCapture([0], page.options)
+  page.seenLinks = Set(syntheticLinks([0, 1]))
+  func check(_ ids: [Int], _ elapsed: Double, other: [Int]? = nil) throws -> CheckDecision {
+    let a = try syntheticLinkCapture(ids, page.options)
+    let b = try syntheticLinkCapture(other ?? ids, page.options)
+    return CheckEvaluator.evaluate(page, first: .loaded(a), second: .loaded(b),
+      beganAt: now.addingTimeInterval(elapsed), failuresBeforeAlert: 2)
+  }
+  #expect(try check([1], 0).outcome == .unchanged(rebaseline: nil))
+  page.confirmation = try check([1, 2, 3], 0).confirmation.stamped(at: now)
+  let early = try check([2, 4], 59)
+  #expect(early.outcome == .pending)
+  page.confirmation = early.confirmation.stamped(at: now.addingTimeInterval(59))
+  #expect(try check([2, 4], 59).outcome == .awaitingConfirmation)
+  let result = try check([2, 3, 4], 60)
+  guard case .changed(let capture, let diff) = result.outcome else { Issue.record("Missing card"); return }
+  #expect(capture.linkKeys == syntheticLinks([2]) && diff.addedLinks == capture.linkKeys)
+  #expect(!diff.isEmpty && diff.summary == "1 link added")
+  #expect(result.confirmation.candidates.map(\.since) == [nil, now.addingTimeInterval(59)])
+  #expect(result.disputed == nil && result.newNoise == .init() && result.diagnosticSample == nil)
+  page.confirmation = result.confirmation.stamped(at: now.addingTimeInterval(60))
+  page.openChange = diff
+  page.openCapture = capture
+  let mismatch = try check([3], 120, other: [4])
+  guard case .failed = mismatch.outcome else { Issue.record("Disagreement accepted"); return }
+  #expect(mismatch.linkInventory == nil && mismatch.confirmation == .init())
+  #expect(try check([1], 120).outcome == .stillChanged(capture))
+  let full = try syntheticLinkCapture(Array(10..<510), page.options)
+  page.openChange?.addedLinks = full.linkKeys
+  page.openCapture = full
+  let overflow = try check([3], 120)
+  #expect(overflow.linkInventory == syntheticLinks([3]))
+  guard case .failed(_, let detail) = overflow.outcome else {
+    Issue.record("Oversized card accepted"); return
+  }
+  #expect(detail.contains("Review the open change"))
+}
+
 func deliverySample(_ name: String, body: [String] = [], status: Int = 200,
                     url: String = "https://example.invalid", hint: Bool = true,
                     label: String = "Deliver to", path: String = "button:1:", policy: CapturePolicy = .init()) -> Capture {

@@ -1,5 +1,47 @@
 # Lessons learned
 
+## Preserve Tripwire link identities and inactive region selections
+
+WebKit can serialize a path that Foundation cannot open unchanged. Check a
+concrete example when decoding a rule and use the same strict URL parser
+for inventory keys and card actions. Exercise raw and escaped punctuation.
+
+Link mode skips CSS validation, so even a nonempty ordinary selector may
+still be unfinished. Keep the editor draft separate from saved regions
+and carry forward only the latter at the same address.
+
+## Report Tripwire detail reload failures from notification actions
+
+A banner can identify a valid page and change while the full console
+refresh fails reading settings. Share the error-reporting reload path for
+current and stale change banners. Test with a readable card and an
+unavailable settings table, then restore it and verify recovery.
+
+## Keep hidden Tripwire image settings out of link verification
+
+An unfinished comma-separated image query list can fail validation after
+its field disappears. Leave that text in the editor for switching back.
+Build both picker transport and saved link options with the previously
+saved image settings, or empty defaults for a new watch. Verify both Add
+and conversion with malformed text in the dormant field.
+
+## Check Tripwire link candidates before stamping them
+
+Checking each candidate against a sample misses a dropped destination.
+At commit, subtract accepted links and the resulting open card from the
+sample and require exactly the remaining candidates. Check continuing
+timestamps against the prior record while new candidates still lack a
+timestamp. After stamping, a caller-supplied date can look legitimate.
+
+## Preserve Tripwire sign-in evidence when a link list disappears
+
+A login redirect can remove the selected list or leave it empty. Link watches
+have no active ordinary region indices. Track the exact missing landmark,
+container or empty inventory through the same consecutive samples and final
+extraction as ordinary watches. An ambiguous list, an inventory over the
+limit or a change in which target is missing breaks that evidence. Test both
+redirected loads and keep their incomplete captures out of comparisons.
+
 ## Test background rendering separately from hiding the WebKit view
 
 Tripwire's console can be hidden while its transparent WebKit windows still

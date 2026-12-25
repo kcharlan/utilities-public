@@ -2,6 +2,7 @@ import Foundation
 
 extension Store {
   struct Observation: Codable {
+    var linkInventory: LinkInventory?
     var retainedLocation: String?
     var auth: AuthState?
     var learning: NoiseLearning?
@@ -75,19 +76,26 @@ extension Store {
   ) throws -> PageRecord? {
     try transaction {
       guard let p = try page(pageID), !p.paused, p.revision == expectedRevision else { return nil }
+      if p.mode == .newLinks {
+        try validateLinkDecision(decision, for: p)
+        try run("UPDATE pages SET revision=revision+1 WHERE id=?", [.int(pageID)])
+      } else if decision.linkInventory != nil {
+        throw StoreError.invalidData("Unexpected link inventory")
+      }
       let interval = try p.intervalSeconds ?? value(.defaultIntervalSeconds)
       var next = try nextBoundary(intervalSeconds: interval, after: now)
       if case .signInRequired(let reason) = decision.outcome {
         return try block(pageID, reason: reason, now: now, next: next)
       }
       var state = try observation(pageID)
+      if let keys = decision.linkInventory { state.linkInventory = LinkInventory(keys: keys, capturedAt: now) }
       if state.auth?.episode != nil {
         state.auth?.episode = nil
         try event(pageID, at: now, text: "Sign-in restored")
       }
       state.lineRules = decision.lineRules
       var learning = state.learning ?? NoiseLearning()
-      if let landing = decision.observedLandingKey {
+      if p.mode != .newLinks, let landing = decision.observedLandingKey {
         if landing != p.automaticNoiseLocationKey {
           learning.interrupt()
           try run("DELETE FROM noise WHERE page_id=? AND source='auto'", [.int(pageID)])
@@ -112,10 +120,11 @@ extension Store {
           "DELETE FROM noise WHERE rowid IN (SELECT rowid FROM noise WHERE page_id=? AND source='auto' ORDER BY added_at DESC,kind DESC,value DESC LIMIT -1 OFFSET ?)",
           [.int(pageID), .integer(CheckEvaluator.automaticNoiseLimit)])
       } else { learning.interrupt() }
-      state.learning = learning
+      state.learning = p.mode == .newLinks ? nil : learning
       switch decision.outcome {
       case .signInRequired: preconditionFailure("Handled before comparison")
       case .baselineCaptured(let c):
+        if p.mode == .newLinks { try acceptLinks(c.linkKeys ?? [], for: p) }
         try saveBaseline(pageID, capture: c, at: now)
         try event(pageID, at: now, text: "Started watching")
       case .rebased(let c, let reason):

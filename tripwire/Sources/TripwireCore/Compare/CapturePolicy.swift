@@ -10,10 +10,16 @@ public struct CapturePolicy: Equatable, Sendable {
   }
 
   public init(_ page: PageSnapshot) {
-    self.init(options: page.options, phrase: page.mode == .any ? nil : page.phrase)
+    self.init(options: page.options, phrase: page.mode.isPhrase ? page.phrase : nil)
   }
 
   public var needsSearch: Bool { phrase != nil || options.requiredText != nil }
+
+  public func linkScript(validate: String = "") -> String {
+    precondition(options.linkRule != nil)
+    return options.effectiveRegions.script("", search: needsSearch, checking: true,
+      beforeFiltering: validate, linkRule: options.linkRule)
+  }
 
   func matches(in documents: [String]) -> [String: Bool] {
     let needles = Set([phrase, options.requiredText].compactMap { $0 })
