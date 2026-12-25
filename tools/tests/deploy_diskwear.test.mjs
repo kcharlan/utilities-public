@@ -193,6 +193,75 @@ test('install and exchange a pair, verify linked CLI, restore release and absenc
   for(const file of [f.link,f.receipt,f.pair]) assert.equal(fs.lstatSync(file,{throwIfNoEntry:false}),undefined);
 });
 
+test('Finder metadata is local to the installed pair and never enters a recovery copy',t=>{
+  const f=fixture(t);
+  ok(f.run());
+  const original=f.state(), metadata=path.join(f.pair,'.DS_Store');
+  f.write(metadata,'synthetic folder view');
+  const withMetadata=f.state();
+  assert.notEqual(withMetadata[0],original[0]); // Other tree hashes remain strict.
+  assert.equal(ok(f.run('--audit')),'OK: diskwear native deployment\n');
+  ok(f.run('--dry-run'));
+  assert.match(ok(f.run()),/already current/);
+  assert.deepEqual(f.state(),withMetadata);
+  f.release('second');
+  f.env.BREAK_LINK='yes';
+  refused(f.run(),/CLI diagnostic failed/);
+  assert.deepEqual(f.state(),withMetadata);
+  delete f.env.BREAK_LINK;
+  const saved=backup(f.run());
+  assert.equal(appTreeHash(path.join(saved,'Disk Wear')),original[0]);
+  assert.equal(fs.existsSync(metadata),false);
+  ok(f.run('--rollback',saved));
+  assert.deepEqual(f.state(),original);
+  f.write(path.join(saved,'Disk Wear/.DS_Store'),'synthetic altered backup');
+  refused(f.run('--rollback',saved),/pair bytes/);
+});
+
+test('Finder exception rejects impostors and cannot hide other pair drift',t=>{
+  const f=fixture(t);
+  ok(f.run());
+  const metadata=path.join(f.pair,'.DS_Store'), cli=path.join(f.pair,'diskwear');
+  const other=path.join(f.base,'synthetic-file');
+  f.write(other,'synthetic hard link');
+  for(const create of [()=>fs.symlinkSync(cli,metadata),()=>fs.linkSync(other,metadata),
+    ()=>fs.mkdirSync(metadata),()=>f.write(metadata,'synthetic executable',0o755)]) {
+    create();
+    refused(f.run('--audit'),/symlink|pair bytes|metadata/);
+    fs.rmSync(metadata,{recursive:true});
+  }
+  f.write(metadata,'synthetic folder view',0o600);
+  for(const name of ['.DS_Store.extra','Disk Wear.app/Contents/.DS_Store','foreign']) {
+    const file=path.join(f.pair,name);
+    f.write(file,'synthetic foreign content');
+    refused(f.run('--audit'),/pair bytes/);
+    refused(f.run('--rebuild'),/pair bytes/);
+    fs.unlinkSync(file);
+  }
+  fs.chmodSync(cli,0o700);
+  refused(f.run('--audit'),/pair bytes/);
+  fs.chmodSync(cli,0o755);
+  fs.appendFileSync(cli,'altered');
+  refused(f.run('--audit'),/pair bytes/);
+});
+
+test('a Finder metadata change during activation still stops cleanup',t=>{
+  const f=fixture(t);
+  ok(f.run());
+  f.release('second');
+  intercept(f,`
+    child.spawnSync=(command,args,opts)=>{
+      const result=spawn(command,args,opts);
+      if(command===path.join(process.env.UTILITIES_SCRIPTS_DIR,'diskwear') && args[0]==='--version')
+        fs.writeFileSync(path.join(pair,'.DS_Store'),'synthetic concurrent write');
+      return result;
+    };
+  `);
+  refused(f.run(),/retained staging/);
+  assert.equal(fs.readFileSync(path.join(f.pair,'.DS_Store'),'utf8'),'synthetic concurrent write');
+  assert.ok(fs.readdirSync(f.apps).some(name=>name.startsWith('.diskwear-stage-')));
+});
+
 test('failed post-activation link diagnostics restore both old inodes and prior absence',t=>{
   const f=fixture(t);
   f.env.BREAK_LINK='yes';

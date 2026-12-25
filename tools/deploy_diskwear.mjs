@@ -55,11 +55,23 @@ function parseReceipt(bytes) {
     throw Error('Invalid Disk Wear receipt');
   return r;
 }
-function checkPair(pair,r,plist) {
-  if(appTreeHash(pair)!==r.pairHash) throw Error('Disk Wear pair bytes or mode drift');
+// Finder can write a view preference beside the installed app and CLI. Keep
+// the signed bundle, build output, staged releases and backups exact.
+const finderFile='.DS_Store';
+function finderMetadata(relative,stat) {
+  if(relative!==finderFile) return false;
+  if(stat.uid!==process.getuid() || stat.nlink!==1 || (stat.mode&0o7111)!==0)
+    throw Error('Unsafe Disk Wear Finder metadata');
+  return true;
+}
+function checkPair(pair,r,{plist,installedPair=false}={}) {
+  const omitFile=installedPair ? finderMetadata : undefined;
+  if(appTreeHash(pair,{omitFile})!==r.pairHash) throw Error('Disk Wear pair bytes or mode drift');
   const files=['diskwear',executable,contents+'/Info.plist',contents+'/Resources/AppIcon.icns',contents+'/_CodeSignature/CodeResources'];
   const names=fs.readdirSync(pair,{recursive:true});
-  if(names.length!==files.length+5) throw Error('Unexpected contents in Disk Wear pair');
+  const metadata=installedPair && names.includes(finderFile) &&
+    finderMetadata(finderFile,regular(path.join(pair,finderFile)));
+  if(names.length!==files.length+5+Number(metadata)) throw Error('Unexpected contents in Disk Wear pair');
   for(const name of files) {
     const stat=regular(path.join(pair,name));
     if(stat.nlink!==1 || !stat.size || stat.uid!==process.getuid()) throw Error('Unsafe Disk Wear file: '+name);
@@ -95,7 +107,7 @@ function installed({pair,receipt,link}) {
   if(![pair,receipt,link].every(exists) || !fs.lstatSync(link).isSymbolicLink()
     || fs.readlinkSync(link)!==path.join(pair,'diskwear')) throw Error('Incomplete or unowned Disk Wear installation or link');
   const bytes=privateBytes(receipt), r=parseReceipt(bytes);
-  checkPair(pair,r);
+  checkPair(pair,r,{installedPair:true});
   return {pair,bytes,r};
 }
 function same(actual,expected) {
@@ -111,11 +123,14 @@ function noSchedule() {
   return path.join(root,'registration.lock');
 }
 
-function copyPair(source,target) {
-  fs.cpSync(source,target,{recursive:true,errorOnExist:true,force:false});
+function copyPair(source,target,{installedPair=false}={}) {
+  const include=file=>!installedPair || file!==path.join(source,finderFile);
+  fs.cpSync(source,target,{recursive:true,errorOnExist:true,force:false,filter:include});
   // cpSync respects umask for newly created directories. Preserve all hashed modes.
-  for(const name of ['',...fs.readdirSync(source,{recursive:true})])
-    fs.chmodSync(path.join(target,name),fs.lstatSync(path.join(source,name)).mode&0o7777);
+  for(const name of ['',...fs.readdirSync(source,{recursive:true})]) {
+    const file=path.join(source,name);
+    if(include(file)) fs.chmodSync(path.join(target,name),fs.lstatSync(file).mode&0o7777);
+  }
 }
 function readBackup(directory) {
   inspectAncestors(directory);
@@ -140,7 +155,7 @@ function backup(root,previous) {
   const directory=fs.mkdtempSync(path.join(root,'copy-'));
   try {
     if(previous) {
-      copyPair(previous.pair,path.join(directory,'Disk Wear'));
+      copyPair(previous.pair,path.join(directory,'Disk Wear'),{installedPair:true});
       fs.writeFileSync(path.join(directory,'receipt.json'),previous.bytes,{mode:0o600});
     }
     fs.writeFileSync(path.join(directory,'state.json'),manifest(previous),{mode:0o600});
@@ -271,7 +286,7 @@ async function activate(paths,previous,identity,inputs,version,plist,rollback) {
           const built=path.join(scratch,'diskwear/build/release');
           const r={schema:1,sourceHash:inputs.sourceHash,version,pairHash:appTreeHash(built),signingIdentity:identity};
           next={pair:built,r,bytes:Buffer.from(JSON.stringify(r)+'\n')};
-          checkPair(built,r,plist);
+          checkPair(built,r,{plist});
           if(sourceInventory(repo).sourceHash!==inputs.sourceHash) throw Error('Disk Wear inputs changed during build');
         }
         if(next) {
@@ -320,7 +335,7 @@ async function activate(paths,previous,identity,inputs,version,plist,rollback) {
         if(previous||next) {
           const change=(live,staged)=>next?moves.move(staged,live):moves.move(live,staged);
           change(pair,candidate);
-          if(previous) checkPair(candidate,previous.r);
+          if(previous) checkPair(candidate,previous.r,{installedPair:true});
           change(receipt,record);
           if(previous && !privateBytes(record).equals(previous.bytes)) throw Error('Displaced receipt changed');
           if(!previous || !next) change(link,entry);
@@ -379,7 +394,7 @@ export async function main(argv=process.argv.slice(2)) {
   const current=previous && inputs && previous.r.sourceHash===inputs.sourceHash && previous.r.version===version;
   if(v.audit) {
     if(!current) throw Error('Disk Wear missing or source drift; redeploy with node tools/deploy_diskwear.mjs');
-    checkPair(pair,previous.r,plist);
+    checkPair(pair,previous.r,{plist,installedPair:true});
     return console.log('OK: diskwear native deployment');
   }
   if(v['dry-run']) return console.log('Dry run: validated tracked Disk Wear inputs and destination ownership; no files changed');
@@ -391,7 +406,7 @@ export async function main(argv=process.argv.slice(2)) {
     checkSignature(pair,identity);
   }
   if(current && !v.rebuild) {
-    checkPair(pair,previous.r,plist);
+    checkPair(pair,previous.r,{plist,installedPair:true});
     diagnostics(link,pair,version);
     return console.log('Disk Wear already current; nothing changed');
   }
