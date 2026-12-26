@@ -259,7 +259,8 @@ import TripwireCore
     ids.append(after.id)
   }
 }
-@MainActor @Test func schedulerUsesRealStoreOrderAndRunsNewlyDueOnKick() async throws {
+@MainActor @Test(arguments: [1, 4])
+func schedulerUsesRealStoreOrderAndRunsNewlyDueOnKick(limit: Int) async throws {
   let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-scheduler-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
@@ -281,19 +282,37 @@ import TripwireCore
     reportFailure: { _ in Issue.record("Runner failure") })
   let scheduler = CheckScheduler(
     store: store, runner: runner, now: { time },
-    reportFailure: { _ in Issue.record("Scheduler failure") })
+    reportFailure: { _ in Issue.record("Scheduler failure") }, limit: { limit })
+  // Sidebar order governs dispatch. Concurrent checks can finish in either
+  // order, so record each addition to the in-flight list synchronously.
+  var dispatched: [Int64] = []
+  var active = Set<Int64>()
+  scheduler.stateChanged = { pages, _, _ in
+    let ids = pages.map(\.id)
+    dispatched += ids.filter { !active.contains($0) }
+    active = Set(ids)
+  }
   scheduler.start()
   for _ in 0..<1000 where effects.ids.count < 2 { await Task.yield() }
   // Due pages follow sidebar position even when the lower page became due first.
-  #expect(effects.ids == [later.id, earlier.id])
-  #expect(loader.paths == ["/later", "/later", "/earlier", "/earlier"])
+  #expect(dispatched == [later.id, earlier.id])
+  if limit == 1 {
+    #expect(effects.ids == [later.id, earlier.id])
+    #expect(loader.paths == ["/later", "/later", "/earlier", "/earlier"])
+  } else {
+    #expect(effects.ids.sorted() == [later.id, earlier.id].sorted())
+    #expect(loader.paths.sorted() == ["/earlier", "/earlier", "/later", "/later"])
+  }
+  let completed = effects.ids
   #expect(try store.page(paused.id)?.lastCheckAt == nil)
   #expect(try store.page(earlier.id)?.baseline != nil)
   #expect(try store.page(later.id)?.baseline != nil)
   let newlyDue = try add("new", time)
   scheduler.kick()
   for _ in 0..<1000 where effects.ids.count < 3 { await Task.yield() }
-  #expect(effects.ids == [later.id, earlier.id, newlyDue.id])
+  #expect(dispatched == [later.id, earlier.id, newlyDue.id])
+  #expect(effects.ids == completed + [newlyDue.id])
+  #expect(loader.paths.suffix(2) == ["/new", "/new"])
   #expect(try store.page(newlyDue.id)?.baseline != nil)
   scheduler.stop()
 }

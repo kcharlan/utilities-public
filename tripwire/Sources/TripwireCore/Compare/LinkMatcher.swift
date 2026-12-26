@@ -59,7 +59,52 @@ extension LinkRule {
       if (scope===container || !scope.contains(container)) throw Error(label+' moved.');
       return container;
     };
+    const outerRow = a => {
+      let row=null;
+      for (let e=a;e && e!==document.body;e=e.parentElement) if (e.matches(linkRow)) row=e;
+      return row;
+    };
+    // A virtual feed can have neither article boundaries nor <time> elements.
+    // Use the post permalink itself as the row. Keep IDs as strings.
+    const postLabel = /^(?:now|\d+\s*[smhd]|\p{L}{3,}\s+\d{1,2}(?:,\s*\d{4})?)$/iu;
+    const postPath = a => {
+      const d=linkDestination(a);
+      return d && d.path.length===3 && /^[A-Za-z0-9_]+$/.test(d.path[0]) &&
+        d.path[1]==='status' && linkVariable(d.path[2],'digits');
+    };
+    // A feed may wrap each semantic article in a list item and render its
+    // contents inside an article with no semantic role. Neither is a quote.
+    const postRow = ':is('+linkRow+'):not([role="none" i],[role="presentation" i])';
+    // An anchor can delegate all its layout to its children. Use the painted
+    // label for the hit box, but keep the anchor for identity and verification.
+    const postTarget = a => {
+      if (!postPath(a) || a.closest(linkQuote) || a.parentElement.closest('[role="link" i],a[href]')) return null;
+      const row=a.closest(postRow), parent=row?.parentElement?.closest(postRow);
+      if (parent && (linkKind(row)!=='article' || linkKind(parent)!=='listitem' ||
+          parent.parentElement?.closest(postRow))) return null;
+      const label = e => linkVisible(e) && (e.matches('time') ||
+        e.innerText?.trim().split(/\n+/).every(line=>postLabel.test(line.trim())));
+      if (label(a)) return a;
+      return [...a.querySelectorAll('time,span')].find(label) || null;
+    };
+    const statusLink = a => !!postTarget(a);
+    const selectableLink = a => {
+      if (!a?.matches('a[href]') || a.closest(linkQuote)) return false;
+      if (statusLink(a)) return true;
+      const row=outerRow(a);
+      return row ? belongs(row,a) : linkVisible(a);
+    };
     const linkRows = (root,kind) => {
+      if (kind==='statusLinks') {
+        const seen=new Set();
+        return [...root.querySelectorAll('a[href]')].filter(a=>{
+          if (!statusLink(a)) return false;
+          const row=a.closest(postRow);
+          if (row && seen.has(row)) return false;
+          if (row) seen.add(row);
+          return true;
+        });
+      }
       if (kind==='children') return [...root.children].filter(e=>linkVisible(e) && !e.matches(linkQuote));
       return linkFind(root,linkRow).filter(e=>{
         const parent=e.parentElement.closest(linkRow+','+linkQuote);
@@ -71,8 +116,10 @@ extension LinkRule {
       for (let p=e;p!==row;p=p.parentElement) if (p.matches(linkNested)) return false;
       return true;
     };
-    const linkRole = (row,a) => [...a.querySelectorAll('time')].some(t=>belongs(row,t)) ? 'timestamp' : 'first';
-    const primaryLink = (row,role) => {
+    const linkRole = (row,a,rows) => rows!=='statusLinks' &&
+      [...a.querySelectorAll('time')].some(t=>belongs(row,t)) ? 'timestamp' : 'first';
+    const primaryLink = (row,role,rows) => {
+      if (rows==='statusLinks') return row;
       if (role==='timestamp') {
         const t=[...row.querySelectorAll('time')].find(t=>belongs(row,t));
         const a=t?.closest('a[href]');
@@ -105,8 +152,8 @@ extension LinkRule {
     const linkInventory = rule => {
       const container=linkContainer(rule), keys=new Set(), entries=[];
       for (const row of linkRows(container,rule.rows)) {
-        const a=primaryLink(row,rule.role), d=a && linkDestination(a);
-        let reason=a ? (linkRole(row,a)===rule.role ? linkReason(rule,d) : 'Different link role') : (rule.role==='timestamp' ?
+        const a=primaryLink(row,rule.role,rule.rows), d=a && linkDestination(a);
+        let reason=a ? (linkRole(row,a,rule.rows)===rule.role ? linkReason(rule,d) : 'Different link role') : (rule.role==='timestamp' ?
           'First timestamp missing or unlinked' : 'No visible primary link');
         if (!reason && keys.has(d.key)) reason='Same destination counted once';
         if (!reason) keys.add(d.key);

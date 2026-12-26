@@ -1,5 +1,34 @@
 # Lessons learned
 
+## Observe scheduler order when checks start
+
+Concurrent page checks can finish in either order. Verify sidebar order
+by watching the scheduler add pages to its active list. Test completion
+order separately with a single slot and check that concurrent work delivers
+each expected result once.
+
+## Pick Tripwire post links independently of row markup
+
+A virtual feed can render an age as ordinary text after a profile link,
+repeat the age inside a single link and omit article boundaries. Picking
+the first link or looking only for a time element misses the post. Share
+the permalink matcher between the picker and scheduled captures. Test a
+real click on a nested label, then replay the saved rule as the age rolls
+over to a date and a new ID arrives. Check visibility history while picking
+so a previously hidden document asks for a retry before verification.
+
+Test the actual row hierarchy too. A list item can contain a semantic
+article with a presentational article inside it. Counting every wrapper
+as a nested post rejected every visible timestamp on a live feed. Ignore
+presentational roles when identifying post boundaries and exercise both
+the click and the account-specific entry in the candidate menu.
+
+A virtual feed may mount different numbers of posts on two fresh loads.
+Retry a valid but disagreeing post pair once before recording a failure.
+Restart both loads with fresh access evidence and check the watch revision.
+Keep exact agreement for the replacement pair and never seed history from
+the discarded samples.
+
 ## Preserve Tripwire link identities and inactive region selections
 
 WebKit can serialize a path that Foundation cannot open unchanged. Check a

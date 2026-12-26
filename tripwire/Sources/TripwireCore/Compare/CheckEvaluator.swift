@@ -63,6 +63,7 @@ public enum CheckOutcome: Equatable, Sendable {
 }
 public struct CheckDecision: Equatable, Sendable {
   public var linkInventory: [String]?
+  public internal(set) var retryPostMismatch = false
   public var lineRules = LineRuleState()
   public var confirmation = ConfirmationState()
   public var diagnosticSample: Capture?
@@ -130,6 +131,11 @@ public enum CheckEvaluator {
     }
     if page.mode == .newLinks || page.options.linkRule != nil {
       do { _ = try page.validateLinkPair(a, rawSecond) }
+      catch RegionValidationError.differentLinks {
+        var result = fail(.unstable, RegionValidationError.differentLinks.localizedDescription)
+        result.retryPostMismatch = page.options.linkRule?.rows == .statusLinks
+        return result
+      }
       catch { return fail(.unstable, error.localizedDescription) }
       guard let keys = rawSecond.linkKeys else { return fail(.unstable, "Repair the link selection.") }
       func links(_ outcome: CheckOutcome, _ evidence: ConfirmationState = .init()) -> CheckDecision {

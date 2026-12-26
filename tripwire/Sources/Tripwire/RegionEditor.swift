@@ -444,7 +444,7 @@ extension RegionEditor {
     do {
       let input = String(decoding: try JSONEncoder().encode(next), as: UTF8.self)
       let action = RegionRules.generator + LinkRule.matcher + RegionRules.linkPicker + """
-        if (document.visibilityState!=='visible') throw Error('Window hidden. Choose Retry.');
+        if (window.__tripwireWasHidden!==false || document.visibilityState!=='visible') return {obscured:true};
         const result=inspectLinks(\(input),\(pick ?? "null"),\(hover),'\(linkSession.uuidString)');
         if (\(reviewed != nil) && result.queryRule) {
           // Read both views in one turn so a page change cannot intervene.
@@ -545,7 +545,7 @@ extension RegionEditor {
       for (const pick of \(examples)) {
         const anchor = node(pick.id);
         if (!entries.some(e => e.a === anchor && e.d?.key === pick.key &&
-            linkRole(e.row,anchor) === rule.role && !linkReason(rule,e.d)))
+            linkRole(e.row,anchor,rule.rows) === rule.role && !linkReason(rule,e.d)))
           throw Error('Example changed. Reselect it.');
       }
       """)

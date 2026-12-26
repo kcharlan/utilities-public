@@ -13,7 +13,7 @@ public struct LinkRule: Codable, Equatable, Sendable {
   }
 
   public enum Landmark: String, Codable, Sendable { case body, main, feed, list }
-  public enum Rows: String, Codable, Sendable { case article, listitem, children }
+  public enum Rows: String, Codable, Sendable { case article, listitem, children, statusLinks }
   public enum Role: String, Codable, Sendable { case timestamp, first }
   public enum Kind: String, Codable, Sendable { case digits, slug }
 
@@ -44,7 +44,11 @@ public struct LinkRule: Codable, Equatable, Sendable {
       scope.count == 1 || (scope.count == 2 && (scope.last == .list || scope.last == .feed)),
       container.map({ rows == .children && $0.frames.isEmpty && $0.signatures != nil && $0.valid(exclusion: false) }) ?? true,
       Self.validOrigin(origin), path.indices.contains(index), path[index].isEmpty,
-      path.allSatisfy(Self.validComponent) else {
+      path.allSatisfy(Self.validComponent),
+      rows != .statusLinks || (role == .first && kind == .digits && index == 2 && path.count == 3 &&
+        path[1] == "status" && !path[0].isEmpty && path[0].utf8.allSatisfy {
+          (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) || $0 == 95
+        }) else {
       throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Invalid link rule"))
     }
     // The variable slot is always URL-safe ASCII. Check the fixed bytes
@@ -105,7 +109,8 @@ public struct LinkRule: Codable, Equatable, Sendable {
     parts[index] = kind == .digits ? "{digits}" : "{letters, digits, - or _}"
     let list = scope.map(\.rawValue).joined(separator: " → ")
     let link = role == .timestamp ? "first timestamp" : "first link"
-    return "\(list) · \(rows.rawValue) · \(link) · \(origin)/" + parts.joined(separator: "/") +
+    let selection = rows == .statusLinks ? "post links" : "\(rows.rawValue) · \(link)"
+    return "\(list) · \(selection) · \(origin)/" + parts.joined(separator: "/") +
       (ignoreQuery ? " · query parameters ignored" : " · no query parameters")
   }
 }

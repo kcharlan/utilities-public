@@ -122,6 +122,52 @@ import TripwireTestSupport
   #expect(try store.noticeHeads().isEmpty)
 }
 
+@MainActor @Test func postMismatchRetriesOneWholePairBeforeRecordingAnOutcome() async throws {
+  let home = FileManager.default.temporaryDirectory.appending(path: "tripwire-post-retry-\(UUID())")
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
+  let rule = try JSONDecoder().decode(LinkRule.self, from: Data("""
+    {"version":1,"scope":["main"],"rows":"statusLinks","role":"first","origin":"https://fixture.invalid",
+     "path":["sample","status",""],"index":2,"kind":"digits","ignoreQuery":false}
+    """.utf8))
+  let options = try #require(WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: nil, scrolling: .stayAtTop, linkRule: rule))
+  let url = try #require(URL(string: "https://fixture.invalid/sample"))
+  let page = try store.addPage(name: "Synthetic", url: url, mode: .newLinks, phrase: nil,
+    intervalSeconds: nil, options: options, at: Date())
+  let one = "https://fixture.invalid/sample/status/1", two = "https://fixture.invalid/sample/status/2"
+  func sample(_ keys: [String], landing: String? = nil) throws -> LoadResult {
+    var value = try #require(Capture.links(status: 200, finalURL: landing ?? url.absoluteString,
+      keys: keys, listText: "", policy: CapturePolicy(options: options)))
+    value.auth = AuthEvidence(form: false, control: .absent)
+    value.auth.readable = true
+    return .loaded(value)
+  }
+  let short = try sample([one]), long = try sample([one, two])
+  let loader = ScriptedLoader([short, long, short, short])
+  let effects = Effects()
+  var samples = 0
+  let runner = CheckRunner(store: store, loader: loader, effects: effects, now: Date.init,
+    reportFailure: { Issue.record("\($0)") })
+  runner.readCookies = { _, reply in samples += 1; reply([]) }
+  #expect(await runner.check(page) == nil)
+  let seeded = try #require(try store.page(page.id))
+  #expect(loader.calls == 4 && samples == 4 && effects.decisions.count == 1)
+  #expect(seeded.baseline?.linkKeys == [one] && seeded.consecutiveFailures == 0)
+  #expect(try store.seenLinks(pageID: page.id, among: [two]).isEmpty)
+  loader.results = [short, long, long, short]
+  #expect(await runner.check(seeded) == nil)
+  let failed = try #require(try store.page(page.id))
+  #expect(loader.calls == 8 && effects.decisions.count == 2)
+  #expect(failed.consecutiveFailures == 1 && failed.baseline == seeded.baseline)
+  #expect(failed.openChange == nil && failed.pendingLinks.isEmpty)
+  loader.results = [short, try sample([two], landing: "https://fixture.invalid/other"), long, long]
+  #expect(await runner.check(failed) == nil)
+  #expect(loader.calls == 10 && effects.decisions.count == 3)
+  #expect(try store.page(page.id)?.consecutiveFailures == 2)
+}
+
 @MainActor final class ScriptedLoader: PageLoading {
   var results: [LoadResult]
   var policies: [CapturePolicy] = []
