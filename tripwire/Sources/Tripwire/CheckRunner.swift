@@ -90,10 +90,12 @@ enum CheckDeferral { case obscured, internalError }
       reportFailure("Choose links before running a link check.")
       return .internalError
     }
-    let result = await attempt(page)
-    guard result == .obscured, !Task.isCancelled else { return result }
-    // Give a window transition one normal load interval to finish. Restart
-    // the whole pair, including its timestamps and cookie evidence.
+    return await attempt(page, canRetry: true)
+  }
+
+  // A hidden document and a changing post list share one retry. Discard
+  // both samples and start over with fresh timestamps and cookie evidence.
+  private func retry(_ page: PageRecord) async -> CheckDeferral? {
     do {
       if secondLoadDelay > .zero { try await pause(secondLoadDelay) }
       guard !Task.isCancelled, try store.page(page.id)?.revision == page.revision else { return nil }
@@ -103,10 +105,10 @@ enum CheckDeferral { case obscured, internalError }
       reportFailure(error.localizedDescription)
       return .internalError
     }
-    return await attempt(page)
+    return await attempt(page, canRetry: false)
   }
 
-  private func attempt(_ page: PageRecord) async -> CheckDeferral? {
+  private func attempt(_ page: PageRecord, canRetry: Bool) async -> CheckDeferral? {
     do {
       let rows = page.mode == .newLinks ? [] : try store.noise(pageID: page.id)
       var snapshot = page.snapshot(
@@ -120,7 +122,8 @@ enum CheckDeferral { case obscured, internalError }
       // Leave the page due for the scheduler's backoff, including any pending evidence.
       if first == .obscured || second == .obscured {
         // As with Store.apply, never act on a result from an obsolete watch definition.
-        return try store.page(page.id)?.revision == page.revision ? .obscured : nil
+        guard try store.page(page.id)?.revision == page.revision else { return nil }
+        return canRetry ? await retry(page) : .obscured
       }
       let post = await sample(page.url)
       guard !Task.isCancelled else { return nil }
@@ -136,6 +139,7 @@ enum CheckDeferral { case obscured, internalError }
       let decision = CheckEvaluator.evaluate(
         snapshot, first: first, second: second, beganAt: beganAt, failuresBeforeAlert: threshold)
       guard !Task.isCancelled else { return nil }
+      if canRetry && decision.retryPostMismatch { return await retry(page) }
       if let after = try store.apply(
         decision, to: page.id, expectedRevision: page.revision, at: now(), memberCookies: before == nil ? nil : post)
       {

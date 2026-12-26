@@ -30,6 +30,21 @@ private func sampleRule(_ changes: [String: Any] = [:]) throws -> LinkRule {
   #expect(!RegionRules.Signature.roles.contains("feed"))
 }
 
+@Test func postLinksKeepTheAccountAndVaryOnlyTheNumericID() throws {
+  let fields: [String: Any] = ["rows": "statusLinks", "role": "first",
+    "path": ["sample_account", "status", ""], "index": 2]
+  let rule = try sampleRule(fields)
+  #expect(rule.summary.contains("post links"))
+  #expect(rule.matches("https://fixture.invalid/sample_account/status/9999999999999999999"))
+  #expect(!rule.matches("https://fixture.invalid/another/status/123"))
+  #expect(!rule.matches("https://fixture.invalid/sample_account/status/123/photo/1"))
+  for invalid: [String: Any] in [["role": "timestamp"], ["kind": "slug"],
+    ["path": ["", "status", "123"], "index": 0], ["path": ["sample", "post", ""]],
+    ["path": ["sample", "status", "", "photo"]], ["path": ["%20", "status", ""]]] {
+    #expect(throws: DecodingError.self) { try sampleRule(fields.merging(invalid) { _, new in new }) }
+  }
+}
+
 @Test func linkRuleRejectsMalformedDefinitions() throws {
   for changes: [String: Any] in [["version": 2], ["scope": []], ["scope": ["feed"]],
     ["scope": ["body", "article"]], ["scope": ["main", "body"]], ["index": -1], ["index": 5],

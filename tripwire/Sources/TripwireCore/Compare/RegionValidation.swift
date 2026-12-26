@@ -1,11 +1,12 @@
 import Foundation
 
 public enum RegionValidationError: LocalizedError, Equatable {
-  case conflict, stale, invalid(String)
+  case conflict, stale, differentLinks, invalid(String)
   public var errorDescription: String? {
     switch self {
     case .conflict: "This page changed or was deleted. Reopen it before saving."
     case .stale: "Verify your selection again using Choose links or Edit regions, then save."
+    case .differentLinks: "The two fresh loads found different links. Retry verification or repair selection."
     case .invalid(let message): message
     }
   }
@@ -37,7 +38,7 @@ extension PageSnapshot {
         throw RegionValidationError.invalid("Pick a matching link visible on both the preview and fresh load.")
       }
     } else if left != right {
-      throw RegionValidationError.invalid("The two fresh loads found different links. Retry verification or repair selection.")
+      throw RegionValidationError.differentLinks
     }
     return assessment.possible
   }

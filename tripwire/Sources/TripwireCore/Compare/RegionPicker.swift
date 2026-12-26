@@ -146,16 +146,6 @@ extension RegionRules {
     // Visible text can repeat a destination, including its private query.
     const shortLabel = e => (e?.innerText || e?.getAttribute('aria-label') || '')
       .replace(/\?[^\s]+/g,'').trim().replace(/\s+/g,' ').slice(0,140);
-    const outerRow = a => {
-      let row=null;
-      for (let e=a;e && e!==document.body;e=e.parentElement) if (e.matches(linkRow)) row=e;
-      return row;
-    };
-    const selectableLink = a => {
-      if (!linkVisible(a) || !a.matches('a[href]') || a.closest(linkQuote)) return false;
-      const row=outerRow(a);
-      return !row || belongs(row,a);
-    };
     const pickScope = picks => {
       const mains=linkFind(document,linkLandmarks.main), includes=e=>picks.every(a=>e.contains(a));
       const scope=[mains.length===1 && includes(mains[0]) ? 'main' : 'body'];
@@ -188,7 +178,7 @@ extension RegionRules {
       result.skipped=[];
       for (const {row,a,d,reason} of entries) {
         if (!reason) {
-          result.watched.push(rectangle(row));
+          result.watched.push(rectangle(rule.rows==='statusLinks' ? postTarget(a) : row));
           result.primary.push({id:handle(a),key:d.key});
         }
         else result.skipped.push([reason,d?.key,shortLabel(row)].filter(Boolean).join(' · '));
@@ -206,7 +196,7 @@ extension RegionRules {
     const inspectLinks = (state,pick,hover,session) => {
       const result={examples:state.examples,rule:state.rule,matches:[],primary:[],watched:[],skipped:[],hover:[],candidates:[],
         queryKeys:[], collisionKeys:[], message:'Click the date or time on a post you want to follow.'};
-      if (selectableLink(hover)) result.hover=rectangle(hover);
+      if (selectableLink(hover)) result.hover=rectangle(postTarget(hover) || hover);
       for (const a of document.querySelectorAll('a[href]')) {
         if (!selectableLink(a)) continue;
         const d=linkDestination(a);
@@ -224,7 +214,7 @@ extension RegionRules {
         linkPreview(state.rule,result);
         if (picks.length) {
           const entries=linkInventory(state.rule).entries;
-          if (!picks.every(a=>entries.some(e=>e.a===a && linkRole(e.row,a)===state.rule.role && !linkReason(state.rule,e.d))))
+          if (!picks.every(a=>entries.some(e=>e.a===a && linkRole(e.row,a,state.rule.rows)===state.rule.role && !linkReason(state.rule,e.d))))
             throw Error('Example is no longer primary. Start over and reselect.');
         }
         return result;
@@ -239,7 +229,9 @@ extension RegionRules {
       const scope=pickScope(picks), root=linkScope(scope);
       const outer=picks.map(outerRow);
       let rows,container=null,base=root;
-      if (outer.some(Boolean)) {
+      if (picks.every(statusLink)) {
+        rows='statusLinks';
+      } else if (outer.some(Boolean)) {
         rows=linkKind(outer.find(Boolean));
         if (outer.some(e=>!e || linkKind(e)!==rows)) throw Error('Choose entries of the same kind.');
       } else {
@@ -260,10 +252,10 @@ extension RegionRules {
       const all=linkRows(base,rows), selected=picks.map(a=>all.find(row=>row.contains(a)));
       if (selected.some(r=>!r) || new Set(selected).size!==picks.length)
         throw Error('Pick a different entry in the same list.');
-      const role=linkRole(selected[0],picks[0]);
+      const role=linkRole(selected[0],picks[0],rows);
       for (const [i,a] of picks.entries()) {
-        const primary=primaryLink(selected[i],role);
-        if (primary!==a || linkRole(selected[i],a)!==role) {
+        const primary=primaryLink(selected[i],role,rows);
+        if (primary!==a || linkRole(selected[i],a,rows)!==role) {
           result.watched=primary ? [rectangle(primary)] : [];
           result.message=role==='timestamp' ? 'Choose the first visible timestamp. It must be linked.' :
             'Choose the first visible link in the row.';
@@ -274,10 +266,10 @@ extension RegionRules {
       const first=linkDestination(picks[0]), candidates=new Map(), queried=new Map();
       for (const row of all) {
         if (row===selected[0] || (selected.length>1 && !selected.includes(row))) continue;
-        const a=primaryLink(row,role);
-        if (!a || linkRole(row,a)!==role) continue;
+        const a=primaryLink(row,role,rows);
+        if (!a || linkRole(row,a,rows)!==role) continue;
         const second=linkDestination(a), template=linkTemplate(first,second);
-        if (!template) continue;
+        if (!template || (rows==='statusLinks' && template.index!==2)) continue;
         const bank=first.query || second.query ? queried : candidates;
         bank.set(JSON.stringify(template),template);
       }
@@ -293,6 +285,7 @@ extension RegionRules {
       const proposal={version:1,scope,rows,container,role,...choices.values().next().value,ignoreQuery:false};
       if (candidates.size) result.rule=proposal;
       linkPreview(proposal,result);
+      if (result.rule && result.matches.length) result.message='Review the matching links, then choose Verify.';
       if (!result.rule) result.message='Review the destinations before ignoring query parameters.';
       return result;
     };

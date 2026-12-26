@@ -971,6 +971,71 @@ private func articleRule() throws -> LinkRule {
   try check(editor.links.rule?.rows == .children && editor.links.rule?.container == nil &&
     editor.links.rule?.scope == [.body,.feed] && editor.links.rule?.role == .timestamp, "plain feed")
   let plainRule = editor.links.rule
+  // Virtual feeds can render a post age as plain text after the profile link.
+  // Exercise the native click, then replay the saved rule through production extraction.
+  func posts(_ age: String, arrival: Bool = false) -> String {
+    """
+    <main><div>
+      <nav><ul><li>Navigation</li></ul></nav>
+      <ul><li><div role="article"><article role="none">
+        <a href="/sample">Profile</a><a id="age" href="/sample/status/101">\(age)</a>
+        <a href="/sample/status/101/photo/1">Photo</a>
+        <blockquote><a href="/sample/status/901">1h</a></blockquote>
+        <article><a href="/sample/status/902">1h</a></article>
+      </article></div></li></ul>
+      <div role="listitem"><article><a href="/sample">Profile</a>
+        <a style="display:contents" href="/sample/status/102"><span id="nestedAge">Dec 12</span><br>Dec 12</a>
+      </article></div>
+      <div><a href="/another/status/103">2h</a></div>
+      <div><a href="/another/status/101">1h</a></div>
+      <div><a href="/sample/status/906">See the example</a></div>
+      <div role="link"><a href="/sample/status/907">1h</a></div>
+      <div hidden><a href="/sample/status/904">2h</a></div>
+      <a style="display:contents" href="/sample/status/908"><span hidden>1h</span></a>
+      <a style="display:contents; opacity:0" href="/sample/status/909"><span>2h</span></a>
+      <article><a href="/sample">Profile</a><a href="/sample/status/104"><time>3h</time></a>
+        <article><a href="/sample/status/905">1h</a></article></article>
+      \(arrival ? "<div><a href='/sample/status/105'>1m</a></div>" : "")
+    </div></main>
+    """
+  }
+  try await show(posts("1h"))
+  try check(editor.linkPreview.candidates.contains { $0.key.hasSuffix("/sample/status/101") },
+    "visible post missing from candidate menu")
+  try await click("#age")
+  let statusPrefix = "https://fixture.invalid/sample/status/"
+  let originalPosts = ["101", "102", "104"].map { statusPrefix + $0 }
+  try check(editor.canVerify && editor.linkPreview.matches == originalPosts &&
+    editor.message.contains("Verify"), "plain post age selection")
+  let statusRule = try JSONDecoder().decode(LinkRule.self, from: JSONEncoder().encode(editor.links.rule))
+  let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+    requiredText: nil, scrolling: .stayAtTop, linkRule: statusRule)!
+  let policy = CapturePolicy(options: options)
+  func capturePosts() async throws -> Capture {
+    let value = try await editor.evaluate(policy.linkScript())
+    guard let capture = PageLoad.decode(value, status: 200, policy: policy) else {
+      throw NSError(domain: "Status link capture", code: 1)
+    }
+    return capture
+  }
+  let initial = try await capturePosts()
+  try await show(posts("1h"))
+  try await click("#nestedAge")
+  try check(editor.links.rule == statusRule, "nested age click parity")
+  try await show(posts("2h"))
+  try await keyboard("/sample/status/101")
+  try check(editor.links.rule == statusRule, "post age keyboard parity")
+  let later = try await capturePosts()
+  try check(initial.linkKeys == originalPosts && later.linkKeys == initial.linkKeys, "age changed inventory")
+  try await show(posts("Dec 13", arrival: true))
+  let added = try await capturePosts()
+  try check(added.linkKeys == originalPosts + [statusPrefix + "105"], "new post inventory")
+  _ = try await editor.evaluate("window.__tripwireWasHidden=true; ({})")
+  await editor.refresh()
+  try check(!editor.canVerify && editor.message.contains("Retry"), "hidden link document requires retry")
+  editor.retry()
+  for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
+  try check(editor.ready, "post picker retry")
   for part in ["[foo]", "a|b", "100%"] {
     try await show("<ul><li><a href='\(part)/1'>one</a></li><li><a href='\(part)/2'>two</a></li></ul>")
     try await keyboard("/1")
@@ -1030,6 +1095,27 @@ private func articleRule() throws -> LinkRule {
   defer { try? FileManager.default.removeItem(at: home) }
   let db = TripwirePaths(home: home).database
   let store = try Store.open(db, mode: .readWrite)
+  var now = Date(timeIntervalSince1970: 10_000)
+  var postPage = try store.addPage(name: "Synthetic posts", url: url, mode: .newLinks, phrase: nil,
+    intervalSeconds: nil, options: options, at: now)
+  func visitPosts(_ sample: Capture) throws {
+    now.addTimeInterval(61)
+    var snapshot = postPage.snapshot(noise: .init(), userNoise: .init())
+    snapshot.seenLinks = try store.seenLinks(pageID: postPage.id, among: sample.linkKeys ?? [])
+    let decision = CheckEvaluator.evaluate(snapshot, first: .loaded(sample), second: .loaded(sample),
+      beganAt: now, failuresBeforeAlert: 3)
+    guard let next = try store.apply(decision, to: postPage.id, expectedRevision: postPage.revision, at: now)
+    else { throw NSError(domain: "Post check lost", code: 1) }
+    postPage = next
+  }
+  try visitPosts(initial)
+  try visitPosts(later)
+  try check(postPage.baseline?.linkKeys == originalPosts && postPage.pendingLinks.isEmpty &&
+    postPage.openChange == nil && postPage.consecutiveFailures == 0, "age increment must stay quiet")
+  try visitPosts(added)
+  try check(postPage.pendingLinks == [statusPrefix + "105"] && postPage.openChange == nil, "new post pending")
+  try visitPosts(added)
+  try check(postPage.openChange?.difference.addedLinks == [statusPrefix + "105"], "only new post confirmed")
   editor.store = store
   editor.runner = CheckRunner(store: store, loader: loader, effects: CheckEffectsGroup(), now: Date.init,
     reportFailure: { preconditionFailure($0) })
