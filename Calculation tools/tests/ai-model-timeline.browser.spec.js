@@ -24,23 +24,12 @@ const october22 = require('../docs/ai_model_timeline_update_sources_2026_10_22.j
 const latestUpdate = require('../docs/ai_model_timeline_update_sources_2026_10_25.json');
 const october26 = require('../docs/ai_model_timeline_update_sources_2026_10_26.json');
 const october28 = require('../docs/ai_model_timeline_update_sources_2026_10_28.json');
-const november06 = require('../docs/ai_model_timeline_update_sources_2026_11_06.json');
-const november10 = require('../docs/ai_model_timeline_update_sources_2026_11_10.json');
-const november12 = require('../docs/ai_model_timeline_update_sources_2026_11_12.json');
-const november13 = require('../docs/ai_model_timeline_update_sources_2026_11_13.json');
-const november16 = require('../docs/ai_model_timeline_update_sources_2026_11_16.json');
-const november17 = require('../docs/ai_model_timeline_update_sources_2026_11_17.json');
-const november21 = require('../docs/ai_model_timeline_update_sources_2026_11_21.json');
-const november24 = require('../docs/ai_model_timeline_update_sources_2026_11_24.json');
-const november26 = require('../docs/ai_model_timeline_update_sources_2026_11_26.json');
-const december02 = require('../docs/ai_model_timeline_update_sources_2026_12_02.json');
-const december04 = require('../docs/ai_model_timeline_update_sources_2026_12_04.json');
-const december06 = require('../docs/ai_model_timeline_update_sources_2026_12_06.json');
-const december09 = require('../docs/ai_model_timeline_update_sources_2026_12_09.json');
-const december11 = require('../docs/ai_model_timeline_update_sources_2026_12_11.json');
-const december16 = require('../docs/ai_model_timeline_update_sources_2026_12_16.json');
-const december19 = require('../docs/ai_model_timeline_update_sources_2026_12_19.json');
-const december23 = require('../docs/ai_model_timeline_update_sources_2026_12_23.json');
+// Later updates can add releases to earlier months and correct existing sources.
+const {manifests, current} = require('./helpers/timeline-page.js').timelineUpdates();
+function additionsForMonth(month, since = '') {
+  return manifests.flatMap((manifest, i) => manifest.checked < since ? [] :
+    manifest.additions.map(row => current(row, i))).filter(row => row.date.startsWith(month));
+}
 
 test('SubQ access milestones follow the line while numbered snapshots require Everything', async ({page}) => {
   await page.goto('/ai-model-timeline.html');
@@ -114,8 +103,7 @@ for (const width of [1440, 375]) {
       await page.getByRole('button', {name:'Everything', exact:true}).click();
       await expect(page.locator('#period-label')).toHaveText('November 2026');
       await page.getByRole('button', { name: 'Report', exact: true }).click();
-      const novemberRows = [november06, november10, november12, november13, november16, november17, november21, november24, november26, december02, december06, december09, december11, december16, december23]
-        .flatMap(update => update.additions).filter(row => row.date.startsWith('2026-11'));
+      const novemberRows = additionsForMonth('2026-11');
       await expect(page.locator('#report tr.release')).toHaveCount(raw.filter(row => row.date.startsWith('2026-11')).length);
       for (const row of novemberRows) {
         const release = releaseRow(page,row);
@@ -126,10 +114,7 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Next period' }).click();
       await expect(page.locator('#period-label')).toHaveText('December 2026');
-      const decemberRows = [...december02.additions, ...december04.additions, ...december06.additions, ...december09.additions, ...december11.additions, ...december16.additions, ...december19.additions, ...december23.additions]
-        .map(row => december04.corrections.find(({before}) =>
-          before.model === row.model && before.lab === row.lab && before.date === row.date)?.after ?? row)
-        .filter(row => row.date.startsWith('2026-12'));
+      const decemberRows = additionsForMonth('2026-12');
       await expect(page.locator('#report tr.release')).toHaveCount(decemberRows.length);
       for (const row of decemberRows) {
         const release = releaseRow(page,row);
@@ -139,7 +124,7 @@ for (const width of [1440, 375]) {
       }
       await page.getByRole('button', { name: 'Previous period' }).click();
       await page.getByRole('button', { name: 'Previous period' }).click();
-      for (const row of december23.additions.filter(row => row.date.startsWith('2026-10'))) {
+      for (const row of additionsForMonth('2026-10', '2026-12-23')) {
         await expect(releaseRow(page,row).locator('td.source a')).toHaveAttribute('href', row.source);
       }
       await page.getByRole('button', { name: 'Timeline', exact: true }).click();

@@ -10,13 +10,28 @@ const test = require('node:test');
 const htmlPath = path.join(__dirname, '..', 'ai-model-timeline.html');
 const html = fs.readFileSync(htmlPath, 'utf8');
 
-const {extractInlineScript, extractCoreScript, loadCore, rawRows:extractData} = require('./helpers/timeline-page.js');
+const {extractInlineScript, extractCoreScript, loadCore, rawRows:extractData, timelineUpdates} = require('./helpers/timeline-page.js');
 
 const data = extractData();
 const levels = require('../docs/ai_model_timeline_levels.json');
 const rowKey = row => JSON.stringify([row.model,row.lab,row.date]);
 const eligibleKeys = new Set(levels.entries.filter(row => row.level <= 2 && !row.of).map(rowKey));
 const eligible = data.filter(row => eligibleKeys.has(rowKey(row)));
+
+test('December 26 review distinguishes publication, upload and model lineage', () => {
+  const row = name => data.find(r => r.model === name);
+  const entry = name => levels.entries.find(r => r.model === name);
+  assert.match(row('Loyal Puli 30B').note, /Muse Glimmer 30B/);
+  assert.match(row('Loyal Puli 1.5 30B').note, /to Muse Glimmer 1\.5 30B/);
+  assert.equal(row('Ling-3.3-flash').date, '2026-12-25');
+  const draft = entry('Ling-3.3-flash-dspark');
+  assert.equal(draft.date, '2026-12-24');
+  assert.equal(draft.kind, 'variant');
+  assert.deepEqual(draft.of, {model:'Ling-3.3-flash', date:'2026-12-25'});
+  assert.equal(entry('Step 5 Preview').level, 1);
+  assert.equal(entry('Step 5').level, 2);
+  assert.doesNotMatch(entry('Step 5').reason, /pending sustained qualification/);
+});
 
 test('December 23 Record review accounts for each decision and links promotions to the manifest', () => {
   const review = require('../docs/ai_model_timeline_record_review_2026_12_23.json');
@@ -728,9 +743,7 @@ function labsMissingDescriptions(baselineRows, manifests, labDocs) {
   return [...new Set(missing)];
 }
 test('labs first added after December 6, 2026 have descriptions', () => {
-  const docs = path.join(__dirname, '..', 'docs');
-  const names = fs.readdirSync(docs).filter(name => /^ai_model_timeline_update_sources_\d{4}_\d{2}_\d{2}\.json$/.test(name)).sort();
-  const manifests = names.map(name => JSON.parse(fs.readFileSync(path.join(docs, name), 'utf8')));
+  const {manifests} = timelineUpdates();
   const baseline = require('./fixtures/ai-model-timeline-2026-10-08.json');
   assert.deepEqual(labsMissingDescriptions(baseline, manifests, require('./helpers/timeline-page.js').levels.labs || {}), []);
   const synthetic = [{checked:'2026-12-06', additions:[{lab:'Old lab'}]}, {checked:'2026-12-08', additions:[{lab:'Old lab'}, {lab:'New lab'}, {lab:'Described lab'}]}];
@@ -738,21 +751,10 @@ test('labs first added after December 6, 2026 have descriptions', () => {
 });
 
 test('every update manifest is reflected in the embedded data', () => {
-  const docs = path.join(__dirname, '..', 'docs');
-  const names = fs.readdirSync(docs).filter(name => /^ai_model_timeline_update_sources_\d{4}_\d{2}_\d{2}\.json$/.test(name)).sort();
+  const {names, manifests, current} = timelineUpdates();
   assert.ok(names.length, 'at least one update manifest exists');
-  const manifests = names.map(name => JSON.parse(fs.readFileSync(path.join(docs, name), 'utf8')));
   checkLevelChanges(manifests, require('./helpers/timeline-page.js').levels.entries);
   const key = row => [row.model, row.lab, row.date].join('\u0000');
-  const current = (row, i) => {
-    let value = row;
-    for (const manifest of manifests.slice(i + 1)) {
-      for (const change of (manifest.corrections ?? [])) {
-        if (isDeepStrictEqual(change.before, value)) value = change.after;
-      }
-    }
-    return value;
-  };
   const present = row => assert.deepEqual(data.find(candidate => key(candidate) === key(row)), row, key(row));
   let snapshot = require('./fixtures/ai-model-timeline-2026-10-08.json');
   for (const row of snapshot) present(current(row, 0));
