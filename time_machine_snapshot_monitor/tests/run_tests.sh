@@ -30,6 +30,17 @@ HOME="$TMP_ROOT/home"
 export HOME
 /bin/mkdir -p "$HOME"
 
+repo="$TMP_ROOT/repo"
+mkdir -p "$repo/tools" || exit 1
+cp "$PROJECT_DIR/../tools/deployment_files.mjs" "$repo/tools/" || exit 1
+cp -R "$PROJECT_DIR" "$repo/time_machine_snapshot_monitor" || exit 1
+PROJECT_DIR="$repo/time_machine_snapshot_monitor"
+git init -qb main "$repo" && git init -q --bare -b main "$TMP_ROOT/origin.git" &&
+    git -C "$repo" remote add origin "$TMP_ROOT/origin.git" &&
+    git -C "$repo" add . &&
+    git -C "$repo" -c user.name=Synthetic -c user.email=fixture@example.invalid commit -qm "Synthetic monitor" &&
+    git -C "$repo" push -q origin main || exit 1
+
 PASS_COUNT=0
 FAIL_COUNT=0
 
@@ -711,6 +722,7 @@ test_installer_and_uninstaller_are_idempotent() {
     : >"$plutil_record"
     : >"$alerter_record"
 
+    run_initial_install() {
     /usr/bin/env \
         TMSM_HOME="$test_home" \
         TMSM_RUNTIME_DIR="$runtime" \
@@ -729,6 +741,14 @@ test_installer_and_uninstaller_are_idempotent() {
         FAKE_PLUTIL_RECORD="$plutil_record" \
         FAKE_ALERTER_RECORD="$alerter_record" \
         "$PROJECT_DIR/install.sh" >"$output" 2>&1
+    }
+    printf '\nSynthetic unpublished edit\n' >> "$PROJECT_DIR/README.md"
+    git -C "$repo" add time_machine_snapshot_monitor/README.md || exit 1
+    run_initial_install
+    assert_status "installer refuses staged distribution edits" 6 "$?"
+    [ ! -e "$install_dir" ] || fail "unpublished installer created destination"
+    git -C "$repo" restore --staged --worktree time_machine_snapshot_monitor/README.md || exit 1
+    run_initial_install
     install_status=$?
     assert_status "installer succeeds in fake home" 0 "$install_status"
     assert_file_exists \

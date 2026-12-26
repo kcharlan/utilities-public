@@ -5,7 +5,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {regular, inspectAncestors, externalDirectory, sha, exists, atomicFile, parseIndexSnapshot,
-  parseStagedListing, normalizeEntries, hashInventory, pruneBackups, requireMain, restoreWithRecovery} from './deployment_files.mjs';
+  parseStagedListing, normalizeEntries, hashInventory, pruneBackups, verifyDeployment, restoreWithRecovery} from './deployment_files.mjs';
 import {runTransaction} from './transaction.mjs';
 
 export const buildInput = name => name === 'colophon/Makefile' ||
@@ -104,7 +104,6 @@ export async function main(argv = process.argv.slice(2)) {
     restoreWithRecovery(() => restore(saved, scripts), () => restore(readBackup(recovery), scripts), recovery);
     console.log('Native deployment rollback restored'); return;
   }
-  if (!audit && !dry) requireMain(repo);
   const inventory = sourceInventory(repo, snapshot, !audit);
   if (audit) {
     const value = readReceipt(receipt);
@@ -113,6 +112,7 @@ export async function main(argv = process.argv.slice(2)) {
     console.log('OK: colophon native deployment'); return;
   }
   if (dry) { console.log('Dry run: validated tracked native build inputs; no files changed'); return; }
+  const recheck = verifyDeployment(repo, ['colophon/'], ['tools/' + path.basename(fileURLToPath(import.meta.url)), 'tools/transaction.mjs'], {include:buildInput, snapshot:inventory.entries});
   try {
     const value = readReceipt(receipt);
     if (value.sourceHash === inventory.sourceHash && (regular(target).mode & 0o7777) === value.mode && sha(fs.readFileSync(target)) === value.binaryHash) {
@@ -138,6 +138,7 @@ export async function main(argv = process.argv.slice(2)) {
     return {value:bytes};
     },
     install:(bytes,registerRecovery)=>{
+      recheck();
       fs.mkdirSync(scripts, {recursive: true, mode: 0o755});
       saved = backup(scripts, os.homedir(), repo);
       console.log('Recovery backup: '+saved);

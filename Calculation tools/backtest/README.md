@@ -82,7 +82,7 @@ Do not publish a data-bearing build without a separate distribution decision.
 ## Local install and recovery
 
 Deploy consumes an existing build and verifies it against current source and
-selected history. It never runs setup, compilation or dependency installation.
+selected history. A forward install checks the runtime source, recipe and installer against live `origin/main` from a synchronized `main` checkout. The verified data stays external. Deployment never runs setup, compilation or dependency installation.
 
 ```sh
 npm run deploy -- --dry-run

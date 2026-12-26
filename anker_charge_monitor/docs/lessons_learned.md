@@ -1,5 +1,12 @@
 # Lessons learned
 
+## Keep bundle activation inside the deployment transaction
+
+A valid signature establishes the signer, but cannot show which Git inputs
+produced a bundle. Keep publication checks, the isolated build, backup and
+receipt together in the root installer. Test that invoking the activation
+helper alone with a valid signed candidate fails before creating a destination.
+
 ## 2026-12-10: Retire history at range boundaries before waiting
 
 A month rollover or range change can update the chart domain while its old rows

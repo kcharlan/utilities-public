@@ -1,3 +1,4 @@
+import {prepareOrigin, publishFixture} from './pushed-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -105,9 +106,9 @@ for (const page of pages) {
     fs.writeFileSync(source, html('A'));
     fs.chmodSync(source, 0o644);
     const git = (...args) => execFileSync('git', ['-C', repo, ...args]);
-    git('init', '-q'); git('add', '.');
+    prepareOrigin(repo); git('add', '.'); publishFixture(repo);
     function run(...args) {
-      return spawnSync(process.execPath, [script, '--repo', repo, '--webroot', webroot, ...args], {
+      return spawnSync(process.execPath, [path.join(repo,'tools',path.basename(script)), '--repo', repo, '--webroot', webroot, ...args], {
         env: {...process.env, HOME: home}, encoding: 'utf8'
       });
     }
@@ -121,7 +122,7 @@ for (const page of pages) {
       const dir = path.join(root, name); fs.mkdirSync(dir, {recursive: true});
       fs.writeFileSync(path.join(dir, 'payload'), 'invented'); fs.utimesSync(dir, 1, 1);
     }
-    fs.writeFileSync(f.source, html('B')); f.git('add', '.');
+    fs.writeFileSync(f.source, html('B')); f.git('add', '.'); publishFixture(f.repo);
     assert.equal(f.run('--dry-run').status, 0);
     fs.writeFileSync(f.source, html('unstaged')); assert.equal(f.run().status, 1);
     for (const name of ['copy-old-a', 'copy-old-b', 'copy-old-c']) assert.equal(fs.readFileSync(path.join(root,name,'payload'),'utf8'),'invented');
@@ -144,7 +145,7 @@ for (const page of pages) {
     assert.equal(fs.existsSync(path.join(f.home, '.utilities-deploy-backups')), false);
     const neighbor = path.join(f.webroot, 'calculators/synthetic-local-only.txt');
     fs.writeFileSync(neighbor, 'invented local state');
-    fs.writeFileSync(f.source, html('B')); f.git('add', '.');
+    fs.writeFileSync(f.source, html('B')); f.git('add', '.'); publishFixture(f.repo);
     assert.equal(f.run().status, 0);
     assert.equal(fs.readFileSync(f.target, 'utf8'), html('B'));
     assert.equal(fs.readFileSync(neighbor, 'utf8'), 'invented local state');
@@ -157,13 +158,22 @@ for (const page of pages) {
     assert.equal(fs.statSync(saved).mode & 0o777, 0o600);
   });
 
+  test(`${page.filename}: refuses a staged page without touching the destination`, t => {
+    const f = fixture(t);
+    fs.writeFileSync(f.source, html('unpublished'));
+    f.git('add', relative);
+    const result = runWithoutBackups(f, 1);
+    assert.match(result.stderr, /committed main/);
+    assert.equal(fs.existsSync(f.target), false);
+  });
+
   function stageLargePage(f, small) {
     const text = small.toString('utf8') + '<!--' + 'é'.repeat(700_000) + 'A-->';
     const large = Buffer.from(text, 'utf8');
     assert.ok(text.length < 1024 * 1024);
     assert.ok(large.length > 1024 * 1024);
     fs.writeFileSync(f.source, large);
-    f.git('add', relative);
+    f.git('add', relative); publishFixture(f.repo);
     return large;
   }
 
@@ -216,6 +226,9 @@ for (const page of pages) {
     fs.writeFileSync(f.source, 'invented unstaged change');
     assert.equal(f.run().status, 1);
     assert.equal(fs.readFileSync(f.target, 'utf8'), html('A'));
+    f.git('add', relative);
+    assert.match(f.run().stderr, /Uncommitted deployment input/);
+    assert.equal(fs.readFileSync(f.target, 'utf8'), html('A'));
     f.git('rm', '-f', '--cached', relative);
     assert.equal(f.run().status, 1);
   });
@@ -231,10 +244,10 @@ for (const page of pages) {
 
   test(`${page.filename}: failed atomic activation preserves previous bytes and mode and cleans the candidate`, t => {
     const f = fixture(t); assert.equal(f.run().status, 0);
-    fs.writeFileSync(f.source, html('update')); f.git('add', '.');
+    fs.writeFileSync(f.source, html('update')); f.git('add', '.'); publishFixture(f.repo);
     const preload = path.join(f.base, 'synthetic-rename-failure.cjs');
     fs.writeFileSync(preload, `const fs = require('node:fs');\nfs.renameSync = () => { throw new Error('invented activation failure'); };\n`);
-    const result = spawnSync(process.execPath, ['--require', preload, script, '--repo', f.repo, '--webroot', f.webroot], {
+    const result = spawnSync(process.execPath, ['--require', preload, path.join(f.repo,'tools',path.basename(script)), '--repo', f.repo, '--webroot', f.webroot], {
       env: {...process.env, HOME: f.home}, encoding: 'utf8'
     });
     assert.equal(result.status, 1);
@@ -246,7 +259,7 @@ for (const page of pages) {
 
   test(`${page.filename}: rollback by copying the retained backup restores the previous page`, t => {
     const f = fixture(t); assert.equal(f.run().status, 0);
-    fs.writeFileSync(f.source, html('B')); f.git('add', '.');
+    fs.writeFileSync(f.source, html('B')); f.git('add', '.'); publishFixture(f.repo);
     assert.equal(f.run().status, 0);
     const backups = path.join(f.home, '.utilities-deploy-backups', page.backups);
     const saved = path.join(backups, fs.readdirSync(backups)[0], page.filename);
@@ -270,9 +283,9 @@ test('calculator page installers keep separate backup namespaces', t => {
     fs.writeFileSync(path.join(webroot, 'calculators', filename), `invented old ${filename}`);
     fs.chmodSync(path.join(webroot, 'calculators', filename), 0o644);
   }
-  execFileSync('git', ['-C', repo, 'init', '-q']); execFileSync('git', ['-C', repo, 'add', '.']);
+  prepareOrigin(repo); execFileSync('git', ['-C', repo, 'add', '.']); publishFixture(repo);
   for (const {script} of pages) {
-    const result = spawnSync(process.execPath, [path.resolve(script), '--repo', repo, '--webroot', webroot], {
+    const result = spawnSync(process.execPath, [path.join(repo,script), '--repo', repo, '--webroot', webroot], {
       env: {...process.env, HOME: home}, encoding: 'utf8'
     });
     assert.equal(result.status, 0, result.stderr);

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {exists, externalDirectory, inspectAncestors} from './deployment_files.mjs';
+import {exists, externalDirectory, inspectAncestors, verifyDeployment} from './deployment_files.mjs';
 import {canonicalPath, committedInventory, deployStaticCopy, loadSnapshot, overlaps} from './static_copy_deployment.mjs';
 
 const installerRepo = fs.realpathSync.native(fileURLToPath(new URL('../', import.meta.url)));
@@ -41,6 +41,13 @@ async function deploy(game, {
   inspectAncestors(target);
   if (exists(path.join(target, '.git'))) throw Error(name + ' destination is a Git checkout');
   const desired = rollback ? loadSnapshot(backups, rollback, {name, managed}) : sourceInventory(repo, game);
+  if (!rollback && !dryRun && !check) {
+    const prefix = 'web_games/' + directory + '/';
+    verifyDeployment(repo, game.paths.map(file => prefix + file),
+      [game.installer, 'tools/web_game_deployment.mjs', 'tools/static_copy_deployment.mjs', 'tools/transaction.mjs'],
+      {include: file => file.startsWith(prefix) && managed(file.slice(prefix.length)),
+       snapshot: desired.map(item => ({name:prefix + item.name, bytes:item.bytes, permissions:item.mode}))});
+  }
   await deployStaticCopy({
     name, route, target, backups, desired, dryRun, check, rollback, stagePrefix: '.' + game.backupName + '-file-',
   });
@@ -54,7 +61,7 @@ export async function runWebGameDeployment({
   directory, name, backupName = directory, paths = ['index.html'], required = paths,
   managed = file => paths.includes(file), backupOption = '--backups',
 }, command, args) {
-  const game = {directory, name, backupName, paths, required, managed};
+  const game = {installer: path.relative(installerRepo, fs.realpathSync(process.argv[1])), directory, name, backupName, paths, required, managed};
   try {
     const options = {};
     for (let index = 0; index < args.length; index++) {

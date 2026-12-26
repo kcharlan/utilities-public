@@ -51,8 +51,7 @@ docker/propagate-updates.zsh deploy
   `NGINX_TEST_IMAGE` and `NGINX_TEST_NODE_IMAGE`).
   `package.json`, `pyproject.toml` and exact pins are never edited. Review the
   printed diff and commit it.
-- `deploy` requires the `main` branch and refuses to run while tracked `docker/` files have uncommitted
-  changes. It copies changed tracked files into `~/docker`, backing up each
+- `deploy` requires Node.js and local `main` at the live `origin/main` tip. It checks the tracked Docker files and shared verifier before creating the bundle and again before activation. It copies changed tracked files into `~/docker`, backing up each
   replaced file under `~/.utilities-deploy-backups/docker-<timestamp>/`, and
   never deletes or touches local-only files such as `.env`. It then runs the
   committed bundle's `update.sh` for each selected stack that was running,

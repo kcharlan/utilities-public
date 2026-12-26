@@ -2,7 +2,8 @@
 
 set -euo pipefail
 
-SOURCE_DIR="$(cd "$(dirname "$0")" && pwd)"
+SOURCE_DIR="$(cd "$(dirname "$0")" && pwd -P)"
+COPY_ROOT="$SOURCE_DIR"
 DEFAULT_DEPLOY_DIR="$HOME/docker/llm_collector"
 DEFAULT_BACKUP_ROOT="$HOME/docker/llm_collector_migration_backups"
 DEPLOY_DIR="$DEFAULT_DEPLOY_DIR"
@@ -221,6 +222,11 @@ reset_current_counters_if_needed() {
   is_empty_counters_response "$counters" || die "Counters are still non-empty after reset."
 }
 
+verify_source() {
+  node "$SOURCE_DIR/../../tools/deployment_files.mjs" "$revision" "$(dirname "$SOURCE_DIR")" \
+    llm_collector/ llm_collector/migrate.sh
+}
+
 copy_source() {
   log "Copying source to deployed tree while preserving local secrets and runtime data."
 
@@ -240,7 +246,7 @@ copy_source() {
     --exclude __pycache__/
     --exclude .pytest_cache/
     --exclude '*.pyc'
-    "$SOURCE_DIR/"
+    "$COPY_ROOT/"
     "$DEPLOY_DIR/"
   )
 
@@ -369,11 +375,24 @@ main() {
 
   [ -f "$SOURCE_DIR/collector/collector.py" ] || die "Source dir does not look like llm_collector: $SOURCE_DIR"
 
+  if [ "$DRY_RUN" != "1" ]; then
+    revision=$(git -C "$SOURCE_DIR" rev-parse HEAD)
+    verify_source
+  fi
+
   local before_api_key_hash
   local after_api_key_hash
   before_api_key_hash="$(api_key_hash_from_dir "$DEPLOY_DIR")"
 
   source_test
+  if [ "$DRY_RUN" != "1" ]; then
+    # Snapshot only the verified tree. Never rsync untracked or ignored inputs.
+    verify_source
+    COPY_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/collector-source.XXXXXX")
+    trap 'rm -r -- "${COPY_ROOT:?}"' EXIT
+    (umask 022; git -C "$SOURCE_DIR/../.." --no-replace-objects archive "$revision:docker/llm_collector" | tar -xf - -C "$COPY_ROOT")
+    [ -f "$COPY_ROOT/collector/collector.py" ] || die "Missing collector in published source"
+  fi
   make_backups
   reset_current_counters_if_needed
   copy_source

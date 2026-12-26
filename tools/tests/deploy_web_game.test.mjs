@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, pushFixture} from './pushed-fixture.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -23,7 +24,7 @@ function fixture(t) {
     fs.writeFileSync(file, bytes);
   }
   fs.mkdirSync(repo);
-  git('init', '-qb', 'main');
+  prepareOrigin(repo);
   for (const game of games) {
     const dir = path.join(repo, 'web_games', game);
     write(path.join(dir, 'index.html'), 'synthetic current ' + game);
@@ -34,11 +35,12 @@ function fixture(t) {
     git('add', 'web_games');
     git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
       '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Update synthetic game pages');
+    pushFixture(repo);
   }
   commit();
 
   function cli(game, ...args) {
-    const result = spawnSync(process.execPath, [installer, game, '--repo', repo, '--webroot', webroot,
+    const result = spawnSync(process.execPath, [fs.realpathSync(path.join(repo,"tools",path.basename(installer))), game, '--repo', repo, '--webroot', webroot,
       '--backup-root', backupRoot, ...args], {encoding: 'utf8', env: {...process.env,
       GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false'}});
     if (result.error) throw result.error;
@@ -204,4 +206,9 @@ test('rejects unknown games, incompatible modes, and deployment through symlinks
   fs.symlinkSync(f.repo, target);
   assert.match(f.cli('multibody_sim').stderr, /symlink/);
   assert.equal(fs.existsSync(f.backupPath('multibody_sim')), false);
+});
+
+test('web_game permits offline preview but refuses offline publication', t => {
+  const f = fixture(t);
+  assertOfflineRefusal({repo:f.repo, home:path.dirname(f.webroot), run:(...args) => f.cli('gorilla', ...args)});
 });

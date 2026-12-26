@@ -5,7 +5,7 @@ import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {regular, inspectAncestors, externalDirectory, sha, exists, atomicFile,
-  parseIndexSnapshot, parseStagedListing, normalizeEntries, hashInventory, pruneBackups, requireMain, restoreWithRecovery} from './deployment_files.mjs';
+  parseIndexSnapshot, parseStagedListing, normalizeEntries, hashInventory, pruneBackups, verifyDeployment, restoreWithRecovery} from './deployment_files.mjs';
 import {runTransaction} from './transaction.mjs';
 
 const launcherName = 'storage_monitor/storage_monitor';
@@ -131,7 +131,6 @@ export async function main(argv=process.argv.slice(2)) {
   if (Number(audit)+Number(dry)+Number(Boolean(rollback))>1 || (snapshot&&!audit) || (rebuild&&(audit||rollback))) throw new Error('Incompatible deployment options');
   repo=fs.realpathSync(repo); scripts=externalDirectory(scripts,repo);
   const [launcher,walker,receipt]=files.map(n=>path.join(scripts,n));
-  if(!audit&&!dry&&!rollback) requireMain(repo);
   for (const file of [launcher,walker,receipt]) if (exists(file)) regular(file);
   if (rollback) { const saved=readBackup(rollback); fs.mkdirSync(scripts,{recursive:true}); const recovery=backup(scripts,repo); console.log('Recovery backup: '+recovery); restoreWithRecovery(()=>restore(saved,scripts),()=>restore(readBackup(recovery),scripts),recovery); console.log('Storage Monitor rollback restored'); return; }
   const inputs=inventory(repo,snapshot,!audit);
@@ -161,11 +160,14 @@ export async function main(argv=process.argv.slice(2)) {
     catch { throw new Error('Xcode Command Line Tools are required to build storage_monitor_walk: run xcode-select --install'); }
   }
   if (dry) { console.log('Dry run: no files changed'); return; }
+  const recheck=verifyDeployment(repo,['storage_monitor'],['tools/deploy_storage_monitor.mjs','tools/transaction.mjs'],
+    {include:name=>name===launcherName || nativeInput(name), snapshot:inputs.entries});
   if (!reason && launcherCurrent) { console.log('Storage Monitor already current; nothing changed'); return; }
   let saved;
   await runTransaction({name:'Storage Monitor',admit:()=>{},isCurrent:()=>false,
     build:()=>({value:reason?build(inputs,repo,expectedProtocol):{bytes:fs.readFileSync(walker),walkerVersion:r.walkerVersion}}),
     install:(built,registerRecovery)=>{
+    recheck();
     fs.mkdirSync(scripts,{recursive:true,mode:0o755});
     saved=backup(scripts,repo);console.log('Recovery backup: '+saved);
     registerRecovery(()=>restore(readBackup(saved),scripts));

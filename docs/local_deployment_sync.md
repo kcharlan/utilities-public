@@ -2,6 +2,23 @@
 
 This repository is the canonical public source. Copies under `~/Library/Scripts` and top-level project directories under `~/` are deployment targets, not additional source repositories.
 
+## Publication check
+
+Before a forward install, merge the change and fast-forward the local `main`
+checkout. Each deployer asks Git for the live `refs/heads/main` on `origin`.
+A missing remote, network failure, detached checkout, other branch or different
+commit stops the install before backup or activation. Fetching once does not
+suffice because the local remote-tracking ref can be stale.
+
+The shared check in `tools/deployment_files.mjs` compares the selected paths in
+the commit, index and working tree, including the running installer and its
+helpers. It checks both repositories when the installer and payload live in
+different checkouts. Unrelated local edits can stay in place. Longer builds
+repeat the check before activation. Shell installers need Node.js on PATH.
+Dry runs, read-only audits and verified recovery do not require remote access.
+For a new installer, call `verifyDeployment` before any forward write and
+exercise rejection and success against a private local bare origin.
+
 ## Non-destructive rules
 
 1. Validate repository source before deploying it.
@@ -258,7 +275,7 @@ state in `~/.colophon`; deployment does not read or migrate session data or
 editable runtime state.
 
 Validate with the native project's full suite and the root deployment suites,
-then stage the reviewed native build inputs. From the repository root:
+then merge the reviewed native build inputs and sync local `main`. From the repository root:
 
 ```sh
 node tools/deploy_colophon.mjs --dry-run
@@ -737,7 +754,7 @@ zsh tools/tests/test_check_local_deployments.zsh
 
 ## Office Picnic static game deployment
 
-Office Picnic is a maintained static runtime under `web_games/office_picnic/dist/`, deployed by its project-specific installer rather than the home-project/script manifest. From `web_games/office_picnic`, run `npm test`, stage the runtime with `git add dist`, then `npm run deploy`. It validates indexed source bytes/modes, installs only that inventory into `~/webroot/games/office_picnic/`, and preserves local-only files and other games. No build or server restart is needed. The play route is `/games/office_picnic/index.html` on the existing local webserver; folder URLs open its file browser.
+Office Picnic is a maintained static runtime under `web_games/office_picnic/dist/`, deployed by its project-specific installer rather than the home-project/script manifest. From `web_games/office_picnic`, run `npm test`, merge the runtime changes and sync `main`, then `npm run deploy`. It validates indexed source bytes/modes, installs only that inventory into `~/webroot/games/office_picnic/`, and preserves local-only files and other games. No build or server restart is needed. The play route is `/games/office_picnic/index.html` on the existing local webserver; folder URLs open its file browser.
 
 `npm run deploy -- --dry-run` validates without writes; `--check` compares installed maintained files with staged source. Before activation it saves the complete prior managed inventory in private persistent `~/.utilities-deploy-backups/office-picnic/copy-*` backups. Successful forward deployments retain the newest two. `--rollback BACKUP` restores independently of the current source state, saves current files first, preserves recovery history, and preserves unrelated files. The fleet audit does not yet inspect this game; use its explicit `--check`. Its full `npm test` suite includes isolated deployment/update/rollback and rejection tests in removed OS temporary directories. See the [game README](../web_games/office_picnic/README.md#local-webserver-deployment).
 

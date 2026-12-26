@@ -133,7 +133,13 @@ deployment_matches_source() {
     done
 }
 
+verify_source() {
+    node "$SOURCE_DIR/../tools/deployment_files.mjs" "$source_commit" "$SOURCE_DIR" $distribution_files
+}
+
 deploy_source_tree() {
+    source_commit=$(git -C "$SOURCE_DIR" rev-parse HEAD) || fail_install "cannot identify checkout"
+    verify_source || fail_install "cannot verify published source"
     install_parent=$(dirname -- "$TMSM_INSTALL_DIR")
     case "$TMSM_INSTALL_DIR" in
         ''|/|"$TMSM_HOME"|"$install_parent")
@@ -179,6 +185,10 @@ deploy_source_tree() {
         fi
     done
 
+    verify_source || {
+        remove_owned "$staging_dir"
+        fail_install "source changed before activation"
+    }
     backup_dir=
     if [ -d "$TMSM_INSTALL_DIR" ]; then
         admit_backup_root || { remove_owned "$staging_dir"; fail_install "unsafe deployment backup root"; }

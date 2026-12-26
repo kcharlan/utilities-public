@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, publishFixture, pushFixture} from './pushed-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -28,13 +29,13 @@ function fixture(t) {
   const env={...process.env,HOME:home,TMPDIR:base,PATH:bin+':'+process.env.PATH,
     GIT_CONFIG_COUNT:'2',GIT_CONFIG_KEY_0:'maintenance.auto',GIT_CONFIG_VALUE_0:'false',GIT_CONFIG_KEY_1:'gc.auto',GIT_CONFIG_VALUE_1:'0'};
   const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe',env});
-  git('init','-q','-b','main');git('config','user.name','Synthetic Test');git('config','user.email','synthetic@example.invalid');
-  const release=label=>{write('Sources/main.c',`#include <stdio.h>\nint main(void){puts("synthetic ${label} must never execute");return 91;}\n`);git('add','.');git('commit','-qm','Synthetic '+label);};
+  prepareOrigin(repo);git('config','user.name','Synthetic Test');git('config','user.email','synthetic@example.invalid');
+  const release=label=>{write('Sources/main.c',`#include <stdio.h>\nint main(void){puts("synthetic ${label} must never execute");return 91;}\n`);git('add','.');git('commit','-qm','Synthetic '+label);pushFixture(repo);};
   release('first');
   fs.writeFileSync(path.join(bin,'security'),`#!/bin/bash\n[ "\${SYNTHETIC_MISSING:-0}" = 0 ] || exit 0\necho ' Matching identities'\necho ' 1) ${fingerprint} "CodexBar Local"'\nif [ "\${SYNTHETIC_AMBIGUOUS:-0}" = 1 ]; then echo ' 2) ${'B'.repeat(40)} "CodexBar Local"'; fi\n`,{mode:0o755});
   fs.writeFileSync(path.join(bin,'codesign'),`#!/bin/bash\n[ "$#" = 5 ] && [ "$1" = --verify ] && [ "$2" = --strict ] && [ "$3" = -R ] && [ "$4" = '=identifier "local.utilities.prime-monitor" and certificate leaf = H"${fingerprint}"' ] || exit 94\n[ ! -e "\${!#}/synthetic-reject" ] || exit 95\n`,{mode:0o755});
   fs.writeFileSync(path.join(bin,'pgrep'),'#!/bin/sh\nexit 1\n',{mode:0o755});
-  const run=(...args)=>spawnSync(process.execPath,[script,'--repo',repo,'--apps-dir',apps,'--scripts-dir',scripts,...args],{env,encoding:'utf8'});
+  const run=(...args)=>spawnSync(process.execPath,[path.join(repo,'tools',path.basename(script)),'--repo',repo,'--apps-dir',apps,'--scripts-dir',scripts,...args],{env,encoding:'utf8'});
   return {base,repo,home,project,apps,scripts,bin,darwin,write,git,release,env,run,app:path.join(apps,'Anker Charge Monitor.app'),receipt:path.join(scripts,'.anker-charge-monitor-native.json')};
 }
 function ok(result){assert.equal(result.status,0,result.stdout+result.stderr);return result;}
@@ -91,7 +92,7 @@ test('an older current-name installation can be upgraded',t=>{
 
 for(const fail of [false,true]) test(`a ${fail?'failed':'successful'} release build leaves no temporary entries in TMPDIR or the Darwin user temp dir`,t=>{
   const f=fixture(t);
-  assertReleaseTempHygiene({...f,run:fail=>{f.write('Makefile',releaseTempMakefile(fs.readFileSync(path.join(f.project,'Makefile'),'utf8'),fail));f.git('add','.');return f.run();}},'anker-charge-build-',fail);
+  assertReleaseTempHygiene({...f,run:fail=>{f.write('Makefile',releaseTempMakefile(fs.readFileSync(path.join(f.project,'Makefile'),'utf8'),fail));f.git('add','.');publishFixture(f.repo);return f.run();}},'anker-charge-build-',fail);
 });
 
 test('source and app/receipt byte and mode drift fail audit',t=>{
@@ -134,4 +135,8 @@ test('canonical make install delegates to the root CLI without a separate releas
   const lines=target=>execFileSync('make',['-s','-n','-C',project,target],{encoding:'utf8'}).split('\n').map(line=>line.trim()).filter(Boolean);
   assert.deepEqual(lines('install'),['node ../tools/deploy_anker_charge_monitor.mjs']);
   assert.deepEqual(lines('live-check').map(line=>line.endsWith('--live-check')),[true]);
+});
+
+test('anker_charge_monitor permits offline preview but refuses offline publication', t => {
+  assertOfflineRefusal(fixture(t));
 });

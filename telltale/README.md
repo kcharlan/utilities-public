@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Telltale 0.3.7 is a native macOS menu bar app that watches Codex and Claude Code usage metadata
+Telltale 0.3.8 is a native macOS menu bar app that watches Codex and Claude Code usage metadata
 and OpenAI and Claude service status and tells you when something is off. The design is in
 [`docs/telltale_design_spec.md`](docs/telltale_design_spec.md), the visual rules in
 [`docs/telltale_visual_design.md`](docs/telltale_visual_design.md), and the Claude provider
@@ -145,7 +145,7 @@ zsh tools/check_local_deployments.zsh
 ```
 
 `make install` (or `make deploy`) from `telltale/` runs the same CLI. It copies the tracked,
-staged build inputs (including the bundled fonts) to a private scratch directory, runs
+published build inputs (including the bundled fonts) to a private scratch directory, runs
 `make release` there with the `SIGN_IDENTITY` identity, validates the bundle (identifiers,
 version, macOS 27 minimum, signature), activates it with `tools/install.sh`, and writes the
 provenance receipt `~/Library/Scripts/.telltale-native.json`. Each deployment keeps a
@@ -377,7 +377,7 @@ these checks by hand on `make acceptance`'s bundle (and the installed release wh
 and record each one separately, with the date and macOS build. One missed press fails the
 check.
 
-- After authorized deployment, exercise a speed reversal and check the replacement alert is new and shows its worst deviation. During a fresh evaluation compare each row with its terminal sparkline value. Check the panel footer, dashboard sidebar and installed Info.plist show 0.3.7, with build 12 in help.
+- After authorized deployment, exercise a speed reversal and check the replacement alert is new and shows its worst deviation. During a fresh evaluation compare each row with its terminal sparkline value. Check the panel footer, dashboard sidebar and installed Info.plist show 0.3.8, with build 12 in help.
 - Status item dot, Light and Dark bars: a new alert shows a filled dot and an acknowledged one a ring whose hollow centre is plain at a glance; Mark as new fills it again.
 - VoiceOver reads the version in the panel footer and dashboard sidebar; hovering each shows the build number.
 - Lens glyph, amber dot and accessibility label. Press the status item repeatedly, slowly

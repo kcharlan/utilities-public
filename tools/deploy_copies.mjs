@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {regular,inspectAncestors,externalDirectory,sha,exists,atomicFile,parseStagedListing,normalizeEntries,hashInventory,finishCleanup,cleanupDirectories,pruneBackups,requireMain} from './deployment_files.mjs';
+import {regular,inspectAncestors,externalDirectory,sha,exists,atomicFile,parseStagedListing,normalizeEntries,hashInventory,finishCleanup,cleanupDirectories,pruneBackups,requireMain,verifyDeployment} from './deployment_files.mjs';
 import {runTransaction} from './transaction.mjs';
 const safe = s => typeof s==='string' && s.trim().length>0 && s!=='.' && s!=='..' && !/[\/\\|\x00-\x1f\x7f]/.test(s);
 const relative = s => typeof s==='string' && s.length>0 && !path.posix.isAbsolute(s) && !s.includes('\\') && s.split('/').every(safe);
@@ -106,11 +106,18 @@ export async function main(argv=process.argv.slice(2)) {
  for(const target of roots) if(target===repo||target.startsWith(repo+path.sep)||repo.startsWith(target+path.sep)) throw Error('Destination overlaps repository');
  for(let i=0;i<roots.length;i++) if(selected[i].kind==='script') { inspectAncestors(path.dirname(roots[i])); if(exists(roots[i])) regular(roots[i]); }
  for(let i=0;i<roots.length;i++)for(let j=0;j<i;j++)if(roots[i]===roots[j]||roots[i].startsWith(roots[j]+path.sep)||roots[j].startsWith(roots[i]+path.sep))throw Error('Overlapping destinations');
+ // Admit the entire selection before the first entry can change a destination.
+ const inventories=new Map();
+ if(!rollback) for(const e of selected) inventories.set(e,inventory(repo,e));
+ const recheck=dry||rollback ? null : verifyDeployment(repo,
+   selected.map(e=>e.kind==='script'?e.source:e.name).concat(inputs),inputs,
+   {snapshot:[...inventories.values()].flat()});
  let completed=[];
  try{ for(const e of selected){ const root=e.kind==='script'?scripts:path.join(local,e.name); externalDirectory(root,repo); let items,revision;
   if(rollback){ const saved=readBackup(repo,rollback,entries); items=saved.items; revision=saved.revision; }
-  else { const source=inventory(repo,e); revision=git(repo,'rev-parse','HEAD').trim(); items=source.map(x=>({rel:x.rel,value:{bytes:x.bytes,mode:x.permissions}})).filter(x=>{const old=current(destination(root,x.rel));return !old||old.mode!==x.value.mode||old.hash!==sha(x.value.bytes);}); }
+  else { const source=inventories.get(e); revision=git(repo,'rev-parse','HEAD').trim(); items=source.map(x=>({rel:x.rel,value:{bytes:x.bytes,mode:x.permissions}})).filter(x=>{const old=current(destination(root,x.rel));return !old||old.mode!==x.value.mode||old.hash!==sha(x.value.bytes);}); }
   if(!items.length){console.log(e.name+': already matches source');continue;} if(dry){console.log(e.name+': '+items.length+' files would change');continue;}
+  if(completed.length) recheck?.();
   const saved=backup(repo,e,root,items,revision); const recovery=readBackup(repo,saved,entries); const created=[]; let primary,restored=false;
   await runTransaction({name:e.name,admit:()=>{},isCurrent:()=>false,build:()=>({}),install:(_value,registerRecovery)=>{
   registerRecovery(()=>{if(!restored){publish(root,recovery.items,[]);for(const d of created.slice().reverse())try{fs.rmdirSync(d);}catch(error){if(error.code!=='ENOTEMPTY'&&error.code!=='ENOENT')throw error;}}});

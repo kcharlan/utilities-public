@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {exists, externalDirectory, inspectAncestors} from './deployment_files.mjs';
+import {exists, externalDirectory, inspectAncestors, verifyDeployment} from './deployment_files.mjs';
 import {canonicalPath, committedInventory, current, deployStaticCopy, loadSnapshot, matches,
   overlaps, privateDirectory, publish} from './static_copy_deployment.mjs';
 import {runTransaction} from './transaction.mjs';
@@ -123,6 +123,9 @@ async function deploy({repo = path.join(path.dirname(installerRepo), 'my_bingo')
   if (!legacy && migrateCheckout) throw Error('No legacy My Bingo checkout to migrate');
   const desired = rollback ? loadSnapshot(backups, rollback, {name: 'My Bingo', managed})
     : committedInventory(repo, {name: 'My Bingo', paths: sourcePaths, managed, required});
+  if (!rollback && !dryRun && !check) verifyDeployment(repo, sourcePaths,
+    ['tools/deploy_my_bingo.mjs', 'tools/static_copy_deployment.mjs', 'tools/transaction.mjs'], {include:managed,
+      snapshot:desired.map(item => ({...item, permissions:item.mode}))});
   if (migrateCheckout) {
     inspectAncestors(path.join(target, '.git'));
     const local = localFiles(target, desired);

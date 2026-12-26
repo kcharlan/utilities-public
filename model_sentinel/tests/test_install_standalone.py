@@ -24,9 +24,23 @@ from tests.credential_fixtures import (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
 
+def _git(project: Path, *args: str) -> str:
+    return subprocess.check_output(
+        ["git", "-C", str(project.parent), "-c", "user.name=Synthetic",
+         "-c", "user.email=fixture@example.invalid", "-c", "commit.gpgsign=false", *args],
+        text=True,
+    ).strip()
+
+
+def _publish(project: Path) -> None:
+    _git(project, "add", ".")
+    _git(project, "commit", "-qm", "Synthetic standalone")
+    _git(project, "push", "-q", "origin", "main")
+
+
 def _copy_installer_project(tmp_path: Path) -> Path:
-    project = tmp_path / "synthetic-model-sentinel-project"
-    project.mkdir()
+    project = tmp_path / "repo" / "model_sentinel"
+    project.mkdir(parents=True)
     for name in (
         "install_standalone.sh",
         "build_standalone.py",
@@ -46,6 +60,14 @@ def _copy_installer_project(tmp_path: Path) -> Path:
         ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
     )
     (project / "install_standalone.sh").chmod(0o755)
+    tools = project.parent / "tools"
+    tools.mkdir()
+    shutil.copy2(PROJECT_ROOT.parent / "tools/deployment_files.mjs", tools)
+    _git(project, "init", "-qb", "main")
+    origin = str(tmp_path / "origin.git")
+    _git(project, "init", "-q", "--bare", "-b", "main", origin)
+    _git(project, "remote", "add", "origin", origin)
+    _publish(project)
     return project
 
 
@@ -297,7 +319,8 @@ def test_installer_embeds_provenance_and_check_detects_source_drift(tmp_path: Pa
     )
     assert version.returncode == 0, version.stderr
     assert "build=standalone" in version.stdout
-    assert "revision=unknown" in version.stdout
+    # Successful installs now always have a published commit.
+    assert "revision=" + _git(project, "rev-parse", "--short=12", "HEAD") in version.stdout
     assert re.search(r"source_sha256=[0-9a-f]{64}(?:\s|$)", version.stdout)
     assert re.search(r"built=\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", version.stdout)
 
@@ -529,6 +552,7 @@ def test_failed_candidate_smoke_check_preserves_existing_target(tmp_path: Path) 
         encoding="utf-8",
     )
 
+    _publish(project)
     result = _run_installer(project, env, str(target))
 
     assert result.returncode != 0
@@ -538,3 +562,14 @@ def test_failed_candidate_smoke_check_preserves_existing_target(tmp_path: Path) 
     assert stat.S_IMODE(target.stat().st_mode) == original_mode
     assert (old / "model-sentinel").read_bytes() == b"synthetic backup"
     assert list(old.parent.iterdir()) == [old]
+
+def test_untracked_package_file_cannot_enter_standalone(tmp_path: Path) -> None:
+    project = _copy_installer_project(tmp_path)
+    env = _installer_env(tmp_path)
+    target = tmp_path / "synthetic-bin" / "model-sentinel"
+    (project / "model_sentinel" / "unpublished.py").write_text("# synthetic\n")
+    result = _run_installer(project, env, str(target))
+    assert result.returncode != 0
+    assert "missing from committed main" in result.stderr
+    assert not target.exists()
+    assert not Path(env["MODEL_SENTINEL_HOME"]).exists()

@@ -118,6 +118,7 @@ write_stub() {
   local name="$1" body="$2"
   cat > "$CASE/bin/$name" <<EOF
 #!/bin/zsh
+if [[ "$name" == node && "\$1" == */tools/deployment_files.mjs ]]; then exec "${commands[node]}" "\$@"; fi
 print -r -- "$name \$PWD :: \$* [UV_PYTHON_DOWNLOADS=\${UV_PYTHON_DOWNLOADS-unset} WEBROOT_PATH=\${WEBROOT_PATH-unset}]" >> "\$CALL_LOG"
 $body
 exit 0
@@ -172,6 +173,10 @@ new_case() {
   : > "$STATE/all-ids.txt"
   print '[]' > "$STATE/inspect.json"
   git init -q -b main "$REPO"
+  git init -q --bare -b main "$CASE/origin.git"
+  fixture_git remote add origin "$CASE/origin.git"
+  mkdir -p "$REPO/tools"
+  cp "$TEST_SCRIPT_DIR/../../tools/deployment_files.mjs" "$REPO/tools/"
 
   cp -p "$SCRIPT_UNDER_TEST" "$REPO/docker/propagate-updates.zsh"
   write_file "$REPO/docker/README.md" "Synthetic docker projects"
@@ -203,6 +208,7 @@ new_case() {
 
   fixture_git add -A
   fixture_git commit -q -m "Synthetic fixture"
+  fixture_git push -q origin main
 
   git -C "$REPO" ls-files -z -- docker | while IFS= read -r -d '' relative; do
     mkdir -p "$HOME_DIR/${relative:h}"
@@ -233,6 +239,7 @@ run_script() {
 commit_change() {
   print -r -- "$2" >> "$REPO/docker/$1"
   fixture_git commit -q -am "Change $1"
+  fixture_git push -q origin main
 }
 
 backup_dir() {
@@ -629,6 +636,7 @@ chmod 755 "$HOME/docker/webserver/update.sh"
 EOF
   chmod 755 "$REPO/docker/actual-data/update.sh"
   fixture_git commit -q -am 'Add synthetic updater mutation'
+  fixture_git push -q origin main
   run_script deploy --stack actual-data --stack webserver
   assert_status 0
   ! grep -Fxq 'tampered' "$CASE/calls.log" || fail 'deployed updater was executed'
@@ -655,6 +663,7 @@ EOF
   chmod 755 "$REPO/docker/actual-data/update.sh" "$REPO/docker/webserver/update.sh"
   fixture_git add docker/webserver/helper.sh docker/webserver/Dockerfile
   fixture_git commit -q -am 'Add synthetic trusted input fixture'
+  fixture_git push -q origin main
   run_script deploy --stack actual-data --stack webserver
   assert_status 0
   assert_contains "$CASE/calls.log" 'trusted-helper'
@@ -677,6 +686,14 @@ test_deploy_refuses_non_main_and_detached_head() {
 }
 
 test_deploy_refuses_uncommitted_changes() {
+  new_case deploy_unpushed
+  print '// synthetic edit' >> "$REPO/docker/README.md"
+  fixture_git commit -qam "Local only"
+  run_script deploy
+  assert_status 1
+  assert_contains "$CASE/out" "live origin/main"
+  [[ ! -s "$CASE/calls.log" && ! -e "$HOME_DIR/.utilities-deploy-bundles" ]] || fail "unpublished deployment ran"
+
   new_case deploy_dirty
   print -- "// local edit" >> "$REPO/docker/webserver/index/package-lock.json"
   run_script deploy
@@ -696,6 +713,7 @@ test_deploy_copies_backs_up_and_updates_running_stacks() {
   write_file "$REPO/docker/webserver/app_node/NEW.md" "new tracked file"
   fixture_git add -A
   fixture_git commit -q -m "Add file"
+  fixture_git push -q origin main
 
   run_script deploy
   assert_status 0
@@ -814,6 +832,7 @@ test_deploy_rejects_unknown_project() {
   write_file "$REPO/docker/mystery/run.sh" "#!/bin/zsh"
   fixture_git add -A
   fixture_git commit -q -m "Add unknown project"
+  fixture_git push -q origin main
   run_script deploy
   assert_status 1
   assert_contains "$CASE/out" "unknown docker project: mystery"
@@ -824,6 +843,7 @@ test_deploy_reports_running_stack_without_updater() {
   new_case deploy_n8n
   sed -i '' '/^  n8n-poc n8n-poc\/update.sh$/d' "$REPO/docker/propagate-updates.zsh"
   fixture_git commit -q -am 'Remove updater mapping'
+  fixture_git push -q origin main
   cat > "$STATE/compose.json" <<EOF
 [{"Name":"n8n-poc","Status":"running(1)","ConfigFiles":"$DEPLOY/n8n-poc/docker-compose.yml"}]
 EOF
@@ -946,6 +966,7 @@ chmod 500 "$HOME/.utilities-deploy-backups"\
   # Keep the deployed updater in sync with the fixture's source so it is run.
   cp -p "$DEPLOY/webserver/update.sh" "$REPO/docker/webserver/update.sh"
   fixture_git commit -q -am 'Change updater permissions fixture'
+  fixture_git push -q origin main
   run_script deploy --stack webserver
   chmod 700 "$root"
   assert_status 0

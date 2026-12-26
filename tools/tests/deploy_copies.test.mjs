@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, pushFixture} from './pushed-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,9 +15,13 @@ function fixture(t) {
  for (const n of ['deploy_copies.mjs','deployment_files.mjs','transaction.mjs']) fs.copyFileSync(path.join(root,'tools',n),path.join(repo,'tools',n));
  fs.mkdirSync(path.join(repo,'project')); fs.writeFileSync(path.join(repo,'project','file'),'new');
  fs.writeFileSync(path.join(repo,'tools','deployment_copies.json'),JSON.stringify({scripts:[],projects:[{name:'project'}]}));
- const git=(...a)=>execFileSync('git',['-C',repo,...a],{stdio:'pipe'});
- git('init','-b','main'); git('config','user.email','synthetic@example.invalid'); git('config','user.name','Synthetic'); git('add','.'); git('commit','-m','synthetic');
- const runEnv=(env,...a)=>spawnSync('node',[path.join(repo,'tools/deploy_copies.mjs'),'--repo',repo,'--scripts-dir',scripts,'--local-root',local,...a],{env:{...process.env,HOME:home,...env},encoding:'utf8'});
+ const git=(...a)=>{
+   const result=execFileSync('git',['-C',repo,...a],{stdio:'pipe'});
+   if(a[0]==='commit') pushFixture(repo);
+   return result;
+ };
+ prepareOrigin(repo); git('config','user.email','synthetic@example.invalid'); git('config','user.name','Synthetic'); git('add','.'); git('commit','-m','synthetic');
+ const runEnv=(env,...a)=>spawnSync('node',[fs.realpathSync(path.join(repo,'tools/deploy_copies.mjs')),'--repo',repo,'--scripts-dir',scripts,'--local-root',local,...a],{env:{...process.env,HOME:home,...env},encoding:'utf8'});
  const run=(...a)=>runEnv({},...a);
  return {base,repo,home,scripts,local,git,run,runEnv};
 }
@@ -205,10 +210,14 @@ test('SIGTERM during smoke restores the previous files and removes scratch',asyn
  fs.writeFileSync(path.join(f.repo,'project/run'),'#!/bin/sh\nprintf ready > "$SYNTHETIC_SMOKE_READY"\nsleep 1\n',{mode:0o755});
  fs.writeFileSync(path.join(f.repo,'tools/deployment_copies.json'),JSON.stringify({scripts:[],projects:[{name:'project',entrypoint:'run',smoke:['--help']}]}));
  f.git('add','.');f.git('commit','-m','synthetic smoke');
- const child=spawn(process.execPath,[path.join(f.repo,'tools/deploy_copies.mjs'),'--repo',f.repo,'--scripts-dir',f.scripts,'--local-root',f.local],{env:{...process.env,HOME:f.home,TMPDIR:f.base,SYNTHETIC_SMOKE_READY:marker},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[fs.realpathSync(path.join(f.repo,'tools/deploy_copies.mjs')),'--repo',f.repo,'--scripts-dir',f.scripts,'--local-root',f.local],{env:{...process.env,HOME:f.home,TMPDIR:f.base,SYNTHETIC_SMOKE_READY:marker},stdio:['ignore','pipe','pipe']});
  const exited=new Promise(resolve=>child.once('exit',(...args)=>resolve(args)));
  for(let i=0;i<100&&!fs.existsSync(marker);i++)await new Promise(resolve=>setTimeout(resolve,20));
  assert.ok(fs.existsSync(marker),'smoke did not start');child.kill('SIGTERM');
  const [code,signal]=await exited;assert.ok(code!==0||signal);assert.equal(fs.readFileSync(target,'utf8'),'new');
  assert.equal(fs.existsSync(path.join(f.local,'project/run')),false);assert.equal(fs.readdirSync(f.base).some(n=>n.startsWith('copy-smoke-')),false);
+});
+
+test('copies permits offline preview but refuses offline publication', t => {
+  assertOfflineRefusal(fixture(t));
 });

@@ -1,3 +1,4 @@
+import {prepareOrigin, pushFixture} from './pushed-fixture.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -41,15 +42,19 @@ function fixture(t) {
   const backups = path.join(root, 'backups');
   const target = path.join(webroot, 'games', 'my_bingo');
   fs.mkdirSync(repo);
-  git(repo, 'init', '-qb', 'main');
+  prepareOrigin(repo);
   for (const [rel, bytes] of Object.entries(inventory)) write(repo, rel, bytes);
   write(repo, 'README.md', 'synthetic source-only notes');
   write(repo, 'themes/example/orig-theme.css', 'synthetic reference stylesheet');
   write(repo, 'fixtures/bad_23_after_trim.txt', 'synthetic negative fixture');
-  commit(repo);
+  commit(repo); pushFixture(repo);
   write(repo, 'js/untracked.js', 'synthetic untracked module');
+  const owner = path.join(root,'installer');
+  fs.mkdirSync(owner);
+  prepareOrigin(owner);
+  commit(owner); pushFixture(owner);
   function invoke(nodeArgs, args) {
-    const result = spawnSync(process.execPath, [...nodeArgs, script, '--repo', repo, '--webroot',
+    const result = spawnSync(process.execPath, [...nodeArgs, path.join(owner, 'tools', path.basename(script)), '--repo', repo, '--webroot',
       webroot, '--backups', backups, ...args], {encoding: 'utf8'});
     if (result.error) throw result.error;
     return result;
@@ -60,7 +65,7 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stdout + result.stderr);
     return result.stdout;
   }
-  return {root, repo, webroot, backups, target, cli, invoke, run};
+  return {root, repo, owner, webroot, backups, target, cli, invoke, run};
 }
 
 test('installs committed runtime, reports drift and rolls back without touching local files', t => {
@@ -83,7 +88,7 @@ test('installs committed runtime, reports drift and rolls back without touching 
   write(f.repo, 'bingo_app.html', 'synthetic second release');
   write(f.repo, 'js/ui/new.js', 'synthetic new module');
   fs.unlinkSync(path.join(f.repo, 'js/untracked.js'));
-  commit(f.repo);
+  commit(f.repo); pushFixture(f.repo);
   assert.notEqual(f.cli('--check').status, 0);
   const backup = f.run().match(/Recovery backup: (.+)/)[1];
   assert.match(f.run('--check'), /matches/);
@@ -177,7 +182,20 @@ test('rejects a release missing either promised word list', t => {
   const f = fixture(t);
   fs.unlinkSync(path.join(f.repo, 'fixtures/thanksgiving2.txt'));
   fs.unlinkSync(path.join(f.repo, 'js/untracked.js'));
-  commit(f.repo);
+  commit(f.repo); pushFixture(f.repo);
   assert.match(f.cli('--dry-run').stderr, /missing required tracked runtime files/);
   assert.equal(fs.existsSync(f.webroot), false);
+});
+
+test('separate source and installer repositories must both be published', t => {
+  const f = fixture(t);
+  for (const repo of [f.owner, f.repo]) {
+    git(repo,'remote','rename','origin','offline');
+    assert.match(f.cli().stderr,/Cannot verify live origin\/main/);
+    assert.equal(fs.existsSync(f.webroot),false);
+    assert.equal(fs.existsSync(f.backups),false);
+    f.run('--dry-run');
+    git(repo,'remote','rename','offline','origin');
+  }
+  f.run();
 });

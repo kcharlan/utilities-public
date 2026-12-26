@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, publishFixture, pushFixture} from './pushed-fixture.mjs';
 // Port: tools/tests/deploy_anker_charge_monitor.test.mjs, every test case, be26b1b.
 // Adaptation: Telltale's names, identifiers and required font inputs. Anker's legacy app name
 // (`Prime Monitor.app`) has no Telltale counterpart, so these Anker assertions are dropped:
@@ -40,8 +41,8 @@ function fixture(t) {
   for(const name of fonts)write(name,'conspicuously synthetic '+path.basename(name)+'\n');
   write('Makefile',`release:\n\tmkdir -p 'build/release/Telltale.app/Contents/MacOS' 'build/release/Telltale.app/Contents/Resources/Fonts'\n\tclang -mmacosx-version-min=27.0 Sources/main.c -o 'build/release/Telltale.app/Contents/MacOS/Telltale'\n\tcp Resources/Info.plist 'build/release/Telltale.app/Contents/Info.plist'\n\tcp -p Resources/Fonts/*.ttf Resources/Fonts/OFL.txt 'build/release/Telltale.app/Contents/Resources/Fonts/'\n`);
   const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
-  git('init','-q','-b','main');git('config','user.name','Synthetic Test');git('config','user.email','synthetic@example.invalid');
-  const release=label=>{write('Sources/main.c',`#include <stdio.h>\nint main(void){puts("synthetic ${label} must never execute");return 91;}\n`);git('add','.');git('commit','-qm','Synthetic '+label);};
+  prepareOrigin(repo);git('config','user.name','Synthetic Test');git('config','user.email','synthetic@example.invalid');
+  const release=label=>{write('Sources/main.c',`#include <stdio.h>\nint main(void){puts("synthetic ${label} must never execute");return 91;}\n`);git('add','.');git('commit','-qm','Synthetic '+label);pushFixture(repo);};
   release('first');
   fs.writeFileSync(path.join(bin,'security'),`#!/bin/bash\n[ "\${SYNTHETIC_MISSING:-0}" = 0 ] || exit 0\necho ' Matching identities'\necho ' 1) ${fingerprint} "CodexBar Local"'\nif [ "\${SYNTHETIC_AMBIGUOUS:-0}" = 1 ]; then echo ' 2) ${'B'.repeat(40)} "CodexBar Local"'; fi\n`,{mode:0o755});
   fs.writeFileSync(path.join(bin,'codesign'),`#!/bin/bash\n[ "$#" = 5 ] && [ "$1" = --verify ] && [ "$2" = --strict ] && [ "$3" = -R ] && [ "$4" = '=identifier "local.utilities.telltale" and certificate leaf = H"${fingerprint}"' ] || exit 94\n[ ! -e "\${!#}/synthetic-reject" ] || exit 95\n`,{mode:0o755});
@@ -49,7 +50,7 @@ function fixture(t) {
   const launchctlCalls=path.join(base,'launchctl-called');
   fs.writeFileSync(path.join(bin,'launchctl'),`#!/bin/sh\necho "$@" >> ${JSON.stringify(launchctlCalls)}\nexit 97\n`,{mode:0o755});
   const env={...process.env,HOME:home,TMPDIR:base,PATH:bin+':'+process.env.PATH};
-  const run=(...args)=>spawnSync(process.execPath,[script,'--repo',repo,'--apps-dir',apps,'--scripts-dir',scripts,...args],{env,encoding:'utf8'});
+  const run=(...args)=>spawnSync(process.execPath,[path.join(repo,'tools',path.basename(script)),'--repo',repo,'--apps-dir',apps,'--scripts-dir',scripts,...args],{env,encoding:'utf8'});
   return {base,repo,home,project,apps,scripts,bin,darwin,write,git,release,env,run,launchctlCalls,app:path.join(apps,'Telltale.app'),receipt:path.join(scripts,'.telltale-native.json')};
 }
 function ok(result){assert.equal(result.status,0,result.stdout+result.stderr);return result;}
@@ -111,8 +112,8 @@ test('rejects wrong new version, runtime, name, identity and signature before ac
   const f=fixture(t);ok(f.run());const before=state(f);
   for(const [key,value] of [['CFBundleShortVersionString','0.0.1'],['LSMinimumSystemVersion','14.0'],['CFBundleName','Synthetic Wrong Name'],['CFBundleIdentifier','synthetic.wrong']]){
     const make=fs.readFileSync(path.join(f.project,'Makefile'),'utf8');
-    f.write('Makefile',make+`\t/usr/libexec/PlistBuddy -c 'Set :${key} ${value}' 'build/release/Telltale.app/Contents/Info.plist'\n`);f.git('add','.');
-    assert.equal(f.run('--rebuild').status,1,key);assert.deepEqual(state(f),before);f.write('Makefile',make);f.git('add','.');
+    f.write('Makefile',make+`\t/usr/libexec/PlistBuddy -c 'Set :${key} ${value}' 'build/release/Telltale.app/Contents/Info.plist'\n`);f.git('add','.');publishFixture(f.repo);
+    assert.equal(f.run('--rebuild').status,1,key);assert.deepEqual(state(f),before);f.write('Makefile',make);f.git('add','.');publishFixture(f.repo);
   }
   fs.writeFileSync(path.join(f.app,'synthetic-reject'),'synthetic');const bad=state(f);assert.equal(f.run('--rebuild').status,1);assert.deepEqual(state(f),bad);
 });
@@ -170,7 +171,7 @@ test('rollback receipt failure restores displaced release and retained backup is
 });
 
 test('rejects executable runtime drift even when plist claims the current runtime',t=>{
-  const f=fixture(t),make=fs.readFileSync(path.join(f.project,'Makefile'),'utf8');f.write('Makefile',make.replace('-mmacosx-version-min=27.0','-mmacosx-version-min=14.0'));f.git('add','.');const r=f.run();assert.equal(r.status,1);assert.match(r.stderr,/minimum runtime/);assert.deepEqual(state(f),[null,null]);
+  const f=fixture(t),make=fs.readFileSync(path.join(f.project,'Makefile'),'utf8');f.write('Makefile',make.replace('-mmacosx-version-min=27.0','-mmacosx-version-min=14.0'));f.git('add','.');publishFixture(f.repo);const r=f.run();assert.equal(r.status,1);assert.match(r.stderr,/minimum runtime/);assert.deepEqual(state(f),[null,null]);
 });
 
 test('failed activation on first install preserves absence and no receipt',t=>{
@@ -179,7 +180,7 @@ test('failed activation on first install preserves absence and no receipt',t=>{
 
 test('private scratch retains the exact indexed input modes under a restrictive umask',t=>{
   const f=fixture(t),make=fs.readFileSync(path.join(f.project,'Makefile'),'utf8');
-  f.write('Makefile',make.replace('release:\n',()=>"release:\n\ttest \"$$(stat -f %Lp Resources/Info.plist)\" = 644\n\ttest \"$$(stat -f %Lp tools/install.sh)\" = 755\n"));f.git('add','.');
+  f.write('Makefile',make.replace('release:\n',()=>"release:\n\ttest \"$$(stat -f %Lp Resources/Info.plist)\" = 644\n\ttest \"$$(stat -f %Lp tools/install.sh)\" = 755\n"));f.git('add','.');publishFixture(f.repo);
   const hook=path.join(f.base,'synthetic-umask.cjs');fs.writeFileSync(hook,'process.umask(0o077);\n');f.env.NODE_OPTIONS='--require='+JSON.stringify(hook);
   ok(f.run());ok(f.run('--audit'));
 });
@@ -192,7 +193,7 @@ test('canonical make install delegates to the root CLI without a separate releas
 
 for(const fail of [false,true]) test(`a ${fail?'failed':'successful'} release build gets a TMPDIR inside the removed scratch and leaves no temporary entries in TMPDIR or the Darwin user temp dir`,t=>{
   const f=fixture(t);
-  assertReleaseTempHygiene({...f,run:fail=>{f.write('Makefile',releaseTempMakefile(fs.readFileSync(path.join(f.project,'Makefile'),'utf8'),fail));f.git('add','.');return f.run();}},'telltale-build-',fail);
+  assertReleaseTempHygiene({...f,run:fail=>{f.write('Makefile',releaseTempMakefile(fs.readFileSync(path.join(f.project,'Makefile'),'utf8'),fail));f.git('add','.');publishFixture(f.repo);return f.run();}},'telltale-build-',fail);
   assert.deepEqual(fs.readdirSync(f.base).filter(name=>/telltale/i.test(name)),[]);
 });
 
@@ -240,4 +241,8 @@ test('rollback replaces a damaged installed app with the verified backup',t=>{
  const f=fixture(t);ok(f.run());const first=state(f);f.release('second');const saved=backup(ok(f.run()));
  fs.writeFileSync(path.join(f.app,'synthetic-reject'),'synthetic damage');
  ok(f.run('--rollback',saved));assert.deepEqual(state(f),first);
+});
+
+test('telltale permits offline preview but refuses offline publication', t => {
+  assertOfflineRefusal(fixture(t));
 });
