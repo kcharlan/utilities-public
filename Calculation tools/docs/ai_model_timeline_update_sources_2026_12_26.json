@@ -1,0 +1,955 @@
+{
+  "checked": "2026-12-26",
+  "latestRelease": "2026-12-26",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_23.json",
+  "preservedHistoricalRows": 898,
+  "additions": [
+    {
+      "model": "ETA-RL-27B",
+      "lab": "OpenMOSS",
+      "date": "2026-12-26",
+      "tier": "open-weights",
+      "note": "A 27B robot model trained with reinforcement learning. It combines camera views and robot state to plan and carry out manipulation tasks.",
+      "source": "https://huggingface.co/OpenMOSS-Team/ETA-RL-27B"
+    },
+    {
+      "model": "ETA-RL-27B-DSpine",
+      "lab": "OpenMOSS",
+      "date": "2026-12-26",
+      "tier": "open-weights",
+      "note": "A five-layer draft model that proposes tokens for ETA-RL-27B to check during generation.",
+      "source": "https://huggingface.co/OpenMOSS-Team/ETA-RL-27B-DSpine"
+    },
+    {
+      "model": "Ling-3.3-flash",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-25",
+      "tier": "open-weights",
+      "note": "Reads text, images and video in a one-million-token context. The model uses 25B of its 560B parameters per token.",
+      "source": "https://huggingface.co/inclusionAI/Ling-3.3-flash"
+    },
+    {
+      "model": "DSpine2 for DeepSeek V4.1 Flash 1214",
+      "lab": "Tencent",
+      "date": "2026-12-25",
+      "tier": "open-weights",
+      "note": "Draft model that proposes eight tokens at a time for DeepSeek V4.1 Flash 1214 to verify.",
+      "source": "https://huggingface.co/tencent/DeepSeek-V4.1-Flash-1214-DSpine2-b8"
+    },
+    {
+      "model": "RobotDLSS Distilled",
+      "lab": "Ai2",
+      "date": "2026-12-25",
+      "tier": "open-weights",
+      "note": "Three smaller versions of the renderer for turning simulated robot camera views into realistic video.",
+      "source": "https://huggingface.co/allenai/RobotDLSS/commits/main"
+    },
+    {
+      "model": "LLM-jp 4.2 8B Thinking",
+      "lab": "LLM-jp",
+      "date": "2026-12-25",
+      "tier": "open-weights",
+      "note": "Japanese reasoning model built on the 4.1 base. The team added reinforcement learning to improve science, mathematics and tool use.",
+      "source": "https://huggingface.co/llm-jp/llm-jp-4.2-8b-thinking"
+    },
+    {
+      "model": "LLM-jp Live v1",
+      "lab": "LLM-jp",
+      "date": "2026-12-25",
+      "tier": "open-weights",
+      "note": "Japanese speech model that listens and speaks at the same time, processing audio in 80-millisecond steps.",
+      "source": "https://huggingface.co/llm-jp/llm-jp-live-v1"
+    },
+    {
+      "model": "Hy4.1 flash",
+      "lab": "Tencent",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "Tencent released weights for its text and image model alongside hosted access. It uses 12B parameters per token and supports a one-million-token context.",
+      "source": "https://huggingface.co/tencent/Hy4.1-flash"
+    },
+    {
+      "model": "Hy4 (December update)",
+      "lab": "Tencent",
+      "date": "2026-12-24",
+      "tier": "flagship",
+      "note": "Tencent reported updating its existing flagship to spend fewer tokens on unnecessary reasoning.",
+      "source": "https://hunyuan.tencent.com/model/hy-model/update-log"
+    },
+    {
+      "model": "Loyal Puli 1.5 30B",
+      "lab": "Loyal AI",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "Switches from Muse Glimmer 30B to Muse Glimmer 1.5 30B. The local assistant uses ternary weights and supports tool calls.",
+      "source": "https://huggingface.co/LoyalAI/Loyal-Puli-1.5-30B"
+    },
+    {
+      "model": "MOBIUS-1",
+      "lab": "Semantic Router Labs",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "A 30B decision model that reads text, images, videos or PDFs once and returns answers with probabilities for multiple questions.",
+      "source": "https://huggingface.co/vllm-sr/mobius-1"
+    },
+    {
+      "model": "Sage-NCP-Preview 9B family",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "Trained to predict the next token and a representation of the next four tokens. The family includes Base, Instruct, Agent and Blender models.",
+      "source": "https://huggingface.co/internlm/Sage-NCP-Preview-9B-Instruct"
+    },
+    {
+      "model": "NavInOne-8B",
+      "lab": "SenseNova",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "Breaks navigation instructions into ordered goals and predicts actions to reach multiple objects in sequence.",
+      "source": "https://huggingface.co/sensenova/NavInOne-8B"
+    },
+    {
+      "model": "Uni-Merge Qwen3.5 0.8B",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "Adds 0.8B versions of the General and DomainMix models for combining capabilities from several specialist checkpoints.",
+      "source": "https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1"
+    },
+    {
+      "model": "MergeBench-VL Gemma experts",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "Six Gemma 4 12B checkpoints for tasks including chart reading, text recognition and locating objects in images.",
+      "source": "https://huggingface.co/inclusionAI/MergeBench-VL"
+    },
+    {
+      "model": "Ling-3.3-flash-dspark",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-24",
+      "tier": "open-weights",
+      "note": "Companion model that proposes up to five tokens for Ling-3.3-flash. The team replaced corrupted weight files on December 26.",
+      "source": "https://huggingface.co/inclusionAI/Ling-3.3-flash-dspark"
+    },
+    {
+      "model": "Agent-Venus 35B / 125B",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "Two multimodal models for working with files, browsers, terminals and desktop applications. They activate 3B and 6B parameters per token respectively.",
+      "source": "https://huggingface.co/inclusionAI/Agent-Venus-125BA6B"
+    },
+    {
+      "model": "Uni-Merge Qwen3.5 family",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "The 2B, 4B and 9B models combine ten general checkpoints or sixteen general and specialist checkpoints trained on the same base.",
+      "source": "https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-9B-DomainMix-16in1"
+    },
+    {
+      "model": "MergeBench-VL Qwen experts",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "Six standalone Qwen3.5 9B checkpoints trained on separate visual tasks to study how well models can be merged.",
+      "source": "https://huggingface.co/inclusionAI/MergeBench-VL"
+    },
+    {
+      "model": "SenseNova-Decision-4B",
+      "lab": "SenseNova",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "Makes structured choices from text, images or video. It can locate an object in an image or find when an event occurs in a video.",
+      "source": "https://huggingface.co/sensenova/SenseNova-Decision-4B"
+    },
+    {
+      "model": "TML-d24-reward-seeker-research",
+      "lab": "Thinking Machines",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "An early checkpoint from the training run that led to Inkling 2 Mini, released to study how models pursue rewards before alignment training.",
+      "source": "https://thinkingmachines.ai/model-card/tml-d24-reward-seeker-research/"
+    },
+    {
+      "model": "Neutrino-2",
+      "lab": "Fermion Research",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "A compressed version of Inkling 2 Mini that fits the 26.4B-parameter reasoning model into 4.8 GB for local inference.",
+      "source": "https://huggingface.co/FermionResearch/Neutrino-2"
+    },
+    {
+      "model": "Neutrino-2-Draft",
+      "lab": "Fermion Research",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "A 131 MB companion that proposes tokens for Neutrino-2 to verify.",
+      "source": "https://huggingface.co/FermionResearch/Neutrino-2-Draft"
+    },
+    {
+      "model": "LongTail-TTS",
+      "lab": "Sakana AI",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "Japanese text-to-speech model trained to pronounce rare and literary kanji without pronunciation hints.",
+      "source": "https://huggingface.co/SakanaAI/longtail-tts"
+    },
+    {
+      "model": "dots.scribe-mini",
+      "lab": "Dots Studio",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "Transcribes English and Mandarin meetings with speaker labels and timestamps. The team distilled the 30B model into a smaller speech recognizer.",
+      "source": "https://huggingface.co/dots-studio/dots.scribe-mini"
+    },
+    {
+      "model": "Alderson v1",
+      "lab": "Divergent Labs",
+      "date": "2026-12-23",
+      "tier": "open-weights",
+      "note": "A compact classifier for spotting suspicious activity in streams of application and infrastructure events.",
+      "source": "https://huggingface.co/divergentlabs/alderson"
+    },
+    {
+      "model": "Pangram 4.2",
+      "lab": "Pangram",
+      "date": "2026-12-23",
+      "tier": "specialty",
+      "note": "Updates the text detector with additional training examples from newer language models.",
+      "source": "https://www.pangram.com/research/model-card/pangram-4-2"
+    },
+    {
+      "model": "Memor",
+      "lab": "Meta",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "Encodes images into a shared memory of a scene for 3D reconstruction, tracking, navigation and locating objects from descriptions.",
+      "source": "https://github.com/facebookresearch/memor"
+    },
+    {
+      "model": "RefineICL-2",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "Predicts categories or numeric values for new rows in a table using labeled examples supplied at inference time.",
+      "source": "https://huggingface.co/inclusionAI/LingSante-Pulse-RefineICL-2"
+    },
+    {
+      "model": "Inkling-2-Mini-QK-Neurons",
+      "lab": "Goodfire",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "Research version of Inkling 2 Mini that replaces attention queries and keys with sparse neurons to make their contributions easier to inspect.",
+      "source": "https://huggingface.co/Goodfire/Inkling-2-Mini-QK-Neurons"
+    },
+    {
+      "model": "Voice Isolator v1.5",
+      "lab": "Inworld",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "The revised offline model separates voices from noise and music while preserving room reverberation. The streaming model is unchanged.",
+      "source": "https://huggingface.co/inworld/voice-isolator-v1.5"
+    },
+    {
+      "model": "Sage-A1.5-27B",
+      "lab": "Shanghai AI Lab",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "A dense model based on Qwen3.8-27B that can divide a scientific question among agents and cross-check their findings.",
+      "source": "https://huggingface.co/InternScience/Sage-A1.5-27B"
+    },
+    {
+      "model": "Supra2.7-M3-Base",
+      "lab": "SupraLabs",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "A 102M-parameter language model trained on 24.1 billion tokens. It uses Mamba-3 state-space layers without attention.",
+      "source": "https://huggingface.co/SupraLabs/Supra2.7-M3-Base"
+    },
+    {
+      "model": "Velvet2-12B-A2.7B",
+      "lab": "Almawave",
+      "date": "2026-12-22",
+      "tier": "open-weights",
+      "note": "Multilingual mixture-of-experts model for reasoning and tool calls. Access to the weights requires accepting the terms on Hugging Face.",
+      "source": "https://huggingface.co/AlmawaveLabs/Velvet2-12B-A2.7B"
+    },
+    {
+      "model": "Voxtral Mini TTS 3.1 (public preview)",
+      "lab": "Mistral",
+      "date": "2026-12-21",
+      "tier": "specialty",
+      "note": "Generates speech in 39 languages with 43 preset voices, voice cloning and streaming through Mistral’s API and AI Studio.",
+      "source": "https://docs.mistral.ai/resources/release-notes/2026-12-21-voxtral-3-1-audio-family"
+    },
+    {
+      "model": "Voxtral Transcribe 3.1 family (public preview)",
+      "lab": "Mistral",
+      "date": "2026-12-21",
+      "tier": "specialty",
+      "note": "Mistral opened its Mini and Small transcription models and a real-time Mini model to API and AI Studio users.",
+      "source": "https://docs.mistral.ai/resources/release-notes/2026-12-21-voxtral-3-1-audio-family"
+    },
+    {
+      "model": "FoundationFlow",
+      "lab": "NVIDIA",
+      "date": "2026-12-21",
+      "tier": "open-weights",
+      "note": "Estimates how objects move in 3D from pairs of color and depth images. NVIDIA trained the model on simulated scenes.",
+      "source": "https://github.com/nvidia-isaac/FoundationFlow/blob/main/model_card.md"
+    },
+    {
+      "model": "ActionMeshV2",
+      "lab": "Meta",
+      "date": "2026-12-21",
+      "tier": "open-weights",
+      "note": "Reconstructs animated 3D meshes from video.",
+      "source": "https://huggingface.co/facebook/ActionMeshV2"
+    },
+    {
+      "model": "FineRich 4B / 8B / 27B",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-21",
+      "tier": "open-weights",
+      "note": "Vision-language models for reading images with dense text, such as charts, and locating the visual evidence for an answer.",
+      "source": "https://huggingface.co/inclusionAI/finerich_8B"
+    },
+    {
+      "model": "SenseNova-U1.6-PE-T2I",
+      "lab": "SenseNova",
+      "date": "2026-12-21",
+      "tier": "open-weights",
+      "note": "A Qwen3.5-9B derivative that expands prompts for text-to-image generation in English and Chinese.",
+      "source": "https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I"
+    },
+    {
+      "model": "Supra-Talk",
+      "lab": "SupraLabs",
+      "date": "2026-12-19",
+      "tier": "open-weights",
+      "note": "A local voice assistant model that combines speech recognition, language processing and speech generation so users can interrupt it.",
+      "source": "https://huggingface.co/SupraLabs/Supra-Talk"
+    },
+    {
+      "model": "DSpine2 for Qwen4-35B-A3B",
+      "lab": "Tencent",
+      "date": "2026-12-18",
+      "tier": "open-weights",
+      "note": "A draft model that proposes multiple tokens in parallel for Qwen4-35B-A3B to check.",
+      "source": "https://huggingface.co/tencent/Qwen4-35B-A3B-DSpine2-b8"
+    },
+    {
+      "model": "MOSS-TTS-2.0-Pro-Preview",
+      "lab": "OpenMOSS",
+      "date": "2026-12-15",
+      "tier": "specialty",
+      "note": "Dated API checkpoint for streaming speech generation and voice cloning. The date identifies the snapshot, not the start of API access.",
+      "source": "https://platform.moss.cn/en/docs/models/moss-tts-2.0-pro-preview"
+    },
+    {
+      "model": "Surround",
+      "lab": "Meta",
+      "date": "2026-12-10",
+      "tier": "open-weights",
+      "note": "Generates 360-degree video along a chosen camera path from a small set of views of a scene.",
+      "source": "https://github.com/facebookresearch/surround"
+    },
+    {
+      "model": "Halos Safety Reasoner",
+      "lab": "NVIDIA",
+      "date": "2026-12-07",
+      "tier": "open-weights",
+      "note": "Reviews recorded driving simulations for collisions and departures from the road and explains its findings.",
+      "source": "https://huggingface.co/nvidia/Halos-Safety-Reasoner"
+    },
+    {
+      "model": "ETA0-27B",
+      "lab": "OpenMOSS",
+      "date": "2026-11-30",
+      "tier": "open-weights",
+      "note": "Robot model that uses several camera views and the robot’s state to select actions and check their results.",
+      "source": "https://github.com/OpenMOSS/OpenETA"
+    },
+    {
+      "model": "TML-d24-varloop-research",
+      "lab": "Thinking Machines",
+      "date": "2026-11-20",
+      "tier": "open-weights",
+      "note": "A research counterpart to Inkling 2 Mini that can vary the number of passes through its middle layers.",
+      "source": "https://huggingface.co/thinkingmachines/TML-d24-varloop-research"
+    },
+    {
+      "model": "Invoker-Render 1.0",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-11-20",
+      "tier": "open-weights",
+      "note": "The video model in Code World Model 2.0 turns a scene layout, a reference image and a text prompt into a stream of frames.",
+      "source": "https://huggingface.co/inclusionAI/invoker-render-1.0"
+    },
+    {
+      "model": "Voice Isolator v1",
+      "lab": "Inworld",
+      "date": "2026-11-18",
+      "tier": "open-weights",
+      "note": "Offline and streaming models that separate speech from background noise and music in 48 kHz audio.",
+      "source": "https://huggingface.co/inworld/voice-isolator"
+    },
+    {
+      "model": "RobotDLSS",
+      "lab": "Ai2",
+      "date": "2026-11-15",
+      "tier": "open-weights",
+      "note": "Uses reference photos to render realistic camera views from robot simulations in a single diffusion step.",
+      "source": "https://huggingface.co/allenai/RobotDLSS"
+    },
+    {
+      "model": "Pangram 4.1",
+      "lab": "Pangram",
+      "date": "2026-10-19",
+      "tier": "specialty",
+      "note": "Successor to Pangram 4 for identifying AI-generated writing, with changes to how it handles uncertain predictions.",
+      "source": "https://www.pangram.com/research/model-card/pangram-4-1"
+    },
+    {
+      "model": "Pangram 4",
+      "lab": "Pangram",
+      "date": "2026-07-29",
+      "tier": "specialty",
+      "note": "Text classifier designed to recognize AI-generated writing even after attempts to disguise its origin.",
+      "source": "https://www.pangram.com/research/model-card/pangram-4"
+    }
+  ],
+  "corrections": [
+    {
+      "before": {
+        "model": "Loyal Puli 30B",
+        "lab": "Loyal AI",
+        "date": "2026-12-22",
+        "tier": "open-weights",
+        "note": "Text-only checkpoint derived from Muse Glimmer 1.5 for local assistants. It uses ternary weights and supports tool calls.",
+        "source": "https://huggingface.co/LoyalAI/Loyal-Puli-30B"
+      },
+      "after": {
+        "model": "Loyal Puli 30B",
+        "lab": "Loyal AI",
+        "date": "2026-12-22",
+        "tier": "open-weights",
+        "note": "Text-only checkpoint derived from Muse Glimmer 30B for local assistants. It uses ternary weights and supports tool calls.",
+        "source": "https://huggingface.co/LoyalAI/Loyal-Puli-30B"
+      },
+      "reason": "Loyal AI identifies Muse Glimmer 30B as the original base and Muse Glimmer 1.5 30B as the base for Puli 1.5.",
+      "sources": [
+        "https://huggingface.co/LoyalAI/Loyal-Puli-30B",
+        "https://huggingface.co/LoyalAI/Loyal-Puli-1.5-30B"
+      ]
+    }
+  ],
+  "levelChanges": [
+    {
+      "model": "Step 5 Preview",
+      "lab": "StepFun",
+      "date": "2026-09-20",
+      "from": 2,
+      "to": 1,
+      "evidence": "Step 5 Preview introduced StepFun’s 600B flagship family. StepFun ranked in the top 25 on November 26 and December 26, 30 days apart."
+    },
+    {
+      "model": "FLiTo",
+      "lab": "Apple",
+      "date": "2026-12-15",
+      "from": 3,
+      "to": 2,
+      "evidence": "Apple’s FLiTo reached 91,089 monthly downloads and 1,035 likes on Hugging Face on December 26."
+    },
+    {
+      "model": "Loyal 6GB",
+      "lab": "Loyal AI",
+      "date": "2026-12-16",
+      "from": 3,
+      "to": 2,
+      "evidence": "Loyal 6GB reached 467,677 monthly downloads and 1,039 likes on Hugging Face on December 26."
+    }
+  ],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month",
+      "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+      "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+      "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+      "https://artificialanalysis.ai/music/leaderboard/instrumental",
+      "https://openrouter.ai/rankings/image",
+      "https://openrouter.ai/rankings/video",
+      "https://openrouter.ai/rankings/speech",
+      "https://openrouter.ai/rankings/decisions",
+      "https://openrouter.ai/rankings/transcription",
+      "https://openrouter.ai/rankings/embeddings",
+      "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html",
+      "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index",
+      "https://artificialanalysis.ai/speech-to-speech/"
+    ],
+    "result": "The current Artificial Analysis top 25 and the named authors with at least 1% of OpenRouter text requests were already on the roster. The top five were Claude Opus 5.6, Claude Fable 5.2, GPT-6.3 Astra, Gemini 4 Neon and Claude Sonnet 5.6. All five were already Headline. Step 5 ranked 23rd, 30 days after Step 5 Preview ranked 25th. Reflection AI and Subquadratic have not reached the 30-day interval.",
+    "headlineEvidence": [
+      {
+        "model": "Step 5 Preview",
+        "evidence": "The September preview introduced the new 600B flagship generation. StepFun describes the November checkpoint as an upgrade and does not identify a new base or architecture, so Step 5 stays Notable.",
+        "sources": [
+          "https://www.stepfun.com/step-5-preview",
+          "https://www.stepfun.com/step-5",
+          "https://artificialanalysis.ai/leaderboards/models"
+        ]
+      }
+    ]
+  },
+  "dateEvidence": [
+    {
+      "models": [
+        "ETA-RL-27B",
+        "ETA-RL-27B-DSpine"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/OpenMOSS-Team/ETA-RL-27B",
+        "https://huggingface.co/OpenMOSS-Team/ETA-RL-27B-DSpine",
+        "https://huggingface.co/organizations/OpenMOSS-Team/activity/all",
+        "https://github.com/OpenMOSS/OpenETA"
+      ],
+      "result": "Both models were published with weights on December 26. The December 25 OpenETA-RL announcement was for the training and evaluation framework."
+    },
+    {
+      "models": [
+        "Ling-3.3-flash",
+        "Ling-3.3-flash-dspark"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/Ling-3.3-flash",
+        "https://huggingface.co/inclusionAI/Ling-3.3-flash-dspark",
+        "https://huggingface.co/organizations/inclusionAI/activity/all",
+        "https://huggingface.co/inclusionAI/Ling-3.3-flash/commits/main",
+        "https://huggingface.co/inclusionAI/Ling-3.3-flash-dspark/commits/main",
+        "https://huggingface.co/inclusionAI/Ling-3.3-flash-dspark/discussions/1"
+      ],
+      "result": "The draft repository and draft weights appeared on December 24. The main model was uploaded that day but published at 12:08 UTC on December 25. The maker replaced corrupted draft files on December 26."
+    },
+    {
+      "models": [
+        "DSpine2 for DeepSeek V4.1 Flash 1214",
+        "DSpine2 for Qwen4-35B-A3B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/tencent/DeepSeek-V4.1-Flash-1214-DSpine2-b8",
+        "https://huggingface.co/tencent/Qwen4-35B-A3B-DSpine2-b8",
+        "https://huggingface.co/organizations/tencent/activity/all",
+        "https://github.com/Tencent/DSpine",
+        "https://huggingface.co/tencent/DeepSeek-V4.1-Flash-1214-DSpine2-b8/commits/main"
+      ],
+      "result": "Tencent published the Qwen draft on December 18. The DeepSeek repository appeared earlier than its weights, which Tencent uploaded and published on December 25."
+    },
+    {
+      "models": [
+        "RobotDLSS Distilled",
+        "RobotDLSS"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/allenai/RobotDLSS/commits/main",
+        "https://huggingface.co/allenai/RobotDLSS"
+      ],
+      "result": "Ai2 committed RobotDLSS weights on November 15 and the three distilled sizes on December 25."
+    },
+    {
+      "models": [
+        "LLM-jp 4.2 8B Thinking",
+        "LLM-jp Live v1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/llm-jp/llm-jp-4.2-8b-thinking",
+        "https://huggingface.co/llm-jp/llm-jp-live-v1",
+        "https://huggingface.co/organizations/llm-jp/activity/all",
+        "https://llmc.nii.ac.jp/topics/llm-jp-4-2-8b/"
+      ],
+      "result": "Both models were published on December 25 following December 24 uploads. The institute’s 4.2 announcement also dates the release to December 25."
+    },
+    {
+      "models": [
+        "Hy4.1 flash",
+        "Hy4 (December update)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/tencent/Hy4.1-flash",
+        "https://hunyuan.tencent.com/model/hy-model/update-log",
+        "https://huggingface.co/organizations/tencent/activity/all"
+      ],
+      "result": "Tencent’s December 24 log lists Hy4.1 flash and a separate update to Hy4. The flash weights appeared on the same date. The earlier beta reports lacked a verified maker date."
+    },
+    {
+      "models": [
+        "Loyal Puli 1.5 30B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/LoyalAI/Loyal-Puli-1.5-30B",
+        "https://huggingface.co/organizations/LoyalAI/activity/all",
+        "https://huggingface.co/LoyalAI/Loyal-Puli-30B"
+      ],
+      "result": "The maker’s Hugging Face activity records publication on 2026-12-24 UTC."
+    },
+    {
+      "models": [
+        "MOBIUS-1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/vllm-sr/mobius-1",
+        "https://huggingface.co/organizations/vllm-sr/activity/all"
+      ],
+      "result": "The maker published MOBIUS-1 on December 24 after preparing the files on December 22."
+    },
+    {
+      "models": [
+        "Sage-NCP-Preview 9B family"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/internlm/Sage-NCP-Preview-9B-Instruct",
+        "https://huggingface.co/organizations/internlm/activity/all"
+      ],
+      "result": "The maker published the Sage-NCP series on December 24, including Base, Instruct, Agent and Blender."
+    },
+    {
+      "models": [
+        "NavInOne-8B",
+        "SenseNova-Decision-4B",
+        "SenseNova-U1.6-PE-T2I"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/sensenova/NavInOne-8B",
+        "https://huggingface.co/sensenova/SenseNova-Decision-4B",
+        "https://huggingface.co/sensenova/SenseNova-U1.6-PE-T2I",
+        "https://huggingface.co/organizations/sensenova/activity/all"
+      ],
+      "result": "The publication events date NavInOne to December 24, Decision to December 23 and the image prompt model to December 21. NavInOne’s December 18 upload predates publication."
+    },
+    {
+      "models": [
+        "Uni-Merge Qwen3.5 0.8B",
+        "Uni-Merge Qwen3.5 family"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-0.8B-DomainMix-16in1",
+        "https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-9B-DomainMix-16in1",
+        "https://huggingface.co/organizations/inclusionAI/activity/all",
+        "https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-9B-General-10in1",
+        "https://huggingface.co/inclusionAI/Uni-Merge-Qwen3.5-0.8B-General-10in1"
+      ],
+      "result": "The General and DomainMix lines appeared in 2B, 4B and 9B sizes on December 23. The 0.8B pair followed on December 24."
+    },
+    {
+      "models": [
+        "MergeBench-VL Gemma experts",
+        "MergeBench-VL Qwen experts"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/MergeBench-VL",
+        "https://huggingface.co/inclusionAI/MergeBench-VL/commits/main"
+      ],
+      "result": "The maker uploaded six Qwen experts on December 23 and six Gemma experts on December 24. Only the model checkpoints count."
+    },
+    {
+      "models": [
+        "Agent-Venus 35B / 125B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/Agent-Venus-125BA6B",
+        "https://huggingface.co/organizations/inclusionAI/activity/all",
+        "https://huggingface.co/inclusionAI/Agent-Venus-35BA3B",
+        "https://github.com/inclusionAI/Agent-Venus"
+      ],
+      "result": "Both Agent-Venus sizes were published on December 23, before the December 24 GitHub documentation and December 25 desktop tools."
+    },
+    {
+      "models": [
+        "TML-d24-reward-seeker-research",
+        "TML-d24-varloop-research"
+      ],
+      "sourceURLs": [
+        "https://thinkingmachines.ai/model-card/tml-d24-reward-seeker-research/",
+        "https://huggingface.co/thinkingmachines/TML-d24-varloop-research"
+      ],
+      "result": "Thinking Machines dates its early reward-seeking checkpoint to December 23 and its variable-loop model to November 20."
+    },
+    {
+      "models": [
+        "Neutrino-2",
+        "Neutrino-2-Draft"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/FermionResearch/Neutrino-2",
+        "https://huggingface.co/FermionResearch/Neutrino-2-Draft",
+        "https://huggingface.co/FermionResearch/Neutrino-2/commits/main",
+        "https://huggingface.co/FermionResearch/Neutrino-2-Draft/commits/main"
+      ],
+      "result": "Fermion committed the model and draft release files on December 23."
+    },
+    {
+      "models": [
+        "LongTail-TTS"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/SakanaAI/longtail-tts",
+        "https://huggingface.co/organizations/SakanaAI/activity/all"
+      ],
+      "result": "The maker’s Hugging Face activity records publication on 2026-12-23 UTC."
+    },
+    {
+      "models": [
+        "dots.scribe-mini"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/dots-studio/dots.scribe-mini",
+        "https://huggingface.co/organizations/dots-studio/activity/all"
+      ],
+      "result": "The model card dates the Mini weights to December 23. The December 24 entry documents a second host for the same files."
+    },
+    {
+      "models": [
+        "Alderson v1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/divergentlabs/alderson",
+        "https://huggingface.co/organizations/divergentlabs/activity/all"
+      ],
+      "result": "The maker’s Hugging Face activity records publication on 2026-12-23 UTC."
+    },
+    {
+      "models": [
+        "Pangram 4.2",
+        "Pangram 4.1",
+        "Pangram 4"
+      ],
+      "sourceURLs": [
+        "https://www.pangram.com/research/model-card/pangram-4-2",
+        "https://www.pangram.com/research/model-card/pangram-4-1",
+        "https://www.pangram.com/research/model-card/pangram-4"
+      ],
+      "result": "The model cards date Pangram 4 to July 29 and its successor 4.1 to October 19. The December 23 card explicitly describes 4.2 as an update to 4.1."
+    },
+    {
+      "models": [
+        "Memor"
+      ],
+      "sourceURLs": [
+        "https://github.com/facebookresearch/memor",
+        "https://github.com/facebookresearch/memor/commit/48ce18ee97c96221959aabed68606dbe81d00c8e"
+      ],
+      "result": "Meta’s initial release commit on December 22 predates the paper link added December 24."
+    },
+    {
+      "models": [
+        "RefineICL-2",
+        "FineRich 4B / 8B / 27B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/LingSante-Pulse-RefineICL-2",
+        "https://huggingface.co/inclusionAI/finerich_8B",
+        "https://huggingface.co/organizations/inclusionAI/activity/all",
+        "https://huggingface.co/inclusionAI/finerich_4B",
+        "https://huggingface.co/inclusionAI/finerich_27B"
+      ],
+      "result": "The publisher listed RefineICL-2 on December 22 and all three FineRich sizes on December 21."
+    },
+    {
+      "models": [
+        "Inkling-2-Mini-QK-Neurons"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Goodfire/Inkling-2-Mini-QK-Neurons",
+        "https://huggingface.co/organizations/Goodfire/activity/all"
+      ],
+      "result": "The maker’s Hugging Face activity records publication on 2026-12-22 UTC."
+    },
+    {
+      "models": [
+        "Voice Isolator v1.5",
+        "Voice Isolator v1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inworld/voice-isolator-v1.5",
+        "https://huggingface.co/inworld/voice-isolator",
+        "https://huggingface.co/organizations/inworld/activity/all"
+      ],
+      "result": "The original pair appeared on November 18. The December 22 release replaces only the offline checkpoint."
+    },
+    {
+      "models": [
+        "Sage-A1.5-27B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/InternScience/Sage-A1.5-27B",
+        "https://huggingface.co/organizations/InternScience/activity/all"
+      ],
+      "result": "The maker’s Hugging Face activity records publication on 2026-12-22 UTC."
+    },
+    {
+      "models": [
+        "Supra2.7-M3-Base",
+        "Supra-Talk"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/SupraLabs/Supra2.7-M3-Base",
+        "https://huggingface.co/SupraLabs/Supra-Talk",
+        "https://huggingface.co/organizations/SupraLabs/activity/all"
+      ],
+      "result": "The publisher listed Supra2.7-M3-Base on December 22 and Supra-Talk on December 19."
+    },
+    {
+      "models": [
+        "Velvet2-12B-A2.7B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/AlmawaveLabs/Velvet2-12B-A2.7B",
+        "https://huggingface.co/organizations/AlmawaveLabs/activity/all"
+      ],
+      "result": "The maker’s Hugging Face activity records publication on 2026-12-22 UTC."
+    },
+    {
+      "models": [
+        "Voxtral Mini TTS 3.1 (public preview)",
+        "Voxtral Transcribe 3.1 family (public preview)"
+      ],
+      "sourceURLs": [
+        "https://docs.mistral.ai/resources/release-notes/2026-12-21-voxtral-3-1-audio-family"
+      ],
+      "result": "Mistral’s December 21 release note names the TTS model and all three transcription models."
+    },
+    {
+      "models": [
+        "FoundationFlow"
+      ],
+      "sourceURLs": [
+        "https://github.com/nvidia-isaac/FoundationFlow/blob/main/model_card.md"
+      ],
+      "result": "NVIDIA’s release date section gives December 21 for both GitHub and Hugging Face."
+    },
+    {
+      "models": [
+        "ActionMeshV2",
+        "Surround"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/facebook/ActionMeshV2",
+        "https://github.com/facebookresearch/surround",
+        "https://huggingface.co/organizations/facebook/activity/all",
+        "https://github.com/facebookresearch/ActionMeshV2"
+      ],
+      "result": "Meta published ActionMeshV2 on December 21 and Surround on December 10."
+    },
+    {
+      "models": [
+        "MOSS-TTS-2.0-Pro-Preview"
+      ],
+      "sourceURLs": [
+        "https://platform.moss.cn/en/docs/models/moss-tts-2.0-pro-preview"
+      ],
+      "result": "The maker specifies the checkpoint ID moss-tts-2.0-pro-preview-2026-12-15. This dates the checkpoint only."
+    },
+    {
+      "models": [
+        "Halos Safety Reasoner"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/nvidia/Halos-Safety-Reasoner"
+      ],
+      "result": "NVIDIA’s model card lists December 7 as the Hugging Face release."
+    },
+    {
+      "models": [
+        "ETA0-27B"
+      ],
+      "sourceURLs": [
+        "https://github.com/OpenMOSS/OpenETA",
+        "https://huggingface.co/OpenMOSS-Team/ETA0-27B"
+      ],
+      "result": "The project’s November 30 announcement explicitly names ETA0-27B. Its later Hugging Face package appeared on December 12."
+    },
+    {
+      "models": [
+        "Invoker-Render 1.0"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/invoker-render-1.0",
+        "https://github.com/inclusionAI/CodeWorldModel/commits/master/"
+      ],
+      "result": "The first release of Invoker-Render inference in the maker’s repository is dated November 20. A file upload on December 24 does not identify another model."
+    }
+  ],
+  "promotionReview": {
+    "sources": [
+      "https://huggingface.co/apple/FLiTo",
+      "https://huggingface.co/LoyalAI/loyal-6gb",
+      "https://github.com/OpenSenseNova/SenseNova-RoboRSI",
+      "https://github.com/Tencent/WeMM-Embedding"
+    ],
+    "result": "FLiTo and Loyal 6GB each cleared 1,000 likes and 50,000 monthly downloads. The RoboRSI framework and WeMM-Embedding repositories cover more than the specific models under review. Neither supplies model-specific adoption evidence. The voice board ranked Voxtral 3.1 TTS second and MOSS-TTS-2.0-Pro-Preview sixth."
+  },
+  "exclusions": [
+    {
+      "candidate": "Kimi K3.2 Flash on OpenRouter",
+      "reason": "The gateway added an existing model. Moonshot’s pricing page still says the public platform API is pending. No dated weight release was verified.",
+      "sources": [
+        "https://platform.kimi.com/docs/pricing/chat",
+        "https://openrouter.ai/moonshotai/kimi-k3.2-flash"
+      ]
+    },
+    {
+      "candidate": "Hy4.1 flash INT4, SenseNova Decision GGUF, Loyal Puli 1.5 GGUF and LLM-jp 4.2 FP8/GGUF",
+      "reason": "Alternative formats of the same checkpoints.",
+      "sources": [
+        "https://huggingface.co/tencent/Hy4.1-flash",
+        "https://huggingface.co/sensenova/SenseNova-Decision-4B",
+        "https://huggingface.co/LoyalAI/Loyal-Puli-1.5-30B",
+        "https://huggingface.co/llm-jp/llm-jp-4.2-8b-thinking"
+      ]
+    },
+    {
+      "candidate": "LLM-jp 4.2 EAGLE-3",
+      "reason": "The maker confirms the weights are identical to the 4.1 draft model.",
+      "sources": [
+        "https://huggingface.co/llm-jp/llm-jp-4.2-8b-thinking-eagle3"
+      ]
+    },
+    {
+      "candidate": "Agent-Venus CUA Skill",
+      "reason": "Desktop tooling for existing weights.",
+      "sources": [
+        "https://github.com/inclusionAI/Agent-Venus"
+      ]
+    },
+    {
+      "candidate": "PixVerse V7 Flash",
+      "reason": "The guide describes Flash but does not establish its launch date.",
+      "sources": [
+        "https://app.pixverse.ai/guide/pixverse-v7"
+      ]
+    },
+    {
+      "candidate": "Mureka V9.6 and Mureka-Synth",
+      "reason": "No dated maker release verified. The instrumental ranking alone cannot date V9.6.",
+      "sources": [
+        "https://platform.mureka.ai/docs/en/changelog.html",
+        "https://www.mureka.ai/blog_en.html"
+      ]
+    },
+    {
+      "candidate": "NVIDIA ADEPT",
+      "reason": "A repository update alone does not establish a model release date.",
+      "sources": [
+        "https://huggingface.co/nvidia/ADEPT"
+      ]
+    },
+    {
+      "candidate": "LightManip-0 and FX-Bio-1215",
+      "reason": "No dated primary release verified for these third-party listings.",
+      "sources": [
+        "https://www.askwhys.com/release-events/"
+      ]
+    }
+  ]
+}

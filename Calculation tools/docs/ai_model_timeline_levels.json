@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-23",
+ "checked": "2026-12-26",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -47,6 +47,497 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "ETA-RL-27B",
+   "lab": "OpenMOSS",
+   "date": "2026-12-26",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "ETA-RL-27B-DSpine",
+   "lab": "OpenMOSS",
+   "date": "2026-12-26",
+   "level": 3,
+   "field": "world",
+   "reason": "Variant: draft model for speculative decoding",
+   "of": {
+    "model": "ETA-RL-27B",
+    "date": "2026-12-26"
+   },
+   "kind": "variant",
+   "label": "draft model for speculative decoding"
+  },
+  {
+   "model": "Ling-3.3-flash",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-25",
+   "level": 2,
+   "field": "general",
+   "reason": "Roster lab, open-weight model in the main line",
+   "evidence": "Ranked 15th among current models on the Artificial Analysis Intelligence Index on December 26."
+  },
+  {
+   "model": "DSpine2 for DeepSeek V4.1 Flash 1214",
+   "lab": "Tencent",
+   "date": "2026-12-25",
+   "level": 3,
+   "field": "other",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "RobotDLSS Distilled",
+   "lab": "Ai2",
+   "date": "2026-12-25",
+   "level": 3,
+   "field": "world",
+   "reason": "Variant: three smaller distilled checkpoints",
+   "of": {
+    "model": "RobotDLSS",
+    "date": "2026-11-15"
+   },
+   "kind": "variant",
+   "label": "three smaller distilled checkpoints"
+  },
+  {
+   "model": "LLM-jp 4.2 8B Thinking",
+   "lab": "LLM-jp",
+   "date": "2026-12-25",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "LLM-jp Live v1",
+   "lab": "LLM-jp",
+   "date": "2026-12-25",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Hy4.1 flash",
+   "lab": "Tencent",
+   "date": "2026-12-24",
+   "level": 2,
+   "field": "general",
+   "reason": "Roster lab, mid model in the main line"
+  },
+  {
+   "model": "Hy4 (December update)",
+   "lab": "Tencent",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "general",
+   "reason": "Snapshot: December reasoning efficiency update",
+   "of": {
+    "model": "Hy4 (hosted release)",
+    "date": "2026-11-03"
+   },
+   "kind": "snapshot",
+   "label": "December reasoning efficiency update"
+  },
+  {
+   "model": "Loyal Puli 1.5 30B",
+   "lab": "Loyal AI",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "MOBIUS-1",
+   "lab": "Semantic Router Labs",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Sage-NCP-Preview 9B family",
+   "lab": "Shanghai AI Lab",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "NavInOne-8B",
+   "lab": "SenseNova",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Uni-Merge Qwen3.5 0.8B",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: 0.8B General and DomainMix models",
+   "of": {
+    "model": "Uni-Merge Qwen3.5 family",
+    "date": "2026-12-23"
+   },
+   "kind": "variant",
+   "label": "0.8B General and DomainMix models"
+  },
+  {
+   "model": "MergeBench-VL Gemma experts",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: six experts based on Gemma 4 12B",
+   "of": {
+    "model": "MergeBench-VL Qwen experts",
+    "date": "2026-12-23"
+   },
+   "kind": "variant",
+   "label": "six experts based on Gemma 4 12B"
+  },
+  {
+   "model": "Ling-3.3-flash-dspark",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-24",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: draft model for speculative decoding",
+   "of": {
+    "model": "Ling-3.3-flash",
+    "date": "2026-12-25"
+   },
+   "kind": "variant",
+   "label": "draft model for speculative decoding"
+  },
+  {
+   "model": "Agent-Venus 35B / 125B",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-23",
+   "level": 2,
+   "field": "coding",
+   "reason": "Roster lab, lead coding model"
+  },
+  {
+   "model": "Uni-Merge Qwen3.5 family",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "general",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "MergeBench-VL Qwen experts",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "general",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "SenseNova-Decision-4B",
+   "lab": "SenseNova",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "TML-d24-reward-seeker-research",
+   "lab": "Thinking Machines",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: research checkpoint before alignment training",
+   "of": {
+    "model": "Inkling 2 Mini",
+    "date": "2026-11-20"
+   },
+   "kind": "variant",
+   "label": "research checkpoint before alignment training"
+  },
+  {
+   "model": "Neutrino-2",
+   "lab": "Fermion Research",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Neutrino-2-Draft",
+   "lab": "Fermion Research",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: draft model for speculative decoding",
+   "of": {
+    "model": "Neutrino-2",
+    "date": "2026-12-23"
+   },
+   "kind": "variant",
+   "label": "draft model for speculative decoding"
+  },
+  {
+   "model": "LongTail-TTS",
+   "lab": "Sakana AI",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "dots.scribe-mini",
+   "lab": "Dots Studio",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "audio",
+   "reason": "Variant: smaller meeting transcription model",
+   "of": {
+    "model": "dots.scribe",
+    "date": "2026-12-17"
+   },
+   "kind": "variant",
+   "label": "smaller meeting transcription model"
+  },
+  {
+   "model": "Alderson v1",
+   "lab": "Divergent Labs",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Pangram 4.2",
+   "lab": "Pangram",
+   "date": "2026-12-23",
+   "level": 3,
+   "field": "other",
+   "reason": "Snapshot: version 4.2",
+   "of": {
+    "model": "Pangram 4.1",
+    "date": "2026-10-19"
+   },
+   "kind": "snapshot",
+   "label": "version 4.2"
+  },
+  {
+   "model": "Memor",
+   "lab": "Meta",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "world",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "RefineICL-2",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "other",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "Inkling-2-Mini-QK-Neurons",
+   "lab": "Goodfire",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Voice Isolator v1.5",
+   "lab": "Inworld",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "audio",
+   "reason": "Snapshot: version 1.5 for offline audio",
+   "of": {
+    "model": "Voice Isolator v1",
+    "date": "2026-11-18"
+   },
+   "kind": "snapshot",
+   "label": "version 1.5 for offline audio"
+  },
+  {
+   "model": "Sage-A1.5-27B",
+   "lab": "Shanghai AI Lab",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "science",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Supra2.7-M3-Base",
+   "lab": "SupraLabs",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Velvet2-12B-A2.7B",
+   "lab": "Almawave",
+   "date": "2026-12-22",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Voxtral Mini TTS 3.1 (public preview)",
+   "lab": "Mistral",
+   "date": "2026-12-21",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Ranked second on the Artificial Analysis provider voice leaderboard on December 26."
+  },
+  {
+   "model": "Voxtral Transcribe 3.1 family (public preview)",
+   "lab": "Mistral",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "audio",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "FoundationFlow",
+   "lab": "NVIDIA",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "world",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "ActionMeshV2",
+   "lab": "Meta",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "world",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "FineRich 4B / 8B / 27B",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "other",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "SenseNova-U1.6-PE-T2I",
+   "lab": "SenseNova",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Supra-Talk",
+   "lab": "SupraLabs",
+   "date": "2026-12-19",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "DSpine2 for Qwen4-35B-A3B",
+   "lab": "Tencent",
+   "date": "2026-12-18",
+   "level": 3,
+   "field": "other",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "MOSS-TTS-2.0-Pro-Preview",
+   "lab": "OpenMOSS",
+   "date": "2026-12-15",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Ranked sixth on the Artificial Analysis provider voice leaderboard on December 26."
+  },
+  {
+   "model": "Surround",
+   "lab": "Meta",
+   "date": "2026-12-10",
+   "level": 3,
+   "field": "video",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Halos Safety Reasoner",
+   "lab": "NVIDIA",
+   "date": "2026-12-07",
+   "level": 3,
+   "field": "world",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "ETA0-27B",
+   "lab": "OpenMOSS",
+   "date": "2026-11-30",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "TML-d24-varloop-research",
+   "lab": "Thinking Machines",
+   "date": "2026-11-20",
+   "level": 3,
+   "field": "general",
+   "reason": "Variant: variable number of passes through the middle layers",
+   "of": {
+    "model": "Inkling 2 Mini",
+    "date": "2026-11-20"
+   },
+   "kind": "variant",
+   "label": "variable number of passes through the middle layers"
+  },
+  {
+   "model": "Invoker-Render 1.0",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-11-20",
+   "level": 3,
+   "field": "world",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "Voice Isolator v1",
+   "lab": "Inworld",
+   "date": "2026-11-18",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "RobotDLSS",
+   "lab": "Ai2",
+   "date": "2026-11-15",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Pangram 4.1",
+   "lab": "Pangram",
+   "date": "2026-10-19",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Pangram 4",
+   "lab": "Pangram",
+   "date": "2026-07-29",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
   {
    "model": "GLM-5.4 (open weights)",
    "lab": "Z.ai (Zhipu)",
@@ -428,9 +919,10 @@
    "model": "Loyal 6GB",
    "lab": "Loyal AI",
    "date": "2026-12-16",
-   "level": 3,
+   "level": 2,
    "field": "general",
-   "reason": "Lab outside the roster; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Loyal 6GB reached 467,677 monthly downloads and 1,039 likes on Hugging Face on December 26."
   },
   {
    "model": "Nex-IC",
@@ -516,9 +1008,10 @@
    "model": "FLiTo",
    "lab": "Apple",
    "date": "2026-12-15",
-   "level": 3,
+   "level": 2,
    "field": "image",
-   "reason": "Specialist model outside the main line; no evidence test passed"
+   "reason": "Independent evidence",
+   "evidence": "Apple’s FLiTo reached 91,089 monthly downloads and 1,035 likes on Hugging Face on December 26."
   },
   {
    "model": "Sage-Decision-1.5 family",
@@ -1688,7 +2181,7 @@
    "date": "2026-11-30",
    "level": 2,
    "field": "general",
-   "reason": "Roster flagship pending sustained qualification",
+   "reason": "StepFun describes Step 5 as an upgrade to the flagship introduced with Step 5 Preview.",
    "evidence": "Artificial Analysis current intelligence index rank 15 (score 40) on December 2."
   },
   {
@@ -5073,10 +5566,10 @@
    "model": "Step 5 Preview",
    "lab": "StepFun",
    "date": "2026-09-20",
-   "level": 2,
+   "level": 1,
    "field": "general",
-   "reason": "Roster flagship pending sustained qualification",
-   "evidence": "Artificial Analysis current intelligence index rank 25 (score 29) on November 26."
+   "reason": "Roster lab, new top general model",
+   "evidence": "Step 5 Preview introduced StepFun’s 600B flagship family. StepFun ranked in the top 25 on November 26 and December 26, 30 days apart."
   },
   {
    "model": "Qwen-Image-2.1",
@@ -8528,6 +9021,34 @@
   "MBZUAI (IFM)": {
    "about": "The Institute of Foundation Models at Mohamed bin Zayed University of Artificial Intelligence develops open models.",
    "source": "https://ifm.ai/blog/k2/"
+  },
+  "Almawave": {
+   "about": "Italian AI company that develops the Velvet family of multilingual language models.",
+   "source": "https://www.almawave.com/new-velvet-models/"
+  },
+  "Divergent Labs": {
+   "about": "European AI lab that trains specialist models for tasks such as detecting unusual activity.",
+   "source": "https://huggingface.co/divergentlabs/alderson"
+  },
+  "Fermion Research": {
+   "about": "AI lab that compresses reasoning models for local inference on personal computers.",
+   "source": "https://www.fermionresearch.com/research/neutrino-2/"
+  },
+  "Goodfire": {
+   "about": "AI company that studies how neural networks represent information and make decisions.",
+   "source": "https://huggingface.co/Goodfire"
+  },
+  "Inworld": {
+   "about": "AI company that builds speech models for voice generation and isolation.",
+   "source": "https://huggingface.co/inworld"
+  },
+  "LLM-jp": {
+   "about": "Research collaboration led by Japan’s National Institute of Informatics to develop open language models.",
+   "source": "https://huggingface.co/llm-jp"
+  },
+  "Semantic Router Labs": {
+   "about": "Research community that builds models for routing requests and making structured decisions.",
+   "source": "https://huggingface.co/vllm-sr"
   }
  },
  "reasonText": {
@@ -8604,6 +9125,13 @@
      "model": "Step 5",
      "measure": "intelligenceRank",
      "value": 22,
+     "source": "https://artificialanalysis.ai/leaderboards/models"
+    },
+    {
+     "date": "2026-12-26",
+     "model": "Step 5",
+     "measure": "intelligenceRank",
+     "value": 23,
      "source": "https://artificialanalysis.ai/leaderboards/models"
     }
    ],
