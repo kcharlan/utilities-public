@@ -702,6 +702,10 @@ stack_runtime() {
 
 check_deploy_source() {
   local current_dirty
+  if [[ "$DRY_RUN" != true ]]; then
+    node "$REPO_ROOT/tools/deployment_files.mjs" "$DEPLOY_COMMIT" "$REPO_ROOT/docker" '' propagate-updates.zsh ||
+      die "could not verify published Docker source"
+  fi
   [[ "$(git -C "$REPO_ROOT" symbolic-ref --quiet --short HEAD || true)" == main ]] || die "deploy requires the main branch"
   [[ "$(git -C "$REPO_ROOT" rev-parse HEAD)" == "$DEPLOY_COMMIT" ]] || die "HEAD changed during deploy"
   current_dirty="$(git -C "$REPO_ROOT" status --porcelain --untracked-files=no -- docker)" || die "could not check docker/ source state"
@@ -725,8 +729,8 @@ cmd_deploy() {
   fi
   DEPLOY_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)"
   load_inventory
-  snapshot_running
   check_deploy_source
+  snapshot_running
   if [[ "$DRY_RUN" != true ]]; then
     if [[ "$KEEP_SOURCE_BUNDLES" != true ]] && ! capture_bundle_references; then
       BUNDLE_REFERENCES_OK=false

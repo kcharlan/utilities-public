@@ -125,20 +125,36 @@ cmp "$root/Resources/device_catalog.json" "$app/Contents/Resources/device_catalo
 [ "$(stat -f %i "$exe")" != "$old_inode" ]
 cat <&9 > "$scratch/held"; cmp "$scratch/prior" "$scratch/held"; exec 9<&-
 # Verify failed activation recovery and the running-process notice.
-tools/install.sh "$app" > "$scratch/install.log"
+if tools/install.sh "$app" > "$scratch/direct.log" 2>&1; then echo 'FAIL: direct bundle installation accepted'; exit 1; fi
+rg -q 'Use node tools/deploy_anker_charge_monitor.mjs' "$scratch/direct.log"
+[ ! -e "$PRIME_MONITOR_APPS_DIR" ]
+[ ! -e "$PRIME_MONITOR_BACKUP_DIR" ]
+export PRIME_MONITOR_TRANSACTION_BACKUP="$scratch/transaction"
+mkdir "$PRIME_MONITOR_TRANSACTION_BACKUP"
+printf '{}\n' > "$PRIME_MONITOR_TRANSACTION_BACKUP/state.json"
+# A leftover transaction directory must not turn this helper back into a CLI.
+if tools/install.sh "$app" > "$scratch/replay.log" 2>&1; then echo 'FAIL: standalone backup replay accepted'; exit 1; fi
+rg -q 'Use node tools/deploy_anker_charge_monitor.mjs' "$scratch/replay.log"
+[ ! -e "$PRIME_MONITOR_APPS_DIR" ]
+cat > "$scratch/bin/activate" <<'SH'
+#!/bin/bash
+source tools/install.sh "$1"
+SH
+chmod 755 "$scratch/bin/activate"
+"$scratch/bin/activate" "$app" > "$scratch/install.log"
 if [ -e "$PRIME_MONITOR_TEST_ACTIVATED" ] || [ -L "$PRIME_MONITOR_TEST_ACTIVATED" ]; then rm -- "${PRIME_MONITOR_TEST_ACTIVATED:?}"; fi
 installed="$PRIME_MONITOR_APPS_DIR/Anker Charge Monitor.app"
 printf 'prior installed executable\n' > "$scratch/installed-prior"
 installed_exe="$installed/Contents/MacOS/PrimeMonitor"
 rm -- "${installed_exe:?}"; cp "$scratch/installed-prior" "$installed_exe"; chmod 755 "$installed_exe"
 prior_inode=$(stat -f %i "$installed")
-if SYNTHETIC_FAIL_STAGE_MOVE=1 tools/install.sh "$app" > "$scratch/move-fail.log" 2>&1; then echo 'FAIL: failed activation move accepted'; exit 1; fi
+if SYNTHETIC_FAIL_STAGE_MOVE=1 "$scratch/bin/activate" "$app" > "$scratch/move-fail.log" 2>&1; then echo 'FAIL: failed activation move accepted'; exit 1; fi
 [ "$(stat -f %i "$installed")" = "$prior_inode" ]
 cmp "$scratch/installed-prior" "$installed_exe"
 touch "$PRIME_MONITOR_TEST_CORRUPT"
-if tools/install.sh "$app" > "$scratch/corrupt.log" 2>&1; then echo 'FAIL: corrupt activation metadata accepted'; exit 1; fi
+if "$scratch/bin/activate" "$app" > "$scratch/corrupt.log" 2>&1; then echo 'FAIL: corrupt activation metadata accepted'; exit 1; fi
 cmp "$scratch/installed-prior" "$installed/Contents/MacOS/PrimeMonitor"
-SYNTHETIC_RUNNING=0 tools/install.sh "$app" > "$scratch/running.log"
+SYNTHETIC_RUNNING=0 "$scratch/bin/activate" "$app" > "$scratch/running.log"
 rg -q 'Quit and reopen Anker Charge Monitor' "$scratch/running.log"
 cmp "$exe" "$installed/Contents/MacOS/PrimeMonitor"
 [ -z "$(find "$PRIME_MONITOR_APPS_DIR" -name '.prime-monitor-stage-*' -print)" ]
@@ -148,7 +164,7 @@ prior_inode=$(stat -f %i "$installed")
 : > "$scratch/remove-attempts"
 export REMOVE_ATTEMPTS="$scratch/remove-attempts"
 if ( rm() { printf 'attempt\n' >> "$REMOVE_ATTEMPTS"; return 91; }; export -f rm
-     SYNTHETIC_FAIL_POST_ACTIVATION=1 tools/install.sh "$app" > "$scratch/remove-fail.log" 2>&1
+     SYNTHETIC_FAIL_POST_ACTIVATION=1 "$scratch/bin/activate" "$app" > "$scratch/remove-fail.log" 2>&1
 ); then echo 'FAIL: target cleanup failure accepted'; exit 1; fi
 [ "$(wc -l < "$REMOVE_ATTEMPTS" | tr -d ' ')" = 1 ]
 rg -q 'Activation cleanup failed; preserve' "$scratch/remove-fail.log"
@@ -159,7 +175,7 @@ mv "$stage/displaced-app" "$installed"
 rm -r -- "${stage:?}"
 : > "$scratch/remove-attempts"
 if ( rm() { printf 'attempt\n' >> "$REMOVE_ATTEMPTS"; return 91; }; export -f rm
-     tools/install.sh "$app" > "$scratch/stage-fail.log" 2>&1
+     "$scratch/bin/activate" "$app" > "$scratch/stage-fail.log" 2>&1
 ); then echo 'FAIL: stage cleanup failure accepted'; exit 1; fi
 [ "$(wc -l < "$REMOVE_ATTEMPTS" | tr -d ' ')" = 1 ]
 rg -q 'Cannot remove stage:' "$scratch/stage-fail.log"

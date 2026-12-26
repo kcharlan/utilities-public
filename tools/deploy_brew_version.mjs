@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import {execFileSync, spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {regular, inspectAncestors, externalDirectory, sha, exists, atomicFile, parseIndexSnapshot,
-  parseStagedListing, normalizeEntries, hashInventory, cleanupDirectories, finishCleanup, pruneBackups, requireMain} from './deployment_files.mjs';
+  parseStagedListing, normalizeEntries, hashInventory, cleanupDirectories, finishCleanup, pruneBackups, verifyDeployment} from './deployment_files.mjs';
 import {runTransaction} from './transaction.mjs';
 
 export const buildInput = name => ['brew_version/Package.swift','brew_version/Makefile'].includes(name) || /^brew_version\/(Resources|Sources|Tests)\//.test(name);
@@ -220,7 +220,6 @@ export async function main(argv=process.argv.slice(2)) {
   if(Number(audit)+Number(dry)+Number(Boolean(rollback))>1 || (snapshot&&!audit) || (rebuild&&(audit||rollback))) throw new Error('Incompatible deployment options');
   repo=fs.realpathSync(repo);scripts=externalDirectory(scripts,repo);apps=externalDirectory(apps,repo);
   const command=path.join(scripts,'brew-version'),receipt=path.join(scripts,'.brew-version-native.json'),app=path.join(apps,'Brew Version.app');
-  if(!audit&&!dry&&!rollback) requireMain(repo);
   for(const file of [command,receipt]) if(exists(file)) regular(file);
   if(exists(app)) appTreeHash(app);
   if(rollback) {
@@ -238,6 +237,7 @@ export async function main(argv=process.argv.slice(2)) {
   const inputs=sourceInventory(repo,snapshot,!audit),expected=expectations(inputs);
   if(audit) {verify(inputs,expected,command,app,receipt);console.log('OK: brew-version native deployment');return;}
   if(dry) {console.log('Dry run: validated tracked native build inputs; no files changed');return;}
+  const recheck=verifyDeployment(repo,['brew_version'],['tools/deploy_brew_version.mjs','tools/transaction.mjs'], {include:buildInput, snapshot:inputs.entries});
   let current=false;
   if(!rebuild) try {verify(inputs,expected,command,app,receipt);diagnostic(command,expected);appDiagnostic(app,expected);current=true;} catch {}
   if(current) {console.log('Brew Version already current; nothing changed');return;}
@@ -261,6 +261,7 @@ export async function main(argv=process.argv.slice(2)) {
     if(sourceInventory(repo,undefined,true).sourceHash!==inputs.sourceHash) throw new Error('Native inputs changed during build');
     return {value:{bytes,treeHash,builtApp}};
     },install:({bytes,treeHash,builtApp},registerRecovery)=>{
+    recheck();
     fs.mkdirSync(scripts,{recursive:true,mode:0o755});fs.mkdirSync(apps,{recursive:true,mode:0o755});
     staged=stageApp(builtApp,apps,cleanupErrors);saved=backup(command,app,receipt,repo);
     console.log('Recovery backup: '+saved);

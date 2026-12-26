@@ -1,3 +1,4 @@
+import {fileURLToPath} from 'node:url';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -5,8 +6,124 @@ import {execFileSync} from 'node:child_process';
 
 export const sha = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 export function requireMain(repo) {
-  if (execFileSync('git', ['-C', repo, 'branch', '--show-current'], {encoding:'utf8'}).trim() !== 'main') throw new Error('Deployments require main');
+  if (execFileSync('git', ['-C', repo, 'rev-parse', '--symbolic-full-name', 'HEAD'], {encoding:'utf8'}).trim() !== 'refs/heads/main') throw new Error('Deployments require main');
 }
+
+// Branch names and remote-tracking refs alone are not publication evidence.
+// Read the advertised branch without fetching or updating any local refs.
+function pushedRevision(repo) {
+  requireMain(repo);
+  const git = (...args) => execFileSync('git', ['-C', repo, '--no-replace-objects', ...args], {
+    encoding:'utf8', stdio:'pipe', timeout:30000,
+    env:{...process.env, GIT_TERMINAL_PROMPT:'0', GIT_OPTIONAL_LOCKS:'0'}
+  }).trimEnd();
+  if (fs.realpathSync(git('rev-parse','--show-toplevel')) !== repo) {
+    throw Error('Deployment requires the source repository root');
+  }
+  const revision = git('rev-parse','--verify','HEAD^{commit}');
+  let advertised;
+  try {
+    git('remote','get-url','origin');
+    advertised = git('ls-remote','--exit-code','--refs','origin','refs/heads/main');
+  } catch {
+    // Remote errors may contain credentials or private URLs.
+    throw Error('Cannot verify live origin/main. Check the origin remote and connectivity.');
+  }
+  if (advertised !== revision + '\trefs/heads/main') {
+    throw Error('Deployment requires HEAD to match live origin/main. Merge and sync main first.');
+  }
+  return revision;
+}
+
+function checkTree(repo, revision, paths, include, required, snapshot) {
+  const listing = (...args) => execFileSync('git',
+    ['-C',repo,'--no-replace-objects','--literal-pathspecs',...args,'--',...paths],
+    {encoding:'utf8', maxBuffer:64*1024*1024, stdio:'pipe'}).split('\0').filter(Boolean);
+  const index = new Map();
+  for (const record of listing('ls-files','--stage','--sparse','-z')) {
+    const name = record.slice(record.indexOf('\t') + 1);
+    if (include(name)) index.set(name, record);
+  }
+  // Compare the bytes captured by the installer too. An edit reverted while
+  // ls-remote is running must never be able to ride along in the build.
+  const captured = new Map(snapshot.map(entry => [entry.name, entry]));
+  const missing = new Set([...required, ...captured.keys()]);
+  for (const record of listing('ls-tree','-r','-z',revision)) {
+    const name = record.slice(record.indexOf('\t') + 1);
+    if (!include(name)) continue;
+    const match = /^(100644|100755) blob ([0-9a-f]+)\t/.exec(record);
+    if (!match || index.get(name) !== match[1]+' '+match[2]+' 0\t'+name) {
+      throw Error('Uncommitted deployment input in index, must match committed main: '+name);
+    }
+    index.delete(name);
+    missing.delete(name);
+    const file = path.join(repo,name);
+    inspectAncestors(path.dirname(file));
+    const stat = regular(file), bytes = fs.readFileSync(file);
+    // Compare raw bytes even with clean filters, assume-unchanged or skip-worktree.
+    const entry = captured.get(name);
+    if (entry && (!bytes.equals(entry.bytes) || (entry.permissions !== undefined &&
+        entry.permissions !== (stat.mode & 0o7777)))) {
+      throw Error('Deployment input changed after capture: '+name);
+    }
+    const oid = crypto.createHash(match[2].length === 64 ? 'sha256' : 'sha1')
+      .update('blob '+bytes.length+'\0').update(bytes).digest('hex');
+    if (oid !== match[2] || Boolean(stat.mode & 0o100) !== (match[1] === '100755')) {
+      throw Error('Uncommitted deployment input differs from committed main: '+name);
+    }
+  }
+  if (index.size || missing.size) {
+    throw Error('Deployment input missing from committed main: '+(index.keys().next().value || [...missing][0]));
+  }
+  requireMain(repo);
+  if (execFileSync('git',['-C',repo,'rev-parse','HEAD'],{encoding:'utf8'}).trim() !== revision) {
+    throw Error('HEAD changed during deployment');
+  }
+}
+
+// Check the running installer separately when --repo selects another checkout
+// (including My Bingo). Return a second check for long builds before activation.
+export function verifyDeployment(repo, paths, installers, {include = () => true, snapshot = []} = {}) {
+  repo = fs.realpathSync(repo);
+  const owner = fs.realpathSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
+  const code = new Set(['tools/deployment_files.mjs', ...installers]);
+  const scopes = owner === repo
+    ? [[repo, [...paths,...code], name => code.has(name) || include(name), code]]
+    : [[owner, [...code], name => code.has(name), code], [repo, paths, include, []]];
+  const revisions = scopes.map(([root]) => pushedRevision(root));
+  function verify(refresh) {
+    for (const [i,[root,files,filter,required]] of scopes.entries()) {
+      if (refresh && pushedRevision(root) !== revisions[i]) throw Error('Deployment revision changed during build');
+      checkTree(root,revisions[i],files,filter,required,root === repo ? snapshot : []);
+    }
+  }
+  verify(false);
+  return () => verify(true);
+}
+
+// Shell installers pass the revision captured before staging. Exact files are
+// mandatory. A directory ending in / admits only its tracked inventory.
+function checkShellDeployment(revision, project, ...files) {
+  const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  if (fs.realpathSync(project) !== path.join(repo, path.basename(project))) {
+    throw Error('Deploy from the installer checkout');
+  }
+  const prefix = path.basename(project) + '/';
+  const inputs = files.map(name => prefix + name);
+  if (!inputs.length) throw Error('Missing deployment inventory');
+  verifyDeployment(repo, inputs.filter(name => name.endsWith('/')),
+    inputs.filter(name => !name.endsWith('/')));
+  if (execFileSync('git', ['-C', repo, 'rev-parse', 'HEAD'], {encoding:'utf8'}).trim() !== revision) {
+    throw Error('HEAD changed during deployment');
+  }
+}
+
+if (process.argv[1] && fs.existsSync(process.argv[1]) &&
+    fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try { checkShellDeployment(...process.argv.slice(2)); }
+  catch (error) { console.error(error.message); process.exitCode = 1; }
+}
+
 export function restoreWithRecovery(operation, recovery, backup) {
   try { return operation(); }
   catch (error) {
@@ -76,7 +193,7 @@ export function hashInventory(repo, entries, requireStaged) {
     const mode = stat.mode & 0o7777;
     if (mode !== (entry.mode === '100755' ? 0o755 : 0o644)) throw new Error('Native source mode differs from index');
     if (requireStaged && !bytes.equals(execFileSync('git', ['-C', repo, 'show', ':' + entry.name], {maxBuffer: Math.max(1024 * 1024, bytes.length + 1)}))) {
-      throw new Error('Native working bytes differ from Git index; validate and stage first');
+      throw new Error('Native working bytes differ from Git index; validate, merge and sync main first');
     }
     hash.update(entry.name + '\0' + mode.toString(8) + '\0' + sha(bytes) + '\0');
     entry.bytes = bytes; entry.permissions = mode;

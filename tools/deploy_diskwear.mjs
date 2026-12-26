@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import {parseArgs} from 'node:util';
 import {regular, inspectAncestors, externalDirectory, sha, exists, parseIndexSnapshot,
   parseStagedListing, normalizeEntries, hashInventory, cleanupDirectories, finishCleanup,
-  pruneBackups, requireMain} from './deployment_files.mjs';
+  pruneBackups, verifyDeployment} from './deployment_files.mjs';
 import {appTreeHash,makeRelease} from './deploy_brew_version.mjs';
 import {runTransaction} from './transaction.mjs';
 
@@ -296,6 +296,7 @@ async function activate(paths,previous,identity,inputs,version,plist,rollback) {
         return {value:next};
       },
       install:(_,registerRecovery)=>{
+        paths.recheck?.();
         for(const dir of [apps,scripts]) fs.mkdirSync(dir,{recursive:true,mode:0o755});
         lock(apps);
         const candidate=path.join(stage(apps,'.diskwear-stage-'),'Disk Wear');
@@ -386,7 +387,6 @@ export async function main(argv=process.argv.slice(2)) {
   const pair=path.join(apps,'Disk Wear'), link=path.join(scripts,'diskwear'), receipt=path.join(scripts,'.diskwear-native.json');
   if(scripts===pair || scripts.startsWith(pair+'/')) throw Error('Scripts directory cannot be inside the pair');
   const paths={repo,apps,scripts,pair,link,receipt};
-  if(!v.rollback && !v.audit && !v['dry-run']) requireMain(repo);
   const inputs=v.rollback?null:sourceInventory(repo,v['source-inventory']);
   const input=name=>inputs.entries.find(e=>e.name===name).bytes;
   const plist=inputs&&input('diskwear/Resources/Info.plist'), version=plist&&info(plist);
@@ -398,6 +398,8 @@ export async function main(argv=process.argv.slice(2)) {
     return console.log('OK: diskwear native deployment');
   }
   if(v['dry-run']) return console.log('Dry run: validated tracked Disk Wear inputs and destination ownership; no files changed');
+  paths.recheck=v.rollback ? null : verifyDeployment(repo,['diskwear',helper],
+    ['tools/deploy_diskwear.mjs','tools/deploy_brew_version.mjs','tools/transaction.mjs'], {include:buildInput, snapshot:inputs.entries});
   const identity=run('bash',['-s','--',process.env.SIGN_IDENTITY??'CodexBar Local'],{
     input:v.rollback?run('git',['-C',repo,'show','HEAD:'+resolver]):input(resolver)}).trim();
   if(!identityPattern.test(identity)) throw Error('Invalid signing identity');

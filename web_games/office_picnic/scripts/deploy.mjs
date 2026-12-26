@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
-import {atomicFile,externalDirectory,inspectAncestors,regular,exists,parseStagedListing,hashInventory,sha,pruneBackups} from '../../../tools/deployment_files.mjs';
+import {verifyDeployment,atomicFile,externalDirectory,inspectAncestors,regular,exists,parseStagedListing,hashInventory,sha,pruneBackups} from '../../../tools/deployment_files.mjs';
 import {runTransaction} from '../../../tools/transaction.mjs';
 const prefix='web_games/office_picnic/dist/';
 const defaultRepo=fileURLToPath(new URL('../../../',import.meta.url));
@@ -49,6 +49,8 @@ export async function deploy({repo=defaultRepo,webroot=process.env.UTILITIES_WEB
   }
   const changed=desired.filter(item=>!matches(item));
   if(check){if(changed.length)throw Error('Installed game differs from source or is missing');console.log('Office Picnic installed runtime matches staged source');return;}
+  if(!dryRun&&!rollback)verifyDeployment(repo,[prefix],['web_games/office_picnic/scripts/deploy.mjs','tools/transaction.mjs'],
+    {snapshot:source.map(item=>({name:prefix+item.rel,bytes:item.bytes,permissions:item.mode}))});
   if(dryRun){console.log(`Dry run: ${changed.length} runtime files would change`);return;}
   if(!changed.length){console.log('Office Picnic already matches source');return;}
   const prior=desired.map(item=>current(item.rel));let backup;

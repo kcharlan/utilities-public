@@ -64,8 +64,8 @@ ln -s "$(pwd)/storage_monitor" /usr/local/bin/storage_monitor
 UV_PYTHON_DOWNLOADS=never storage_monitor
 ```
 
-For installed use, validate and stage the reviewed launcher and native build
-inputs, then preview and deploy the launcher and walker together:
+For installed use, merge the validated launcher and native build inputs,
+sync `main` with `origin/main`, then preview and deploy the launcher and walker together:
 
 ```zsh
 node ../tools/deploy_storage_monitor.mjs --dry-run

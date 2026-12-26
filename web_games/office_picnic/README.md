@@ -18,7 +18,7 @@ Canonical source lives at `web_games/office_picnic` in the utilities repository.
 
 ```sh
 npm test
-git add dist
+# Merge the runtime changes and sync local main with origin/main first.
 npm run deploy -- --dry-run
 npm run deploy
 npm run deploy -- --check
@@ -26,7 +26,7 @@ npm run deploy -- --check
 
 Play at [localhost:7711/games/office_picnic/index.html](http://localhost:7711/games/office_picnic/index.html). The existing webserver serves the files immediately; no container restart or dedicated Node server is needed. The server's `/games/` directory browser lists the game automatically; directory URLs open its file browser, so use the explicit `index.html` play link.
 
-The installer copies only stage-zero tracked files beneath `dist/` and requires their working bytes and modes to match the Git index. It installs into `~/webroot/games/office_picnic/`, preserving other games and unrelated local files. Use `--webroot DIR` or `UTILITIES_WEBROOT_DIR` for another webroot. `--check` compares installed maintained files with indexed source, including permission modes; it does not classify unrelated files as drift. Source updates require rerunning deployment.
+The installer copies only stage-zero tracked files beneath `dist/` and requires their working bytes and modes to match the Git index. Forward installs also require a matching local `main` and live `origin/main`. It installs into `~/webroot/games/office_picnic/`, preserving other games and unrelated local files. Use `--webroot DIR` or `UTILITIES_WEBROOT_DIR` for another webroot. `--check` compares installed maintained files with indexed source, including permission modes; it does not classify unrelated files as drift. Source updates require rerunning deployment.
 
 The complete prior managed runtime is backed up under `~/.utilities-deploy-backups/office-picnic/` before activation; successful forward deployments retain the newest two backups. These are persistent recovery records, not test scratch. Restore with `npm run deploy -- --rollback BACKUP` using the printed backup directory. Rollback works independently of unfinished or removed current source, also backs up the current files, preserves recovery history, and preserves unrelated local files. Files absent before installation are removed when restoring that backup. Failed activation restores prior maintained bytes. Test fixtures use private OS temporary directories and remove them.
 

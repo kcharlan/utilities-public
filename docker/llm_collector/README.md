@@ -75,6 +75,8 @@ To explicitly refresh the moving Python 3.14 base and rebuild every dependency l
 
 ## Updating an Existing Local Install
 
+Run the migration from synchronized `main` with access to `origin`. It checks the published commit before testing and again before backup. Only files from that commit can enter the copy.
+
 Use `migrate.sh` when applying changes from this repo copy to the running local installation in `~/docker/llm_collector`.
 
 From the repo project directory:

@@ -467,6 +467,18 @@ final class FixtureServer: @unchecked Sendable {
   }
 }
 
+// These editors need a continuously visible document to prove a selection.
+// show() starts navigation immediately. Establish visibility first, as the
+// capture loader does, and keep unrelated foreground windows from covering it.
+@MainActor private func showEditor(_ browser: BrowserWindowController) async throws {
+  browser.window.level = .floating
+  browser.window.orderFrontRegardless()
+  guard await PageLoader.waitForVisibility(browser.window, until: .now + .seconds(4)) else {
+    throw NSError(domain: "Synthetic editor window did not become visible", code: 1)
+  }
+  browser.show()
+}
+
 @MainActor private func reverseScrolling(_ url: URL, finite: Bool) async throws {
   let home = URL(fileURLWithPath: ProcessInfo.processInfo.environment["TMPDIR"]!).appending(path: "tripwire-reverse-\(UUID())")
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
@@ -507,8 +519,7 @@ final class FixtureServer: @unchecked Sendable {
   let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
     appearance: .system, editor: editor, closed: { _ in })
   defer { browser.window.close() }
-  browser.show()
-  browser.window.orderFrontRegardless()
+  try await showEditor(browser)
   for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
   guard editor.ready else { throw NSError(domain: "Reverse edit editor unavailable", code: 1) }
   editor.done()
@@ -817,8 +828,7 @@ private func articleRule() throws -> LinkRule {
   let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
     appearance: .system, editor: editor, closed: { _ in })
   defer { browser.window.close() }
-  browser.show()
-  browser.window.orderFrontRegardless()
+  try await showEditor(browser)
   for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
   editor.mode = .link
   _ = try await editor.evaluate("""
@@ -872,9 +882,7 @@ private func articleRule() throws -> LinkRule {
   let browser = BrowserWindowController(page: try draft.transport(at: Date()), dataStore: data,
     appearance: .system, editor: editor, closed: { _ in })
   defer { browser.window.close() }
-  browser.window.level = .floating
-  browser.show()
-  browser.window.orderFrontRegardless()
+  try await showEditor(browser)
   for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
   func check(_ value: Bool, _ label: String) throws {
     if !value { throw NSError(domain: "Link picker \(label) \(browser.webView.frame): \(editor.message)", code: 1) }
@@ -1183,8 +1191,7 @@ private func articleRule() throws -> LinkRule {
     for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
     guard editor.ready, editor.status == 200 else { throw NSError(domain: "Editor not ready: \(editor.message)", code: 1) }
   }
-  browser.show()
-  browser.window.orderFrontRegardless()
+  try await showEditor(browser)
   try await loaded()
   _ = try await editor.evaluate("window.__tripwireWasHidden=true;({})")
   editor.done()
@@ -1779,8 +1786,7 @@ private func articleRule() throws -> LinkRule {
     let browser = BrowserWindowController(page: try draft.transport(at: now), dataStore: data,
       appearance: .system, editor: editor, closed: { _ in })
     defer { browser.window.close() }
-    browser.show()
-    browser.window.orderFrontRegardless()
+    try await showEditor(browser)
     for _ in 0..<250 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
     editor.mode = .link
     await editor.refresh()

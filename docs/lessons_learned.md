@@ -1,5 +1,21 @@
 # Lessons learned
 
+## Check publication separately from local consistency
+
+Tripwire could install a staged build and leave the next fleet audit unable
+to verify its source. A matching Git index proves only local consistency.
+Check the selected inventory against the commit and ask the remote for its
+current main tip. Use a real bare origin in installer tests so a local commit,
+a push and a stale tracking ref are observably different states.
+
+## Establish WebKit test visibility before navigation
+
+The editor invalidates its proof if the document was ever hidden. Bringing the
+window forward after navigation starts can leave an already invalid document.
+Show the synthetic editor window at floating level and wait for visibility
+before starting navigation. Preserve the separate checks that intentionally
+hide the document and require proof to fail.
+
 ## Observe scheduler order when checks start
 
 Concurrent page checks can finish in either order. Verify sidebar order

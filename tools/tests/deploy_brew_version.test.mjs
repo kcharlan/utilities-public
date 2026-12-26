@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, publishFixture, pushFixture} from './pushed-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -40,17 +41,17 @@ function fixture(t) {
   const darwin=fakeDarwinTemp(base,bin);
   const write=(n,b)=>{const p=path.join(project,n);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,b);};
   const git=(...a)=>execFileSync('git',['-C',repo,...a],{stdio:'pipe'});
-  git('init','-q','-b','main');git('config','user.name','Synthetic Tester');git('config','user.email','tester@example.invalid');
+  prepareOrigin(repo);git('config','user.name','Synthetic Tester');git('config','user.email','tester@example.invalid');
   write('Package.swift','// synthetic package\n');write('Resources/Info.plist',plist);write('Tests/BrewVersionCLITests/Fixtures/expected-help.txt',help);
   write('Makefile',`release:\n\tclang Sources/main.c -o synthetic-command\n\tmkdir -p 'build/release/Brew Version.app/Contents/MacOS' 'build/release/Brew Version.app/Contents/Resources'\n\tcp synthetic-command build/release/brew-version\n\tcp synthetic-command 'build/release/Brew Version.app/Contents/MacOS/BrewVersion'\n\tcp Resources/Info.plist 'build/release/Brew Version.app/Contents/Info.plist'\n\tcp Sources/main.c 'build/release/Brew Version.app/Contents/Resources/synthetic.txt'\n\tchmod 751 'build/release/Brew Version.app'\n\tchmod 711 'build/release/Brew Version.app/Contents/Resources'\n\tchmod 640 'build/release/Brew Version.app/Contents/Resources/synthetic.txt'\n\tcodesign --force --sign - --timestamp=none build/release/brew-version\n\tcodesign --force --sign - --timestamp=none 'build/release/Brew Version.app'\n\trm -rf "$$SYNTHETIC_EXPECTED_RELEASE/Brew Version.app"\n\tcp -pR build/release/. "$$SYNTHETIC_EXPECTED_RELEASE/"\n`);
   function release(label,fail=false,stderrFlag='',installedOnly=false) {
     write('Sources/main.c',`#include <stdio.h>\n#include <string.h>\nint main(int argc,char **argv){/* synthetic ${label} */ if(${fail?1:0} && strstr(argv[0],"/Scripts/")) return 1; if(argc==2 && !strcmp(argv[1],${JSON.stringify(stderrFlag)}) && (${installedOnly?1:0} == 0 || strstr(argv[0],"/Scripts/"))) fputs("synthetic diagnostic warning\\n",stderr); if(argc==2 && !strcmp(argv[1],"--version")){puts("brew-version ${version}");return 0;} if(argc==2 && (!strcmp(argv[1],"--help") || !strcmp(argv[1],"-h"))){fputs(${JSON.stringify(help.toString())},stdout);return 0;}return 2;}\n`);
-    git('add','.');git('commit','-qm','Synthetic '+label);
+    git('add','.');git('commit','-qm','Synthetic '+label);pushFixture(repo);
   }
   release('first');
   const expected=path.join(base,'independent-release');fs.mkdirSync(expected);
   const env={...process.env,HOME:home,TMPDIR:base,PATH:bin+':'+process.env.PATH,BREW_VERSION_DEPLOY_TEST_ONLY_PGREP:"/usr/bin/false",SYNTHETIC_EXPECTED_RELEASE:expected};
-  const run=(...args)=>spawnSync(process.execPath,[script,'--repo',repo,'--scripts-dir',scripts,'--apps-dir',apps,...args],{encoding:'utf8',env});
+  const run=(...args)=>spawnSync(process.execPath,[path.join(repo,'tools',path.basename(script)),'--repo',repo,'--scripts-dir',scripts,'--apps-dir',apps,...args],{encoding:'utf8',env});
   return {base,repo,home,project,scripts,apps,bin,darwin,expected,git,write,release,run,env,target:path.join(scripts,'brew-version'),receipt:path.join(scripts,'.brew-version-native.json'),app:path.join(apps,'Brew Version.app')};
 }
 const backupPath=r=>r.stdout.trim().split('rollback backup: ')[1].split('\n')[0];
@@ -84,12 +85,12 @@ test('buildInputs',()=>{
 });
 for(const fail of [false,true]) test(`a ${fail?'failed':'successful'} release build leaves no temporary entries in TMPDIR or the Darwin user temp dir`,t=>{
   const f=fixture(t);
-  assertReleaseTempHygiene({...f,run:fail=>{f.write('Makefile',releaseTempMakefile(fs.readFileSync(path.join(f.project,'Makefile'),'utf8'),fail));f.git('add','.');f.git('commit','-qm','Synthetic temp writes');return f.run();}},'brew-version-build-',fail);
+  assertReleaseTempHygiene({...f,run:fail=>{f.write('Makefile',releaseTempMakefile(fs.readFileSync(path.join(f.project,'Makefile'),'utf8'),fail));f.git('add','.');f.git('commit','-qm','Synthetic temp writes');pushFixture(f.repo);return f.run();}},'brew-version-build-',fail);
 });
 test('rejects the retired runtime contract before activation',t=>{
   const f=fixture(t);
   f.write('Resources/Info.plist',plist.toString().replace(/(<key>LSMinimumSystemVersion<\/key>\s*<string>)[^<]+/, (_match,prefix)=>prefix+'14.0'));
-  f.git('add','.');f.git('commit','--allow-empty','-qm','Use synthetic retired runtime contract');
+  f.git('add','.');f.git('commit','--allow-empty','-qm','Use synthetic retired runtime contract');pushFixture(f.repo);
   const result=f.run();
   assert.equal(result.status,1,result.stdout+result.stderr);
   assert.match(result.stderr,/LSMinimumSystemVersion/);
@@ -145,7 +146,7 @@ test('refusesDestinationsInsideRepo including symlinked ancestors',t=>{
 });
 test('refusesUnstagedChanges',t=>{const f=fixture(t);fs.appendFileSync(path.join(f.project,'Sources/main.c'),'// drift');assert.match(f.run().stderr,/working bytes differ/);});
 test('runningAppGetsRelaunchNotice',t=>{const f=fixture(t),pgrep=path.join(f.base,'synthetic-pgrep');fs.writeFileSync(pgrep,'#!/bin/sh\nexit 0\n',{mode:0o755});f.env.BREW_VERSION_DEPLOY_TEST_ONLY_PGREP=pgrep;assert.match(succeeds(f.run()).stdout,new RegExp('Quit and reopen Brew Version to use '+version.replaceAll('.','\\.')+'\\.'));});
-test('bundleWithSymlinkIsRefused',t=>{const f=fixture(t);f.write('Makefile',fs.readFileSync(path.join(f.project,'Makefile'),'utf8')+"\tln -s Info.plist 'build/release/Brew Version.app/Contents/synthetic-link'\n");f.git('add','.');const r=f.run();assert.equal(r.status,1);assert.match(r.stderr,/symlink|unsupported/i);assert.equal(fs.existsSync(f.target),false);});
+test('bundleWithSymlinkIsRefused',t=>{const f=fixture(t);f.write('Makefile',fs.readFileSync(path.join(f.project,'Makefile'),'utf8')+"\tln -s Info.plist 'build/release/Brew Version.app/Contents/synthetic-link'\n");f.git('add','.');publishFixture(f.repo);const r=f.run();assert.equal(r.status,1);assert.match(r.stderr,/symlink|unsupported/i);assert.equal(fs.existsSync(f.target),false);});
 test('appTreeHash uses sorted root, entry types, full modes and empty directory content',t=>{
   const f=fixture(t),tree=path.join(f.base,'synthetic-tree');fs.mkdirSync(tree,{mode:0o751});fs.mkdirSync(path.join(tree,'z'),{mode:0o711});fs.writeFileSync(path.join(tree,'a'),'synthetic',{mode:0o640});fs.writeFileSync(path.join(tree,'z.b'),'synthetic sibling',{mode:0o600});fs.writeFileSync(path.join(tree,'z/n'),'synthetic nested',{mode:0o600});
   const records=[['.','directory','751',''],['a','file','640','synthetic'],['z','directory','711',''],['z.b','file','600','synthetic sibling'],['z/n','file','600','synthetic nested']];
@@ -333,4 +334,8 @@ test('forward deployment prunes older backups while rollback and dry run preserv
 test('forward deployment refuses a non-main branch before touching destinations', t => {
   const f=fixture(t); f.git('checkout','-b','synthetic-other');
   const result=f.run(); assert.equal(result.status,1); assert.match(result.stderr,/require main/); assert.equal(fs.existsSync(f.target),false);
+});
+
+test('brew_version permits offline preview but refuses offline publication', t => {
+  assertOfflineRefusal(fixture(t));
 });

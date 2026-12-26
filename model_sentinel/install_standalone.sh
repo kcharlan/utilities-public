@@ -86,7 +86,32 @@ stage_zipapp_source() {
   find "$STAGING_DIR" -type f -name '*.pyc' -delete
 }
 
+if [ "$ACTION" = install ]; then
+  if ! command -v uv >/dev/null 2>&1; then
+    echo "uv is required to build the standalone: https://docs.astral.sh/uv/ (brew install uv)." >&2
+    exit 1
+  fi
+  revision_to_install=$(git -C "$SCRIPT_DIR" rev-parse HEAD)
+fi
 stage_zipapp_source
+
+verify_source() {
+  node "$SCRIPT_DIR/../tools/deployment_files.mjs" "$revision_to_install" "$SCRIPT_DIR" \
+    install_standalone.sh build_standalone.py providers.env.template settings.env.template \
+    launchd.env.template model_sentinel/ "${staged_files[@]}"
+}
+
+if [ "$ACTION" = install ]; then
+  # Include every file picked up by the glob or recursive copy, even ignored files.
+  staged_files=()
+  while IFS= read -r -d '' file; do
+    [ -f "$file" ] && [ ! -L "$file" ] || { echo "Invalid staged file" >&2; exit 1; }
+    relative=${file#"$STAGING_DIR"/}
+    cmp -s "$file" "$SCRIPT_DIR/$relative" || { echo "Source changed while staging" >&2; exit 1; }
+    staged_files+=("$relative")
+  done < <(find "$STAGING_DIR" ! -type d -print0)
+  verify_source
+fi
 
 SOURCE_HASH="$(
   cd "$STAGING_DIR"
@@ -161,14 +186,6 @@ if [ "$ACTION" = "check" ]; then
   echo "stale: standalone target does not match current source." >&2
   echo "Expected source_sha256=$SOURCE_HASH" >&2
   printf '%s\n' "$VERSION_OUTPUT" >&2
-  exit 1
-fi
-
-# uv selects and owns the build interpreter (build_standalone.py's PEP 723
-# header) and never downloads one; the build never runs on whatever python3
-# is first on PATH.
-if ! command -v uv >/dev/null 2>&1; then
-  echo "uv is required to build the standalone: https://docs.astral.sh/uv/ (brew install uv)." >&2
   exit 1
 fi
 
@@ -251,6 +268,7 @@ prune_backups() {
   done
 }
 
+verify_source
 BACKUP_CREATED=""
 if [ -e "$TARGET_PATH" ] || [ -L "$TARGET_PATH" ]; then
   if ! safe_backup_path "$BACKUP_ROOT"; then

@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, pushFixture} from './pushed-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -70,16 +71,16 @@ case "$5" in */diskwear) id=cli;; */"Disk Wear.app") id=app;; *) exit 90;; esac
 `,0o755);
   fakeDarwinTemp(base,bin);
   const git=(...args)=>execFileSync('git',['-C',repo,...args],{stdio:'pipe'});
-  git('init','-q','-b','main');
+  prepareOrigin(repo);
   const release=label=>{
     input('Sources/synthetic.swift','// synthetic '+label);
     git('add','.');
-    git('-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid','commit','-qm','Invented '+label);
+    git('-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid','commit','-qm','Invented '+label);pushFixture(repo);
   };
   release('first');
   const env={...process.env,TMPDIR:base.replace(/^\/private\/var\//,'/var/'),HOME:home,PATH:bin+':'+process.env.PATH,SIGN_IDENTITY:'CodexBar Local',
     UTILITIES_APPS_DIR:apps,UTILITIES_SCRIPTS_DIR:scripts};
-  const run=(...args)=>spawnSync(process.execPath,[script,'--repo',repo,...args],{env,encoding:'utf8'});
+  const run=(...args)=>spawnSync(process.execPath,[path.join(repo,'tools',path.basename(script)),'--repo',repo,...args],{env,encoding:'utf8'});
   const state=()=>[appTreeHash(pair),fs.readFileSync(receipt,'utf8'),fs.readlinkSync(link),fs.statSync(receipt).mode&0o7777];
   return {base,home,scripts,apps,pair,link,receipt,repo,run,env,release,state,git,write};
 }
@@ -331,4 +332,8 @@ test('schedule artifacts block replacement and rollback, including disabled and 
     assert.deepEqual(f.state(),old);assert.equal(fs.readFileSync(file,'utf8'),'invented untouched evidence');
     fs.unlinkSync(file);
   }
+});
+
+test('diskwear permits offline preview but refuses offline publication', t => {
+  assertOfflineRefusal(fixture(t));
 });

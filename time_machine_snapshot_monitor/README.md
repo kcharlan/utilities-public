@@ -43,7 +43,7 @@ brew install vjeantet/tap/alerter
 
 ## Install or update
 
-Run the installer from this repository:
+Run the installer from this repository with Node.js on PATH. It checks the six distribution files against the live `origin/main` commit before copying them and before activation. Use a synchronized `main` checkout.
 
 ```bash
 ./time_machine_snapshot_monitor/install.sh

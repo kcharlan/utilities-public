@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {execFileSync} from 'node:child_process';
-import {regular, inspectAncestors, externalDirectory, atomicFile, pruneBackups} from './deployment_files.mjs';
+import {regular, inspectAncestors, externalDirectory, atomicFile, pruneBackups, verifyDeployment} from './deployment_files.mjs';
 
 const escapeRegExp = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -35,13 +35,15 @@ function deployPage({filename, label, backupName, script}) {
   }
   const bytes = fs.readFileSync(source);
   if (!bytes.equals(execFileSync('git', ['-C', repo, 'show', ':' + relative], {maxBuffer: Math.max(1024 * 1024, bytes.length + 1)}))) {
-    throw new Error(`${label} working bytes differ from the Git index; validate and stage the source first`);
+    throw new Error(`${label} working bytes differ from the Git index; validate, merge and sync main first`);
   }
   const target = path.join(webroot, 'calculators', filename);
   inspectAncestors(path.dirname(target));
   const exists = fs.existsSync(target) || (() => { try { fs.lstatSync(target); return true; } catch { return false; } })();
   if (exists) regular(target);
   if (dryRun) { console.log(`Dry run: validated ${label} direct copy; no files changed`); return; }
+  verifyDeployment(repo, [relative], ['tools/' + script, 'tools/calculator_page_deployment.mjs'],
+    {snapshot:[{name:relative, bytes, permissions:stat.mode & 0o7777}]});
   const mode = stat.mode & 0o7777;
   if (exists && fs.readFileSync(target).equals(bytes) && (fs.statSync(target).mode & 0o7777) === mode) {
     console.log(`${label} deployment already matches source`); return;

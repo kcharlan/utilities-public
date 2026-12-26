@@ -142,7 +142,23 @@ if tools/install.sh "$scratch/string-activation.app" > "$scratch/string-activati
 [ ! -e "$TRIPWIRE_APPS_DIR" ]
 [ ! -e "$TRIPWIRE_BACKUP_DIR" ]
 # Successful activation, failed activation recovery, and notice preserve old readers.
-tools/install.sh "$app" > "$scratch/install.log"
+if tools/install.sh "$app" > "$scratch/direct.log" 2>&1; then echo 'FAIL: direct bundle installation accepted'; exit 1; fi
+rg -q 'Use node tools/deploy_tripwire.mjs' "$scratch/direct.log"
+[ ! -e "$TRIPWIRE_APPS_DIR" ]
+[ ! -e "$TRIPWIRE_BACKUP_DIR" ]
+export TRIPWIRE_TRANSACTION_BACKUP="$scratch/transaction"
+mkdir "$TRIPWIRE_TRANSACTION_BACKUP"
+printf '{}\n' > "$TRIPWIRE_TRANSACTION_BACKUP/state.json"
+# A leftover transaction directory must not turn this helper back into a CLI.
+if tools/install.sh "$app" > "$scratch/replay.log" 2>&1; then echo 'FAIL: standalone backup replay accepted'; exit 1; fi
+rg -q 'Use node tools/deploy_tripwire.mjs' "$scratch/replay.log"
+[ ! -e "$TRIPWIRE_APPS_DIR" ]
+cat > "$scratch/bin/activate" <<'SH'
+#!/bin/bash
+source tools/install.sh "$1"
+SH
+chmod 755 "$scratch/bin/activate"
+"$scratch/bin/activate" "$app" > "$scratch/install.log"
 if [ -e "$TRIPWIRE_TEST_ACTIVATED" ] || [ -L "$TRIPWIRE_TEST_ACTIVATED" ]; then rm -- "${TRIPWIRE_TEST_ACTIVATED:?}"; fi
 installed="$TRIPWIRE_APPS_DIR/Tripwire.app"
 printf 'prior installed executable\n' > "$scratch/installed-prior"
@@ -150,17 +166,17 @@ installed_exe="$installed/Contents/MacOS/Tripwire"
 rm -- "${installed_exe:?}"; cp "$scratch/installed-prior" "$installed_exe"; chmod 755 "$installed_exe"
 exec 8< "$installed/Contents/MacOS/Tripwire"
 prior_inode=$(stat -f %i "$installed")
-if SYNTHETIC_FAIL_STAGE_MOVE=1 tools/install.sh "$app" > "$scratch/move-fail.log" 2>&1; then echo 'FAIL: failed activation move accepted'; exit 1; fi
+if SYNTHETIC_FAIL_STAGE_MOVE=1 "$scratch/bin/activate" "$app" > "$scratch/move-fail.log" 2>&1; then echo 'FAIL: failed activation move accepted'; exit 1; fi
 [ "$(stat -f %i "$installed")" = "$prior_inode" ]
 cmp "$scratch/installed-prior" "$installed_exe"
 touch "$TRIPWIRE_TEST_FAILURE"
-if tools/install.sh "$app" > "$scratch/recover.log" 2>&1; then echo 'FAIL: activation failure accepted'; exit 1; fi
+if "$scratch/bin/activate" "$app" > "$scratch/recover.log" 2>&1; then echo 'FAIL: activation failure accepted'; exit 1; fi
 rg -q 'previous app restored' "$scratch/recover.log"
 cmp "$scratch/installed-prior" "$installed/Contents/MacOS/Tripwire"
 touch "$TRIPWIRE_TEST_CORRUPT"
-if tools/install.sh "$app" > "$scratch/corrupt.log" 2>&1; then echo 'FAIL: corrupt activation metadata accepted'; exit 1; fi
+if "$scratch/bin/activate" "$app" > "$scratch/corrupt.log" 2>&1; then echo 'FAIL: corrupt activation metadata accepted'; exit 1; fi
 cmp "$scratch/installed-prior" "$installed/Contents/MacOS/Tripwire"
-SYNTHETIC_RUNNING=0 tools/install.sh "$app" > "$scratch/running.log"
+SYNTHETIC_RUNNING=0 "$scratch/bin/activate" "$app" > "$scratch/running.log"
 rg -q 'Quit and reopen Tripwire' "$scratch/running.log"
 cmp "$exe" "$installed/Contents/MacOS/Tripwire"
 cat <&8 > "$scratch/held-installed"; cmp "$scratch/installed-prior" "$scratch/held-installed"; exec 8<&-
@@ -169,7 +185,7 @@ prior_inode=$(stat -f %i "$installed")
 # Failed recovery moves preserve both bundles and name the failed operation.
 for failure in REJECT RESTORE; do
  if [ -e "$TRIPWIRE_TEST_ACTIVATED" ]; then rm -- "${TRIPWIRE_TEST_ACTIVATED:?}"; fi
- if env "SYNTHETIC_FAIL_${failure}_MOVE=1" SYNTHETIC_FAIL_POST_ACTIVATION=1 tools/install.sh "$app" > "$scratch/rename-fail.log" 2>&1; then echo 'FAIL: failed recovery move accepted'; exit 1; fi
+ if env "SYNTHETIC_FAIL_${failure}_MOVE=1" SYNTHETIC_FAIL_POST_ACTIVATION=1 "$scratch/bin/activate" "$app" > "$scratch/rename-fail.log" 2>&1; then echo 'FAIL: failed recovery move accepted'; exit 1; fi
  stage=$(find "$TRIPWIRE_APPS_DIR" -maxdepth 1 -name '.tripwire-stage-*' -type d -print)
  [ -n "$stage" ]
  [ "$(stat -f %i "$stage/displaced-app")" = "$prior_inode" ]
@@ -191,7 +207,7 @@ prior_inode=$(stat -f %i "$installed")
 : > "$scratch/remove-attempts"
 export REMOVE_ATTEMPTS="$scratch/remove-attempts"
 if ( rm() { printf 'attempt\n' >> "$REMOVE_ATTEMPTS"; return 91; }; export -f rm
-     SYNTHETIC_FAIL_POST_ACTIVATION=1 tools/install.sh "$app" > "$scratch/remove-fail.log" 2>&1
+     SYNTHETIC_FAIL_POST_ACTIVATION=1 "$scratch/bin/activate" "$app" > "$scratch/remove-fail.log" 2>&1
 ); then echo 'FAIL: target cleanup failure accepted'; exit 1; fi
 [ "$(wc -l < "$REMOVE_ATTEMPTS" | tr -d ' ')" = 1 ]
 rg -q 'Cannot remove stage:' "$scratch/remove-fail.log"
@@ -202,7 +218,7 @@ stage=$(find "$TRIPWIRE_APPS_DIR" -maxdepth 1 -name '.tripwire-stage-*' -type d 
 rm -r -- "${stage:?}"
 : > "$scratch/remove-attempts"
 if ( rm() { printf 'attempt\n' >> "$REMOVE_ATTEMPTS"; return 91; }; export -f rm
-     tools/install.sh "$app" > "$scratch/stage-fail.log" 2>&1
+     "$scratch/bin/activate" "$app" > "$scratch/stage-fail.log" 2>&1
 ); then echo 'FAIL: stage cleanup failure accepted'; exit 1; fi
 [ "$(wc -l < "$REMOVE_ATTEMPTS" | tr -d ' ')" = 1 ]
 rg -q 'Cannot remove stage:' "$scratch/stage-fail.log"

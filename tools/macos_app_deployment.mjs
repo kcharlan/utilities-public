@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {regular, inspectAncestors, externalDirectory, sha, exists, atomicFile, parseIndexSnapshot,
-  parseStagedListing, normalizeEntries, hashInventory, cleanupDirectories, finishCleanup, pruneBackups, requireMain} from './deployment_files.mjs';
+  parseStagedListing, normalizeEntries, hashInventory, cleanupDirectories, finishCleanup, pruneBackups, verifyDeployment} from './deployment_files.mjs';
 import {appTreeHash,makeRelease,replaceAppFromBackup} from './deploy_brew_version.mjs';
 import {runTransaction} from './transaction.mjs';
 
@@ -90,7 +90,8 @@ function installed(apps) {
   return exists(current)?current:null;
 }
 function installer(repo,source,apps,saved,identity,restore=false) {
-  execFileSync('bash',[path.join(repo,project,'tools/install.sh'),source],{env:{...process.env,[envPrefix+'_APPS_DIR']:apps,[envPrefix+'_TRANSACTION_BACKUP']:saved,SIGN_IDENTITY:identity,[envPrefix+'_EXPECTED_PLIST']:restore?path.join(source,'Contents/Info.plist'):''},stdio:'pipe',timeout:900000});
+  // The helper only runs as part of this transaction, never as a bundle-install CLI.
+  execFileSync('bash',['-c','source "$1" "$2"','activate',path.join(repo,project,'tools/install.sh'),source],{env:{...process.env,[envPrefix+'_APPS_DIR']:apps,[envPrefix+'_TRANSACTION_BACKUP']:saved,SIGN_IDENTITY:identity,[envPrefix+'_EXPECTED_PLIST']:restore?path.join(source,'Contents/Info.plist'):''},stdio:'pipe',timeout:900000});
 }
 function restore(repo,value,apps,receipt,saved,identity) {
   const current=installed(apps);
@@ -124,7 +125,7 @@ async function main(argv=process.argv.slice(2)) {
     else console.log('Dry run: validated tracked app build inputs; no files changed');
     return;
   }
-  let inputs,expectation,identity,previous,saved,scratch;
+  let inputs,expectation,identity,previous,saved,scratch,recheck;
   const resolveIdentity=bytes=>{
     const value=execFileSync('bash',['-s','--',process.env.SIGN_IDENTITY??'CodexBar Local'],{input:bytes,encoding:'utf8',stdio:'pipe',timeout:10000}).trim();
     if(!/^[A-F0-9]{40}$/.test(value)) throw Error('Invalid signing identity resolver result');
@@ -142,12 +143,16 @@ async function main(argv=process.argv.slice(2)) {
       catch(error) {try {restore(repo,readBackup(saved),apps,receipt,saved,identity);} catch(restoration) {throw new AggregateError([error,restoration],error.message+'; restoration failed: '+restoration.message);} throw error;}
       return saved;
     }:null,
-    admit:()=>{requireMain(repo);inputs=sourceInventory(repo);expectation=expected(inputs);identity=resolveIdentity(inputs.entries.find(e=>e.name===project+'/tools/resolve_signing_identity.sh').bytes);previous=installed(apps);if(previous)validate(previous,null,identity);if(exists(receipt))regular(receipt);},
+    admit:()=>{
+      inputs=sourceInventory(repo);
+      recheck=verifyDeployment(repo,[project,...buildHelpers],
+        ['tools/'+scriptName,'tools/macos_app_deployment.mjs','tools/deploy_brew_version.mjs','tools/transaction.mjs'], {include:buildInput, snapshot:inputs.entries});
+      expectation=expected(inputs);identity=resolveIdentity(inputs.entries.find(e=>e.name===project+'/tools/resolve_signing_identity.sh').bytes);previous=installed(apps);if(previous)validate(previous,null,identity);if(exists(receipt))regular(receipt);},
     isCurrent:()=>{if(!rebuild)try {const r=verify(inputs,expectation,app,receipt);if(r.signingIdentity===identity){validate(app,expectation,identity);console.log(label+' already current; nothing changed');return true;}}catch{} return false;},
     build:registerCleanup=>{scratch=fs.mkdtempSync(path.join(os.tmpdir(),buildPrefix));registerCleanup(()=>finishCleanup(null,cleanupDirectories([scratch]),'Deployment cleanup failed',saved));
       for(const entry of inputs.entries) {const file=path.join(scratch,entry.name);fs.mkdirSync(path.dirname(file),{recursive:true});fs.writeFileSync(file,entry.bytes,{mode:entry.permissions});fs.chmodSync(file,entry.permissions);}
       makeRelease(scratch,project,{SIGN_IDENTITY:identity});const built=path.join(scratch,project,'build/release',appName);validate(built,expectation,identity);if(sourceInventory(repo).sourceHash!==inputs.sourceHash)throw Error('App inputs changed during build');return {value:built};},
-    install:(built,registerRecovery)=>{fs.mkdirSync(scripts,{recursive:true,mode:0o755});fs.mkdirSync(apps,{recursive:true,mode:0o755});saved=backup(previous,receipt,repo);console.log('Recovery backup: '+saved);registerRecovery(()=>restore(repo,readBackup(saved),apps,receipt,saved,identity));
+    install:(built,registerRecovery)=>{recheck();fs.mkdirSync(scripts,{recursive:true,mode:0o755});fs.mkdirSync(apps,{recursive:true,mode:0o755});saved=backup(previous,receipt,repo);console.log('Recovery backup: '+saved);registerRecovery(()=>restore(repo,readBackup(saved),apps,receipt,saved,identity));
       const hash=appTreeHash(built);installer(scratch,built,apps,saved,identity);validate(app,expectation,identity);atomicFile(receipt,Buffer.from(JSON.stringify({schema:1,sourceHash:inputs.sourceHash,version:expectation.CFBundleShortVersionString,appTreeHash:hash,signingIdentity:identity})+'\n'),0o600,receiptPrefix);return saved;},
     verify:()=>verify(inputs,expectation,app,receipt)
   });

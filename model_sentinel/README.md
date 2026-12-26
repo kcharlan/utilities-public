@@ -53,6 +53,11 @@ Why not `./model_sentinel`?
 
 ## Standalone Install
 
+Install from local `main` at the live `origin/main` tip with Node.js on PATH.
+The installer checks the build scripts, templates and all packaged files,
+including anything added by a wildcard copy. The read-only `--check` does
+not contact the remote.
+
 If you want a single command in `~/Library/Scripts/` without keeping the repo checkout present at runtime:
 
 ```bash

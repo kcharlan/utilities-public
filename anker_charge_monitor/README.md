@@ -1,6 +1,6 @@
 # Anker Charge Monitor
 
-Anker Charge Monitor 0.10.1 is a native macOS menu bar app for the Anker Prime
+Anker Charge Monitor 0.10.2 is a native macOS menu bar app for the Anker Prime
 250W six-port charger (A2345). It displays charger-reported power, voltage and
 current in physical C1–C4, A1–A2 order. Reported watts are authoritative; the app
 does not substitute voltage × current. Inactive readings remain visible.
@@ -371,7 +371,7 @@ establish Developer ID, notarization, Gatekeeper trust or entitlement grants.
 [repository deployment guide](../docs/local_deployment_sync.md) for the maintained
 installation workflow. After validation and merge to main, `make install` (or
 `make deploy`) calls the root deployment CLI, which builds only the admitted
-Git-index inputs in private scratch and installs at
+inputs verified against live `origin/main` in private scratch and installs at
 `/Applications/Anker Charge Monitor.app`. It never falls back to `~/Applications`.
 Use `SIGN_IDENTITY='Your Exact Identity' make install` to override signing.
 From the repository root:

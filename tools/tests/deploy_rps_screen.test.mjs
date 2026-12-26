@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, pushFixture} from './pushed-fixture.mjs';
 import assert from 'node:assert/strict';
 import {execFileSync, spawnSync} from 'node:child_process';
 import fs from 'node:fs';
@@ -34,7 +35,7 @@ function fixture(t) {
   const backups = path.join(root, 'backups');
   fs.mkdirSync(repo);
   const git = (...args) => execFileSync('git', ['-C', repo, '-c', 'maintenance.auto=false', ...args]);
-  git('init', '-qb', 'main');
+  prepareOrigin(repo);
   for (const [name, bytes] of Object.entries(runtime)) write(source, name, bytes);
   write(source, 'README.md', 'synthetic docs');
   write(source, 'tests/local.test.mjs', 'synthetic test');
@@ -42,9 +43,10 @@ function fixture(t) {
   git('add', 'web_games');
   git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid',
     '-c', 'commit.gpgsign=false', 'commit', '-qm', 'Add synthetic runtime');
+  pushFixture(repo);
   write(source, 'skins/classic/untracked.png', 'synthetic untracked asset');
   function command(nodeArgs, args) {
-    const result = spawnSync(process.execPath, [...nodeArgs, installer, '--repo', repo, '--webroot',
+    const result = spawnSync(process.execPath, [...nodeArgs, path.join(repo, 'tools', path.basename(installer)), '--repo', repo, '--webroot',
       webroot, '--backups', backups, ...args], {encoding: 'utf8', env: {...process.env,
       GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'maintenance.auto', GIT_CONFIG_VALUE_0: 'false'}});
     if (result.error) throw result.error;
@@ -159,4 +161,9 @@ test('continues restoring later files after one recovery write fails', t => {
   assert.equal(fs.readFileSync(path.join(f.target, 'index.html'), 'utf8'), 'synthetic old page');
   assert.equal(fs.readFileSync(path.join(f.target, 'style.css'), 'utf8'), 'synthetic old styles');
   assert.equal(fs.existsSync(path.join(f.target, 'skins.js')), false);
+});
+
+test('rps_screen permits offline preview but refuses offline publication', t => {
+  const f = fixture(t);
+  assertOfflineRefusal({repo:f.repo, home:f.root, run:f.cli});
 });

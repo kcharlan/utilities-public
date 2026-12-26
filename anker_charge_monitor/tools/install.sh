@@ -4,7 +4,7 @@ set -euo pipefail
 # transaction backup and publishes the provenance receipt after this returns.
 # Rename whole bundles; never truncate a running executable or quit/relaunch it.
 source_app=${1:?Usage: tools/install.sh BUNDLE}
-expected_plist=${PRIME_MONITOR_EXPECTED_PLIST:-"$(cd "$(dirname "$0")/.." && pwd)/Resources/Info.plist"}
+expected_plist=${PRIME_MONITOR_EXPECTED_PLIST:-"$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/Resources/Info.plist"}
 apps=${PRIME_MONITOR_APPS_DIR:-/Applications}
 target="$apps/Anker Charge Monitor.app"
 validate() {
@@ -25,23 +25,20 @@ validate_release() {
     [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$1/Contents/Info.plist")" = "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$expected_plist")" ] || return
     [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$1/Contents/Info.plist")" = "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$expected_plist")" ]
 }
-# Direct invocation retains the same mandatory signing preflight as make install.
-identity=$("$(dirname "$0")/resolve_signing_identity.sh" "${SIGN_IDENTITY-CodexBar Local}")
+# Keep signing checks independent of the parent transaction.
+identity=$("$(dirname "${BASH_SOURCE[0]}")/resolve_signing_identity.sh" "${SIGN_IDENTITY-CodexBar Local}")
 validate_release "$source_app"
+# Only the root deployer builds from admitted inputs and writes a receipt.
+backup=${PRIME_MONITOR_TRANSACTION_BACKUP:-}
+if [ "$0" = "${BASH_SOURCE[0]}" ] || [ -z "$backup" ] || [ ! -d "$backup" ] || [ -L "$backup" ] || [ ! -f "$backup/state.json" ]; then
+    echo 'Use node tools/deploy_anker_charge_monitor.mjs from the repository root' >&2
+    exit 1
+fi
 mkdir -p "$apps"
 [ ! -L "$apps" ] && [ ! -L "$target" ] || { echo 'Refusing linked installation paths' >&2; exit 1; }
 previous="$target"
 # Validate ownership/signature before displacement; an older release may upgrade.
 if [ -e "$previous" ]; then validate "$previous"; fi
-backup_root=${PRIME_MONITOR_BACKUP_DIR:-"$HOME/.utilities-deploy-backups/anker-charge-monitor"}
-if [ -n "${PRIME_MONITOR_TRANSACTION_BACKUP:-}" ]; then
-    backup=$PRIME_MONITOR_TRANSACTION_BACKUP
-    [ -d "$backup" ] && [ ! -L "$backup" ] || exit 1
-else
-    mkdir -p "$backup_root"; chmod 700 "$backup_root"
-    backup=$(mktemp -d "$backup_root/copy.XXXXXX")
-    chmod 700 "$backup"
-fi
 stage=$(mktemp -d "$apps/.prime-monitor-stage-XXXXXX")
 chmod 700 "$stage"
 preserve_stage=0
@@ -59,10 +56,6 @@ diff -rq "$source_app" "$stage/Anker Charge Monitor.app" >/dev/null
 validate_release "$stage/Anker Charge Monitor.app"
 had_previous=0
 if [ -e "$previous" ]; then
-    if [ -z "${PRIME_MONITOR_TRANSACTION_BACKUP:-}" ]; then
-        cp -Rp "$previous" "$backup/$(basename "$previous")"
-        diff -rq "$previous" "$backup/$(basename "$previous")" >/dev/null
-    fi
     had_previous=1
 fi
 printf 'Recovery backup: %s\n' "$backup"

@@ -1,3 +1,4 @@
+import {assertOfflineRefusal, prepareOrigin, publishFixture} from './pushed-fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,16 +34,16 @@ function fixture(t, root = 'colophon') {
   const git = (...args) => execFileSync('git', ['-C', repo, ...args], {stdio: 'pipe', env:{...process.env, ...gitEnv}});
   function release(label, failInstalled = false) {
     write('src/main.c', `#include <stdio.h>\n#include <string.h>\nint main(int argc, char **argv) { if (${failInstalled ? 1 : 0} && strstr(argv[0], "/Scripts/")) return 1; if (argc == 2 && !strcmp(argv[1], "--version")) { puts("${currentVersion}"); return 0; } if (argc == 2 && !strcmp(argv[1], "--help")) { puts("synthetic ${label}"); return 0; } return 2; }\n`);
-    git('add', '.');
+    git('add', '.'); publishFixture(repo);
   }
   write('Makefile', 'all: colophon\ncolophon: src/main.c\n\tclang -o colophon src/main.c\n');
   for (const name of ['assets/MANIFEST', 'tools/embed.pl', 'vendor/yyjson/yyjson.c', 'vendor/yyjson/yyjson.h', 'vendor/zstd/zstd.h', 'vendor/zstd/decompress/zstd_decompress.c']) write(name, 'synthetic unused build input\n');
-  git('init', '-q', '-b', 'main'); git('config', 'user.name', 'Synthetic Tester'); git('config', 'user.email', 'tester@example.invalid');
-  release('first'); git('commit', '-qm', 'synthetic baseline');
+  prepareOrigin(repo); git('config', 'user.name', 'Synthetic Tester'); git('config', 'user.email', 'tester@example.invalid');
+  release('first');
   const runWith = (installer, ...args) => spawnSync(process.execPath, [fs.realpathSync(installer), '--repo', repo, '--scripts-dir', scripts, ...args], {
     encoding: 'utf8', env: {...process.env, ...gitEnv, HOME: home, TMPDIR: base, CPPFLAGS: '', CFLAGS: '', LDFLAGS: ''}
   });
-  const run = (...args) => runWith(script, ...args);
+  const run = (...args) => runWith(path.join(repo,'tools',path.basename(script)), ...args);
   return {base, repo, home, project, scripts, git, release, run, runWith, target: path.join(scripts, 'colophon'),
     receipt: path.join(scripts, '.colophon-native.json')};
 }
@@ -60,7 +61,7 @@ function snapshot(directory) {
 // Reproduce the pre-cutover source-path contract using the same lifecycle code.
 // Private receipt/backup names already have their historical spelling.
 function preCutoverInstaller(f) {
-  const tools = path.join(f.base, 'synthetic old tools'); fs.mkdirSync(tools);
+  const tools = path.join(f.repo, 'tools');
   const old = fs.readFileSync(script, 'utf8')
     .replaceAll('colophon/', 'colophon-native/')
     .replaceAll('colophon\\/', 'colophon-native\\/')
@@ -70,6 +71,7 @@ function preCutoverInstaller(f) {
   fs.writeFileSync(installer, old);
   fs.copyFileSync(fileURLToPath(new URL('../deployment_files.mjs', import.meta.url)), path.join(tools, 'deployment_files.mjs'));
   fs.copyFileSync(fileURLToPath(new URL('../transaction.mjs', import.meta.url)), path.join(tools, 'transaction.mjs'));
+  f.git('add','tools'); publishFixture(f.repo);
   return installer;
 }
 test('dry-run leaves source, destination and backup state untouched', t => {
@@ -162,7 +164,7 @@ test('pre-cutover receipt drifts after relocation; redeploy and rollback preserv
   const installed = f.runWith(old); succeeds(installed); assert.match(installed.stdout, /Native Colophon deployed/); succeeds(f.runWith(old, '--audit'));
   const launcherBackup = installed.stdout.trim().split('rollback backup: ')[1];
   const oldBinary = fs.readFileSync(f.target), oldReceipt = fs.readFileSync(f.receipt);
-  f.git('mv', 'colophon-native', 'colophon');
+  f.git('mv', 'colophon-native', 'colophon'); publishFixture(f.repo);
   const drift = f.run('--audit'); assert.equal(drift.status, 1); assert.match(drift.stderr, /Native build source drift/);
   const redeploy = f.run(); succeeds(redeploy); succeeds(f.run('--audit'));
   assert.notDeepEqual(fs.readFileSync(f.receipt), oldReceipt);
@@ -170,11 +172,11 @@ test('pre-cutover receipt drifts after relocation; redeploy and rollback preserv
   const canonicalMain = path.join(f.repo, 'colophon/src/main.c');
   const goodSource = fs.readFileSync(canonicalMain, 'utf8');
   const activeBinary = fs.readFileSync(f.target), activeReceipt = fs.readFileSync(f.receipt);
-  fs.writeFileSync(canonicalMain, goodSource.replace('if (0 &&', 'if (1 &&')); f.git('add', 'colophon/src/main.c');
+  fs.writeFileSync(canonicalMain, goodSource.replace('if (0 &&', 'if (1 &&')); f.git('add', 'colophon/src/main.c'); publishFixture(f.repo);
   const failed = f.run(); assert.equal(failed.status, 1); assert.match(failed.stderr, /version|activation/);
   assert.deepEqual(fs.readFileSync(f.target), activeBinary); assert.deepEqual(fs.readFileSync(f.receipt), activeReceipt);
   assert.equal(fs.statSync(f.target).mode & 0o7777, 0o755); assert.equal(fs.statSync(f.receipt).mode & 0o7777, 0o600);
-  fs.writeFileSync(canonicalMain, goodSource); f.git('add', 'colophon/src/main.c'); succeeds(f.run('--audit'));
+  fs.writeFileSync(canonicalMain, goodSource); f.git('add', 'colophon/src/main.c'); publishFixture(f.repo); succeeds(f.run('--audit'));
   succeeds(f.run('--rollback', oldReleaseBackup));
   assert.deepEqual(fs.readFileSync(f.target), oldBinary); assert.deepEqual(fs.readFileSync(f.receipt), oldReceipt);
   assert.equal(fs.statSync(f.target).mode & 0o7777, 0o755);
@@ -231,10 +233,14 @@ test('failed rollback restores the displaced release and reports its recovery ba
 test('SIGTERM during build removes scratch and leaves the installation untouched',async t=>{
  const f=fixture(t), bin=path.join(f.base,'bin'), marker=path.join(f.base,'ready'); fs.mkdirSync(bin);
  fs.writeFileSync(path.join(bin,'make'),'#!/bin/sh\nprintf ready > "$SYNTHETIC_BUILD_READY"\nsleep 1\nexec /usr/bin/make "$@"\n',{mode:0o755});
- const child=spawn(process.execPath,[script,'--repo',f.repo,'--scripts-dir',f.scripts],{env:{...process.env,HOME:f.home,TMPDIR:f.base,PATH:bin+':'+process.env.PATH,SYNTHETIC_BUILD_READY:marker},stdio:['ignore','pipe','pipe']});
+ const child=spawn(process.execPath,[fs.realpathSync(path.join(f.repo,'tools',path.basename(script))),'--repo',f.repo,'--scripts-dir',f.scripts],{env:{...process.env,HOME:f.home,TMPDIR:f.base,PATH:bin+':'+process.env.PATH,SYNTHETIC_BUILD_READY:marker},stdio:['ignore','pipe','pipe']});
  const exited=new Promise(resolve=>child.once('exit',(...args)=>resolve(args)));
  for(let i=0;i<100&&!fs.existsSync(marker);i++)await new Promise(resolve=>setTimeout(resolve,20));
  assert.ok(fs.existsSync(marker),'build did not start');child.kill('SIGTERM');
  const [code,signal]=await exited;assert.ok(code!==0||signal);assert.equal(fs.existsSync(f.target),false);
  assert.equal(fs.readdirSync(f.base).some(n=>n.startsWith('colophon-native-build-')),false);
+});
+
+test('colophon permits offline preview but refuses offline publication', t => {
+  assertOfflineRefusal(fixture(t));
 });

@@ -3,10 +3,10 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { safeRoot, verifySelected } from './data_contract.mjs';
-import { pruneBackups } from '../../../tools/deployment_files.mjs';
+import { RECIPE_FILES, safeRoot, verifySelected } from './data_contract.mjs';
+import { verifyDeployment, pruneBackups } from '../../../tools/deployment_files.mjs';
 import {
-  DEFAULT_SOURCE, REPO_ROOT, defaultDataHome, readRuntime, validateFlat, copyRuntime,
+  SOURCE_INPUTS, DEFAULT_SOURCE, REPO_ROOT, defaultDataHome, readRuntime, validateFlat, copyRuntime,
 } from './build_static.mjs';
 
 async function canonicalPath(target) {
@@ -81,6 +81,12 @@ export async function deployStatic(options = {}) {
     backupAction: hadPrevious ? 'move previous app into private backup' : 'no previous app',
   };
   if (options.dryRun) return summary;
+  if (await fs.realpath(sourceRoot) !== DEFAULT_SOURCE) throw Error('Deploy from the installer checkout');
+  const files = [...SOURCE_INPUTS, ...RECIPE_FILES, 'tools/build_static.mjs', 'tools/deploy_static.mjs'];
+  const prefix = 'Calculation tools/backtest/';
+  verifyDeployment(REPO_ROOT, [], files.map(name => prefix + name), {
+    snapshot: SOURCE_INPUTS.map(name => ({ name: prefix + name, bytes: expected.get(name) })),
+  });
 
   const hooks = options.hooks || {};
   const rename = hooks.rename || fs.rename;

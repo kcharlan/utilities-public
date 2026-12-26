@@ -2080,6 +2080,9 @@ test_copy_manifest_and_lifecycle() {
   print 'synthetic updated source' >> "$FIXTURE_REPO/div_conv/div_conv"
   git -C "$FIXTURE_REPO" add .
   git -C "$FIXTURE_REPO" commit -qm 'synthetic update'
+  git init -q --bare -b main "$FIXTURE_ROOT/origin.git"
+  git -C "$FIXTURE_REPO" remote add origin "$FIXTURE_ROOT/origin.git"
+  git -C "$FIXTURE_REPO" push -q origin main
   run_audit
   assert_status 1 "$AUDIT_STATUS" 'source update is drift'
   HOME="$FIXTURE_HOME" "$FIXTURE_NODE" "$FIXTURE_REPO/tools/deploy_copies.mjs" --repo "$FIXTURE_REPO" --scripts-dir "$FIXTURE_SCRIPTS" --local-root "$FIXTURE_LOCAL" --only div_conv > "$FIXTURE_ROOT/deploy.stdout" 2> "$FIXTURE_ROOT/deploy.stderr" || {
