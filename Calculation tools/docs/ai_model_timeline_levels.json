@@ -1,5 +1,5 @@
 {
- "checked": "2026-12-26",
+ "checked": "2026-12-29",
  "roster": [
   "OpenAI",
   "Anthropic",
@@ -47,6 +47,316 @@
   "other": "Other specialist"
  },
  "entries": [
+  {
+   "model": "LLaDA3.0-Live (open weights)",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-29",
+   "level": 3,
+   "field": "audio",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "LLaDA3.0-Live",
+    "date": "2026-12-28"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "LLaDA3.0-Live",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-28",
+   "level": 2,
+   "field": "audio",
+   "reason": "Roster lab, lead voice model"
+  },
+  {
+   "model": "Kimi K3.2 Flash (API access)",
+   "lab": "Moonshot",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "general",
+   "reason": "Later stage: public API",
+   "of": {
+    "model": "Kimi K3.2 Flash",
+    "date": "2026-12-21"
+   },
+   "kind": "stage",
+   "label": "public API"
+  },
+  {
+   "model": "MAGI-2 (open weights)",
+   "lab": "Sand.ai",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "video",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "MAGI-2",
+    "date": "2026-11-24"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "MAGI-2-TurboVAED",
+   "lab": "Sand.ai",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "video",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Stem Fission",
+   "lab": "Meta",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "audio",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "MOBIUS-1 Flash",
+   "lab": "Semantic Router Labs",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "other",
+   "reason": "Variant: smaller 9B model with repeated layers",
+   "of": {
+    "model": "MOBIUS-1",
+    "date": "2026-12-24"
+   },
+   "kind": "variant",
+   "label": "smaller 9B model with repeated layers"
+  },
+  {
+   "model": "Duo 1.2 Distill",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "world",
+   "reason": "Variant: four-step distilled model",
+   "of": {
+    "model": "Duo 1.2 Causal Base",
+    "date": "2026-11-13"
+   },
+   "kind": "variant",
+   "label": "four-step distilled model"
+  },
+  {
+   "model": "DT-OCR-1.0 (open weights)",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "other",
+   "reason": "Later stage: open weights",
+   "of": {
+    "model": "DT-OCR-1.0",
+    "date": "2026-12-21"
+   },
+   "kind": "stage",
+   "label": "open weights"
+  },
+  {
+   "model": "LayoutLMv3-Japanese",
+   "lab": "LLM-jp",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "other",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Peel Listen 1",
+   "lab": "Banana Peel Labs",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Pebble 1.5",
+   "lab": "basically AI",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Qwen4-35B-A3B-Cyber",
+   "lab": "InfronAI",
+   "date": "2026-12-28",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Mureka V9.6",
+   "lab": "Mureka",
+   "date": "2026-12-28",
+   "level": 2,
+   "field": "audio",
+   "reason": "Independent evidence",
+   "evidence": "Mureka V9.6 ranked third on the Artificial Analysis instrumental music leaderboard on December 29."
+  },
+  {
+   "model": "Uni-Merge Qwen4 35B-A3B",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "general",
+   "reason": "Specialist model outside the main line; no evidence test passed"
+  },
+  {
+   "model": "DM1-Flash",
+   "lab": "Dexmal",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "world",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "DM1-Flash-LocoManiLab",
+   "lab": "Dexmal",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "world",
+   "reason": "Variant: simulation checkpoints",
+   "of": {
+    "model": "DM1-Flash",
+    "date": "2026-12-27"
+   },
+   "kind": "variant",
+   "label": "simulation checkpoints"
+  },
+  {
+   "model": "sci-llm-jp-4-8b-thinking",
+   "lab": "LLM-jp",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "science",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Drama-3-Japanese v2",
+   "lab": "Aratako",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "audio",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Pascal Mini Base",
+   "lab": "Aspas Labs",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "H3-Vanish-Anything",
+   "lab": "subash",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "video",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Kestrel 1.6",
+   "lab": "Emergent Knowledge",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "general",
+   "reason": "Snapshot: revision 1.6",
+   "of": {
+    "model": "Kestrel 1.5",
+    "date": "2026-12-26"
+   },
+   "kind": "snapshot",
+   "label": "revision 1.6"
+  },
+  {
+   "model": "CiLLM-XS v2.1 50M",
+   "lab": "ciborro",
+   "date": "2026-12-27",
+   "level": 3,
+   "field": "general",
+   "reason": "Snapshot: revision 2.1",
+   "of": {
+    "model": "CiLLM-XS v2 50M",
+    "date": "2026-12-25"
+   },
+   "kind": "snapshot",
+   "label": "revision 2.1"
+  },
+  {
+   "model": "Kestrel 1.5",
+   "lab": "Emergent Knowledge",
+   "date": "2026-12-26",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "Inkling-2-Mini-Thinkingless",
+   "lab": "Ash-Eriga",
+   "date": "2026-12-26",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "CiLLM-XS v2 50M",
+   "lab": "ciborro",
+   "date": "2026-12-25",
+   "level": 3,
+   "field": "general",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "PixRenderer",
+   "lab": "Enderfga",
+   "date": "2026-12-25",
+   "level": 3,
+   "field": "video",
+   "reason": "Lab outside the roster; no evidence test passed"
+  },
+  {
+   "model": "DT-OCR-1.0",
+   "lab": "Ant Group (inclusionAI)",
+   "date": "2026-12-21",
+   "level": 3,
+   "field": "other",
+   "reason": "Support-class model"
+  },
+  {
+   "model": "Fairforth 393M Base / Instruct",
+   "lab": "Fairforth",
+   "date": "2026-12-20",
+   "level": 2,
+   "field": "general",
+   "reason": "Independent evidence",
+   "evidence": "Fairforth 393M Instruct ranked first and Base third on the Open SLM Intelligence Index on December 29."
+  },
+  {
+   "model": "Seedance 2.6",
+   "lab": "ByteDance",
+   "date": "2026-12-18",
+   "level": 2,
+   "field": "video",
+   "reason": "Roster lab, lead video model"
+  },
+  {
+   "model": "Seedance 2.6 Flash",
+   "lab": "ByteDance",
+   "date": "2026-12-18",
+   "level": 3,
+   "field": "video",
+   "reason": "Variant: faster variant",
+   "of": {
+    "model": "Seedance 2.6",
+    "date": "2026-12-18"
+   },
+   "kind": "variant",
+   "label": "faster variant"
+  },
   {
    "model": "ETA-RL-27B",
    "lab": "OpenMOSS",
@@ -9049,6 +9359,58 @@
   "Semantic Router Labs": {
    "about": "Research community that builds models for routing requests and making structured decisions.",
    "source": "https://huggingface.co/vllm-sr"
+  },
+  "Banana Peel Labs": {
+   "about": "Independent publisher of compact speech recognition models for local use.",
+   "source": "https://huggingface.co/BananaPeelLabs/peel-listen-1"
+  },
+  "basically AI": {
+   "about": "An independent project building small language and vision models.",
+   "source": "https://huggingface.co/basically-ai/Pebble-1.5"
+  },
+  "InfronAI": {
+   "about": "Publisher of specialized language model adapters and evaluation tools.",
+   "source": "https://huggingface.co/InfronAI/Qwen4-35B-A3B-Cyber"
+  },
+  "Dexmal": {
+   "about": "Robotics developer building models for planning and dexterous manipulation.",
+   "source": "https://huggingface.co/Dexmal/DM1-Flash"
+  },
+  "Aratako": {
+   "about": "Independent developer who adapts speech models for Japanese.",
+   "source": "https://huggingface.co/Aratako/Drama-3-Japanese-v2"
+  },
+  "Aspas Labs": {
+   "about": "A Brazilian project training bilingual language models.",
+   "source": "https://huggingface.co/aspaslabs/pascal-mini-base"
+  },
+  "subash": {
+   "about": "Independent creator of video editing adapters.",
+   "source": "https://huggingface.co/subash/H3-Vanish-Anything"
+  },
+  "Emergent Knowledge": {
+   "about": "Research group developing small language models with recurrent attention.",
+   "source": "https://huggingface.co/Emergent-Knowledge/kestrel-1.5"
+  },
+  "ciborro": {
+   "about": "Independent developer of compact language models in the CiLLM series.",
+   "source": "https://huggingface.co/ciborro/CiLLM-XS-v2-50M"
+  },
+  "Ash-Eriga": {
+   "about": "Independent developer of adaptations that shorten model reasoning traces.",
+   "source": "https://huggingface.co/Ash-Eriga/Inkling-2-Mini-Thinkingless"
+  },
+  "Enderfga": {
+   "about": "Independent publisher of research models for video synthesis.",
+   "source": "https://huggingface.co/Enderfga/PixRenderer"
+  },
+  "Fairforth": {
+   "about": "An independent project training small English language models.",
+   "source": "https://huggingface.co/maxkornstein/Fairforth-393M-Instruct"
+  },
+  "Mureka": {
+   "about": "AI music platform that develops models for singing and instrumental music.",
+   "source": "https://www.mureka.ai/whats-new_en.html"
   }
  },
  "reasonText": {
