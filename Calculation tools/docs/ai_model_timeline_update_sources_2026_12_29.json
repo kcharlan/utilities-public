@@ -1,0 +1,652 @@
+{
+  "checked": "2026-12-29",
+  "latestRelease": "2026-12-29",
+  "baselineManifest": "ai_model_timeline_update_sources_2026_12_26.json",
+  "preservedHistoricalRows": 950,
+  "corrections": [],
+  "additions": [
+    {
+      "model": "LLaDA3.0-Live (open weights)",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-29",
+      "tier": "open-weights",
+      "note": "The published checkpoint pairs a model that interprets incoming speech with one that generates the spoken reply.",
+      "source": "https://huggingface.co/inclusionAI/LLaDA3.0-Live"
+    },
+    {
+      "model": "LLaDA3.0-Live",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-28",
+      "tier": "specialty",
+      "note": "A Chinese and English voice model that keeps listening while it speaks. Users can interrupt an answer or redirect a task already running in the background.",
+      "source": "https://www.inclusion-ai.org/LLaDA-Research/blog/llada3-live/"
+    },
+    {
+      "model": "Kimi K3.2 Flash (API access)",
+      "lab": "Moonshot",
+      "date": "2026-12-28",
+      "tier": "specialty",
+      "note": "Moonshot opened its API for Kimi K3.2 Flash. Developers can send images and video alongside text in a million-token context.",
+      "source": "https://platform.kimi.com/docs/changelog"
+    },
+    {
+      "model": "MAGI-2 (open weights)",
+      "lab": "Sand.ai",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "Sand.ai released the full video model with inference code. It generates sound and video together from text, an opening frame or reference clips.",
+      "source": "https://huggingface.co/sand-ai/MAGI-2"
+    },
+    {
+      "model": "MAGI-2-TurboVAED",
+      "lab": "Sand.ai",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "A separate decoder that turns compressed video representations into frames. MAGI-2 uses it in place of the original Wan 2.2 decoder.",
+      "source": "https://huggingface.co/sand-ai/MAGI-2-TurboVAED"
+    },
+    {
+      "model": "Stem Fission",
+      "lab": "Meta",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "Three checkpoints for splitting a recording into separate tracks for vocals, drums, bass and other instruments.",
+      "source": "https://huggingface.co/facebook/stem-fission"
+    },
+    {
+      "model": "MOBIUS-1 Flash",
+      "lab": "Semantic Router Labs",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "A 9B decision model that runs its middle twelve layers twice before returning a choice and confidence score.",
+      "source": "https://huggingface.co/vllm-sr/mobius-1-flash"
+    },
+    {
+      "model": "Duo 1.2 Distill",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "Four-step distilled video generation component for real-time conversations. It uses the speech models and codecs from the causal base bundle.",
+      "source": "https://huggingface.co/inclusionAI/Duo-1.2-distill"
+    },
+    {
+      "model": "DT-OCR-1.0 (open weights)",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "Ant Digital Technologies published the document reader’s weights for local use under Apache 2.0.",
+      "source": "https://huggingface.co/inclusionAI/DT-OCR-1.0"
+    },
+    {
+      "model": "LayoutLMv3-Japanese",
+      "lab": "LLM-jp",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "Combines text, images and page layout to interpret Japanese documents. The team pretrained it on about 20 million PDF pages.",
+      "source": "https://huggingface.co/llm-jp/layoutlmv3-japanese"
+    },
+    {
+      "model": "Peel Listen 1",
+      "lab": "Banana Peel Labs",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "English speech recognition for local processors. The smallest download is 46 MB and can run in a browser.",
+      "source": "https://huggingface.co/BananaPeelLabs/peel-listen-1"
+    },
+    {
+      "model": "Pebble 1.5",
+      "lab": "basically AI",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "A 97.5M multilingual model that uses a small image encoder to turn each picture into 49 visual tokens.",
+      "source": "https://huggingface.co/basically-ai/Pebble-1.5"
+    },
+    {
+      "model": "Qwen4-35B-A3B-Cyber",
+      "lab": "InfronAI",
+      "date": "2026-12-28",
+      "tier": "open-weights",
+      "note": "A Qwen4 adapter for defensive engineering that checks whether a requested operational change has authorization.",
+      "source": "https://huggingface.co/InfronAI/Qwen4-35B-A3B-Cyber"
+    },
+    {
+      "model": "Mureka V9.6",
+      "lab": "Mureka",
+      "date": "2026-12-28",
+      "tier": "specialty",
+      "note": "Music generation model with finer control over vocal phrasing, dynamics and the style of the accompaniment.",
+      "source": "https://www.mureka.ai/whats-new_en.html"
+    },
+    {
+      "model": "Uni-Merge Qwen4 35B-A3B",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "Combines three full checkpoints and seven adapters on a Qwen4 base for tasks including math, reasoning and image understanding.",
+      "source": "https://huggingface.co/inclusionAI/Uni-Merge-Qwen4-35B-A3B-General-10in1"
+    },
+    {
+      "model": "DM1-Flash",
+      "lab": "Dexmal",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "A 5B robot model that reads text in a scene, plans a sequence of movements and uses visual feedback to correct mistakes.",
+      "source": "https://huggingface.co/Dexmal/DM1-Flash"
+    },
+    {
+      "model": "DM1-Flash-LocoManiLab",
+      "lab": "Dexmal",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "Two checkpoints for simulated humanoid movement and object handling, trained separately on individual tasks and combinations of tasks.",
+      "source": "https://huggingface.co/Dexmal/DM1-Flash-LocoManiLab"
+    },
+    {
+      "model": "sci-llm-jp-4-8b-thinking",
+      "lab": "LLM-jp",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "An 8B reasoning model for Japanese and English academic work. Training continued on scholarly texts before instruction tuning.",
+      "source": "https://huggingface.co/llm-jp/sci-llm-jp-4-8b-thinking"
+    },
+    {
+      "model": "Drama-3-Japanese v2",
+      "lab": "Aratako",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "Japanese speech synthesis based on Fish Audio Drama 3. Inline directions control delivery, including whispers and laughter.",
+      "source": "https://huggingface.co/Aratako/Drama-3-Japanese-v2"
+    },
+    {
+      "model": "Pascal Mini Base",
+      "lab": "Aspas Labs",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "A recurrent mixture-of-experts model trained on 15 billion tokens split evenly between Brazilian Portuguese and English.",
+      "source": "https://huggingface.co/aspaslabs/pascal-mini-base"
+    },
+    {
+      "model": "H3-Vanish-Anything",
+      "lab": "subash",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "A MiniMax H3 adapter that removes a named object or effect from a video without requiring a hand-drawn mask.",
+      "source": "https://huggingface.co/subash/H3-Vanish-Anything"
+    },
+    {
+      "model": "Kestrel 1.6",
+      "lab": "Emergent Knowledge",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "Revises the 98M English checkpoint with gains on arithmetic and commonsense benchmarks.",
+      "source": "https://huggingface.co/Emergent-Knowledge/kestrel-1.6"
+    },
+    {
+      "model": "CiLLM-XS v2.1 50M",
+      "lab": "ciborro",
+      "date": "2026-12-27",
+      "tier": "open-weights",
+      "note": "Continues training the v2 checkpoint with the same single-pass architecture.",
+      "source": "https://huggingface.co/ciborro/CiLLM-XS-v2.1-50M"
+    },
+    {
+      "model": "Kestrel 1.5",
+      "lab": "Emergent Knowledge",
+      "date": "2026-12-26",
+      "tier": "open-weights",
+      "note": "A 98M English language model that reuses attention layers to perform the equivalent of 36 layers of computation.",
+      "source": "https://huggingface.co/Emergent-Knowledge/kestrel-1.5"
+    },
+    {
+      "model": "Inkling-2-Mini-Thinkingless",
+      "lab": "Ash-Eriga",
+      "date": "2026-12-26",
+      "tier": "open-weights",
+      "note": "A modified Inkling checkpoint that reduces the number of reasoning tokens generated before an answer.",
+      "source": "https://huggingface.co/Ash-Eriga/Inkling-2-Mini-Thinkingless"
+    },
+    {
+      "model": "CiLLM-XS v2 50M",
+      "lab": "ciborro",
+      "date": "2026-12-25",
+      "tier": "open-weights",
+      "note": "A small dense language model that combines attention with local context processing.",
+      "source": "https://huggingface.co/ciborro/CiLLM-XS-v2-50M"
+    },
+    {
+      "model": "PixRenderer",
+      "lab": "Enderfga",
+      "date": "2026-12-25",
+      "tier": "open-weights",
+      "note": "Renders video from depth maps, sketches or motion guides. A prompt or reference image sets the visual style.",
+      "source": "https://huggingface.co/Enderfga/PixRenderer"
+    },
+    {
+      "model": "DT-OCR-1.0",
+      "lab": "Ant Group (inclusionAI)",
+      "date": "2026-12-21",
+      "tier": "specialty",
+      "note": "A 0.8B document reader based on Qwen3.5. It converts printed pages, tables and mathematical formulas to structured text.",
+      "source": "https://github.com/ant-research/DT-OCR"
+    },
+    {
+      "model": "Fairforth 393M Base / Instruct",
+      "lab": "Fairforth",
+      "date": "2026-12-20",
+      "tier": "open-weights",
+      "note": "Two English checkpoints from one training run, one for text completion and one tuned to follow instructions.",
+      "source": "https://huggingface.co/maxkornstein/Fairforth-393M-Instruct"
+    },
+    {
+      "model": "Seedance 2.6",
+      "lab": "ByteDance",
+      "date": "2026-12-18",
+      "tier": "specialty",
+      "note": "Dreamina launched the model for creating, editing and extending video with multiple references. The update improves fast motion and control over lighting.",
+      "source": "https://www.youtube.com/watch?v=U0vDup0uXzI"
+    },
+    {
+      "model": "Seedance 2.6 Flash",
+      "lab": "ByteDance",
+      "date": "2026-12-18",
+      "tier": "specialty",
+      "note": "A faster version for comparing storyboards, testing ad concepts and generating batches of clips.",
+      "source": "https://www.youtube.com/watch?v=wbhE6ONhW6I"
+    }
+  ],
+  "levelChanges": [],
+  "rosterReview": {
+    "sources": [
+      "https://artificialanalysis.ai/leaderboards/models",
+      "https://openrouter.ai/rankings?view=month",
+      "https://artificialanalysis.ai/image/leaderboard/text-to-image",
+      "https://artificialanalysis.ai/video/leaderboard/text-to-video",
+      "https://artificialanalysis.ai/text-to-speech/leaderboard/provider-voice",
+      "https://artificialanalysis.ai/music/leaderboard/instrumental",
+      "https://openrouter.ai/rankings/image",
+      "https://openrouter.ai/rankings/video",
+      "https://openrouter.ai/rankings/speech",
+      "https://openrouter.ai/rankings/decisions",
+      "https://openrouter.ai/rankings/transcription",
+      "https://openrouter.ai/rankings/embeddings",
+      "https://research.nvidia.com/labs/srl/projects/robolab/leaderboard.html",
+      "https://artificialanalysis.ai/evaluations/artificial-analysis-decision-index",
+      "https://artificialanalysis.ai/speech-to-speech/"
+    ],
+    "result": "All current top 25 model makers and all named authors with at least 1% of OpenRouter text requests were already on the roster. The five leading models remain Claude Opus 5.6, Claude Fable 5.2, GPT-6.3 Astra, Gemini 4 Neon and Claude Sonnet 5.6. Neither Reflection AI nor Subquadratic has reached 30 days since its first qualifying check."
+  },
+  "promotionReview": {
+    "sources": [
+      "https://huggingface.co/spaces/AxiomicLabs/Open_SLM_Leaderboard",
+      "https://github.com/google/GNM",
+      "https://github.com/higurashi-ai/Haru",
+      "https://github.com/meituan-longcat/LongCat-Video",
+      "https://github.com/PaddlePaddle/PaddleOCR",
+      "https://github.com/OpenSenseNova/SenseNova-RoboRSI",
+      "https://github.com/Tencent/WeMM-Embedding"
+    ],
+    "result": "No higher level verified for a previously classified main entry. Haru already received repository credit for the 4B model. The other repositories cover broader projects. The Open SLM comparison uses the full board, without a parameter limit. Kestrel 1.6 led a size category but fell outside the overall top ten."
+  },
+  "dateEvidence": [
+    {
+      "models": [
+        "LLaDA3.0-Live"
+      ],
+      "sourceURLs": [
+        "https://www.inclusion-ai.org/LLaDA-Research/blog/llada3-live/",
+        "https://huggingface.co/inclusionAI/LLaDA3.0-Live"
+      ],
+      "result": "The December 28 announcement describes the model and links to the checkpoints. The Hugging Face publication followed on December 29."
+    },
+    {
+      "models": [
+        "LLaDA3.0-Live (open weights)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/LLaDA3.0-Live",
+        "https://huggingface.co/organizations/inclusionAI/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-29."
+    },
+    {
+      "models": [
+        "Kimi K3.2 Flash (API access)"
+      ],
+      "sourceURLs": [
+        "https://platform.kimi.com/docs/changelog",
+        "https://platform.kimi.com/docs/guide/kimi-k3-2-flash-quickstart",
+        "https://www.sina.cn/news/detail/5381218440054700.html"
+      ],
+      "result": "The December changelog announcing the endpoint was updated December 28 at 09:01 UTC. Moonshot’s verified account confirmed API access that day. The earlier OpenRouter listing was a separate gateway."
+    },
+    {
+      "models": [
+        "MAGI-2 (open weights)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/sand-ai/MAGI-2",
+        "https://huggingface.co/organizations/sand-ai/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "MAGI-2-TurboVAED"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/sand-ai/MAGI-2-TurboVAED",
+        "https://huggingface.co/organizations/sand-ai/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "Stem Fission"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/facebook/stem-fission",
+        "https://huggingface.co/organizations/facebook/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "MOBIUS-1 Flash"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/vllm-sr/mobius-1-flash",
+        "https://huggingface.co/organizations/vllm-sr/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "Duo 1.2 Distill"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/Duo-1.2-distill",
+        "https://github.com/inclusionAI/Duo",
+        "https://huggingface.co/inclusionAI/Duo-1.2-distill/commits/main"
+      ],
+      "result": "The December 28 release notice and uploaded weights establish the distilled version. The base already had weights under the same 1.2 name in November."
+    },
+    {
+      "models": [
+        "DT-OCR-1.0"
+      ],
+      "sourceURLs": [
+        "https://github.com/ant-research/DT-OCR",
+        "https://github.com/ant-research/DT-OCR/blob/main/CHANGELOG.md"
+      ],
+      "result": "The maker dates the original release with an SDK, command line and HTTP API to December 21."
+    },
+    {
+      "models": [
+        "DT-OCR-1.0 (open weights)"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/DT-OCR-1.0",
+        "https://github.com/ant-research/DT-OCR"
+      ],
+      "result": "The project news dates public weights to December 28."
+    },
+    {
+      "models": [
+        "LayoutLMv3-Japanese"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/llm-jp/layoutlmv3-japanese",
+        "https://huggingface.co/organizations/llm-jp/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "Peel Listen 1"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/BananaPeelLabs/peel-listen-1",
+        "https://huggingface.co/BananaPeelLabs/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "Pebble 1.5"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/basically-ai/Pebble-1.5",
+        "https://huggingface.co/organizations/basically-ai/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "Qwen4-35B-A3B-Cyber"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/InfronAI/Qwen4-35B-A3B-Cyber",
+        "https://huggingface.co/organizations/InfronAI/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-28."
+    },
+    {
+      "models": [
+        "Uni-Merge Qwen4 35B-A3B"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/inclusionAI/Uni-Merge-Qwen4-35B-A3B-General-10in1",
+        "https://huggingface.co/inclusionAI/Uni-Merge-Qwen4-35B-A3B-General-10in1/commits/main"
+      ],
+      "result": "The complete checkpoint and model card are dated December 27. December 28 edits expand the evaluation and download instructions."
+    },
+    {
+      "models": [
+        "DM1-Flash"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Dexmal/DM1-Flash",
+        "https://huggingface.co/organizations/Dexmal/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "DM1-Flash-LocoManiLab"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Dexmal/DM1-Flash-LocoManiLab",
+        "https://huggingface.co/organizations/Dexmal/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "sci-llm-jp-4-8b-thinking"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/llm-jp/sci-llm-jp-4-8b-thinking",
+        "https://huggingface.co/organizations/llm-jp/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "Drama-3-Japanese v2"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Aratako/Drama-3-Japanese-v2",
+        "https://huggingface.co/Aratako/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "Pascal Mini Base"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/aspaslabs/pascal-mini-base",
+        "https://huggingface.co/organizations/aspaslabs/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "H3-Vanish-Anything"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/subash/H3-Vanish-Anything",
+        "https://huggingface.co/subash/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "Kestrel 1.5"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Emergent-Knowledge/kestrel-1.5",
+        "https://huggingface.co/organizations/Emergent-Knowledge/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-26."
+    },
+    {
+      "models": [
+        "Kestrel 1.6"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Emergent-Knowledge/kestrel-1.6",
+        "https://huggingface.co/organizations/Emergent-Knowledge/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "CiLLM-XS v2 50M"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/ciborro/CiLLM-XS-v2-50M",
+        "https://huggingface.co/ciborro/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-25."
+    },
+    {
+      "models": [
+        "CiLLM-XS v2.1 50M"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/ciborro/CiLLM-XS-v2.1-50M",
+        "https://huggingface.co/ciborro/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-27."
+    },
+    {
+      "models": [
+        "Inkling-2-Mini-Thinkingless"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Ash-Eriga/Inkling-2-Mini-Thinkingless",
+        "https://huggingface.co/Ash-Eriga/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-26."
+    },
+    {
+      "models": [
+        "PixRenderer"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/Enderfga/PixRenderer",
+        "https://huggingface.co/Enderfga/activity/all"
+      ],
+      "result": "The publisher’s activity feed records public release on 2026-12-25."
+    },
+    {
+      "models": [
+        "Fairforth 393M Base / Instruct"
+      ],
+      "sourceURLs": [
+        "https://huggingface.co/maxkornstein/Fairforth-393M-Instruct",
+        "https://huggingface.co/maxkornstein/Fairforth-393M-Base",
+        "https://huggingface.co/maxkornstein/activity/all",
+        "https://huggingface.co/spaces/AxiomicLabs/Open_SLM_Leaderboard"
+      ],
+      "result": "Both checkpoints were published on December 20 and added to the independent board on December 27."
+    },
+    {
+      "models": [
+        "Seedance 2.6"
+      ],
+      "sourceURLs": [
+        "https://www.youtube.com/watch?v=U0vDup0uXzI",
+        "https://docs.byteplus.com/en/docs/modelark/model-release-announcement"
+      ],
+      "result": "Dreamina dated its global launch December 18. The December 15 suffix in ModelArk identifies the build."
+    },
+    {
+      "models": [
+        "Seedance 2.6 Flash"
+      ],
+      "sourceURLs": [
+        "https://www.youtube.com/watch?v=wbhE6ONhW6I",
+        "https://docs.byteplus.com/en/docs/modelark/model-release-announcement"
+      ],
+      "result": "Dreamina announced Flash separately on the same day as the full model."
+    },
+    {
+      "models": [
+        "Mureka V9.6"
+      ],
+      "sourceURLs": [
+        "https://www.mureka.ai/whats-new_en.html",
+        "https://artificialanalysis.ai/music/leaderboard/instrumental"
+      ],
+      "result": "The maker’s December 28 release notes identify V9.6 as a new model."
+    }
+  ],
+  "exclusions": [
+    {
+      "candidate": "Qwen-Audio-3.1-Jev and Jev-Tiny updates",
+      "reason": "The December 27–29 changes cover demos and usage instructions for existing checkpoints.",
+      "sources": [
+        "https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev/commits/main",
+        "https://huggingface.co/FunAudioLLM/Qwen-Audio-3.1-Jev-Tiny/commits/main"
+      ]
+    },
+    {
+      "candidate": "PixVerse V7 Flash, NVIDIA ADEPT, LightManip-0 and FX-Bio-1215",
+      "reason": "The earlier leads still lack a verified release day from the maker. The PixVerse guide describes Flash without dating it.",
+      "sources": [
+        "https://app.pixverse.ai/guide/pixverse-v7",
+        "https://huggingface.co/nvidia/ADEPT",
+        "https://www.askwhys.com/release-events/"
+      ]
+    },
+    {
+      "candidate": "Mureka-Synth",
+      "reason": "The December 24 sound generator is listed as a feature. The notice does not identify a model called Mureka-Synth.",
+      "sources": [
+        "https://www.mureka.ai/whats-new_en.html"
+      ]
+    },
+    {
+      "candidate": "Duo 1.2 quantized, MOBIUS-1 NVFP4, MOBIUS-1 Flash FP8 and INT4, Dory2.0 NVFP4 GGUF and Irodori-TTS v5 Small MXFP8",
+      "reason": "These are alternate numerical formats of existing checkpoints.",
+      "sources": [
+        "https://huggingface.co/inclusionAI/Duo-1.2-distill-quant",
+        "https://huggingface.co/vllm-sr/mobius-1-NVFP4",
+        "https://huggingface.co/vllm-sr/mobius-1-flash-INT4",
+        "https://huggingface.co/vllm-sr/mobius-1-flash-FP8",
+        "https://huggingface.co/nvidia/NVIDIA-Nemotron-Labs-Dory2.0-4B-NVFP4-GGUF",
+        "https://huggingface.co/Aratako/Irodori-TTS-v5-Small-MXFP8"
+      ]
+    },
+    {
+      "candidate": "StreamClock and Granite Switch for Security",
+      "reason": "A dataset and a demonstration space, respectively.",
+      "sources": [
+        "https://huggingface.co/datasets/OpenMOSS-Team/StreamClock",
+        "https://huggingface.co/spaces/ibm-granite/granite-switch-for-security"
+      ]
+    }
+  ]
+}
