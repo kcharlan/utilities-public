@@ -156,8 +156,11 @@ but current compilation/build acceptance requires the seven-field schema.
 Raw FRED input uses `inputs/<sha256>/source.csv`; workbook inputs retain
 `source.xls`. Recipe inventory stays unchanged.
 
-Cold setup prepares the supported external compiler environment and acquires
-missing reviewed official inputs over HTTPS. Warm reuse of the verified current recipe
+Cold setup creates the [external compiler venv](../data/README.md#environment-and-tests)
+with `--symlinks` and acquires missing reviewed official inputs over HTTPS. The interpreter
+link can follow a Homebrew patch upgrade while the venv keeps its locked
+packages. Managed data paths still reject symbolic links.
+Warm reuse of the verified current recipe
 needs no Python, network, dependency installation or date change. Manual inputs,
 refresh and exact retained-input reproduction are distinct operations; identical
 financial rows do not imply identical metadata or bundle identity.

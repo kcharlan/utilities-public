@@ -13,8 +13,12 @@ comparisons stay in page memory. Only the appearance preference is stored in
 
 Use Node.js 24 or newer and npm, matching this project's `engines` contract.
 Cold data setup needs Python 3.12 or newer for the locked compiler
-dependencies. Setup defaults to `python3.14`, the tested interpreter series
-(override with `--python`).
+dependencies. It creates the compiler venv with `--symlinks`. On macOS it
+prefers `/opt/homebrew/opt/python@3.14/bin/python3.14` when present so the link
+follows Homebrew's Python 3.14 patch upgrades. Otherwise it uses `python3.14`
+on PATH. Use `--python` to select another stable base interpreter.
+See [compiler environment maintenance](data/README.md#environment-and-tests)
+for setup and recovery.
 
 The public checkout contains application/compiler source and invented tests.
 Real workbooks, generated history, builds, exports and validation records stay

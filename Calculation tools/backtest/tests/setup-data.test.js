@@ -38,10 +38,26 @@ test('compiler venv below Python 3.12 is refused because the locked NumPy requir
 test('cold setup prepares venv, compiler and immutable selected generation',async t=>{
  const f=await fixture(t),{setupData}=await api,{verifySelected}=await contract;
  const result=await setupData(f.options);assert.equal(result.reused,false);
- assert.equal(f.calls[0].command,'python3.14');assert.deepEqual(f.calls[0].args.slice(0,3),['-m','venv','--copies']);
+ const brew='/opt/homebrew/opt/python@3.14/bin/python3.14';
+ const useBrew=process.platform==='darwin'&&require('node:fs').existsSync(brew);
+ assert.equal(f.calls[0].command,useBrew?brew:'python3.14');
+ assert.deepEqual(f.calls[0].args,['-m','venv','--symlinks',path.join(await fs.realpath(f.dataHome),'.venv')]);
  assert.ok(f.calls.some(call=>call.args?.includes('data/requirements.lock')||call.args?.some(arg=>arg.endsWith('/data/requirements.lock'))));
  const selected=await verifySelected(f.options);assert.equal(selected.bundleId,result.bundleId);
  assert.equal((await fs.stat(path.join(f.dataHome,'current.json'))).mode&0o777,0o600);
+});
+test('cold setup passes a stable interpreter link through without resolving its versioned target',async t=>{
+ const f=await fixture(t),{setupData}=await api;
+ const stable=path.join(f.base,'opt','python@3.14'),versioned=path.join(f.base,'Cellar','python@3.14','3.14.7');
+ await fs.mkdir(path.join(versioned,'bin'),{recursive:true});
+ await fs.writeFile(path.join(versioned,'bin','python3.14'),'invented Python');
+ await fs.mkdir(path.dirname(stable));await fs.symlink(versioned,stable);
+ const python=path.join(stable,'bin','python3.14');
+ await setupData({...f.options,python});
+ assert.equal(f.calls[0].command,python);
+ const root=path.join(await fs.realpath(f.dataHome),'.venv');
+ assert.deepEqual(f.calls[0].args,['-m','venv','--symlinks',root]);
+ assert.equal(f.calls[1].command,path.join(root,'bin','python'));
 });
 test('warm and offline reuse are read-only with zero Python/acquisition/dependency calls or lock creation',async t=>{
  const f=await fixture(t),{setupData}=await api;await setupData(f.options);f.calls.length=0;

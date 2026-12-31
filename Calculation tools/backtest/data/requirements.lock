@@ -1,4 +1,4 @@
-# Complete runtime resolution frozen from a fresh --copies venv on 2026-11-19.
+# Complete runtime resolution frozen in a fresh virtual environment on 2026-11-19.
 # Python 3.14.10, macOS arm64; pip --isolated install --index-url
 # https://pypi.org/simple -r data/requirements.txt (wheel installation).
 # This resolution is not a claim of compatibility on untested platforms.
