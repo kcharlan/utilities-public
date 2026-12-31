@@ -8,6 +8,21 @@ Check the selected inventory against the commit and ask the remote for its
 current main tip. Use a real bare origin in installer tests so a local commit,
 a push and a stale tracking ref are observably different states.
 
+## Distinguish covered Tripwire windows from a lost screen
+
+WebKit can disable window occlusion detection per view with
+`_setWindowOcclusionDetectionEnabled:`. Check the getter before relying on
+`isVisible` alone and keep the occlusion check for views using the default.
+Guard screen loss separately with system events and display checks because
+WebKit can now keep reporting a visible document while the screen is asleep.
+In tests, confirm the ordered window actually lost its visible occlusion
+state under an opaque cover before asserting that rendering continued.
+
+The synthetic ticker once stayed at Edition 6 across enough short samples
+for the loader to report a complete capture. A timer alone cannot guarantee
+continuous changes. Advance the text on animation frames too, so the page
+keeps changing while WebKit draws it.
+
 ## Establish WebKit test visibility before navigation
 
 The editor invalidates its proof if the document was ever hidden. Bringing the
@@ -38,6 +53,12 @@ article with a presentational article inside it. Counting every wrapper
 as a nested post rejected every visible timestamp on a live feed. Ignore
 presentational roles when identifying post boundaries and exercise both
 the click and the account-specific entry in the candidate menu.
+
+A site can drop the list around the same post links or leave an unrelated
+list beside them. Saving the list as part of the rule made the watch fail
+even though the posts were still visible. Scope new post rules to the main
+area or page body and replay the saved rule against both layouts. Keep
+older rules intact because widening one could report old posts as new.
 
 A virtual feed may mount different numbers of posts on two fresh loads.
 Retry a valid but disagreeing post pair once before recording a failure.

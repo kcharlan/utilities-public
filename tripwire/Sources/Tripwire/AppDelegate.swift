@@ -203,7 +203,10 @@ import WebKit
         model.clearSignIn = { try await session.clear() }
       }
       let wake: @MainActor () async -> Void = { [weak scheduler] in scheduler?.kick() }
-      let availability: @MainActor (Bool) -> Void = { [weak scheduler] in scheduler?.setAvailable($0) }
+      let availability: @MainActor (Bool) -> Void = { [weak scheduler, weak self] available in
+        scheduler?.setAvailable(available)
+        if !available { self?.browsers.forEach { $0.editor?.screenUnavailable() } }
+      }
       let events =
         sources.map { SystemEvents(sources: $0, wake: wake, availability: availability) }
         ?? SystemEvents(wake: wake, availability: availability)

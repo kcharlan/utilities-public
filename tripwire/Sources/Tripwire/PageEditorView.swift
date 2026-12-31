@@ -124,7 +124,7 @@ struct PageEditorView: View {
             .keyboardShortcut("l", modifiers: .command)
             .disabled(model.sessionBusy || model.clearing)
           if let linkRule { Text(verbatim: linkRule.summary).textSelection(.enabled) }
-          Text("Only links in the chosen list count. Regions, exclusions and image settings stay inactive. Required text must appear in the list.")
+          Text("The rule sets the search area for links and required text. Regions, exclusions and image settings stay inactive.")
             .font(.callout)
           Picker("Scrolling", selection: $linkScrolling) {
             if linkScrolling == .selectedRegion { Text("Choose scrolling…").tag(Scrolling.selectedRegion) }

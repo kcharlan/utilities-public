@@ -314,7 +314,14 @@ final class FixtureServer: @unchecked Sendable {
         type = "text/html"
         let action = [
           "/countdown": "let i=0; setInterval(()=>{const s=String(++i%60).padStart(2,'0');label.textContent='Ends in '+i+' sec Qty 4 / Clock:12:'+s+' Updated:01:02:'+s},30)",
-          "/ticker": "let i=0;setInterval(()=>label.textContent='Edition '+(++i),30)",
+          // WebKit can coalesce timers across several short samples. Keep
+          // the fixture changing on rendered frames as well as timer ticks.
+          "/ticker": """
+            let i=0;
+            const advance=()=>label.textContent='Edition '+(++i);
+            setInterval(advance,30);
+            requestAnimationFrame(function frame(){advance();requestAnimationFrame(frame)});
+            """,
           "/broken": "photo.src='/favicon.ico'",
           "/pending": "setTimeout(()=>photo.src='/hang',25)",
           "/hidden": "photo.style.opacity=0;setTimeout(()=>photo.src='/hang',25)",
@@ -469,11 +476,11 @@ final class FixtureServer: @unchecked Sendable {
 
 // These editors need a continuously visible document to prove a selection.
 // show() starts navigation immediately. Establish visibility first, as the
-// capture loader does, and keep unrelated foreground windows from covering it.
+// capture loader does. Floating also protects the fallback without WebKit SPI.
 @MainActor private func showEditor(_ browser: BrowserWindowController) async throws {
   browser.window.level = .floating
   browser.window.orderFrontRegardless()
-  guard await PageLoader.waitForVisibility(browser.window, until: .now + .seconds(4)) else {
+  guard await PageLoader.waitForVisibility(browser.webView, until: .now + .seconds(4)) else {
     throw NSError(domain: "Synthetic editor window did not become visible", code: 1)
   }
   browser.show()
@@ -1016,10 +1023,13 @@ private func articleRule() throws -> LinkRule {
   try check(editor.canVerify && editor.linkPreview.matches == originalPosts &&
     editor.message.contains("Verify"), "plain post age selection")
   let statusRule = try JSONDecoder().decode(LinkRule.self, from: JSONEncoder().encode(editor.links.rule))
-  let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
-    requiredText: nil, scrolling: .stayAtTop, linkRule: statusRule)!
-  let policy = CapturePolicy(options: options)
-  func capturePosts() async throws -> Capture {
+  func postOptions(_ rule: LinkRule) -> WatchOptions {
+    WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+      requiredText: nil, scrolling: .stayAtTop, linkRule: rule)!
+  }
+  let options = postOptions(statusRule)
+  func capturePosts(_ options: WatchOptions = options) async throws -> Capture {
+    let policy = CapturePolicy(options: options)
     let value = try await editor.evaluate(policy.linkScript())
     guard let capture = PageLoad.decode(value, status: 200, policy: policy) else {
       throw NSError(domain: "Status link capture", code: 1)
@@ -1044,6 +1054,31 @@ private func articleRule() throws -> LinkRule {
   editor.retry()
   for _ in 0..<200 where !editor.ready { try await Task.sleep(for: .milliseconds(20)) }
   try check(editor.ready, "post picker retry")
+  try await show("""
+    <main><ul><li><a href="/sample/status/101">1h</a></li>
+    <li><a href="/sample/status/102">2h</a></li></ul></main>
+    """)
+  try await keyboard("/sample/status/101")
+  do {
+    let cover = coverWindow(browser.window.frame)
+    defer { cover.close() }
+    try check(await occluded(browser.window), "post picker did not become occluded")
+    await editor.refresh()
+    try check(editor.canVerify, "covered picker cannot verify")
+    let listedRule = try JSONDecoder().decode(LinkRule.self, from: JSONEncoder().encode(editor.links.rule))
+    try check(listedRule.rows == .statusLinks, "listed post rows")
+    try check(listedRule.scope == [.main], "post scope depends on list")
+    let expected = ["101", "102"].map { statusPrefix + $0 }
+    try check(editor.linkPreview.matches == expected, "listed post preview")
+    for sibling in ["", "<ul><li>Navigation</li></ul>"] {
+      try await show("""
+        <main><div><a href="/sample/status/101">1h</a></div>
+        <div><a href="/sample/status/102">2h</a></div>\(sibling)</main>
+        """)
+      try check(try await capturePosts(postOptions(listedRule)).linkKeys == expected,
+        "post replay with sibling '\(sibling)'")
+    }
+  }
   for part in ["[foo]", "a|b", "100%"] {
     try await show("<ul><li><a href='\(part)/1'>one</a></li><li><a href='\(part)/2'>two</a></li></ul>")
     try await keyboard("/1")
@@ -1145,9 +1180,14 @@ private func articleRule() throws -> LinkRule {
     "plain feed sibling span")
   let visibility = try await editor.evaluate("({state:document.visibilityState,hidden:window.__tripwireWasHidden})")
   try check(visibility["hidden"] as? Bool == false, "plain feed visibility \(visibility)")
+  let cover = coverWindow(browser.window.frame)
+  defer { cover.close() }
+  try check(await occluded(browser.window), "plain feed picker did not become occluded")
   editor.verifyLinks()
   await editor.operation?.value
   try check(editor.canFinish, "plain feed verification")
+  editor.screenUnavailable()
+  try check(editor.canFinish, "screen loss discarded a completed review")
   editor.done()
   await editor.operation?.value
   try check(returned?.proof?.reviewed?.production == expected && returned?.linkRule == plainRule, "plain feed proof")
@@ -1211,6 +1251,17 @@ private func articleRule() throws -> LinkRule {
   guard !editor.locked && completions == 0 else { throw NSError(domain: "Navigation did not cancel verification", code: 1) }
   editor.retry()
   try await loaded()
+  editor.done()
+  let interrupted = editor.operation
+  editor.screenUnavailable()
+  await interrupted?.value
+  guard !editor.locked, returned == nil, completions == 0,
+    editor.message == "Screen turned off or locked. Verify again." else {
+    throw NSError(domain: "Verification survived losing the screen: \(editor.message)", code: 1)
+  }
+  let cover = coverWindow(browser.window.frame)
+  defer { cover.close() }
+  guard await occluded(browser.window) else { throw NSError(domain: "Region picker did not become occluded", code: 1) }
   let beforeRotation = server.servedPaths().count
   fresh.calls.removeAll()
   _ = try await editor.evaluate(ScrollProbe.install + "\n({})")
@@ -1870,6 +1921,87 @@ private func articleRule() throws -> LinkRule {
   print("Video-only arrival passed: verified picker, minimized scheduler, confirmation, notice and quiet restart")
 }
 
+@MainActor private func coverWindow(_ frame: NSRect) -> NSWindow {
+  let cover = NSWindow(contentRect: frame, styleMask: .borderless, backing: .buffered, defer: false)
+  cover.isReleasedWhenClosed = false
+  cover.ignoresMouseEvents = true
+  cover.isOpaque = true
+  cover.backgroundColor = .black
+  cover.level = .init(rawValue: NSWindow.Level.floating.rawValue + 1)
+  cover.orderFrontRegardless()
+  return cover
+}
+
+@MainActor private func occluded(_ window: NSWindow) async -> Bool {
+  let limit = ContinuousClock.now + .seconds(2)
+  while window.occlusionState.contains(.visible), ContinuousClock.now < limit {
+    try? await Task.sleep(for: .milliseconds(20))
+  }
+  return window.isVisible && !window.occlusionState.contains(.visible)
+}
+
+private let backgroundTiming = LoaderTiming(navigationTimeout: .seconds(5), tick: .milliseconds(300),
+  stableTicks: 3, settleLimit: .seconds(8))
+
+private func backgroundContent(_ capture: Capture, _ route: (String) -> URL) -> Bool {
+  capture.textLines.sorted() == ["io:fired", "raf:active", "visibility:visible"] &&
+    Set(capture.imageURLs) == Set([route("/fade.svg").absoluteString, route("/lazy.svg").absoluteString])
+}
+
+@MainActor private func coveredCapture(_ route: (String) -> URL) async throws {
+  guard let screen = NSScreen.screens.min(by: { $0.frame.minX < $1.frame.minX }) else {
+    throw NSError(domain: "Missing screen", code: 1)
+  }
+  let corner = NSRect(origin: screen.frame.origin, size: NSSize(width: 80, height: 80))
+  let data = WKWebsiteDataStore.nonPersistent()
+  var cover: NSWindow?
+  defer { cover?.close() }
+  var observed = false
+  let loader = PageLoader(dataStore: data, timing: backgroundTiming, evaluate: { view, script, callback in
+    guard cover == nil, let window = view.window else {
+      return PageLoader.evaluateScript(view, script, callback)
+    }
+    window.setFrameOrigin(NSPoint(x: corner.maxX - window.frame.width, y: corner.maxY - window.frame.height))
+    cover = coverWindow(corner)
+    Task { @MainActor in
+      observed = await occluded(window)
+      PageLoader.evaluateScript(view, script, callback)
+    }
+  })
+  let url = route("/concurrent")
+  let result = await loader.load(url)
+  guard observed else { throw NSError(domain: "Capture did not become occluded", code: 1) }
+  guard case .loaded(let capture) = result, capture.quality == .complete, backgroundContent(capture, route) else {
+    throw NSError(domain: "Covered capture rejected or incomplete: \(result)", code: 1)
+  }
+
+  let window = NSWindow(contentRect: corner, styleMask: .borderless, backing: .buffered, defer: false)
+  window.isReleasedWhenClosed = false
+  defer { window.close() }
+  window.level = .floating
+  window.ignoresMouseEvents = true
+  let configuration = WKWebViewConfiguration()
+  configuration.websiteDataStore = data
+  let view = WKWebView(frame: .zero, configuration: configuration)
+  window.contentView = view
+  window.orderFrontRegardless()
+  guard await occluded(window), !PageLoader.canRender(view) else {
+    throw NSError(domain: "Covered fallback must reject rendering", code: 1)
+  }
+  PageLoader.keepRendering(view)
+  guard PageLoader.canRender(view) else { throw NSError(domain: "Covered view cannot render", code: 1) }
+  window.orderOut(nil)
+  guard !PageLoader.canRender(view) else { throw NSError(domain: "Ordered-out view can render", code: 1) }
+
+  let original = PageLoader.displayAsleep
+  defer { PageLoader.displayAsleep = original }
+  PageLoader.displayAsleep = { true }
+  let sleeping = PageLoader(dataStore: data, timing: .init(navigationTimeout: .milliseconds(150)))
+  guard case .obscured = await sleeping.load(url) else {
+    throw NSError(domain: "Sleeping display did not interrupt capture", code: 1)
+  }
+}
+
 /// Exercise the real window server. Hiding the app must leave WebKit rendering
 /// while ordering out the capture window itself must still fail checkVisibility.
 @MainActor private func checkBackground(_ route: (String) -> URL, _ dataStore: WKWebsiteDataStore, links: Bool = false) async throws {
@@ -1894,8 +2026,7 @@ private func articleRule() throws -> LinkRule {
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
   let store = try Store.open(TripwirePaths(home: home).database, mode: .readWrite)
-  let timing = LoaderTiming(navigationTimeout: .seconds(5), tick: .milliseconds(300),
-    stableTicks: 3, settleLimit: .seconds(8))
+  let timing = backgroundTiming
   enum Scenario: CaseIterable { case inactive, offscreen, minimizing, minimized, hiding, hidden, interrupted }
   for scenario in Scenario.allCases {
     if scenario == .offscreen {
@@ -1949,8 +2080,7 @@ private func articleRule() throws -> LinkRule {
     // One intact companion from the discarded pair, then both fresh loads.
     guard state, safeWindows, deferral == nil, extractions >= (scenario == .interrupted ? 3 : 2),
       let capture = try store.page(page.id)?.baseline,
-      capture.textLines.sorted() == ["io:fired", "raf:active", "visibility:visible"],
-      Set(capture.imageURLs) == Set([route("/fade.svg").absoluteString, route("/lazy.svg").absoluteString])
+      backgroundContent(capture, route)
     else {
       throw NSError(domain: "Background \(scenario): state=\(state), safeWindows=\(safeWindows), extractions=\(extractions), deferred=\(String(describing: deferral))", code: 1)
     }
@@ -1997,6 +2127,8 @@ private func articleRule() throws -> LinkRule {
     try await videoOnlyLinkWhileMinimized(url, server)
     return try await checkBackground(url, .nonPersistent(), links: true)
   }
+  if CommandLine.arguments.dropFirst().first == "covered" { return try await coveredCapture(url) }
+  if CommandLine.arguments.dropFirst().first == "regions" { return try await regionDone(server, port: port) }
   if CommandLine.arguments.dropFirst().first == "links" {
     try await linkCaptureChecks(url)
     return try await linkPickerChecks(url("/plain-feed"))
@@ -2011,6 +2143,7 @@ private func articleRule() throws -> LinkRule {
   let loader = PageLoader(dataStore: dataStore, timing: timing)
   try await scrollingChecks(url, dataStore)
   for mode in Scrolling.allCases { try await checkVisibility(url("/framed"), dataStore, timing, mode) }
+  try await coveredCapture(url)
   try await slotAndAvailability(url, dataStore)
   let config = loader.makeConfiguration()
   guard config.websiteDataStore === dataStore, !config.websiteDataStore.isPersistent else {
