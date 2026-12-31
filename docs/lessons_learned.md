@@ -54,6 +54,12 @@ as a nested post rejected every visible timestamp on a live feed. Ignore
 presentational roles when identifying post boundaries and exercise both
 the click and the account-specific entry in the candidate menu.
 
+A site can drop the list around the same post links or leave an unrelated
+list beside them. Saving the list as part of the rule made the watch fail
+even though the posts were still visible. Scope new post rules to the main
+area or page body and replay the saved rule against both layouts. Keep
+older rules intact because widening one could report old posts as new.
+
 A virtual feed may mount different numbers of posts on two fresh loads.
 Retry a valid but disagreeing post pair once before recording a failure.
 Restart both loads with fresh access evidence and check the watch revision.

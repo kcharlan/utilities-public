@@ -149,6 +149,7 @@ extension RegionRules {
     const pickScope = picks => {
       const mains=linkFind(document,linkLandmarks.main), includes=e=>picks.every(a=>e.contains(a));
       const scope=[mains.length===1 && includes(mains[0]) ? 'main' : 'body'];
+      if (picks.every(statusLink)) return scope;
       const root=linkScope(scope);
       let deepest=root;
       for (const kind of ['feed','list']) {

@@ -1023,10 +1023,13 @@ private func articleRule() throws -> LinkRule {
   try check(editor.canVerify && editor.linkPreview.matches == originalPosts &&
     editor.message.contains("Verify"), "plain post age selection")
   let statusRule = try JSONDecoder().decode(LinkRule.self, from: JSONEncoder().encode(editor.links.rule))
-  let options = WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
-    requiredText: nil, scrolling: .stayAtTop, linkRule: statusRule)!
-  let policy = CapturePolicy(options: options)
-  func capturePosts() async throws -> Capture {
+  func postOptions(_ rule: LinkRule) -> WatchOptions {
+    WatchOptions(ignoredPageQueryNames: [], retainedImageQueryNames: [],
+      requiredText: nil, scrolling: .stayAtTop, linkRule: rule)!
+  }
+  let options = postOptions(statusRule)
+  func capturePosts(_ options: WatchOptions = options) async throws -> Capture {
+    let policy = CapturePolicy(options: options)
     let value = try await editor.evaluate(policy.linkScript())
     guard let capture = PageLoad.decode(value, status: 200, policy: policy) else {
       throw NSError(domain: "Status link capture", code: 1)
@@ -1062,6 +1065,19 @@ private func articleRule() throws -> LinkRule {
     try check(await occluded(browser.window), "post picker did not become occluded")
     await editor.refresh()
     try check(editor.canVerify, "covered picker cannot verify")
+    let listedRule = try JSONDecoder().decode(LinkRule.self, from: JSONEncoder().encode(editor.links.rule))
+    try check(listedRule.rows == .statusLinks, "listed post rows")
+    try check(listedRule.scope == [.main], "post scope depends on list")
+    let expected = ["101", "102"].map { statusPrefix + $0 }
+    try check(editor.linkPreview.matches == expected, "listed post preview")
+    for sibling in ["", "<ul><li>Navigation</li></ul>"] {
+      try await show("""
+        <main><div><a href="/sample/status/101">1h</a></div>
+        <div><a href="/sample/status/102">2h</a></div>\(sibling)</main>
+        """)
+      try check(try await capturePosts(postOptions(listedRule)).linkKeys == expected,
+        "post replay with sibling '\(sibling)'")
+    }
   }
   for part in ["[foo]", "a|b", "100%"] {
     try await show("<ul><li><a href='\(part)/1'>one</a></li><li><a href='\(part)/2'>two</a></li></ul>")
