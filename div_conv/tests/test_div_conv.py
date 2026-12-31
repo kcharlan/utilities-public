@@ -353,7 +353,7 @@ def test_cli_compact_chronology_preserves_exact_export_order(tmp_path: Path) -> 
     result = run_cli(home, str(source))
     assert result.returncode == 0, result.stderr
     assert result.stdout == (
-        "Transactions:\n\nsynthetic.csv — Dividends, oldest first\n"
+        "Transactions:\n\nsynthetic.csv — Cash Distributions, oldest first\n"
         "Date            Amount  Symbol\n"
         "2030-12-31        1.00  SYNTH1\n"
         "2031-01-01        2.00  SYNTH2\n"
@@ -993,7 +993,7 @@ def test_fidelity_history_export_is_detected_and_converted(tmp_path: Path) -> No
     assert "T10.00\nMDividend SYNTH1\nLSynthetic:Dividends\n" in qif
     assert "Skipped action 'REINVESTMENT'" in result.stderr
     assert "1 transaction(s)" in result.stdout
-    assert "synthetic-fidelity-history.csv — Dividends, oldest first\n" in result.stdout
+    assert "synthetic-fidelity-history.csv — Cash Distributions, oldest first\n" in result.stdout
     assert "2030-01-02       10.00  SYNTH1\nTotal            10.00\nCopy/paste sum:\n10.00\n" in result.stdout
 
 
@@ -1121,7 +1121,7 @@ def test_glob_multi_file_conversion_writes_cooked_csv_qif_and_summary(
         assert "!Account" not in qif_text
         assert "NMiscInc\n" in qif_text
         assert "LSynthetic:Dividends\n" in qif_text
-        assert f"synthetic-{index}.csv — Dividends, oldest first\n" in result.stdout
+        assert f"synthetic-{index}.csv — Cash Distributions, oldest first\n" in result.stdout
         assert f"2030-01-0{index + 1}       {index}0.00  SYNTH1\nTotal            {index}0.00\nCopy/paste sum:\n{index}0.00\n" in result.stdout
 
 
@@ -1321,18 +1321,63 @@ def test_fidelity_rejects_invalid_deposit_dividend_config(
     assert not source.with_suffix(".qif").exists()
 
 
-def test_fidelity_rejects_direct_deposit_lookalike(tmp_path: Path) -> None:
+@pytest.mark.parametrize("history", [False, True])
+def test_fidelity_cash_distributions_survive_action_changes(tmp_path: Path, history: bool) -> None:
+    home = tmp_path / "runtime"
+    account = "SYNTHETIC ACCOUNT"
+    write_config(home, {"fidelity": configured_section(account, "SYNTH1")})
+    source = tmp_path / "synthetic-activity.csv"
+    headers = APP["FIDELITY_HISTORY_HEADERS" if history else "FIDELITY_HEADERS"]
+    included = [
+        ("LONG-TERM CAP GAIN SYNTHETIC... (Cash)", "10.00"),
+        ("Short Term Capital Gains SYNTHETIC", "2.00"),
+        ("Special   Distribution SYNTHETIC BUY WRITE EXCHANGE TRADED", "3.00"),
+        ("Return of capital SYNTHETIC", "4.00"),
+        ("SYNTHETIC NEW WORDING", "5.00"),
+        ("Dividend adjustment SYNTHETIC", "-1.00"),
+        ("LONG TERM CAP GAIN CORRECTION", "-2.00"),
+    ]
+    excluded = [(action, "90.00") for action in (
+        "YOU SOLD SYNTHETIC", "Sale of SYNTHETIC", "YOU BOUGHT SYNTHETIC",
+        "Purchase SYNTHETIC", "Dividend Reinvestment", "Sweep In", "Proceeds from sale",
+        "Electronic Funds Transfer Received", "TRANSFER IN", "DIRECT DEPOSIT SYNTHETIC",
+        "DIRECT DEPOSITOR SYNTHETIC ACTION", "Redemption SYNTHETIC",
+    )] + [("SYNTHETIC OTHER", "-9.00"), ("SYNTHETIC OTHER", "0.00")]
+    rows = []
+    for action, amount in included + excluded:
+        row = {"Account": account, "Run Date": "01/02/2030", "Action": action,
+               "Symbol": "SYNTH1", "Amount ($)": amount}
+        rows.append([row.get(header, "") for header in headers])
+    if history:
+        write_fidelity_history_csv(source, rows)
+    else:
+        write_csv(source, headers, rows)
+
+    result = run_cli(home, str(source))
+    assert result.returncode == 0, result.stderr
+    assert "Cash Distributions, oldest first" in result.stdout
+    assert "7 transaction(s), total amount 21.00." in result.stdout
+    assert "Included unfamiliar action 'SYNTHETIC NEW WORDING'" in result.stderr
+    assert result.stderr.count("Skipped action") == len(excluded)
+    with source.with_suffix(".cooked.csv").open(newline="", encoding="utf-8") as handle:
+        assert [(row["Action"], row["Amount ($)"]) for row in csv.DictReader(handle)] == included
+    qif = source.with_suffix(".qif").read_text(encoding="utf-8")
+    assert qif.count("NMiscInc\n") == len(included)
+    for action, amount in included:
+        assert f"T{amount}\nM{action}\nLSynthetic:Dividends\n" in qif
+
+
+def test_unfamiliar_credit_still_requires_security_mapping(tmp_path: Path) -> None:
     home = tmp_path / "runtime"
     write_config(home, {"fidelity": configured_section("SYNTHETIC ACCOUNT", "SYNTH1")})
-    source = tmp_path / "synthetic-unsupported-action.csv"
-    row = synthetic_fidelity_row("2030-01-02", "10.00")
-    row[2] = "DIRECT DEPOSITOR SYNTHETIC ACTION"
+    source = tmp_path / "synthetic-unmapped.csv"
+    row = synthetic_fidelity_row("2030-01-02", "10.00", "SYNTH_UNMAPPED")
+    row[2] = "SYNTHETIC NEW WORDING"
     write_csv(source, APP["FIDELITY_HEADERS"], [row])
 
     result = run_cli(home, str(source))
-
     assert result.returncode == 2
-    assert "unsupported action 'DIRECT DEPOSITOR SYNTHETIC ACTION'" in result.stderr
+    assert "unmapped security 'SYNTH_UNMAPPED'" in result.stderr
     assert not source.with_suffix(".cooked.csv").exists()
     assert not source.with_suffix(".qif").exists()
 
@@ -1986,13 +2031,13 @@ def test_invalid_row_in_later_file_prevents_all_batch_outputs(tmp_path: Path) ->
     write_csv(
         invalid,
         APP["FIDELITY_HEADERS"],
-        [[*common[:2], "SYNTHETIC UNKNOWN ACTION", *common[3:]]],
+        [[*common[:2], "SYNTHETIC UNKNOWN ACTION", *common[3:10], "invalid", ""]],
     )
 
     result = run_cli(home, str(valid), str(invalid))
 
     assert result.returncode == 2
-    assert "unsupported action" in result.stderr
+    assert "invalid amount" in result.stderr
     assert not (tmp_path / "synthetic-valid.cooked.csv").exists()
     assert not (tmp_path / "synthetic-valid.qif").exists()
 

@@ -38,7 +38,7 @@ The default console report shows one row per generated transaction, using its da
 ```text
 Transactions:
 
-synthetic-export.csv — Dividends, oldest first
+synthetic-export.csv — Cash Distributions, oldest first
 Date            Amount  Symbol
 2030-01-03      125.00  SYNTH1
 2030-01-04       80.00  SYNTH2
@@ -77,11 +77,12 @@ Run Date,Action,Symbol,Description,Type,Price ($),Quantity,Commission ($),Fees (
 
 History exports do not declare their account in the CSV. For that variant, `brokerages.fidelity.accounts` must contain exactly one mapping; the converter uses that sole source account and refuses to guess when multiple mappings exist. Fidelity's blank-record-separated, single-cell notice trailer is ignored after all tabular rows have been validated. The cooked CSV preserves the Fidelity header and included ledger rows, normalizes `Run Date` to `M/D/YY`, and renders integral `Quantity` values without a decimal fraction.
 
-Supported Fidelity actions:
+Fidelity cash distributions:
 
-- `DIVIDEND RECEIVED` (case-insensitive, with an optional detail suffix) → normalized `dividend`, rendered as QIF `MiscInc` with memo `Dividend <source symbol/security>`
-
-`REINVESTMENT` and unconfigured `DIRECT DEPOSIT` rows are excluded from both cooked CSV and QIF with visible warnings and require no transaction mappings. Both action labels are recognized case-insensitively with optional detail suffixes. To include a specific direct deposit as dividend income, add its complete `Action` text to the optional Fidelity mapping below. The cooked CSV keeps the original action text.
+- Both layouts accept positive credits with a mapped security even when the action wording is new. The converter warns when it includes an unfamiliar credit. Review those warnings before import because an unfamiliar sale or transfer could look like income.
+- Recognizable purchases, sales, redemptions, reinvestments, sweeps, transfers and unconfigured deposits are skipped with warnings in both outputs. Configured direct deposits still require the exact match described below.
+- Recognized dividends, distributions, capital gains, returns of capital and interest retain signed corrections. Other unfamiliar zero or negative amounts are skipped with warnings.
+- The report groups these rows under **Cash Distributions**. All use QIF `MiscInc` and the existing `categories.dividend` mapping. Ordinary `DIVIDEND RECEIVED` rows and configured deposits keep their `Dividend <source symbol/security>` memo. Other distributions use the source action as the memo. The cooked CSV retains the original action.
 
 Vanguard required headers, in the usual export order:
 
@@ -100,11 +101,11 @@ Supported Vanguard actions:
 
 The Vanguard cooked CSV preserves the Vanguard header and included source rows unchanged. Reinvestment and sweep rows are omitted, matching QIF transaction inclusion.
 
-For both brokerages, inclusion depends on the supported transaction action, never the fund name, symbol, or investment type. Changing funds does not change filtering; included dividends still require the normal local security mapping. The dividend income entry remains included when its accompanying reinvestment purchase is excluded. Negative dividend adjustments and Vanguard withdrawals with negative or zero amounts remain included. A positive Vanguard withdrawal stops the batch with a row-specific error. Unknown actions stop conversion rather than being silently discarded.
+Vanguard withdrawals must be negative or zero. A positive withdrawal or unknown Vanguard action stops the batch with a row-specific error.
 
 The two contracts are registered as separate adapters. Each adapter owns its required headers, allowed source actions, and raw-row extraction. Shared code owns configuration validation, batch cooking, rendering, and the all-artifact output transaction.
 
-Blank rows within the selected transaction table are ignored, except that a blank followed by a recognized Vanguard surrounding-section header marks the end of an embedded transaction table. Dates may use ISO `YYYY-MM-DD` or Fidelity's `MM/DD/YYYY`; both are normalized before rendering in Moneydance form `M/D'YY`. Amounts use strict financial-number syntax: optional leading sign and dollar sign, correctly grouped thousands commas, decimal fraction, or surrounding parentheses for a negative amount. Forms such as `-$1,234.56`, `$-1,234.56`, and `($1,234.56)` are accepted; misplaced currency signs or malformed comma grouping are rejected instead of being stripped. Amounts must be finite and are bounded to 100 significant digits and 100 integer digits so formatting cannot allocate unbounded output or fail during rendering. Every processed source account and dividend security must have an exact local mapping. Unsupported actions and unmapped values stop the whole batch before outputs are written.
+Blank rows within the selected transaction table are ignored, except that a blank followed by a recognized Vanguard surrounding-section header marks the end of an embedded transaction table. Dates may use ISO `YYYY-MM-DD` or Fidelity's `MM/DD/YYYY`; both are normalized before rendering in Moneydance form `M/D'YY`. Amounts use strict financial-number syntax: optional leading sign and dollar sign, correctly grouped thousands commas, decimal fraction, or surrounding parentheses for a negative amount. Forms such as `-$1,234.56`, `$-1,234.56`, and `($1,234.56)` are accepted; misplaced currency signs or malformed comma grouping are rejected instead of being stripped. Amounts must be finite and are bounded to 100 significant digits and 100 integer digits so formatting cannot allocate unbounded output or fail during rendering. Every processed source account and distribution security must have an exact local mapping. Unmapped values stop the whole batch before outputs are written.
 
 Generated QIF fields reject CR, LF, and other control characters instead of allowing record injection. Non-numeric, non-date fields written to cooked CSV also reject values whose first non-space character is `=`, `+`, `-`, or `@`, because spreadsheet applications may interpret those values as formulas. Numeric and date columns are exempt so legitimate signed values and dates remain valid; the transaction date and amount are parsed strictly, while other numeric/date source columns pass through unchanged (apart from Fidelity's date and integral-quantity normalization described above). Rename an unsafe source filename, correct an unsafe source value, or change the named local mapping and retry; the launcher does not silently rewrite identifiers.
 
