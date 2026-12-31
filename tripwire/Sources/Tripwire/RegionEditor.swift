@@ -168,7 +168,7 @@ struct RegionSelection {
     navigated()
     browser.webView.stopLoading()
     operation = Task { [weak self] in
-      let visible = await PageLoader.waitForVisibility(browser.window, until: .now + LoaderTiming().navigationTimeout)
+      let visible = await PageLoader.waitForVisibility(browser.webView, until: .now + LoaderTiming().navigationTimeout)
       guard let self, request.active, !Task.isCancelled else { return }
       guard visible else { message = "Window hidden. Bring it forward and choose Retry."; return }
       browser.webView.load(URLRequest(url: browser.page.url, cachePolicy: .reloadIgnoringLocalCacheData))
@@ -189,6 +189,10 @@ struct RegionSelection {
     ready = true
     if pickingLinks { message = LinkPreview.prompt; return }
     message = "Choose Watch or Ignore. Option-click to ignore a frame itself."
+  }
+  func screenUnavailable() {
+    guard locked, linkReview == nil else { return }
+    interrupt("Screen turned off or locked. Verify again.")
   }
   func interrupt(_ reason: String) {
     linkReview = nil
@@ -550,7 +554,7 @@ extension RegionEditor {
       }
       """)
     let value = try await evaluate(script)
-    guard browser?.window.occlusionState.contains(.visible) == true,
+    guard PageLoader.canRender(browser?.webView),
       let capture = PageLoad.decode(value, status: status, policy: policy) else {
       throw RegionValidationError.invalid("Window hidden or capture exceeds 16 MiB. Choose Retry.")
     }
@@ -658,7 +662,7 @@ extension RegionEditor {
         let proof = RegionProof(owner: request.owner, generation: generation, draft: page, saved: saved, store: store)
         let before = await runner.sample(page.url)
         try Task.checkCancellation()
-        guard browser.window.occlusionState.contains(.visible) else {
+        guard PageLoader.canRender(browser.webView) else {
           throw RegionValidationError.invalid("Window hidden. Choose Retry.")
         }
         let value = try await evaluate(state.rules.script("return {...capture(), evidence, handles};",
@@ -686,7 +690,7 @@ extension RegionEditor {
         let inactive = try left.compare(evidence, rules: state.rules, saved: saved?.url == page.url ? saved?.options.regions : nil)
         let check = try await inspect(state, "return {handles,hidden:window.__tripwireWasHidden!==false,url:location.href};")
         guard check["hidden"] as? Bool == false, check["url"] as? String == first.finalURL,
-          browser.window.occlusionState.contains(.visible), let finalHandles = check["handles"] as? [Int],
+          PageLoader.canRender(browser.webView), let finalHandles = check["handles"] as? [Int],
           zip(state.rules.watches + state.rules.exclusions, zip(handles, finalHandles)).allSatisfy({
             $0.signatures == nil || $1.0 == $1.1
           }) else {

@@ -471,10 +471,11 @@ func authActionsValidateAfterDrain(_ mutation: String) async throws {
   try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: home) }
   var windows = [BrowserWindowController]()
+  let source = RecordingSource()
   let delegate = AppDelegate(paths: TripwirePaths(home: home), makeLoader: { NoLoad() }, dataStore: .nonPersistent(),
     makeBrowser: { page, data, appearance, closed in
       BrowserWindowController(page: page, dataStore: data, appearance: appearance, load: { _, _ in }, closed: closed)
-    }, presentBrowser: { controller, _ in windows.append(controller) }, eventSources: [],
+    }, presentBrowser: { controller, _ in windows.append(controller) }, eventSources: [source],
     beginActivity: { NSObject() }, endActivity: { _ in }, quit: {}, reportFailure: { _ in Issue.record("Launch failed") })
   let event = Notification(name: .init("test"))
   delegate.applicationDidFinishLaunching(event)
@@ -498,6 +499,10 @@ func authActionsValidateAfterDrain(_ mutation: String) async throws {
     let generation = try #require(model.idleGeneration())
     #expect(generation != old && editor.exclusiveGeneration() == generation)
     #expect(window.page.options.regions == RegionRules() && window.webView.url == nil)
+    editor.locked = true
+    await source.send(.screensSlept)
+    #expect(!editor.locked && editor.message == "Screen turned off or locked. Verify again.")
+    await source.send(.screensWoke)
     switch exit {
     case 0: editor.cancel()
     case 1: window.window.close()

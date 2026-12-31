@@ -47,8 +47,28 @@ struct LoaderTiming: Sendable {
       """, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
     return configuration
   }
-  static func waitForVisibility(_ window: NSWindow, until limit: ContinuousClock.Instant) async -> Bool {
-    while !window.occlusionState.contains(.visible) {
+  // WebKit SPI. Without it, WebKit pauses any view whose window macOS reports as covered.
+  private static let setDetection = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+  private static let getDetection = NSSelectorFromString("_windowOcclusionDetectionEnabled")
+  static var displayAsleep: () -> Bool = { CGDisplayIsAsleep(CGMainDisplayID()) != 0 }
+
+  static func keepRendering(_ view: WKWebView) {
+    guard view.responds(to: setDetection), view.responds(to: getDetection) else { return }
+    typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+    unsafeBitCast(view.method(for: setDetection), to: Setter.self)(view, setDetection, false)
+  }
+
+  static func canRender(_ view: WKWebView?) -> Bool {
+    guard let view, let window = view.window, !displayAsleep() else { return false }
+    typealias Getter = @convention(c) (AnyObject, Selector) -> Bool
+    guard view.responds(to: setDetection), view.responds(to: getDetection),
+      !unsafeBitCast(view.method(for: getDetection), to: Getter.self)(view, getDetection)
+    else { return window.occlusionState.contains(.visible) }
+    return window.isVisible
+  }
+
+  static func waitForVisibility(_ view: WKWebView, until limit: ContinuousClock.Instant) async -> Bool {
+    while !canRender(view) {
       guard !Task.isCancelled, ContinuousClock.now < limit else { return false }
       try? await Task.sleep(for: .milliseconds(20))
     }
@@ -150,9 +170,9 @@ struct RegionEvidence: Decodable, Equatable {
         window.alphaValue = 0
         window.ignoresMouseEvents = true
         window.isExcludedFromWindowsMenu = true
-        // Keep WebKit rendering independently of the console. Ordinary
-        // foreground windows must not cover this transparent, click-through
-        // surface. Never activate the app or make the capture window key.
+        // Keep the capture independent of the console. Floating above ordinary
+        // windows also protects views where WebKit still detects occlusion.
+        // Never activate the app or make the capture window key.
         window.canHide = false
         window.hidesOnDeactivate = false
         window.level = .floating
@@ -160,6 +180,7 @@ struct RegionEvidence: Decodable, Equatable {
                                      .ignoresCycle, .stationary]
         let view = WKWebView(
           frame: NSRect(x: 0, y: 0, width: 1280, height: 1600), configuration: configuration)
+        PageLoader.keepRendering(view)
         view.navigationDelegate = self
         window.contentView = view
         self.window = window
@@ -175,9 +196,9 @@ struct RegionEvidence: Decodable, Equatable {
         }
         navigationDeadline = Task { [weak self, timing] in
           // A cached document can start before AppKit has put this window on screen.
-          // Wait within the existing deadline so even its first frame can render.
+          // Wait for the window and a sleeping main display within the existing deadline.
           let limit = ContinuousClock.now + timing.navigationTimeout
-          guard await PageLoader.waitForVisibility(window, until: limit) else {
+          guard await PageLoader.waitForVisibility(view, until: limit) else {
             if !Task.isCancelled { self?.finish(.obscured, loadID: id) }
             return
           }
@@ -193,7 +214,7 @@ struct RegionEvidence: Decodable, Equatable {
   }
   private func finish(_ result: LoadResult, loadID expectedID: UUID? = nil) {
     guard let completion, expectedID == nil || expectedID == loadID else { return }
-    let visible = window?.occlusionState.contains(.visible) == true
+    let visible = PageLoader.canRender(view)
     self.completion = nil
     loadID = nil
     generation += 1

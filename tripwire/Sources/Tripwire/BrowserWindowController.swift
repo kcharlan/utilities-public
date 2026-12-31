@@ -35,6 +35,7 @@ private final class BrowserLabel: NSTextField {
     let config = editor?.loader.makeConfiguration() ?? WKWebViewConfiguration(); config.websiteDataStore = dataStore
     if let editor {
       let picker = PickingWebView(frame: .zero, configuration: config)
+      PageLoader.keepRendering(picker)
       picker.editor = editor
       webView = picker
     } else { webView = WKWebView(frame: .zero, configuration: config) }
