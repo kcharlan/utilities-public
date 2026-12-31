@@ -1,5 +1,13 @@
 # Lessons learned
 
+## Separate cash distribution wording from validation
+
+Div Conv rejected an entire batch when a distribution used a new label.
+For Fidelity, exclude recognizable non-income activity and warn on unfamiliar
+credits. Preserve signed income corrections and validate mappings and amounts.
+Exercise both layouts and check the same rows reach CSV, QIF and report totals.
+This supersedes the action-only Fidelity guidance below.
+
 ## Verify audit coverage before comparing failures
 
 An unchecked manifest expansion can silently drop entries. A Git command can

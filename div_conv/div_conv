@@ -157,6 +157,35 @@ def canonical_fidelity_action(value: str) -> str:
     return value
 
 
+# Income words identify corrections, never a required vocabulary for new credits.
+FIDELITY_NON_INCOME = re.compile(
+    r"^(?:buy|sell|wire|journal(?:ed)?|exchanged?|fees?|margin\s+interest)\b|"
+    r"\b(?:bought|purchased?|sold|sale|redemption|redeemed|withdrawal|"
+    r"reinvest(?:ed|ment)?|sweep|swept|transfer(?:red)?|deposit(?:or|ed)?|"
+    r"withholding|withheld)\b", re.I
+)
+FIDELITY_INCOME = re.compile(
+    r"\b(?:dividends?|distributions?|cap(?:ital)?[\s-]+gains?|return of capital|interest)\b",
+    re.I,
+)
+
+
+def fidelity_distribution(action: str, amount: Decimal, path: Path, row_number: int) -> bool:
+    """Classify Fidelity rows outside the existing dividend and deposit rules."""
+    if FIDELITY_NON_INCOME.search(action):
+        return False
+    if FIDELITY_INCOME.search(action):
+        return True
+    if amount <= 0:
+        return False
+    print(
+        f"WARNING: {path}: row {row_number}: Included unfamiliar action {action!r} "
+        "as a cash distribution. Verify this credit before importing.",
+        file=sys.stderr,
+    )
+    return True
+
+
 def extract_fidelity_row(row: dict[str, str]) -> ExtractedRow:
     return ExtractedRow(
         account=row["Account"],
@@ -1125,19 +1154,26 @@ def read_source(
                     and extracted.source_action == FIDELITY_DIRECT_DEPOSIT
                 ):
                     deposit_security = direct_deposit_dividends.get(row["Action"])
-                if not deposit_security and extracted.source_action in adapter.skipped_actions:
-                    validate_cooked_source_row(
-                        headers, cooked_row, path, row_number
-                    )
+                action = (
+                    "dividend" if deposit_security else adapter.actions.get(extracted.source_action)
+                )
+                skip = not deposit_security and extracted.source_action in adapter.skipped_actions
+                distribution = brokerage == "fidelity" and action is None and not skip
+                if not skip:
+                    amount = parse_amount(extracted.amount, path, row_number)
+                    if distribution:
+                        skip = not fidelity_distribution(
+                            extracted.source_action, amount, path, row_number
+                        )
+                        action = "dividend"
+                if skip:
+                    validate_cooked_source_row(headers, cooked_row, path, row_number)
                     print(
                         f"WARNING: {path}: row {row_number}: Skipped action "
                         f"{extracted.source_action!r}; excluded from cooked CSV and QIF output.",
                         file=sys.stderr,
                     )
                     continue
-                action = (
-                    "dividend" if deposit_security else adapter.actions.get(extracted.source_action)
-                )
                 if action is None:
                     supported = ", ".join(repr(item) for item in adapter.actions)
                     raise UserError(
@@ -1160,7 +1196,7 @@ def read_source(
                         location=f"{path}: row {row_number} source security",
                         cooked_csv=False,
                     )
-                    memo = f"Dividend {security}"
+                    memo = row["Action"] if distribution else f"Dividend {security}"
                 else:
                     memo = extracted.description or "Withdrawal"
                     validate_output_text(
@@ -1168,7 +1204,6 @@ def read_source(
                         location=f"{path}: row {row_number} withdrawal description",
                         cooked_csv=False,
                     )
-                amount = parse_amount(extracted.amount, path, row_number)
                 validate_cooked_source_row(headers, cooked_row, path, row_number)
                 cooked_rows.append(cooked_row)
                 transactions.append(
@@ -1332,7 +1367,8 @@ def render_transaction_report(
                 mapped_sources.setdefault(mapped_name, set()).add(source_account)
             display_groups = []
             for (source_account, action), items in groups.items():
-                label = f"{action_labels[action]}, oldest first"
+                label = "Cash Distributions" if items[0].brokerage == "fidelity" else action_labels[action]
+                label = f"{label}, oldest first"
                 if len(account_names) > 1:
                     account_label = account_names[source_account]
                     if len(mapped_sources[account_label]) > 1:
