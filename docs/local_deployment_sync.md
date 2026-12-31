@@ -26,7 +26,7 @@ exercise rejection and success against a private local bare origin.
 3. For direct copies and maintained source trees, copy only files tracked by Git. Never mirror a whole directory and never use `rsync --delete` against a live local project. Market Atlas is a narrow static-runtime exception: validated source and selected external local history supply exactly twelve copied runtime files. This does not authorize public data redistribution or copying its private inputs and recovery records into the repository.
 4. Preserve ignored/local-only configuration, databases, exports, generated tables, logs, venvs, and runtime state.
 5. After copying, compare the deployed artifact with its source and exercise documented offline diagnostics where available. App-only artifacts have no command diagnostic contract: never execute their GUI binary with `--help` or `--version` during an audit.
-6. For Docker, capture which stacks are running before maintenance and restore the same running/stopped state afterward.
+6. For Docker, capture which stacks are running before maintenance and restore the same running/stopped state afterward. [Collector support sync](#collector-support-sync) is the exception. It performs no stack maintenance.
 
 Run the read-only audit from the repository root:
 
@@ -969,7 +969,65 @@ The same `PYTHONPATH` applies to copied tests in `~/mls-tracker` and
 `~/transcription`. For Transcription, use its README's Self-test command from
 the copied project directory with `--script transcription`.
 
+## Collector support sync
+
+Use this procedure first when the collector's top-level `README.md` or
+`migrate.sh` differs. For eligible changes it takes precedence over the
+`STACK_SYNC_TOOL` warning from `docker/propagate-updates.zsh` and the Docker
+README's propagation instructions. Neither file is an image input. This
+command treats the migration script as data. It never runs migration, Docker,
+setup, resets, extension generation or service checks.
+
+From local `main`, preview offline, then run with access to live `origin/main`
+after the [publication check](#publication-check) prerequisites are met.
+
+```bash
+node tools/sync_collector_support.mjs --dry-run
+node tools/sync_collector_support.mjs
+```
+
+The destination is `~/docker/llm_collector`. With overrides,
+`PROPAGATE_DEPLOY_ROOT` must identify the same Docker directory as
+`$UTILITIES_LOCAL_ROOT/docker` (the audit defaults to `$HOME/docker`).
+Use absolute normalized roots outside checkouts, without links or overlap.
+Use a trusted checkout and stable directories with a single writer.
+Rechecks cannot exclude a concurrent edit during rename.
+
+Only existing tracked copies of these two files can change, in the order
+shown above. This README update in the collector can itself cause drift.
+The command compares all tracked collector bytes and permissions. A missing
+file, another difference, an unsafe inventory or a surviving former file
+(even ignored) stops the operation. Inspect these cases separately. Follow
+the [collector migration instructions](../docker/llm_collector/README.md#updating-an-existing-local-install)
+for application changes. Preview and an already matching copy require no
+remote and create nothing. Only a verified write checks publication again
+after the final comparison. A nonzero status may mean a partial update.
+
+### Manual offline recovery
+
+Find the printed run identifier under
+`~/.utilities-deploy-backups/collector-support/` or
+`$PROPAGATE_BACKUP_ROOT/collector-support/`. The enclosing directory of the
+backup root must already exist for a write. Complete and partial runs stay
+outside automatic pruning. There is no automatic rollback, which could
+overwrite a later local edit.
+
+Check that the backup root, `collector-support` and run are real directories
+owned by you at `0700`. Require exactly `manifest.json` and one payload per
+changed basename, all private, single-link regular files owned by you at
+`0600`. Verify the manifest's captured revision and ordered `entries` against
+the planned replacements. Each `name` is repository-relative, `mode` is the
+original permission bits in decimal, and `sha256` must match the original
+payload bytes. Reject incomplete or inconsistent evidence. Compare retained
+originals with live bytes and modes, confirmed and uncertain replacements,
+and any interrupted `.support-*` staging directories. Leave unknown entries
+alone. Retry from the preview with fresh inputs. The CLI never reads a
+previous run to restore files.
+
 ## Docker-specific state
+
+For eligible collector files follow [Collector support sync](#collector-support-sync)
+instead of the stack lifecycle checks below.
 
 Private/runtime files must remain outside Git:
 

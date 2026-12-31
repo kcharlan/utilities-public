@@ -1,5 +1,18 @@
 # Lessons learned
 
+## Preserve path spelling and full file identity during support sync
+
+Check each existing component before canonicalizing a root. A missing backup
+directory can still have a case-aliased parent. Keep device and inode values
+as big integers through identity comparisons. Adjacent 64-bit inode numbers
+can round to the same JavaScript number, hiding a replacement with identical
+bytes and permissions.
+
+Test cancellation by signaling only the supervisor while its worker is
+inside a synchronous operation. Forward every cancellation supported by
+the caller. Translate QUIT to TERM for the worker to avoid a core dump
+containing private file data.
+
 ## Check publication separately from local consistency
 
 Tripwire could install a staged build and leave the next fleet audit unable
