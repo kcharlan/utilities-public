@@ -1,5 +1,6 @@
 /** Node maintainer orchestration; all history and environments stay external. */
 import fs from 'node:fs/promises';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawn } from 'node:child_process';
@@ -8,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { RECIPE_FILES,PAIR_FILES,DataContractError,sha256,fileIdentity,bundleIdentity,
   safeRoot,guardDirectory,readOwned,readRecipe,parsePair,verifySelected,verifyBundle,verifyRetainedInputs,validDate,retainedInputName } from './data_contract.mjs';
 const DEFAULT_SOURCE=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const BREW_PYTHON='/opt/homebrew/opt/python@3.14/bin/python3.14';
 const fail=message=>{throw new DataContractError(message);};
 export async function runCommand(command,args,{env=process.env,signal,timeout=120000}={}) {
   if(signal?.aborted)fail('Setup interrupted');
@@ -47,7 +49,9 @@ async function environment({dataHome,sourceRoot,offline,python,run,signal}) {
   try {await guardDirectory(root);} catch(error) {
     if(error.code!=='ENOENT')throw error;
     if(offline)fail('Offline setup requires a ready compatible venv; prepare it online with npm run setup:data');
-    await run(python,['-m','venv','--copies',root],{signal,timeout:120000});fresh=true;
+    // Preserve the opt link so Homebrew can redirect it on patch upgrades.
+    const base=python??(process.platform==='darwin'&&existsSync(BREW_PYTHON)?BREW_PYTHON:'python3.14');
+    await run(base,['-m','venv','--symlinks',root],{signal,timeout:120000});fresh=true;
     // Only this newly created root is protected. Interpreter targets are never chmodded.
     await fs.chmod(root,0o700);await guardDirectory(root);
   }
@@ -89,7 +93,7 @@ async function sourceInput(source,target,{manual=false}={}) {
   return bytes;
 }
 export async function setupData(options={}) {
-  const {offline=false,refresh=false,shiller,damodaran,fred,generatedDate,python='python3.14',hooks={}}=options;
+  const {offline=false,refresh=false,shiller,damodaran,fred,generatedDate,python,hooks={}}=options;
   if(options.signal?.aborted)fail('Setup interrupted');
   if(offline&&refresh)fail('Offline and refresh cannot be combined');if(generatedDate!==undefined)validDate(generatedDate);
   const sourceRoot=path.resolve(options.sourceRoot||DEFAULT_SOURCE);

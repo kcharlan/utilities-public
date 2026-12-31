@@ -20,10 +20,12 @@ npm run setup:data   # owner only: may download workbooks
 `MARKET_ATLAS_DATA_HOME` defaults to `~/.cache/market-atlas`.
 `MARKET_ATLAS_TEST_DATA_ROOT` optionally pins one verified `datasets/<bundleId>`
 generation. Tests never acquire history, bootstrap Python or install packages.
-The compiler needs a ready external venv with the locked dependencies:
+Prepare the [external compiler venv](../data/README.md#environment-and-tests)
+with `--symlinks` and the locked dependencies. Point tests at the venv's own launcher so
+Python loads its isolated packages. Keep the link path intact.
 
 ```sh
-export MARKET_ATLAS_TEST_PYTHON="<READY_COMPILER_VENV>/bin/python"
+export MARKET_ATLAS_TEST_PYTHON="${MARKET_ATLAS_DATA_HOME:-$HOME/.cache/market-atlas}/.venv/bin/python"
 ```
 
 When it is unset, the runners use `<DATA_HOME>/.venv/bin/python`.

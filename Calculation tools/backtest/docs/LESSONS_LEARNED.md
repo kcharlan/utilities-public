@@ -1,5 +1,13 @@
 # Market Atlas lessons
 
+## Keep the Homebrew interpreter link stable
+
+A launcher tied to a patch-specific Python framework can stop working when
+Homebrew removes that release. Create the compiler venv with `--symlinks`
+using the formula's `opt` path. Preserve that path at creation and invoke
+the venv's own Python for dependency checks and compilation. Verify the
+link and retained-input reproduction after replacing an environment.
+
 ## Reconcile every consumed series
 
 Independent-source checks should cover every consumed financial series. CPI

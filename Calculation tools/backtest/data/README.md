@@ -13,7 +13,7 @@ retained snapshot identities and local-use restrictions.
 The owner runs setup; agents never acquire data (see the
 [project guide](../README.md)). From the project directory, run
 `npm run setup:data`. Cold setup creates an
-external `.venv` with `python3.14 -m venv --copies`, installs the complete
+external `.venv` with `-m venv --symlinks`, installs the complete
 reviewed lock, acquires only missing official inputs, compiles a private
 candidate and runs the historical acceptance gate. Use `--python EXECUTABLE`
 if the supported interpreter has another command name. Subprocess arguments
@@ -82,20 +82,29 @@ home and validates only the files it consumes. Explicit managed sources remain
 restricted to verified `inputs/<sha256>/source.xls` workbook objects,
 `inputs/<sha256>/source.csv` FRED objects and the recipe's fixed-name
 compatibility caches. Hash-mismatched objects fail without replacing
-the originals. Standard venv interpreter links are used only for execution;
-their external targets are never chmodded.
+the originals. Keep `.venv` and its `bin` directory as real directories.
+Only the interpreter launchers use symlinks. Setup never changes the
+permissions of their external targets.
 
 ## Environment and tests
 
 Python execution and installation require a virtual environment. The tested
-maintainer environment is Python 3.14.10 on macOS arm64. The `environment()`
+maintainer environment is Python 3.14 on macOS arm64. The `environment()`
 guard in `tools/setup_data.mjs` checks the Python version, venv isolation and
 the pinned installed dependencies. The locked NumPy release requires Python
 3.12 or newer. Other interpreter and platform combinations remain unverified.
 [Direct requirements](requirements.txt) declare the
 compiler dependencies, and the [lock](requirements.lock) records the complete
-resolution installed from public PyPI wheels in a fresh `--copies` venv.
+resolution installed from public PyPI wheels.
 Run the compiler with the venv interpreter.
+
+For a new environment on macOS, setup prefers the stable Homebrew path
+`/opt/homebrew/opt/python@3.14/bin/python3.14` when present. The fallback is
+`python3.14` on PATH. An explicit `--python` takes precedence. Pass the base
+interpreter through its stable link, without resolving it to a patch-specific
+Cellar path. This lets the venv follow Homebrew patch upgrades within 3.14.
+Keep the formula installed. Moving to another Python minor version requires
+a fresh environment and compatible locked wheels.
 
 [The compiler](compile_market_data.py) reads retained XLS workbooks with
 `engine="xlrd"`. The [pandas 3.1 deprecation notes](https://pandas.pydata.org/docs/whatsnew/v3.1.0.html#deprecations)
@@ -108,20 +117,37 @@ in `datasets/<bundleId>`, atomic selection in `current.json`, and local builds
 in the flat `site/` directory. Runtime builds are local data-bearing artifacts,
 not public distributables. Preserve older inputs and bundles after refresh.
 
-Prefer the setup wrapper. For manual maintainer preparation, use a new owned
-private external directory under an existing writable parent. The following
-`mkdir` deliberately refuses an existing data home:
+Prefer the setup wrapper. For manual preparation on Apple silicon, run the
+following from the project directory. Use an owned private data home. The
+subshell stops if the environment already exists.
 
 ```sh
+(
+set -e
 MARKET_ATLAS_DATA_HOME="${MARKET_ATLAS_DATA_HOME:-$HOME/.cache/market-atlas}"
-mkdir -m 700 "$MARKET_ATLAS_DATA_HOME"
-python3.14 -m venv --copies "$MARKET_ATLAS_DATA_HOME/.venv"
+if [ ! -d "$MARKET_ATLAS_DATA_HOME" ]; then mkdir -m 700 "$MARKET_ATLAS_DATA_HOME"; fi
+test ! -L "$MARKET_ATLAS_DATA_HOME"
+test ! -e "$MARKET_ATLAS_DATA_HOME/.venv"
+test ! -L "$MARKET_ATLAS_DATA_HOME/.venv"
+/opt/homebrew/opt/python@3.14/bin/python3.14 -m venv --symlinks "$MARKET_ATLAS_DATA_HOME/.venv"
 chmod 700 "$MARKET_ATLAS_DATA_HOME/.venv"
+test "$(readlink "$MARKET_ATLAS_DATA_HOME/.venv/bin/python3.14")" = /opt/homebrew/opt/python@3.14/bin/python3.14
 "$MARKET_ATLAS_DATA_HOME/.venv/bin/python" -m pip --isolated install --index-url https://pypi.org/simple -r data/requirements.lock
 "$MARKET_ATLAS_DATA_HOME/.venv/bin/python" -m pip check
 (cd data && PYTHONDONTWRITEBYTECODE=1 "$MARKET_ATLAS_DATA_HOME/.venv/bin/python" -B -m unittest -v test_compile_market_data test_external_compiler)
 "$MARKET_ATLAS_DATA_HOME/.venv/bin/python" data/compile_market_data.py --help
+)
 ```
+
+Setup leaves an existing venv in place. To replace a broken or patch-pinned
+environment, stop compiler jobs and move only `.venv` aside for recovery.
+Run the preparation steps above at the original location. Leave `inputs/`,
+`datasets/` and `current.json` in place. For a recipe change, run
+`npm run setup:data -- --offline` with the verified inputs already retained.
+Use `--generated-date YYYY-MM-DD` with the prior bundle's recorded date
+for exact reproduction. Verify the new selection and run
+[complete acceptance](../tests/README.md#complete-acceptance) before discarding
+the previous environment.
 
 The named-module command above is focused invented compiler validation; it does
 not satisfy full discovery or the complete synthetic command. After setup has
