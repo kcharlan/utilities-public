@@ -75,6 +75,13 @@ To explicitly refresh the moving Python 3.14 base and rebuild every dependency l
 
 ## Updating an Existing Local Install
 
+If only the top-level `README.md` or `migrate.sh` differs, check
+[Collector support sync](https://github.com/kcharlan/utilities-public/blob/main/docs/local_deployment_sync.md#collector-support-sync)
+first. The propagation script's migration warning applies to general stack
+updates. Support sync can replace these two existing files without running
+the migration or touching the service. Use the migration below for application
+changes.
+
 Run the migration from synchronized `main` with access to `origin`. It checks the published commit before testing and again before backup. Only files from that commit can enter the copy.
 
 Use `migrate.sh` when applying changes from this repo copy to the running local installation in `~/docker/llm_collector`.

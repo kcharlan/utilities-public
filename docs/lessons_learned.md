@@ -1,5 +1,38 @@
 # Lessons learned
 
+## Verify audit coverage before comparing failures
+
+An unchecked manifest expansion can silently drop entries. A Git command can
+exit successfully with an unterminated last record. Validate ordered fields
+against the captured manifest and check Git framing through EOF before using
+either inventory. For a missing copy, distinguish ENOENT from permission and
+ancestry errors with component-by-component metadata checks. Reject empty,
+dot and parent segments across the whole path before inspecting a prefix.
+Otherwise an early ENOENT can hide a later ambiguous segment.
+
+Zsh's `printf` can return success on a closed output descriptor. Use
+`zsh/system`'s `syswrite` for the event stream and test a read-only descriptor
+as well as an ordinary pipe.
+
+Keep individual Git hash errors separate from shared inventory failures.
+The owning check already records an invalid source. A native-only failure
+must leave independent file comparisons available, while a failed ignore
+file can invalidate stale-file coverage. Match the reporter's cancellation
+signals in audit cleanup traps, including QUIT.
+
+## Preserve path spelling and full file identity during support sync
+
+Check each existing component before canonicalizing a root. A missing backup
+directory can still have a case-aliased parent. Keep device and inode values
+as big integers through identity comparisons. Adjacent 64-bit inode numbers
+can round to the same JavaScript number, hiding a replacement with identical
+bytes and permissions.
+
+Test cancellation by signaling only the supervisor while its worker is
+inside a synchronous operation. Forward every cancellation supported by
+the caller. Translate QUIT to TERM for the worker to avoid a core dump
+containing private file data.
+
 ## Check publication separately from local consistency
 
 Tripwire could install a staged build and leave the next fleet audit unable
