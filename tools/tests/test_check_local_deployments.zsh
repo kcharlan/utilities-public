@@ -264,6 +264,13 @@ new_fixture() {
     "$FIXTURE_ZDOTDIR" \
     "$FIXTURE_HOME/.config" \
     "$FIXTURE_HOME/.local/state"
+  cp -p -- "$REPO_UNDER_TEST"/tools/{fleet_report,sync_collector_support}.mjs "$FIXTURE_REPO/tools/"
+  local collector="$FIXTURE_REPO/docker/llm_collector"
+  write_synthetic_file "$collector/README.md" "collector documentation"
+  write_synthetic_file "$collector/migrate.sh" "inert migration payload"
+  write_synthetic_file "$collector/collector/collector.py" "collector source"
+  chmod 644 "$collector/README.md" "$collector/collector/collector.py"
+  chmod 755 "$collector/migrate.sh"
   cp -p -- "$AUDIT_SOURCE" "$FIXTURE_REPO/tools/check_local_deployments.zsh"
   cp -p -- "$REPO_UNDER_TEST/tools/deployment_copies.json" "$REPO_UNDER_TEST/tools/deploy_copies.mjs" "$FIXTURE_REPO/tools/"
   cp -p -- "$REPO_UNDER_TEST/tools/deploy_colophon.mjs" "$REPO_UNDER_TEST/tools/deploy_storage_monitor.mjs" "$REPO_UNDER_TEST/tools/deploy_brew_version.mjs" "$REPO_UNDER_TEST/tools/deployment_files.mjs" "$FIXTURE_REPO/tools/"
@@ -411,6 +418,14 @@ new_fixture() {
 
 run_audit() {
   local shim_dir="${1:-}"
+  local -a invocation=(/bin/zsh -f "$FIXTURE_REPO/tools/check_local_deployments.zsh")
+  if (( $# )); then shift; fi
+  case "${1:-}" in
+    --report) shift; invocation=(node tools/fleet_report.mjs --target synthetic -- "$@") ;;
+    --events) invocation+=(--events) ;;
+    --bad-output) invocation=(/bin/zsh -fc 'exec "$@" 1</dev/null' fixture "${invocation[@]}" --events) ;;
+    --pipe) invocation=(node "$FIXTURE_ROOT/pipe.mjs" "${invocation[@]}" --events) ;;
+  esac
   local fixture_path="$FIXTURE_ROOT/node bin:/usr/bin:/bin:/usr/sbin:/sbin"
   if [[ -n "$shim_dir" ]]; then
     fixture_path="$shim_dir:$fixture_path"
@@ -450,7 +465,8 @@ run_audit() {
       UTILITIES_SCRIPTS_DIR="$FIXTURE_SCRIPTS" \
       UTILITIES_LOCAL_ROOT="$FIXTURE_LOCAL" \
       UTILITIES_WEBROOT_DIR="$FIXTURE_HOME/invented web root" \
-      /bin/zsh -f "$FIXTURE_REPO/tools/check_local_deployments.zsh"
+      PROPAGATE_DEPLOY_ROOT="$FIXTURE_LOCAL/docker" \
+      "${invocation[@]}"
   ) > "$AUDIT_STDOUT" 2> "$AUDIT_STDERR"; then
     AUDIT_STATUS=0
   else
@@ -1094,7 +1110,12 @@ test_genuine_stale_project_file() {
   assert_contains "$AUDIT_STDERR" "docker deployment drift"
   assert_contains "$AUDIT_STDERR" "stale formerly tracked files: 1"
   assert_not_contains "$AUDIT_STDOUT" "$relative"
-  assert_not_contains "$AUDIT_STDERR" "$relative"
+  # Human diagnostics now include the repository name. Keep private roots out.
+  assert_contains "$AUDIT_STDERR" "stale $relative"
+  grep -Fvx "  stale $relative" "$AUDIT_STDERR" > "$FIXTURE_ROOT/aggregate"
+  assert_not_contains "$FIXTURE_ROOT/aggregate" "$relative"
+  assert_not_contains "$AUDIT_STDERR" "$FIXTURE_LOCAL/$relative"
+  assert_not_contains "$AUDIT_STDERR" "$FIXTURE_REPO/$relative"
 }
 
 test_deleted_and_absent_is_not_stale() {
@@ -2093,6 +2114,285 @@ test_copy_manifest_and_lifecycle() {
   assert_status 0 "$AUDIT_STATUS" 'deployed source audit'
 }
 queue_case test_copy_manifest_and_lifecycle
+
+
+check_events() {
+  "$FIXTURE_NODE" --input-type=module - "$FIXTURE_REPO" "$AUDIT_STDOUT" "$AUDIT_STATUS" <<'NODE'
+import fs from 'node:fs';
+import assert from 'node:assert/strict';
+const [root, file, code] = process.argv.slice(2);
+const {observation} = await import(root + '/tools/fleet_report.mjs');
+const bytes = fs.readFileSync(file);
+observation(bytes, Number(code));
+assert.doesNotMatch(bytes.toString('latin1'), /SECRET|not-a-secret|FORGED/);
+NODE
+  tr '\0' '|' < "$AUDIT_STDOUT" > "$FIXTURE_ROOT/records"
+  [[ -z "$(find "$FIXTURE_TMP" -mindepth 1 -print -quit)" ]] || fail 'scratch leaked'
+}
+
+test_fleet_groups() {
+  new_fixture
+  local retired=$'docker/retired %\t\n\303\251'
+  commit_project_file "$retired" retired
+  delete_project_source "$retired"
+  print wrong >> "$FIXTURE_LOCAL/docker/synthetic-placeholder.txt"
+  chmod 755 "$FIXTURE_LOCAL/docker/synthetic-placeholder.txt"
+  rm "$FIXTURE_LOCAL/docker/llm_collector/README.md" "$FIXTURE_SCRIPTS/div_conv"
+  mkdir "$FIXTURE_LOCAL/docker/llm_collector/README.md"
+  rm "$FIXTURE_LOCAL/docker/llm_collector/migrate.sh"
+  chmod 644 "$FIXTURE_LOCAL/docker/webserver/.env"
+  print wrong >> "$FIXTURE_HOME/invented web root/calculators/backtest/app.js"
+  print wrong >> "$FIXTURE_HOME/Applications/Tripwire.app/Contents/MacOS/Tripwire"
+  run_audit '' --events
+  assert_status 1 "$AUDIT_STATUS"
+  check_events
+  assert_contains "$AUDIT_STDERR" 'stale docker/retired%20%25%09%0A%C3%A9'
+  assert_contains "$FIXTURE_ROOT/records" 'group|direct|div_conv|1|detail|div_conv|div_conv/div_conv|missing|'
+  assert_contains "$FIXTURE_ROOT/records" 'group|project|docker|1,1,1,1,1,0,0|'
+  assert_contains "$FIXTURE_ROOT/records" 'end|fleet|5|complete|'
+  assert_contains "$AUDIT_STDERR" 'tripwire native deployment unverified'
+  assert_contains "$AUDIT_STDERR" 'backtest static audit unverified'
+  assert_contains "$AUDIT_STDERR" 'private config is not mode 0600'
+}
+
+test_fleet_operational() {
+  new_fixture
+  commit_project_file docker/hidden/former retired
+  delete_project_source docker/hidden/former
+  chmod 000 "$FIXTURE_LOCAL/docker/hidden" "$FIXTURE_LOCAL/docker/llm_collector"
+  run_audit '' --events
+  chmod 700 "$FIXTURE_LOCAL/docker/hidden" "$FIXTURE_LOCAL/docker/llm_collector"
+  assert_status 1 "$AUDIT_STATUS"
+  check_events
+  assert_contains "$FIXTURE_ROOT/records" 'group|project|docker|0,0,0,0,0,0,4|'
+  assert_contains "$FIXTURE_ROOT/records" 'docker/hidden/former|operational|'
+  assert_contains "$FIXTURE_ROOT/records" 'docker/llm_collector/README.md|operational|'
+  mv "$FIXTURE_SCRIPTS" "$FIXTURE_HOME/unsafe"
+  ln -s "$FIXTURE_HOME/unsafe" "$FIXTURE_SCRIPTS"
+  run_audit
+  assert_status 1 "$AUDIT_STATUS"
+  assert_contains "$AUDIT_STDERR" 'div_conv metadata inspection failed'
+  assert_contains "$AUDIT_STDERR" 'model-sentinel zipapp metadata inspection failed'
+  assert_contains "$AUDIT_STDERR" 'tm-snapshot-monitor command link metadata inspection failed'
+}
+
+test_fleet_ambiguous_ancestor() {
+  new_fixture
+  FIXTURE_SCRIPTS="$FIXTURE_HOME/Library/absent/../Scripts"
+  run_audit
+  assert_status 1 "$AUDIT_STATUS" 'ambiguous scripts root'
+  assert_contains "$AUDIT_STDERR" 'div_conv metadata inspection failed'
+  assert_not_contains "$AUDIT_STDERR" 'div_conv is missing'
+  run_audit '' --events
+  assert_status 1 "$AUDIT_STATUS" 'ambiguous scripts root events'
+  check_events
+  assert_contains "$FIXTURE_ROOT/records" 'detail|div_conv|div_conv/div_conv|operational|'
+  assert_contains "$FIXTURE_ROOT/records" 'group|project|time_machine_snapshot_monitor|0,0,0,0,0,0,1|'
+  assert_not_contains "$FIXTURE_ROOT/records" '|missing|'
+}
+queue_case test_fleet_ambiguous_ancestor
+
+test_fleet_quit() {
+  new_fixture
+  local shim="$FIXTURE_ROOT/shims"
+  mkdir "$shim"
+  cat > "$shim/chmod" <<'SH'
+#!/bin/zsh
+kill -QUIT "$PPID"
+exec /bin/chmod "$@"
+SH
+  chmod 755 "$shim/chmod"
+  run_audit "$shim" --events
+  assert_status 131 "$AUDIT_STATUS" 'audit QUIT'
+  [[ ! -s "$AUDIT_STDOUT" ]] || fail 'interrupted audit emitted events'
+  [[ -z "$(find "$FIXTURE_TMP" -mindepth 1 -print -quit)" ]] || fail 'QUIT leaked scratch'
+}
+queue_case test_fleet_quit
+
+test_fleet_hash_failures() {
+  new_fixture
+  local shim="$FIXTURE_ROOT/shims"
+  mkdir "$shim"
+  cat > "$shim/git" <<'SH'
+#!/bin/zsh
+if [[ "$3" == hash-object ]] && grep -Fxq -- "${@[-1]}" "$0:h/fail"; then
+  exit 1
+fi
+exec /usr/bin/git "$@"
+SH
+  chmod 755 "$shim/git"
+  print tripwire/Makefile > "$shim/fail"
+  print wrong >> "$FIXTURE_LOCAL/docker/synthetic-placeholder.txt"
+  run_audit "$shim" --events
+  assert_status 1 "$AUDIT_STATUS" 'native hash failure'
+  check_events
+  assert_contains "$AUDIT_STDERR" 'tripwire native source inventory unverified'
+  assert_contains "$FIXTURE_ROOT/records" 'group|other|fleet|0|group|other|fleet|0|'
+  assert_contains "$FIXTURE_ROOT/records" 'end|fleet|3|complete|'
+  run_audit "$shim" --report /usr/bin/true
+  assert_status 1 "$AUDIT_STATUS" 'native failure with Docker drift'
+  assert_contains "$AUDIT_STDOUT" 'after audit exit 1 unclassified 2'
+  assert_contains "$AUDIT_STDOUT" 'project docker docker/synthetic-placeholder.txt bytes'
+
+  print -l div_conv/div_conv docker/synthetic-placeholder.txt > "$shim/fail"
+  run_audit "$shim" --events
+  assert_status 1 "$AUDIT_STATUS" 'file source hash failures'
+  check_events
+  assert_contains "$FIXTURE_ROOT/records" 'detail|div_conv|div_conv/div_conv|source|'
+  assert_contains "$FIXTURE_ROOT/records" 'detail|docker|docker/synthetic-placeholder.txt|source|'
+  assert_contains "$FIXTURE_ROOT/records" 'end|fleet|4|complete|'
+
+  commit_project_file .gitignore '*.synthetic-local'
+  print .gitignore > "$shim/fail"
+  run_audit "$shim" --events
+  assert_status 1 "$AUDIT_STATUS" 'ignore hash failure'
+  check_events
+  assert_contains "$FIXTURE_ROOT/records" 'group|unknown|fleet|0|group|unknown|fleet|0|'
+}
+queue_case test_fleet_hash_failures
+
+test_fleet_inventory() {
+  new_fixture
+  local shim="$FIXTURE_ROOT/shims" manifest="$FIXTURE_REPO/tools/deployment_copies.json" mode
+  mkdir "$shim"
+  cat > "$shim/git" <<'SH'
+#!/bin/zsh
+case "$(<"$0:h/mode"):$*" in
+  index:*'ls-files --stage'*|pending:*'diff --cached'*|history:*'log --first-parent'*' -- docker')
+    /usr/bin/git "$@" && printf unterminated ;;
+  empty:*'ls-files --stage'*) exit 0 ;;
+  *) exec /usr/bin/git "$@" ;;
+esac
+SH
+  chmod 755 "$shim/git"
+  for mode in index empty pending history; do
+    print "$mode" > "$shim/mode"
+    run_audit "$shim" --events
+    assert_status 1 "$AUDIT_STATUS" "$mode truncation"
+    check_events
+    assert_contains "$FIXTURE_ROOT/records" 'group|unknown|fleet|0|'
+    assert_not_contains "$AUDIT_STDERR" 'OK: ~/docker tracked files'
+    if [[ "$mode" != history ]]; then
+      assert_not_contains "$AUDIT_STDERR" 'OK: div_conv'
+    fi
+  done
+  rm "$shim/git"
+  cat > "$shim/jq" <<'SH'
+#!/bin/zsh
+if [[ "$1" == -j ]]; then
+  case "$(<"$0:h/mode")" in
+    fail) exit 1 ;;
+    drop) /usr/bin/jq 'del(.scripts[0])' "$3" | /usr/bin/jq -j "$2"; exit $? ;;
+  esac
+fi
+exec /usr/bin/jq "$@"
+SH
+  chmod 755 "$shim/jq"
+  for mode in fail drop; do
+    print "$mode" > "$shim/mode"
+    run_audit "$shim" --events
+    assert_status 1 "$AUDIT_STATUS" "$mode extraction"
+    assert_contains "$AUDIT_STDERR" 'deployment copy manifest is unreadable'
+    [[ ! -s "$AUDIT_STDOUT" ]] || fail 'manifest error emitted events'
+  done
+  cp "$manifest" "$FIXTURE_ROOT/original"
+  for mode in scripts projects; do
+    jq ".$mode = []" "$FIXTURE_ROOT/original" > "$manifest"
+    git -C "$FIXTURE_REPO" commit -qm "synthetic empty $mode" -- tools/deployment_copies.json
+    run_audit '' --events
+    assert_status 0 "$AUDIT_STATUS" "empty $mode"
+    check_events
+    assert_contains "$AUDIT_STDERR" 'OK: ~/docker tracked files'
+    assert_contains "$AUDIT_STDERR" 'OK: calculators/drawdown.html'
+  done
+}
+queue_case test_fleet_groups
+queue_case test_fleet_operational
+queue_case test_fleet_inventory
+
+
+test_fleet_channel() {
+  new_fixture
+  local shim="$FIXTURE_ROOT/shims"
+  mkdir "$shim"
+  cat > "$shim/rm" <<'SH'
+#!/bin/zsh
+print -rn -- $'FORGED\0fleet\00\0complete\0'
+/bin/sleep 15 &!
+print "$!" > "$0:h/sleeper"
+exec /bin/rm "$@"
+SH
+  chmod 755 "$shim/rm"
+  cat > "$FIXTURE_ROOT/pipe.mjs" <<'NODE'
+import {spawn} from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+const child = spawn(process.argv[2], process.argv.slice(3), {stdio: ['ignore','pipe','inherit']});
+child.stdout.pipe(process.stdout);
+let timer;
+child.on('exit', code => {
+  process.exitCode = code;
+  timer = setTimeout(() => {
+    console.error('event descriptor inherited by sleeper');
+    process.exitCode = 1;
+    child.stdout.destroy();
+  }, 2000);
+});
+child.on('close', () => {
+  clearTimeout(timer);
+  const sleeper = fs.readFileSync(path.join(import.meta.dirname, 'shims/sleeper'), 'utf8');
+  process.kill(Number(sleeper), 'SIGTERM');
+});
+NODE
+  run_audit "$shim" --pipe
+  assert_status 0 "$AUDIT_STATUS" 'event pipe cleanup'
+  assert_contains "$AUDIT_STDERR" FORGED
+  check_events
+  run_audit '' --bad-output
+  assert_status 1 "$AUDIT_STATUS" 'failed event write'
+  assert_contains "$AUDIT_STDERR" 'Local deployment audit: PASS'
+}
+queue_case test_fleet_channel
+
+test_collector_fleet_report() {
+  new_fixture
+  git init -q --bare -b main "$FIXTURE_ROOT/origin.git"
+  git -C "$FIXTURE_REPO" remote add origin "$FIXTURE_ROOT/origin.git"
+  git -C "$FIXTURE_REPO" push -q origin main
+  run_audit
+  assert_status 0 "$AUDIT_STATUS" 'collector baseline'
+  local copy="$FIXTURE_LOCAL/docker/llm_collector"
+  local docs='project docker docker/llm_collector/README.md bytes'
+  local script='project docker docker/llm_collector/migrate.sh mode'
+  print synthetic >> "$copy/README.md"
+  chmod 644 "$copy/migrate.sh"
+  run_audit '' --report /usr/bin/true
+  assert_status 1 "$AUDIT_STATUS" 'unrelated success'
+  assert_contains "$AUDIT_STDOUT" 'command synthetic exit 0'
+  assert_contains "$AUDIT_STDOUT" 'after audit exit 1 unclassified 0'
+  assert_contains "$AUDIT_STDOUT" 'both audits'
+  assert_contains "$AUDIT_STDOUT" "$docs"
+  assert_contains "$AUDIT_STDOUT" "$script"
+  assert_contains "$AUDIT_STDOUT" 'before only (none)'
+  assert_contains "$AUDIT_STDOUT" 'after only (none)'
+  run_audit '' --report node tools/sync_collector_support.mjs
+  assert_status 0 "$AUDIT_STATUS" 'collector support sync'
+  assert_contains "$AUDIT_STDOUT" 'both audits (none)'
+  assert_contains "$AUDIT_STDOUT" 'after only (none)'
+  assert_contains "$AUDIT_STDOUT" "$docs"
+  assert_contains "$AUDIT_STDOUT" "$script"
+  run_audit '' --report node tools/sync_collector_support.mjs
+  assert_status 0 "$AUDIT_STATUS" 'collector support repeat'
+  assert_contains "$AUDIT_STDOUT" 'both audits (none)'
+  assert_contains "$AUDIT_STDOUT" 'after only (none)'
+  assert_contains "$AUDIT_STDOUT" 'before only (none)'
+  print synthetic >> "$copy/README.md"
+  run_audit '' --report /bin/zsh -fc 'cp -p docker/llm_collector/README.md "$HOME/docker/llm_collector/README.md" && chmod 644 "$HOME/docker/llm_collector/migrate.sh"'
+  assert_status 1 "$AUDIT_STATUS" 'swapped failures'
+  grep -A1 '^after only$' "$AUDIT_STDOUT" | grep -Fq "$script" || fail 'missing after-only script'
+  grep -A1 '^before only$' "$AUDIT_STDOUT" | grep -Fq "$docs" || fail 'missing before-only documentation'
+}
+queue_case test_collector_fleet_report
 
 if [[ -n "${CHECK_LOCAL_DEPLOYMENTS_TESTS_INJECT_FAILURE:-}" ]]; then
   SUITE_CASES=(synthetic_failing_case)

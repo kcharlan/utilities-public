@@ -141,6 +141,7 @@ Project-specific validation commands, applied with the Testing Scope above. A co
   - Changes to the checker also require the complete `brew_version`, `anker_charge_monitor` and `telltale` suites above.
 - Bash assertion guard: after editing any tracked Bash script, run `bash tools/tests/test_bash_assertions.sh` (fails on a standalone `[[ ... ]]` line in a `set -e` script, which macOS Bash 3.2 never treats as a failure).
 - Static deployment/fleet audit tooling:
+  - `node --test tools/tests/sync_collector_support.test.mjs tools/tests/fleet_report.test.mjs` (synthetic collector support sync and command reporting).
   - `node --test tools/tests/deploy_source.test.mjs tools/tests/deploy_web_game.test.mjs tools/tests/deploy_rps_screen.test.mjs tools/tests/deploy_my_bingo.test.mjs`
   - `zsh tools/tests/test_check_home_residue.zsh` (synthetic home residue audit cases).
   - `node --test tools/tests/deploy_storage_monitor.test.mjs tools/tests/deploy_colophon.test.mjs tools/tests/deploy_brew_version.test.mjs tools/tests/deploy_anker_charge_monitor.test.mjs tools/tests/deploy_telltale.test.mjs tools/tests/deploy_tripwire.test.mjs tools/tests/deploy_diskwear.test.mjs tools/tests/deploy_calculator_pages.test.mjs tools/tests/deploy_copies.test.mjs tools/tests/transaction.test.mjs` (installer lifecycles and shared filesystem helpers).

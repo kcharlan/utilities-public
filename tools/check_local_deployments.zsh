@@ -1,5 +1,12 @@
 #!/bin/zsh
 
+# zsh saves the group's original stdout close-on-exec. No child, including
+# initialization and cleanup helpers, gets a descriptor to the event pipe.
+human_fd=1
+if [[ "${1:-}" == --events ]]; then
+  human_fd=2
+fi
+{
 set -euo pipefail
 umask 077
 zmodload zsh/system
@@ -10,9 +17,35 @@ LOCAL_ROOT="${UTILITIES_LOCAL_ROOT:-$HOME}"
 WEBROOT_DIR="${UTILITIES_WEBROOT_DIR:-$HOME/webroot}"
 failures=0
 
+typeset -a events=(begin fleet v1 start) project_details stale_details
+
 report_failure() {
+  local kind="$1"
+  shift
+  case "$kind" in
+    project) events+=(group project "$project" "$counters" "${project_details[@]}") ;;
+    direct)
+      events+=(group direct "$deployed_name" 1 detail "$deployed_name" "$source_relative" "$1")
+      shift ;;
+    other) events+=(group other fleet 0) ;;
+    *) events+=(group unknown fleet 0) ;;
+  esac
   print -ru2 -- "FAIL: $*"
   failures=$((failures + 1))
+}
+
+project_detail() {
+  local LC_ALL=C reason="$1" name="$2" shown='' byte hex
+  project_details+=(detail "$project" "$name" "$reason")
+  for byte in "${(@s::)name}"; do
+    if [[ "$byte" == [A-Za-z0-9._/-] ]]; then
+      shown+="$byte"
+    elif [[ -n "$byte" ]]; then
+      printf -v hex '%%%02X' "'$byte"
+      shown+="$hex"
+    fi
+  done
+  print -ru2 -- "  $reason${shown:+ $shown}"
 }
 
 initialize_audit_tmp() {
@@ -73,7 +106,7 @@ initialize_audit_tmp() {
 
 cleanup_audit_tmp() {
   local saved_status=$?
-  trap - EXIT HUP INT TERM
+  trap - EXIT HUP INT QUIT TERM
   if [[ "${sysparams[pid]}" == "${AUDIT_OWNER_PID:-}" ]] &&
       [[ -n "${AUDIT_TMP:-}" &&
         -n "${AUDIT_TMP_PARENT:-}" &&
@@ -102,6 +135,7 @@ unset audit_tmp_parent_candidate audit_tmp_candidate
 trap cleanup_audit_tmp EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
+trap 'exit 131' QUIT
 trap 'exit 143' TERM
 audit_tmp_mode=
 if ! chmod 700 "$AUDIT_TMP" 2>/dev/null ||
@@ -134,10 +168,23 @@ copy_mappings=(
 )
 
 manifest="$REPO_ROOT/tools/deployment_copies.json"
+snapshot="$AUDIT_TMP/manifest.json"
+inventory="$AUDIT_TMP/manifest.fields"
+verify_inventory() {
+  node - "$snapshot" "$inventory" <<'NODE'
+const fs = require('node:fs');
+const {scripts, projects} = JSON.parse(fs.readFileSync(process.argv[2]));
+const expected = [scripts.length, projects.length,
+  ...scripts.map(item => item.source + '|' + (item.target ?? item.name)),
+  ...projects.map(item => item.name), 'end', ''];
+if (!fs.readFileSync(process.argv[3]).equals(Buffer.from(expected.join('\0')))) process.exit(1);
+NODE
+}
 if [[ -L "$manifest" || ! -f "$manifest" ]] ||
    [[ -L "$REPO_ROOT/tools/deploy_copies.mjs" || ! -f "$REPO_ROOT/tools/deploy_copies.mjs" ]] ||
    ! git -C "$REPO_ROOT" diff --quiet HEAD -- tools/deployment_copies.json tools/deploy_copies.mjs ||
    ! git -C "$REPO_ROOT" ls-files --error-unmatch -- tools/deployment_copies.json tools/deploy_copies.mjs >/dev/null 2>&1 ||
+   ! /bin/cat "$manifest" > "$snapshot" ||
    ! jq -e '
      def component: type == "string" and (test("[^[:space:]]")) and . != "." and . != ".." and (test("[/\\\\|[:cntrl:]]")|not);
      def rel: type == "string" and (split("/") | length > 0 and all(.[]; component));
@@ -148,12 +195,27 @@ if [[ -L "$manifest" || ! -f "$manifest" ]] ||
      all(.projects[]; ((keys - ["name","entrypoint","smoke"])|length == 0) and (.name|component) and (if has("entrypoint") then (.entrypoint|rel) else true end) and (if has("smoke") then has("entrypoint") and (.smoke|type == "array" and length > 0 and all(.[]; type == "string" and length > 0)) else true end)) and
      ([.scripts[].name, .projects[].name] | length == (unique|length)) and
      ([.scripts[] | .target // .name] | length == (unique|length))
-   ' "$manifest" >/dev/null 2>&1; then
+   ' "$snapshot" >/dev/null 2>&1 ||
+   ! jq -j '((.scripts|length), (.projects|length),
+             (.scripts[] | .source + "|" + (.target // .name)),
+             .projects[].name, "end") | tostring + "\u0000"' "$snapshot" > "$inventory" ||
+   ! verify_inventory 2>/dev/null; then
   print -u2 -- "FAIL: deployment copy manifest is unreadable, invalid, or modified"
   exit 1
 fi
-copy_mappings+=("${(@f)$(jq -r '.scripts[] | .source + "|" + (.target // .name)' "$manifest")}")
-home_projects=(docker "${(@f)$(jq -r '.projects[].name' "$manifest")}")
+home_projects=(docker)
+{
+  IFS= read -r -d '' script_count
+  IFS= read -r -d '' project_count
+  repeat "$script_count"; do
+    IFS= read -r -d '' mapping
+    copy_mappings+=("$mapping")
+  done
+  repeat "$project_count"; do
+    IFS= read -r -d '' project
+    home_projects+=("$project")
+  done
+} < "$inventory"
 
 scripts_projects=(
   time_machine_snapshot_monitor
@@ -203,11 +265,80 @@ run_git_capture() {
     GIT_OPTIONAL_LOCKS=0 \
     git -C "$REPO_ROOT" "$@" \
     > "$output_file" 2> "$error_file"; then
-    return 0
+    case "${output_file:t}" in
+      index-snapshot|pending-deletions|history-*)
+        if node - "$output_file" 2>> "$error_file" <<'NODE'
+const bytes = require('node:fs').readFileSync(process.argv[2]);
+if (bytes.length ? bytes.at(-1) !== 0 : process.argv[2].endsWith('/index-snapshot')) process.exit(1);
+NODE
+        then
+          return 0
+        fi ;;
+      *) return 0 ;;
+    esac
   fi
   : > "$output_file"
-  report_failure "$label"
+  # Individual hash failures also reach the owning check via source_state_invalid.
+  # Only ignore files affect shared history coverage.
+  if [[ "$1" == hash-object && "${@[-1]:t}" != .gitignore ]]; then
+    report_failure other "$label"
+  else
+    report_failure unknown "$label"
+  fi
   return 1
+}
+
+# Probe all components before testing leaf types. Echo each name to bind
+# ordered results to the exact request, including non-UTF-8 Git path bytes.
+typeset -A metadata
+probe_paths() {
+  local request="$AUDIT_TMP/paths.in" response="$AUDIT_TMP/paths.out"
+  local candidate reply state tail
+  local -A batch
+  (( $# )) || return 0
+  for candidate in "$@"; do metadata[$candidate]=operational; done
+  printf '%s\0' "$@" > "$request" || return 0
+  node - "$request" > "$response" 2>/dev/null <<'NODE' || return 0
+const fs = require('node:fs');
+const input = fs.readFileSync(process.argv[2]);
+function probe(name) {
+  // A missing prefix cannot establish absence through an ambiguous suffix.
+  if (name[0] !== 47 || /\/\.{0,2}(\/|$)/.test(name.toString('latin1'))) return 'operational';
+  for (let i = 1; i <= name.length; i++) {
+    if (i !== name.length && name[i] !== 47) continue;
+    const prefix = name.subarray(0, i);
+    let stat;
+    try { stat = fs.lstatSync(prefix); }
+    catch (error) { return error.code === 'ENOENT' ? 'missing' : 'operational'; }
+    if (i === name.length) return 'present';
+    if (!stat.isDirectory()) {
+      // Same two system aliases as deployment_files.inspectAncestors.
+      if (process.platform !== 'darwin' || !['/tmp', '/var'].includes(prefix.toString('latin1')) ||
+          !fs.statSync(prefix).isDirectory()) return 'operational';
+    }
+  }
+  return 'operational';
+}
+for (let start = 0; start < input.length;) {
+  const end = input.indexOf(0, start);
+  if (end <= start) process.exit(1);
+  const name = input.subarray(start, end);
+  process.stdout.write(name);
+  process.stdout.write('\0' + probe(name) + '\0');
+  start = end + 1;
+}
+process.stdout.write('end\0');
+NODE
+  {
+    for candidate in "$@"; do
+      IFS= read -r -d '' reply && [[ "$reply" == "$candidate" ]] || return 0
+      IFS= read -r -d '' state && [[ "$state" == (present|missing|operational) ]] || return 0
+      batch[$candidate]="$state"
+    done
+    IFS= read -r -d '' reply && [[ "$reply" == end ]] || return 0
+    if IFS= read -r -d '' tail || [[ -n "$tail" ]]; then return 0; fi
+  } < "$response"
+  for candidate in "$@"; do metadata[$candidate]="${batch[$candidate]}"; done
 }
 
 run_zipinfo_capture() {
@@ -316,7 +447,7 @@ if run_git_capture \
   resolved_git_top=
   IFS= read -r resolved_git_top < "$git_top_file" || true
   if [[ -z "$resolved_git_top" || "${resolved_git_top:A}" != "$REPO_ROOT" ]]; then
-    report_failure "repository top-level does not match the audit source root"
+    report_failure unknown "repository top-level does not match the audit source root"
     git_snapshot_ok=false
   fi
 else
@@ -344,7 +475,7 @@ if [[ "$git_snapshot_ok" == true ]]; then
     ls-files --stage --sparse -z -- "${audited_scopes[@]}"; then
     while IFS= read -r -d '' index_record; do
       if [[ "$index_record" != *$'\t'* ]]; then
-        report_failure "validated Git index snapshot is malformed"
+        report_failure unknown "validated Git index snapshot is malformed"
         git_snapshot_ok=false
         break
       fi
@@ -359,7 +490,7 @@ if [[ "$git_snapshot_ok" == true ]]; then
             "$index_stage_value" != <-> ||
             -z "$index_oid_value" ||
             "$index_oid_value" == *[^0-9a-f]* ]]; then
-        report_failure "validated Git index snapshot is malformed"
+        report_failure unknown "validated Git index snapshot is malformed"
         git_snapshot_ok=false
         break
       fi
@@ -403,7 +534,7 @@ if [[ "$git_snapshot_ok" == true && "$git_head_ok" == true ]]; then
     HEAD -- "${audited_scopes[@]}"; then
     while IFS= read -r -d '' pending_path; do
       if [[ -z "$pending_path" ]]; then
-        report_failure "pending source deletion collection is malformed"
+        report_failure unknown "pending source deletion collection is malformed"
         git_snapshot_ok=false
         break
       fi
@@ -432,7 +563,7 @@ for required_static_path in "${static_source_paths[@]}"; do
   fi
  done
 if [[ "$static_source_ok" != true ]]; then
-  report_failure "backtest static source inventory unverified"
+  report_failure other "backtest static source inventory unverified"
 else
   static_inventory="$AUDIT_TMP/static-source-inventory"
   for required_static_path in "${static_source_paths[@]}"; do
@@ -445,7 +576,7 @@ else
           "$(/usr/bin/head -c 256 "$static_stdout")" == 'OK: backtest static deployment' ]]; then
       print -- 'OK: backtest static deployment'
     else
-      report_failure "backtest static child protocol unverified"
+      report_failure other "backtest static child protocol unverified"
     fi
   else
     # The helper prints one fixed reason (no paths or data); anything else stays generic.
@@ -453,9 +584,9 @@ else
     IFS= read -r static_reason < "$static_stderr" || true
     if [[ "$(stat -f '%z' "$static_stderr")" == $(( ${#static_reason} + 1 )) && ${#static_reason} -le 80 &&
           "$static_reason" =~ '^backtest [a-z ]+$' ]]; then
-      report_failure "backtest static audit unverified: $static_reason"
+      report_failure other "backtest static audit unverified: $static_reason"
     else
-      report_failure "backtest static audit unverified"
+      report_failure other "backtest static audit unverified"
     fi
   fi
 fi
@@ -472,7 +603,7 @@ for ignore_state_path in \
   fi
 done
 if [[ "$gitignore_source_state_ok" != true ]]; then
-  report_failure "tracked repository .gitignore source state is incomplete"
+  report_failure unknown "tracked repository .gitignore source state is incomplete"
 fi
 
 stale_history_available="$gitignore_source_state_ok"
@@ -485,11 +616,11 @@ if [[ "$git_snapshot_ok" == true && "$git_head_ok" == true ]]; then
     shallow_value=
     IFS= read -r shallow_value < "$shallow_file" || true
     if [[ "$shallow_value" == true ]]; then
-      report_failure \
+      report_failure unknown \
         "shallow Git history detected; stale-file audit is incomplete"
       stale_history_available=false
     elif [[ "$shallow_value" != false ]]; then
-      report_failure "shallow-history detection returned an invalid result"
+      report_failure unknown "shallow-history detection returned an invalid result"
       stale_history_available=false
     fi
   else
@@ -543,6 +674,7 @@ if [[ "$stale_history_available" == true ]]; then
       log --first-parent --diff-merges=first-parent --no-renames \
       --diff-filter=D --format= --name-only -z HEAD -- "$project"; then
       stale_history_operational_errors[$project]=1
+      stale_details+=("$project" operational '')
       continue
     fi
 
@@ -553,6 +685,13 @@ if [[ "$stale_history_available" == true ]]; then
       project_deleted_paths[$deleted_path]=1
     done < "$history_file"
 
+    stale_candidates=()
+    for deleted_path in "${(k)project_deleted_paths[@]}"; do
+      if [[ -z "${pending_deletions[$deleted_path]-}" && -z "${index_membership[$deleted_path]-}" ]]; then
+        stale_candidates+=("$project_root/$deleted_path")
+      fi
+    done
+    probe_paths "${stale_candidates[@]}"
     history_candidate_number=0
     for deleted_path in "${(k)project_deleted_paths[@]}"; do
       if [[ -n "${pending_deletions[$deleted_path]-}" ||
@@ -561,6 +700,11 @@ if [[ "$stale_history_available" == true ]]; then
       fi
 
       deployed_candidate="$project_root/$deleted_path"
+      if [[ "${metadata[$deployed_candidate]}" == operational ]]; then
+        stale_history_operational_errors[$project]=$((stale_history_operational_errors[$project] + 1))
+        stale_details+=("$project" operational "$deleted_path")
+        continue
+      fi
       ignore_candidate="$deleted_path"
       if [[ ! -L "$deployed_candidate" && -d "$deployed_candidate" ]]; then
         ignore_candidate="$deleted_path/"
@@ -580,7 +724,8 @@ if [[ "$stale_history_available" == true ]]; then
           ignore_fields+=("$ignore_field")
         done < "$ignore_output"
         if (( ${#ignore_fields[@]} != 4 )); then
-          report_failure "$project ignore classification output is malformed"
+          report_failure unknown "$project ignore classification output is malformed"
+          stale_details+=("$project" operational "$deleted_path")
           stale_history_operational_errors[$project]=$((stale_history_operational_errors[$project] + 1))
           continue
         fi
@@ -588,7 +733,8 @@ if [[ "$stale_history_available" == true ]]; then
         ignore_pattern="${ignore_fields[3]}"
         ignore_returned="${ignore_fields[4]}"
         if [[ "$ignore_returned" != "$ignore_candidate" ]]; then
-          report_failure "$project ignore classification pathname mismatch"
+          report_failure unknown "$project ignore classification pathname mismatch"
+          stale_details+=("$project" operational "$deleted_path")
           stale_history_operational_errors[$project]=$((stale_history_operational_errors[$project] + 1))
           continue
         fi
@@ -603,7 +749,8 @@ if [[ "$stale_history_available" == true ]]; then
       else
         ignore_status=$?
         if (( ignore_status > 1 )); then
-          report_failure "$project ignore classification command failed"
+          report_failure unknown "$project ignore classification command failed"
+          stale_details+=("$project" operational "$deleted_path")
           stale_history_operational_errors[$project]=$((stale_history_operational_errors[$project] + 1))
           continue
         fi
@@ -612,7 +759,8 @@ if [[ "$stale_history_available" == true ]]; then
       if [[ "$ignored_by_repository" == true ]]; then
         continue
       fi
-      if [[ -e "$deployed_candidate" || -L "$deployed_candidate" ]]; then
+      if [[ "${metadata[$deployed_candidate]}" == present ]]; then
+        stale_details+=("$project" stale "$deleted_path")
         stale_counts[$project]=$((stale_counts[$project] + 1))
       fi
     done
@@ -621,6 +769,7 @@ else
   for project in "${all_projects[@]}"; do
     stale_counts[$project]=0
     stale_history_operational_errors[$project]=1
+    stale_details+=("$project" operational '')
   done
 fi
 
@@ -656,17 +805,17 @@ audit_native_deployment() {
     fi
   done
   if [[ "$source_ok" != true ]]; then
-    report_failure "$label source inventory unverified"
+    report_failure other "$label source inventory unverified"
   elif node "$REPO_ROOT/$installer" --audit --repo "$REPO_ROOT" --scripts-dir "$SCRIPTS_DIR" --source-inventory "$inventory" > "$output.stdout" 2> "$output.stderr"; then
     if [[ ! -s "$output.stderr" && "$(stat -f '%z' "$output.stdout")" == "$success_bytes" && "$(cat "$output.stdout")" == "$success" ]]; then
       print -r -- "$success"
     else
-      report_failure "$label child protocol unverified"
+      report_failure other "$label child protocol unverified"
     fi
   else
     local reason=""
     IFS= read -r reason < "$output.stderr" || true
-    report_failure "$drift_message${reason:+: $reason}"
+    report_failure other "$drift_message${reason:+: $reason}"
   fi
 }
 
@@ -721,36 +870,48 @@ audit_native_deployment tripwire tools/deploy_tripwire.mjs \
   tripwire/tools/install.sh tripwire/tools/resolve_signing_identity.sh \
   tools/deploy_tripwire.mjs tools/deploy_brew_version.mjs tools/deployment_files.mjs tools/transaction.mjs tools/check_no_temp_leaks.sh tools/macos_app_deployment.mjs
 
+direct_destination() {
+  REPLY="$SCRIPTS_DIR/$1"
+  if [[ "$1" == calculators/* ]]; then REPLY="$WEBROOT_DIR/$1"; fi
+}
+candidates=("$SCRIPTS_DIR/model-sentinel")
+for mapping in "${copy_mappings[@]}"; do
+  direct_destination "${mapping#*|}"
+  candidates+=("$REPLY")
+done
+probe_paths "${candidates[@]}"
+
 for mapping in "${copy_mappings[@]}"; do
   source_relative="${mapping%%|*}"
   deployed_name="${mapping#*|}"
   source_file="$REPO_ROOT/$source_relative"
-  deployed_file="$SCRIPTS_DIR/$deployed_name"
-  if [[ "$deployed_name" == calculators/* ]]; then
-    deployed_file="$WEBROOT_DIR/$deployed_name"
-  fi
+  direct_destination "$deployed_name"
+  deployed_file="$REPLY"
   artifact_ok=true
 
   if [[ "$git_snapshot_ok" != true ]]; then
     continue
   elif [[ -n "${pending_deletions[$source_relative]-}" ]]; then
-    report_failure \
+    report_failure direct source \
       "$deployed_name source is pending deletion: $source_relative"
     continue
   elif [[ -n "${invalid_index_membership[$source_relative]-}" ||
           -z "${index_membership[$source_relative]-}" ]]; then
-    report_failure \
+    report_failure direct source \
       "$deployed_name source is not a supported stage-0 index file: $source_relative"
     continue
   elif [[ -n "${source_state_invalid[$source_relative]-}" ]]; then
-    report_failure \
+    report_failure direct source \
       "$deployed_name source is missing or unsupported: $source_relative"
     continue
-  elif [[ ! -e "$deployed_file" && ! -L "$deployed_file" ]]; then
-    report_failure "$deployed_name is missing"
+  elif [[ "${metadata[$deployed_file]}" == operational ]]; then
+    report_failure direct operational "$deployed_name metadata inspection failed"
+    artifact_ok=false
+  elif [[ "${metadata[$deployed_file]}" == missing ]]; then
+    report_failure direct missing "$deployed_name is missing"
     artifact_ok=false
   elif [[ -L "$deployed_file" || ! -f "$deployed_file" ]]; then
-    report_failure \
+    report_failure direct type \
       "$deployed_name has unsupported deployment type (expected regular non-symlink file)"
     artifact_ok=false
   else
@@ -759,9 +920,9 @@ for mapping in "${copy_mappings[@]}"; do
     else
       comparison_status=$?
       if (( comparison_status == 1 )); then
-        report_failure "$deployed_name bytes differ from $source_relative"
+        report_failure direct bytes "$deployed_name bytes differ from $source_relative"
       else
-        report_failure "$deployed_name byte comparison failed"
+        report_failure direct operational "$deployed_name byte comparison failed"
       fi
       artifact_ok=false
     fi
@@ -769,17 +930,17 @@ for mapping in "${copy_mappings[@]}"; do
     source_mode=
     deployed_mode=
     if ! source_mode="$(full_mode "$source_file" 2>/dev/null)"; then
-      report_failure "$deployed_name source mode inspection failed"
+      report_failure direct operational "$deployed_name source mode inspection failed"
       artifact_ok=false
     fi
     if ! deployed_mode="$(full_mode "$deployed_file" 2>/dev/null)"; then
-      report_failure "$deployed_name deployed mode inspection failed"
+      report_failure direct operational "$deployed_name deployed mode inspection failed"
       artifact_ok=false
     fi
     if [[ -n "$source_mode" &&
           -n "$deployed_mode" &&
           "$source_mode" != "$deployed_mode" ]]; then
-      report_failure \
+      report_failure direct mode \
         "$deployed_name mode differs: source $source_mode, deployed $deployed_mode"
       artifact_ok=false
     fi
@@ -798,17 +959,17 @@ if [[ "$git_snapshot_ok" != true ]]; then
   model_zipapp_ok=false
   model_source_ok=false
 elif [[ -n "${pending_deletions[model_sentinel/__main__.py]-}" ]]; then
-  report_failure "model-sentinel __main__.py source is pending deletion"
+  report_failure other "model-sentinel __main__.py source is pending deletion"
   model_zipapp_ok=false
   model_source_ok=false
 elif [[ -n "${invalid_index_membership[model_sentinel/__main__.py]-}" ||
         -z "${index_membership[model_sentinel/__main__.py]-}" ]]; then
-  report_failure \
+  report_failure other \
     "model-sentinel __main__.py is not a supported stage-0 index file"
   model_zipapp_ok=false
   model_source_ok=false
 elif [[ -n "${source_state_invalid[model_sentinel/__main__.py]-}" ]]; then
-  report_failure "model-sentinel __main__.py source is missing or unsupported"
+  report_failure other "model-sentinel __main__.py source is missing or unsupported"
   model_zipapp_ok=false
   model_source_ok=false
 fi
@@ -818,7 +979,7 @@ if [[ "$git_snapshot_ok" == true ]]; then
     if [[ "$indexed_path" == model_sentinel/model_sentinel/* ]]; then
       model_relative="${indexed_path#model_sentinel/model_sentinel/}"
       if [[ "$model_relative" == _packaged_build.py ]]; then
-        report_failure \
+        report_failure other \
           "model-sentinel generated build metadata path must not be tracked"
         model_zipapp_ok=false
         model_source_ok=false
@@ -826,7 +987,7 @@ if [[ "$git_snapshot_ok" == true ]]; then
       fi
       if [[ "$model_relative" == */* &&
             "$model_relative" != browse/* ]]; then
-        report_failure \
+        report_failure other \
           "model-sentinel package contains an unsupported nested source path"
         model_zipapp_ok=false
         model_source_ok=false
@@ -838,7 +999,7 @@ if [[ "$git_snapshot_ok" == true ]]; then
               -z "$model_stem" ||
               "${model_stem[1]}" != [A-Za-z_] ||
               "$model_stem" == *[^A-Za-z0-9_]* ]]; then
-          report_failure \
+          report_failure other \
             "model-sentinel module has unsupported source pathname"
           model_zipapp_ok=false
           model_source_ok=false
@@ -848,10 +1009,10 @@ if [[ "$git_snapshot_ok" == true ]]; then
       model_source_paths+=("$indexed_path")
       if [[ -n "${source_state_invalid[$indexed_path]-}" ]]; then
         if [[ "$model_relative" == */* ]]; then
-          report_failure \
+          report_failure other \
             "model-sentinel package entry $model_relative source is missing or unsupported"
         else
-          report_failure \
+          report_failure other \
             "model-sentinel module $model_relative source is missing or unsupported"
         fi
         model_zipapp_ok=false
@@ -861,7 +1022,7 @@ if [[ "$git_snapshot_ok" == true ]]; then
   done
   for invalid_path in "${invalid_index_paths[@]}"; do
     if [[ "$invalid_path" == model_sentinel/model_sentinel/* ]]; then
-      report_failure \
+      report_failure other \
         "model-sentinel module ${invalid_path:t} has unsupported index type or stage"
       model_zipapp_ok=false
       model_source_ok=false
@@ -869,7 +1030,7 @@ if [[ "$git_snapshot_ok" == true ]]; then
   done
   for pending_path in "${pending_deletion_paths[@]}"; do
     if [[ "$pending_path" == model_sentinel/model_sentinel/* ]]; then
-      report_failure \
+      report_failure other \
         "model-sentinel package source is pending deletion"
       model_zipapp_ok=false
       model_source_ok=false
@@ -877,32 +1038,35 @@ if [[ "$git_snapshot_ok" == true ]]; then
   done
 fi
 
-if [[ ! -e "$model_zipapp" && ! -L "$model_zipapp" ]]; then
-  report_failure "model-sentinel zipapp is missing"
+if [[ "${metadata[$model_zipapp]}" == operational ]]; then
+  report_failure other "model-sentinel zipapp metadata inspection failed"
+  model_zipapp_ok=false
+elif [[ "${metadata[$model_zipapp]}" == missing ]]; then
+  report_failure other "model-sentinel zipapp is missing"
   model_zipapp_ok=false
 elif [[ -L "$model_zipapp" || ! -f "$model_zipapp" ]]; then
-  report_failure \
+  report_failure other \
     "model-sentinel zipapp has unsupported deployment type (expected regular non-symlink file)"
   model_zipapp_ok=false
 else
   if [[ -r "$model_zipapp" ]]; then
     model_can_inspect=true
   else
-    report_failure "model-sentinel zipapp is not readable by the audit process"
+    report_failure other "model-sentinel zipapp is not readable by the audit process"
     model_zipapp_ok=false
   fi
   model_mode=
   if ! model_mode="$(full_mode "$model_zipapp" 2>/dev/null)"; then
-    report_failure "model-sentinel zipapp mode inspection failed"
+    report_failure other "model-sentinel zipapp mode inspection failed"
     model_zipapp_ok=false
   else
     if (( (8#$model_mode & 8#0100) == 0 )); then
-      report_failure \
+      report_failure other \
         "model-sentinel zipapp owner execute bit is not set (mode $model_mode)"
       model_zipapp_ok=false
     fi
     if [[ ! -x "$model_zipapp" ]]; then
-      report_failure "model-sentinel zipapp is not executable by the audit process"
+      report_failure other "model-sentinel zipapp is not executable by the audit process"
       model_zipapp_ok=false
     fi
   fi
@@ -915,7 +1079,7 @@ if [[ "$model_can_inspect" == true ]]; then
   if ! /usr/bin/head -c 27 "$model_zipapp" \
       > "$model_preamble_actual" 2> "$AUDIT_TMP/model-preamble.stderr" ||
       ! compare_bytes "$model_preamble_expected" "$model_preamble_actual"; then
-    report_failure "model-sentinel zipapp has an invalid executable preamble"
+    report_failure other "model-sentinel zipapp has an invalid executable preamble"
     model_zipapp_ok=false
   fi
 
@@ -964,7 +1128,7 @@ if [[ "$model_can_inspect" == true ]]; then
       archive_source_size=
       if ! archive_source_size="$(file_size "$archive_source" 2>/dev/null)" ||
           [[ "$archive_source_size" != <-> ]]; then
-        report_failure "model-sentinel source size inspection failed"
+        report_failure other "model-sentinel source size inspection failed"
         model_zipapp_ok=false
         model_inventory_ok=false
         continue
@@ -975,7 +1139,7 @@ if [[ "$model_can_inspect" == true ]]; then
 
     model_hash_stage="$AUDIT_TMP/model-source-hash"
     if ! mkdir -p -- "$model_hash_stage"; then
-      report_failure "model-sentinel source hash staging failed"
+      report_failure other "model-sentinel source hash staging failed"
       model_zipapp_ok=false
       model_inventory_ok=false
     else
@@ -988,7 +1152,7 @@ if [[ "$model_can_inspect" == true ]]; then
             ! cp -p -- \
               "$REPO_ROOT/${expected_archive_sources[$archive_entry]}" \
               "$hash_target"; then
-          report_failure "model-sentinel source hash staging failed"
+          report_failure other "model-sentinel source hash staging failed"
           model_zipapp_ok=false
           model_inventory_ok=false
           break
@@ -1008,7 +1172,7 @@ if [[ "$model_can_inspect" == true ]]; then
       )" || true
       if [[ "$model_source_hash" == *[^0-9a-f]* ||
             ${#model_source_hash} != 64 ]]; then
-        report_failure "model-sentinel source hash calculation failed"
+        report_failure other "model-sentinel source hash calculation failed"
         model_zipapp_ok=false
         model_inventory_ok=false
       fi
@@ -1017,7 +1181,7 @@ if [[ "$model_can_inspect" == true ]]; then
 
   inventory_list="$AUDIT_TMP/model-inventory.list"
   if ! run_zipinfo_capture "$inventory_list" -1 "$model_zipapp"; then
-    report_failure "model-sentinel archive inventory could not be read"
+    report_failure other "model-sentinel archive inventory could not be read"
     model_zipapp_ok=false
     model_inventory_ok=false
   else
@@ -1032,7 +1196,7 @@ if [[ "$model_can_inspect" == true ]]; then
     done < "$inventory_list"
 
     if [[ "$inventory_unexpected" == true ]]; then
-      report_failure "model-sentinel archive contains unexpected entries"
+      report_failure other "model-sentinel archive contains unexpected entries"
       model_zipapp_ok=false
       model_inventory_ok=false
     fi
@@ -1040,17 +1204,17 @@ if [[ "$model_can_inspect" == true ]]; then
       inventory_count="${archive_inventory_counts[$archive_entry]:-0}"
       if (( inventory_count == 0 )); then
         if [[ "$archive_entry" == __main__.py ]]; then
-          report_failure "model-sentinel __main__.py is missing from the archive"
+          report_failure other "model-sentinel __main__.py is missing from the archive"
         elif [[ "$archive_entry" == model_sentinel/ ]]; then
-          report_failure "model-sentinel package directory entry is missing"
+          report_failure other "model-sentinel package directory entry is missing"
         else
-          report_failure \
+          report_failure other \
             "model-sentinel module ${archive_entry:t} is missing from the archive"
         fi
         model_zipapp_ok=false
         model_inventory_ok=false
       elif (( inventory_count != 1 )); then
-        report_failure "model-sentinel archive contains duplicate entries"
+        report_failure other "model-sentinel archive contains duplicate entries"
         model_zipapp_ok=false
         model_inventory_ok=false
       fi
@@ -1066,7 +1230,7 @@ if [[ "$model_can_inspect" == true ]]; then
       verbose_file="$AUDIT_TMP/model-verbose-$archive_detail_number"
       if ! run_zipinfo_capture \
         "$detail_file" -l "$model_zipapp" "$archive_entry"; then
-        report_failure "model-sentinel archive entry metadata could not be read"
+        report_failure other "model-sentinel archive entry metadata could not be read"
         model_zipapp_ok=false
         model_inventory_ok=false
         continue
@@ -1100,7 +1264,7 @@ if [[ "$model_can_inspect" == true ]]; then
             [[ "$advertised_size" != "$expected_size" ]]; } ||
           { [[ "$expected_type" == generated ]] &&
             (( advertised_size < 1 || advertised_size > 512 )); }; then
-        report_failure "model-sentinel archive entry type or size is invalid"
+        report_failure other "model-sentinel archive entry type or size is invalid"
         model_zipapp_ok=false
         model_inventory_ok=false
         continue
@@ -1113,7 +1277,7 @@ if [[ "$model_can_inspect" == true ]]; then
 
       if ! run_zipinfo_capture \
         "$verbose_file" -v "$model_zipapp" "$archive_entry"; then
-        report_failure "model-sentinel archive security metadata could not be read"
+        report_failure other "model-sentinel archive security metadata could not be read"
         model_zipapp_ok=false
         model_inventory_ok=false
         continue
@@ -1122,13 +1286,13 @@ if [[ "$model_can_inspect" == true ]]; then
         'file security status:                           not encrypted' \
         "$verbose_file" || true)"
       if [[ "$security_count" != 1 ]]; then
-        report_failure "model-sentinel archive entry encryption state is invalid"
+        report_failure other "model-sentinel archive entry encryption state is invalid"
         model_zipapp_ok=false
         model_inventory_ok=false
       fi
     done
     if (( advertised_total_size != expected_total_size )); then
-      report_failure "model-sentinel archive total advertised size is invalid"
+      report_failure other "model-sentinel archive total advertised size is invalid"
       model_zipapp_ok=false
       model_inventory_ok=false
     fi
@@ -1145,14 +1309,14 @@ if [[ "$model_can_inspect" == true ]]; then
         "$archive_entry" \
         "$((expected_size + 1))" \
         "$streamed_file"; then
-        report_failure "model-sentinel archive entry streaming failed"
+        report_failure other "model-sentinel archive entry streaming failed"
         model_zipapp_ok=false
         continue
       fi
       streamed_size=
       if ! streamed_size="$(file_size "$streamed_file" 2>/dev/null)" ||
           [[ "$streamed_size" != "$expected_size" ]]; then
-        report_failure "model-sentinel archive entry streamed size is invalid"
+        report_failure other "model-sentinel archive entry streamed size is invalid"
         model_zipapp_ok=false
         continue
       fi
@@ -1174,7 +1338,7 @@ if [[ "$model_can_inspect" == true ]]; then
               "$metadata_revision_count" != 1 ||
               "$metadata_hash_count" != 1 ||
               "$metadata_time_count" != 1 ]]; then
-          report_failure "model-sentinel packaged build provenance is invalid"
+          report_failure other "model-sentinel packaged build provenance is invalid"
           model_zipapp_ok=false
         fi
         continue
@@ -1192,9 +1356,9 @@ if [[ "$model_can_inspect" == true ]]; then
           artifact_label="model-sentinel package entry $archive_entry"
         fi
         if (( comparison_status == 1 )); then
-          report_failure "$artifact_label is stale"
+          report_failure other "$artifact_label is stale"
         else
-          report_failure "$artifact_label comparison failed"
+          report_failure other "$artifact_label comparison failed"
         fi
         model_zipapp_ok=false
       fi
@@ -1208,6 +1372,10 @@ fi
 for project in "${all_projects[@]}"; do
   project_root="$(project_deployment_root "$project")"
   project_label="$(project_deployment_label "$project")"
+  project_details=()
+  for owner reason name in "${stale_details[@]}"; do
+    if [[ "$owner" == "$project" ]]; then project_detail "$reason" "$name"; fi
+  done
   project_missing=0
   project_type_failures=0
   project_byte_differences=0
@@ -1220,8 +1388,14 @@ for project in "${all_projects[@]}"; do
   if [[ "$git_snapshot_ok" != true ]]; then
     if (( project_operational_errors == 0 )); then
       project_operational_errors=1
+      project_detail operational ''
     fi
   else
+    candidates=()
+    for tracked_file in "${index_paths[@]}"; do
+      if [[ "$tracked_file" == "$project"/* ]]; then candidates+=("$project_root/$tracked_file"); fi
+    done
+    probe_paths "${candidates[@]}"
     for tracked_file in "${index_paths[@]}"; do
       if [[ "$tracked_file" != "$project"/* ]]; then
         continue
@@ -1230,15 +1404,22 @@ for project in "${all_projects[@]}"; do
       source_file="$REPO_ROOT/$tracked_file"
       if [[ -n "${source_state_invalid[$tracked_file]-}" ]]; then
         project_source_state_failures=$((project_source_state_failures + 1))
+        project_detail source "$tracked_file"
         continue
       fi
       deployed_file="$project_root/$tracked_file"
-      if [[ ! -e "$deployed_file" && ! -L "$deployed_file" ]]; then
+      if [[ "${metadata[$deployed_file]}" == operational ]]; then
+        project_operational_errors=$((project_operational_errors + 1))
+        project_detail operational "$tracked_file"
+        continue
+      elif [[ "${metadata[$deployed_file]}" == missing ]]; then
         project_missing=$((project_missing + 1))
+        project_detail missing "$tracked_file"
         continue
       fi
       if [[ -L "$deployed_file" || ! -f "$deployed_file" ]]; then
         project_type_failures=$((project_type_failures + 1))
+        project_detail type "$tracked_file"
         continue
       fi
 
@@ -1248,8 +1429,10 @@ for project in "${all_projects[@]}"; do
         comparison_status=$?
         if (( comparison_status == 1 )); then
           project_byte_differences=$((project_byte_differences + 1))
+          project_detail bytes "$tracked_file"
         else
           project_operational_errors=$((project_operational_errors + 1))
+          project_detail operational "$tracked_file"
         fi
       fi
 
@@ -1257,29 +1440,35 @@ for project in "${all_projects[@]}"; do
       deployed_mode=
       if ! source_mode="$(full_mode "$source_file" 2>/dev/null)"; then
         project_operational_errors=$((project_operational_errors + 1))
+        project_detail operational "$tracked_file"
       fi
       if ! deployed_mode="$(full_mode "$deployed_file" 2>/dev/null)"; then
         project_operational_errors=$((project_operational_errors + 1))
+        project_detail operational "$tracked_file"
       fi
       if [[ -n "$source_mode" &&
             -n "$deployed_mode" &&
             "$source_mode" != "$deployed_mode" ]]; then
         project_mode_differences=$((project_mode_differences + 1))
+        project_detail mode "$tracked_file"
       fi
     done
 
     for invalid_path in "${invalid_index_paths[@]}"; do
       if [[ "$invalid_path" == "$project"/* ]]; then
         project_source_state_failures=$((project_source_state_failures + 1))
+        project_detail source "$invalid_path"
       fi
     done
     for pending_path in "${pending_deletion_paths[@]}"; do
       if [[ "$pending_path" == "$project"/* ]]; then
         project_source_state_failures=$((project_source_state_failures + 1))
+        project_detail source "$pending_path"
       fi
     done
     if (( project_index_count == 0 && project_source_state_failures == 0 )); then
       project_source_state_failures=1
+      project_detail source ''
     fi
   fi
 
@@ -1290,7 +1479,8 @@ for project in "${all_projects[@]}"; do
         project_stale ||
         project_source_state_failures ||
         project_operational_errors )); then
-    report_failure \
+    counters="$project_missing,$project_type_failures,$project_byte_differences,$project_mode_differences,$project_stale,$project_source_state_failures,$project_operational_errors"
+    report_failure project \
       "$project deployment drift (missing files: $project_missing, deployment-type failures: $project_type_failures, byte differences: $project_byte_differences, mode differences: $project_mode_differences, stale formerly tracked files: $project_stale, source-state failures: $project_source_state_failures, operational errors: $project_operational_errors)"
   else
     print -r -- "OK: $project_label tracked files"
@@ -1300,21 +1490,25 @@ done
 monitor_command_link="$SCRIPTS_DIR/tm-snapshot-monitor"
 monitor_command_target="$SCRIPTS_DIR/time_machine_snapshot_monitor/bin/tm-snapshot-monitor"
 monitor_link_ok=true
+probe_paths "$monitor_command_link"
 if [[ "$git_snapshot_ok" != true ]]; then
   monitor_link_ok=false
-elif [[ ! -e "$monitor_command_link" && ! -L "$monitor_command_link" ]]; then
-  report_failure "tm-snapshot-monitor command link is missing"
+elif [[ "${metadata[$monitor_command_link]}" == operational ]]; then
+  report_failure other "tm-snapshot-monitor command link metadata inspection failed"
+  monitor_link_ok=false
+elif [[ "${metadata[$monitor_command_link]}" == missing ]]; then
+  report_failure other "tm-snapshot-monitor command link is missing"
   monitor_link_ok=false
 elif [[ ! -L "$monitor_command_link" ]]; then
-  report_failure "tm-snapshot-monitor command link is not a symlink"
+  report_failure other "tm-snapshot-monitor command link is not a symlink"
   monitor_link_ok=false
 else
   monitor_actual_target=
   if ! monitor_actual_target="$(readlink "$monitor_command_link" 2>/dev/null)"; then
-    report_failure "tm-snapshot-monitor command link could not be read"
+    report_failure other "tm-snapshot-monitor command link could not be read"
     monitor_link_ok=false
   elif [[ "$monitor_actual_target" != "$monitor_command_target" ]]; then
-    report_failure "tm-snapshot-monitor command link target differs"
+    report_failure other "tm-snapshot-monitor command link target differs"
     monitor_link_ok=false
   fi
 fi
@@ -1327,35 +1521,40 @@ private_files=(
   "$LOCAL_ROOT/.config/llm_collector/secret.env"
   "$LOCAL_ROOT/docker/n8n-poc/.env"
 )
+probe_paths "${private_files[@]}" "$LOCAL_ROOT/.local/state/n8n-poc"
 for private_file in "${private_files[@]}"; do
   private_label="${private_file#$LOCAL_ROOT/}"
-  if [[ ! -e "$private_file" && ! -L "$private_file" ]]; then
-    report_failure "required private config is missing: $private_label"
+  if [[ "${metadata[$private_file]}" == operational ]]; then
+    report_failure other "required private config metadata inspection failed: $private_label"
+  elif [[ "${metadata[$private_file]}" == missing ]]; then
+    report_failure other "required private config is missing: $private_label"
   elif [[ -L "$private_file" || ! -f "$private_file" ]]; then
-    report_failure \
+    report_failure other \
       "required private config has unsupported type: $private_label"
   else
     private_mode=
     if ! private_mode="$(full_mode "$private_file" 2>/dev/null)"; then
-      report_failure "private config mode inspection failed: $private_label"
+      report_failure other "private config mode inspection failed: $private_label"
     elif [[ "$private_mode" != 0600 ]]; then
-      report_failure \
+      report_failure other \
         "private config is not mode 0600: $private_label (mode $private_mode)"
     fi
   fi
 done
 
 n8n_state="$LOCAL_ROOT/.local/state/n8n-poc"
-if [[ ! -e "$n8n_state" && ! -L "$n8n_state" ]]; then
-  report_failure "n8n state directory is missing or not mode 0700"
+if [[ "${metadata[$n8n_state]}" == operational ]]; then
+  report_failure other "n8n state directory metadata inspection failed"
+elif [[ "${metadata[$n8n_state]}" == missing ]]; then
+  report_failure other "n8n state directory is missing or not mode 0700"
 elif [[ -L "$n8n_state" || ! -d "$n8n_state" ]]; then
-  report_failure "n8n state path has unsupported type"
+  report_failure other "n8n state path has unsupported type"
 else
   n8n_mode=
   if ! n8n_mode="$(full_mode "$n8n_state" 2>/dev/null)"; then
-    report_failure "n8n state directory mode inspection failed"
+    report_failure other "n8n state directory mode inspection failed"
   elif [[ "$n8n_mode" != 0700 ]]; then
-    report_failure "n8n state directory is missing or not mode 0700 (mode $n8n_mode)"
+    report_failure other "n8n state directory is missing or not mode 0700 (mode $n8n_mode)"
   fi
 fi
 
@@ -1363,7 +1562,15 @@ print -- "Local-only legacy launchers (not compared): fid_div_conv, van_div_conv
 
 if (( failures )); then
   print -u2 -- "Local deployment audit failed: $failures issue(s)."
-  exit 1
+else
+  print -- "Local deployment audit: PASS"
 fi
+cleanup_audit_tmp
+} >&$human_fd
 
-print -- "Local deployment audit: PASS"
+if (( human_fd == 2 )); then
+  events+=(end fleet "$failures" complete)
+  # Unlike zsh printf, syswrite reports descriptor and write errors.
+  builtin syswrite "${(pj:\0:)events}"$'\0' || exit 1
+fi
+(( failures == 0 ))

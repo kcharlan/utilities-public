@@ -28,7 +28,49 @@ exercise rejection and success against a private local bare origin.
 5. After copying, compare the deployed artifact with its source and exercise documented offline diagnostics where available. App-only artifacts have no command diagnostic contract: never execute their GUI binary with `--help` or `--version` during an audit.
 6. For Docker, capture which stacks are running before maintenance and restore the same running/stopped state afterward. [Collector support sync](#collector-support-sync) is the exception. It performs no stack maintenance.
 
-Run the read-only audit from the repository root:
+## Command and fleet report
+
+For a combined check, run the [fleet reporter](../tools/fleet_report.mjs)
+from the repository root. Put a short target label after `--target` and the
+exact command and its arguments after `--`. For example, preview a single copy
+with two read-only audits.
+
+```bash
+node tools/fleet_report.mjs --target model_ladder -- node tools/deploy_copies.mjs --only model_ladder --dry-run
+```
+
+The label uses letters, digits, dot, underscore or hyphen. It does not filter
+the fleet. The reporter takes a fresh baseline, runs the command once without
+a shell, then runs the full audit again. Budget for one extra full audit
+compared with a single post-command check. The command inherits the current
+directory, environment and terminal streams. The baseline is quiet. Final
+audit diagnostics go to stderr. Keep each target's own checks below.
+
+Read the labelled command exit separately from the before and after audit
+statuses. A failed baseline still permits the command. A nonzero command exit
+takes priority. Otherwise the reporter returns 1 for a command launch or signal
+failure, an unavailable comparison or a failed final audit, and 0 for success.
+Interrupting the reporter signals its active child and stops further work.
+
+The three lists show file conditions observed in **both audits**, **after
+only** and **before only**. Each row identifies a direct mapping target or
+maintained project, repository path and condition. Path bytes outside
+`[A-Za-z0-9._/-]` appear as uppercase percent escapes. A condition present in
+both audits leaves content and mode changes undetermined. A condition can
+disappear because coverage changed or the reference now matches an untouched
+copy. Absence proves neither repair nor a change to the copy. None of the
+lists establishes what caused an observation.
+
+The **unclassified** count covers issues outside this file comparison, such
+as native, static, archive, link and protected-resource failures. These still
+fail the audit. An **unverified** observation means the event stream or its
+status could not be validated. Incomplete file coverage, source or operational
+errors and unverified observations make the comparison unavailable.
+
+## Standalone fleet audit
+
+For overall health the read-only audit remains authoritative. Run it from
+the repository root.
 
 ```bash
 zsh tools/check_local_deployments.zsh
@@ -81,7 +123,10 @@ authoritative. Shallow Git history fails stale-file coverage rather than
 silently passing. History cannot detect source files deleted before the
 retained public repository history began.
 
-Stale detection reports aggregate counts and never deletes deployment files.
+Maintained projects report escaped repository-relative details alongside
+aggregate counts. Each failing project still counts once. An inaccessible
+ancestor or ambiguous path fails inspection. Only a confirmed missing path
+counts as absent. Stale detection never deletes files.
 Removal remains a separately authorized operation performed with backups.
 
 ## Adding a deployment
@@ -980,10 +1025,12 @@ setup, resets, extension generation or service checks.
 
 From local `main`, preview offline, then run with access to live `origin/main`
 after the [publication check](#publication-check) prerequisites are met.
+Use the [command and fleet report](#command-and-fleet-report) for the write.
+Read the collector result separately from any remaining fleet failures.
 
 ```bash
 node tools/sync_collector_support.mjs --dry-run
-node tools/sync_collector_support.mjs
+node tools/fleet_report.mjs --target collector -- node tools/sync_collector_support.mjs
 ```
 
 The destination is `~/docker/llm_collector`. With overrides,

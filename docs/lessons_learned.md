@@ -1,5 +1,25 @@
 # Lessons learned
 
+## Verify audit coverage before comparing failures
+
+An unchecked manifest expansion can silently drop entries. A Git command can
+exit successfully with an unterminated last record. Validate ordered fields
+against the captured manifest and check Git framing through EOF before using
+either inventory. For a missing copy, distinguish ENOENT from permission and
+ancestry errors with component-by-component metadata checks. Reject empty,
+dot and parent segments across the whole path before inspecting a prefix.
+Otherwise an early ENOENT can hide a later ambiguous segment.
+
+Zsh's `printf` can return success on a closed output descriptor. Use
+`zsh/system`'s `syswrite` for the event stream and test a read-only descriptor
+as well as an ordinary pipe.
+
+Keep individual Git hash errors separate from shared inventory failures.
+The owning check already records an invalid source. A native-only failure
+must leave independent file comparisons available, while a failed ignore
+file can invalidate stale-file coverage. Match the reporter's cancellation
+signals in audit cleanup traps, including QUIT.
+
 ## Preserve path spelling and full file identity during support sync
 
 Check each existing component before canonicalizing a root. A missing backup
